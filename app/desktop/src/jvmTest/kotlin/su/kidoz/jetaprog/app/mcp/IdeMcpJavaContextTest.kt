@@ -102,7 +102,8 @@ class IdeMcpJavaContextTest {
                 )
             coEvery { session.javaAgentContext(emptyList()) } returns "Java project summary"
             coEvery { session.javaAgentContext(listOf(path)) } returns "Example.java — Java 8"
-            val server = EmbeddedMcpServer(McpServerConfig(enabled = false))
+            var disabled = emptySet<String>()
+            val server = EmbeddedMcpServer(McpServerConfig(enabled = false), allowTool = { it !in disabled })
             registerIdeTools(server, mockk(), currentSession = { session })
 
             suspend fun projectInfo(file: String?): String {
@@ -126,6 +127,20 @@ class IdeMcpJavaContextTest {
             assertContains(context.text, "fixLocations")
             assertContains(context.text, "afterValidation")
             assertContains(context.text, "nextPage")
+            disabled = setOf("java_quick_fix_batch")
+            val description =
+                server.tools
+                    .list()
+                    .single { it.name == "validate_java" }
+                    .description
+            assertContains(description, "java_quick_fix")
+            assertTrue("java_quick_fix_batch" !in description)
+            assertTrue("java_quick_fix_batch" !in projectInfo(null))
+            assertContains(projectInfo(null), "java_quick_fix")
+            disabled = setOf("validate_java")
+            val restricted = projectInfo(null)
+            assertContains(restricted, "Java project summary")
+            assertTrue("validate_java" !in restricted && "java_quick_fix" !in restricted)
             val outside = server.tools.execute("project_info", buildJsonObject { put("path", "../Other.java") })
             assertIs<ToolResult.Error>(outside)
         }

@@ -1,7 +1,6 @@
 package su.kidoz.jetaprog.app.navigation
 
 import kotlinx.coroutines.test.runTest
-import su.kidoz.jetaprog.app.mcp.formatIndexedSymbols
 import su.kidoz.jetaprog.editor.navigation.index.InMemorySymbolIndex
 import su.kidoz.jetaprog.editor.navigation.index.JavaSymbolExtractor
 import su.kidoz.jetaprog.editor.navigation.index.SymbolIndexer
@@ -55,14 +54,12 @@ class IndexedSymbolSearchTest {
                 assertEquals("Greeter", greeter.name)
                 assertEquals("CLASS", greeter.kind)
                 assertEquals(2, greeter.line)
-                assertEquals(
-                    "Greeter CLASS src/Greeter.java:3",
-                    formatIndexedSymbols(root.absolutePath, listOf(greeter)),
-                )
+                assertEquals(13, greeter.column)
 
                 val paint = search.search("paint", limit = 20).single()
                 assertEquals("FUNCTION", paint.kind)
-                assertEquals("paint FUNCTION src/Widget.kt:2", formatIndexedSymbols(root.absolutePath, listOf(paint)))
+                assertEquals(1, paint.line)
+                assertEquals(8, paint.column)
 
                 assertTrue(search.search("Ghost", limit = 20).isEmpty())
                 assertTrue(search.search("   ", limit = 20).isEmpty())
@@ -90,23 +87,6 @@ class IndexedSymbolSearchTest {
                 root.deleteRecursively()
             }
         }
-
-    @Test
-    fun keepsAPathOutsideTheProjectAbsolute() {
-        val hit =
-            IndexedSymbolLookup(
-                name = "Outside",
-                kind = "CLASS",
-                filePath = "/other/Outside.java",
-                line = 0,
-            )
-
-        assertEquals(
-            "Outside CLASS /other/Outside.java:1",
-            formatIndexedSymbols("/proj", listOf(hit)),
-        )
-        assertEquals("No matches.", formatIndexedSymbols("/proj", emptyList()))
-    }
 
     private fun tempRoot(): File = File(System.getProperty("java.io.tmpdir"), "symbol-search-${System.nanoTime()}")
 }

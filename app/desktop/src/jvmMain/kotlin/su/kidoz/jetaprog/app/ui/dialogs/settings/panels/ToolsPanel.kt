@@ -421,13 +421,22 @@ private fun EmbeddedMcpPanel(
             "Enabled across scopes · " + active.count { it !in mcpResources } + " tools and " +
                 active.count { it in mcpResources } + " resources. Refresh your client after applying changes.",
         )
+        if ("edit_files" in active && ("read_file" !in active || "write_file" !in active)) {
+            McpNote("Multi-file edits require both read_file and write_file.")
+        }
+        if ("rename_symbol" in active && "write_file" !in active) {
+            McpNote("Applying a symbol rename requires write_file.")
+        }
+        if ("run_gradle_task" in active && "build_status" !in active) {
+            McpNote("Enable build_status to check Gradle results and recover interrupted starts.")
+        }
         if (state.activeScope == SettingsScope.USER) {
             IntelliJCheckbox(
                 checked = settings.compactMcp,
                 onCheckedChange = { onIntent(SettingsIntent.CompactMcp(it)) },
                 label = "Compact MCP catalog and results",
             )
-            McpNote("Load read-only tools through inspect on demand and return smaller pages. Actions stay separate.")
+            McpNote("Group read-only queries under inspect. File reads and text searches can request standard pages.")
         }
         if (restricted.isNotEmpty()) McpNote("Restricted by another scope · " + restricted.sorted().joinToString())
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {

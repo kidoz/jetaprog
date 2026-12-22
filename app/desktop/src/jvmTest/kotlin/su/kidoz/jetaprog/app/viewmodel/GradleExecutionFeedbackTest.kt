@@ -75,7 +75,9 @@ class GradleExecutionFeedbackTest {
     fun reviewedRunClaimsAnIdlePanelAndRetainsItsOwnResult() =
         runTest {
             every { service.runTask(any(), any(), any(), any()) } returns flow { awaitCancellation() }
-            val first = assertNotNull(model.startReviewedTask(":test"))
+            var receipt: String? = null
+            val first = assertNotNull(model.startReviewedTask(":test") { receipt = it })
+            assertEquals(first, receipt)
             assertNull(model.startReviewedTask(":other"))
             assertEquals(first, model.state.value.runId)
             model.dispatch(GradleIntent.CancelTask)

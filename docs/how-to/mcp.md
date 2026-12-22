@@ -34,6 +34,34 @@ for the enabled catalog. Modern discovery, lists and resource reads return
 Use `server/discover` for modern health checks. The IDE's connection test
 uses the legacy ping.
 
+## Connect a local coding agent
+
+Use the client running on the same machine as the IDE. If JetaProg already
+sent its server to the agent over ACP, check the agent's tool list before
+adding another entry. A remote runner's loopback address points to that
+runner.
+
+For a separate client, open the private file shown in **Settings → Tools**.
+The entry under `mcpServers.jetaprog` contains the current URL and
+`Authorization` header. Keep both together for the same project. Avoid
+putting a token in a shell command, a shared config or a chat message.
+When using a bearer token variable, supply only the value after `Bearer `
+to the client process. For a literal header, include the prefix once.
+
+| Client | Connect and verify |
+| --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/cli-reference) | Launch `claude --mcp-config "/absolute/path/to/mcp.json"` with the actual private file path. Check `/mcp` in the session. |
+| [Codex CLI](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) | In your private `config.toml`, set `url` and `bearer_token_env_var = "JETA_TOKEN"` under `[mcp_servers.jetaprog]`. Start Codex with the variable set and check `/mcp`. The default 60-second tool timeout can expire during IDE review. For longer reviews, consider `tool_timeout_sec = 135` in that section. The IDE still stops waiting after 120 seconds. |
+| [Kimi Code CLI](https://moonshotai.github.io/kimi-code/en/customization/mcp) | In your user `mcp.json`, add a `jetaprog` entry under `mcpServers` with `url` and `"bearerTokenEnvVar": "JETA_TOKEN"`. Start Kimi with the variable set. Check `/mcp`. Tools load on demand by default. |
+| [Grok Build](https://docs.grok.com/build/features/mcp-servers) | In your private `~/.grok/config.toml`, set `url` and `headers = { Authorization = "Bearer ${JETA_TOKEN}" }` under `[mcp_servers.jetaprog]`. With the variable set, run `grok mcp list-tools jetaprog`. |
+| [ZCode](https://zcode.z.ai/en/docs/mcp-services) | In **Settings → MCP Servers**, choose HTTP and Auto protocol. Use the URL and the full headers object. Keep credentials out of shared workspace files. Check the connection indicator and use `/reload` in an existing task. |
+
+Use a private client profile scoped to the intended project. A user-wide
+entry can expose the same IDE project to unrelated sessions. After a
+restart check the URL, and after reopening the project refresh the token
+too. Restart the client if it inherited an old environment variable.
+Verify the project with `project_info` if enabled before requesting an edit.
+
 ## Use optional features with a 2026-07-28 client
 
 - **Catalog and resource changes.** POST `subscriptions/listen` with
@@ -95,9 +123,17 @@ stays stable as you work. Disabled tools remain unavailable through both
 Actions such as writing files and starting Gradle tasks cannot run through
 `inspect`.
 
-Compact pages return up to 4 KiB of preview text and 20 list rows. To
+Compact pages default to 4 KiB of preview text and 20 list rows. To
 continue a grouped query, put `cursor` inside `arguments`. Retrieving every
 page or requesting many schemas can require more round trips.
+
+For ordinary `read_file` and `search_text` calls, choose a page size
+independently of the catalog. Use `"pageSize": "preview"` for a quick
+look or `"pageSize": "standard"` for up to 32 KiB of text and 200 rows.
+Reading a complete 64 KiB ASCII file takes 16 preview calls or two standard
+calls. Omit `pageSize` to follow the current setting. Keep the same size
+and query when continuing with a cursor. Omit `pageSize` with `since`.
+If you only need a few lines, set `startLine` and `endLine` on `read_file`.
 
 ## Diagnose the embedded server
 
@@ -140,7 +176,9 @@ paths, headers, request IDs, response bodies and raw error messages are omitted.
 An in-flight request can appear after clearing when it finishes.
 
 To repeat the client compatibility checks, install `codex` and `claude` on
-your PATH and run `./gradlew :app:desktop:mcpClientsTest`. This opt-in task
+your PATH and run `./gradlew :app:desktop:mcpClientsTest`. Set
+`JETAPROG_TEST_GROK` to the Grok Build executable to check both catalogs
+with Grok in the same run. This opt-in task
 uses temporary client homes and an isolated IDE server for discovery and
 health checks. It does not submit model prompts. The regular desktop test
 suite exercises the generated configuration and file reads in a temporary
@@ -400,10 +438,11 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Edit several files | Use `edit_files` to [preview and apply one batch](#review-a-multi-file-edit). |
 | Create or replace a file | Send the complete new `content`, `path` and the disk read's `sourceSha256` as `expectedSha256` to `write_file`. Use `"missing"` to require creation. Unsaved buffers and stale bases block replacement. Without a base, an existing file requires explicit diff review, even with automatic edits. |
 | Follow a symbol | Pass `path`, one-based `line` and one-based UTF-16 `column` to `go_to_definition`, `find_references` or `find_implementations`. These use IDE navigation without moving the caret. |
+| Find a declaration | Pass a name or camel-case pattern as `query` to `search_symbol`. Use a returned [symbol location](#explore-and-rename-symbols) for navigation. |
 | Explore calls | Call `call_hierarchy` at the same coordinates. Set `direction` to `incoming` (the default) for callers or `outgoing` for callees. |
 | Explore types | Call `type_hierarchy` at a type name. Rows distinguish the root, direct supertypes and direct subtypes. |
 | Rename a symbol | Preview `rename_symbol` with a `newName`, then use the returned `previewId` to request approval. |
-| Track a build | Call `run_gradle_task` with a task path, then pass the returned `runId` to `build_status`. It can query the current run and up to 16 previous runs in this project. Unknown and expired IDs return an error. Results include up to 20 diagnostics and 20 test failures when available. |
+| Track a build | Call `run_gradle_task` with a task path and an optional [operation ID](#recover-an-interrupted-gradle-start). Follow `nextCall` when present. Results include up to 20 diagnostics and 20 test failures when available. |
 | Check Java compatibility | Follow the [Java preview workflow](../../README.md#java-compatibility-fixes-over-mcp). Validation and fix previews return structured objects alongside text. |
 
 For `read_file`, `search_text`, `list_directory`, `get_diagnostics` and navigation,
@@ -418,6 +457,38 @@ The IDE rechecks the expected text, project, resolved path, tool availability
 and unsaved buffers before replacement. An external process can still change
 a file between that check and the filesystem rename. Creation uses an exclusive
 open. Diffs larger than 128 Ki UTF-16 code units are rejected before approval.
+
+## Recover an interrupted Gradle start
+
+Enable `run_gradle_task` and `build_status`. Generate a unique `operationId`
+**before** requesting each new build. For example, pass the following to
+`run_gradle_task`, replacing the sample ID with a fresh one.
+
+```json
+{"task":":app:desktop:jvmTest","operationId":"checks-42-9f872bb1"}
+```
+
+An ordinary start returns a `runId`. When status is enabled, `nextCall`
+contains the name and arguments for the next `tools/call`, including
+the `inspect` wrapper when grouped. Clients receiving a negotiated task
+can continue using `tasks/get`.
+
+If the start reply is lost, call `build_status` with
+`{"operationId":"checks-42-9f872bb1"}`. In compact mode, call `inspect`
+with `{"tool":"build_status","arguments":{"operationId":"checks-42-9f872bb1"}}`.
+Supply exactly one of `operationId` and `runId`. While approval is pending,
+wait and check again. After denial, stop. For an unknown, interrupted or
+expired operation, check the IDE before considering another start.
+
+The open project reserves an ID before review. Repeating the same task and
+ID during retention cannot launch another build. A different task with
+that ID fails. IDs accept 1–128 ASCII letters, digits, dots, underscores or
+hyphens. Task paths supplied with an ID can contain up to 1,024 characters.
+The project holds up to 128 reservations and refuses new ones when full.
+A reservation expires one hour after the start request finishes or when
+the project closes. Build results have a separate limit of the current run
+and 16 previous runs. After expiry or project closure, reusing an ID can
+start a new build. Starts without an ID have no duplicate protection.
 
 ## Apply a line patch
 
@@ -588,6 +659,19 @@ use a consistent preview and a hash of the full entry so clients can match
 removals across page sizes.
 
 ## Explore and rename symbols
+
+Call `search_symbol` with `{"query":"Greeter"}`. In compact mode, pass
+`{"tool":"search_symbol","arguments":{"query":"Greeter"}}` to `inspect`.
+The result includes a text preview and structured `locations`. Compare
+paths and optional signatures to distinguish overloads. Use a hit's
+`path`, `line` and `column` as navigation arguments. Both coordinates
+start at one and columns count UTF-16 code units.
+
+The IDE checks the indexed name against the open buffer or disk within a
+bounded read budget. A missing column means the position could not be
+verified. Read the indicated line and confirm the declaration before using
+it. Follow `nextCursor` for more rows. When `truncated` is true, the index
+had more than 200 hits. Narrow the query to find additional declarations.
 
 Hierarchy queries return one level at a time. Repeat the query at a returned
 location to expand it. Navigation responses include a text preview and

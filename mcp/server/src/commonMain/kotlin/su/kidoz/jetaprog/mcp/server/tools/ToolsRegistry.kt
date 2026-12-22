@@ -26,6 +26,8 @@ public data class Tool(
     val annotations: ToolAnnotations? = null,
     /** Optional missing field that a form-capable client can supply on retry. */
     val choice: ((JsonObject) -> ToolChoice?)? = null,
+    /** Description hints keyed by the other tool that must be available to use each hint. */
+    val followUps: Map<String, String> = emptyMap(),
     /**
      * The handler that executes the tool.
      */
@@ -143,14 +145,26 @@ public class ToolsRegistry(
      */
     public fun get(name: String): Tool? {
         if (name == group?.name) return list().find { it.name == name }
-        return tools[name]?.takeIf { allowed(name) }
+        return tools[name]?.takeIf { allowed(name) }?.withHints()
+    }
+
+    private fun Tool.withHints(): Tool {
+        if (followUps.isEmpty()) return this
+        val text =
+            buildString {
+                append(description)
+                for ((target, hint) in followUps) {
+                    if (target in tools && allowed(target)) append(" ").append(hint)
+                }
+            }
+        return copy(description = text, followUps = emptyMap())
     }
 
     /**
      * Lists the tools advertised to clients under the current policy and discovery settings.
      */
     public fun list(): List<Tool> {
-        val available = tools.values.filter { allowed(it.name) }
+        val available = tools.values.filter { allowed(it.name) }.map { it.withHints() }
         val catalog = group ?: return available
         return if (catalog.enabled() && allowed(catalog.name)) catalog.project(this, available) else available
     }

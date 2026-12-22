@@ -7,6 +7,8 @@ import java.time.Instant
 
 /** Keep only bounded summaries, independent of the lifetime of the Gradle backend. */
 internal class McpBuildHistory {
+    val operations = McpBuildOperations()
+
     class Task(
         val created: Instant,
     ) {
@@ -69,5 +71,6 @@ internal class McpBuildHistory {
     fun clear() {
         runs.clear()
         tasks.clear()
+        operations.clear()
     }
 }

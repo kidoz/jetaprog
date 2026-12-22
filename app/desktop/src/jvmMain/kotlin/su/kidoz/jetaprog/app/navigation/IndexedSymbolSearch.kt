@@ -13,12 +13,16 @@ import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
  * @property kind Symbol kind, as the index recorded it.
  * @property filePath Absolute file path.
  * @property line Zero-based line of the symbol name.
+ * @property column Zero-based UTF-16 column reported by the index, if available.
+ * @property signature Optional declaration signature to distinguish overloaded symbols.
  */
 public data class IndexedSymbolLookup(
     val name: String,
     val kind: String,
     val filePath: String,
     val line: Int,
+    val column: Int? = null,
+    val signature: String? = null,
 )
 
 /**
@@ -67,6 +71,8 @@ private fun IndexedSymbol.toLookup(): IndexedSymbolLookup =
         kind = kind.name,
         filePath = filePath,
         line = line,
+        column = column,
+        signature = signature,
     )
 
 private fun KotlinSymbol.toLookup(): IndexedSymbolLookup =
@@ -75,4 +81,6 @@ private fun KotlinSymbol.toLookup(): IndexedSymbolLookup =
         kind = kind.name,
         filePath = filePath,
         line = nameRange.start.line,
+        column = nameRange.start.column,
+        signature = signature,
     )

@@ -111,6 +111,9 @@ class McpCompactTest {
             assertEquals(request("get_diagnostics"), inspect("get_diagnostics", buildJsonObject {}))
             assertEquals("true", inspect("validate_java", buildJsonObject {}).result()["isError"].toString())
             for (name in mcpActions + "inspect") assertTrue("error" in inspect(name, buildJsonObject {}))
+            disabled = setOf("java_quick_fix_batch", "build_status")
+            assertFalse("java_quick_fix_batch" in inspect("validate_java").text())
+            assertFalse("nextCall" in request().catalog().getValue("run_gradle_task").toString())
             disabled = setOf("get_diagnostics")
             assertFalse("get_diagnostics" in request().toString())
             assertTrue("error" in inspect("get_diagnostics", buildJsonObject {}))
@@ -164,15 +167,88 @@ class McpCompactTest {
             }
         }
 
+    @Test
+    fun pageSizeIsIndependentOfDiscoveryAndBoundToTheCursor() =
+        runTest {
+            val root = Files.createTempDirectory("page-sizes").toRealPath().toFile()
+            try {
+                every { session.projectPath } returns root.path
+                val file = root.resolve("Sample.kt")
+                val source = "a".repeat(65536)
+                val hits = (1..200).map { "Sample.kt:$it:needle" }
+                for (grouped in listOf(false, true)) {
+                    compact = grouped
+                    for (size in listOf("preview", "standard")) {
+                        val preview = size == "preview"
+                        val limit = if (preview) COMPACT_BYTES else PREVIEW_BYTES
+                        val read =
+                            buildJsonObject {
+                                put("path", file.name)
+                                put("pageSize", size)
+                            }
+                        file.writeText(source)
+                        val chunks = pages("read_file", read, limit)
+                        assertEquals(if (preview) 16 else 2, chunks.size)
+                        assertEquals(source, chunks.joinToString(""))
+                        rejectDifferentSize("read_file", read, preview)
+                        file.writeText("needle\n".repeat(200))
+                        val search =
+                            buildJsonObject {
+                                put("query", "needle")
+                                put("pageSize", size)
+                            }
+                        val matches = pages("search_text", search, limit)
+                        assertEquals(if (preview) 10 else 1, matches.size)
+                        assertEquals(hits, matches.flatMap { it.lines() })
+                        if (preview) rejectDifferentSize("search_text", search, true)
+                    }
+                }
+                val sync =
+                    buildJsonObject {
+                        put("path", file.name)
+                        put("since", "start")
+                        put("pageSize", "standard")
+                    }
+                assertEquals("true", request("read_file", sync).result()["isError"].toString())
+                val invalid =
+                    buildJsonObject {
+                        put("query", "needle")
+                        put("pageSize", "huge")
+                    }
+                assertTrue("error" in request("search_text", invalid))
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+
+    private suspend fun rejectDifferentSize(
+        name: String,
+        args: JsonObject,
+        preview: Boolean,
+    ) {
+        val cursor = request(name, args).data().getValue("nextCursor")
+        val changed =
+            buildJsonObject {
+                args.forEach { (key, value) -> put(key, value) }
+                put("pageSize", if (preview) "standard" else "preview")
+                put("cursor", cursor)
+            }
+        assertEquals("true", request(name, changed).result()["isError"].toString())
+        disabled = setOf(name)
+        assertTrue("error" in request(name, JsonObject(args + ("cursor" to cursor))))
+        disabled = emptySet()
+    }
+
     private suspend fun pages(
         name: String,
         args: JsonObject,
+        limit: Int = COMPACT_BYTES,
     ): List<String> =
         buildList {
             var next = request(name, args).data()
             while (true) {
                 val text = next.getValue("text").jsonPrimitive.content
-                assertTrue(text.encodeToByteArray().size <= COMPACT_BYTES)
+                assertTrue(text.encodeToByteArray().size <= limit)
                 add(text)
                 val cursor = next["nextCursor"] ?: break
                 check(size < 20)

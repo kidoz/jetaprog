@@ -212,7 +212,7 @@ externalChecks.forEach { (task, suite) ->
         description =
             when (task) {
                 "mcpSemanticTest" -> "Exercises MCP navigation and reviewed renaming with clangd."
-                "mcpClientsTest" -> "Checks MCP discovery using isolated Codex and Claude Code clients."
+                "mcpClientsTest" -> "Checks MCP discovery with isolated Codex, Claude Code and optional Grok clients."
                 "pluginBenchmark" -> "Measures C# project opening and idle resource use."
                 "mixedPluginBenchmark" -> "Measures mixed project startup and checks plugin isolation."
                 "projectIdleBenchmark" -> "Measures idle heap, CPU and session release across project types."

@@ -94,13 +94,17 @@ public class GradleViewModel internal constructor(
     }
 
     /** Claim an idle panel on its owning dispatcher. Never cancel a build started during approval. */
-    internal suspend fun startReviewedTask(taskPath: String): String? =
+    internal suspend fun startReviewedTask(
+        taskPath: String,
+        onStarted: ((String) -> Unit)? = null,
+    ): String? =
         withContext(Dispatchers.Main) {
             if (_state.value.project == null || _state.value.isRunning || buildJob?.isActive == true) {
                 return@withContext null
             }
             runTask(taskPath, emptyList())
-            _state.value.runId
+            // Record the receipt before a cancelled caller can lose the result on return from Main.
+            _state.value.runId?.also { onStarted?.invoke(it) }
         }
 
     private suspend fun runTask(

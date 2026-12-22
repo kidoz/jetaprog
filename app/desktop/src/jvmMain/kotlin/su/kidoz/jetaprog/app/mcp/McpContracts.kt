@@ -10,18 +10,30 @@ import kotlinx.serialization.json.putJsonObject
 internal fun agentInstructions(names: Set<String>): String? {
     if (names.isEmpty()) return null
     return buildList {
+        val queries =
+            listOfNotNull(
+                "indexed symbols".takeIf { "search_symbol" in names },
+                "references".takeIf { "find_references" in names },
+                "callers and callees".takeIf { "call_hierarchy" in names },
+                "diagnostics".takeIf { "get_diagnostics" in names },
+            )
+        if (queries.isNotEmpty()) add("IDE queries include ${queries.joinToString()}.")
         add("Use project-relative paths and one-based lines and UTF-16 columns.")
-        if ("inspect" in names) add("Call inspect with no arguments to discover read-only queries.")
+        if ("inspect" in names) {
+            add("Call inspect with {} for suggestions, tool for a schema, or tool and arguments to run.")
+        }
         if ("read_file" in names) {
             add("read_file uses disk by default. Choose editor for unsaved text.")
             if ("write_file" in names) add("Pass the disk sourceSha256 as expectedSha256. Re-read after conflicts.")
         }
-        if ("edit_files" in names ||
-            "rename_symbol" in names
-        ) {
-            add("Preview batch edits and renames before applying with previewId.")
+        if ("write_file" in names) {
+            if ("edit_files" in names && "read_file" in names) add("Preview edit_files before applying with previewId.")
+            if ("rename_symbol" in names) add("Preview rename_symbol before applying with previewId.")
         }
-        if ("run_gradle_task" in names) add("Check build state before retrying an interrupted run.")
+        if ("run_gradle_task" in names && "build_status" in names) {
+            val route = if ("inspect" in names) "inspect with tool build_status" else "build_status"
+            add("After an interrupted Gradle start, check $route with the original operationId before retrying.")
+        }
     }.joinToString(" ")
 }
 
@@ -94,6 +106,25 @@ internal val editOutputSchema =
                     "proposedSha256" to stringField,
                 ),
             ),
+    )
+
+internal val symbolOutputSchema =
+    record(
+        listOf("locations", "truncated"),
+        "locations" to
+            arrayOfItems(
+                record(
+                    listOf("path", "name", "kind", "line"),
+                    "path" to stringField,
+                    "name" to stringField,
+                    "kind" to stringField,
+                    "line" to integerField,
+                    "column" to integerField,
+                    "signature" to stringField,
+                ),
+            ),
+        "nextCursor" to stringField,
+        "truncated" to booleanField,
     )
 
 internal val buildOutputSchema =

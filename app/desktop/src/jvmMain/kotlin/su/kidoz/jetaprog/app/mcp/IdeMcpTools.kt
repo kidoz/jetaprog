@@ -16,10 +16,8 @@ import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.build.java.buildLevelFor
 import su.kidoz.jetaprog.app.build.java.validateAgentJava
 import su.kidoz.jetaprog.app.inspection.FileInspection
-import su.kidoz.jetaprog.app.navigation.IndexedSymbolLookup
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.DebugUiState
-import su.kidoz.jetaprog.build.gradle.GradleTaskPath
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.configuration.ConfigurationId
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
@@ -53,15 +51,26 @@ import java.io.File
 
 private val logger = KotlinLogging.logger {}
 
-private suspend fun ProjectSession.javaMcpContext(path: String?): String? =
-    javaAgentContext(listOfNotNull(path))?.let {
-        "$it\nUse validate_java with the target path and full proposed content to check syntax and platform APIs. " +
-            "Set format to json and follow nextPage as page on the same draft. Pass page and nonempty " +
-            "fixLocations as locations to java_quick_fix_batch or one line and column to java_quick_fix. " +
-            "Match sourceSha256 and apply edits in order. For another batch, use afterValidation.fixLocations " +
-            "only with the edited draft matching afterValidation.sourceSha256. Skip no_fix locations. " +
-            "Revalidate before writing."
+private suspend fun ProjectSession.javaMcpContext(
+    path: String?,
+    server: EmbeddedMcpServer,
+): String? {
+    val context = javaAgentContext(listOfNotNull(path)) ?: return null
+    if (server.tools.get("validate_java") == null) return context
+    return buildString {
+        append(context)
+        append("\nUse validate_java with the target path and full proposed content to check syntax and platform APIs. ")
+        append("Set format to json and follow nextPage as page on the same draft.")
+        if (server.tools.get("java_quick_fix") != null) {
+            append(" Pass page, line and column to java_quick_fix.")
+        }
+        if (server.tools.get("java_quick_fix_batch") != null) {
+            append(" Pass page and nonempty fixLocations as locations to java_quick_fix_batch.")
+            append(" For another batch, use afterValidation.fixLocations only with the matching sourceSha256.")
+        }
+        append(" Match sourceSha256 and apply edits in order. Skip no_fix locations. Revalidate before writing.")
     }
+}
 
 /**
  * Registers the IDE's tools on the embedded MCP [server], exposing live workspace
@@ -80,7 +89,15 @@ public fun registerIdeTools(
     editHistory: McpEditHistory? = null,
     approve: suspend (McpSensitiveAction, String) -> Boolean = { _, _ -> false },
 ) {
-    server.tools.instructions = ::agentInstructions
+    server.tools.instructions = { names ->
+        val grouped =
+            if ("inspect" in names) {
+                (mcpInspection + mcpJava).filter { server.tools.get(it) != null }
+            } else {
+                emptyList()
+            }
+        agentInstructions(names + grouped)
+    }
     server.resources.registerJavaSkill()
     server.tools.groupReadOnly(
         name = "inspect",
@@ -130,14 +147,14 @@ public fun registerIdeTools(
                     "source" to "disk (default) or editor. Line bounds are one-based and inclusive.",
                     "since" to
                         (
-                            "Whole file only. Use start then the last revision. Keep since while paging. " +
+                            "Omit line bounds and pageSize. Start with start, then reuse the final revision. " +
                                 "Join continued text first. In order, replace deleteCount lines at one-based startLine with text."
                         ),
                     required = listOf("path"),
                 ) {
                     positiveField("startLine")
                     positiveField("endLine")
-                    pageFields()
+                    sizedPageFields()
                 },
         ) { args ->
             val session = currentSession() ?: return@Tool ToolResult.Error("No project is open.")
@@ -153,8 +170,12 @@ public fun registerIdeTools(
             outputSchema = javaOutputSchema(validation = true),
             description =
                 "Check Java syntax and platform APIs against the file's build without writing. " +
-                    "Set format to json and follow nextPage as page. Use java_quick_fix at one location " +
-                    "or pass the same page and its fixLocations as locations to java_quick_fix_batch.",
+                    "Set format to json and follow nextPage as page. Keep the same draft for fix previews.",
+            followUps =
+                mapOf(
+                    "java_quick_fix" to "Use java_quick_fix at one location.",
+                    "java_quick_fix_batch" to "Pass page and fixLocations as locations to java_quick_fix_batch.",
+                ),
             inputSchema =
                 objectSchema(
                     "path" to "Project-relative Java source file path",
@@ -328,7 +349,7 @@ public fun registerIdeTools(
                 }
             val branch = session.gitViewModel.state.value.branch ?: "(no branch)"
             val project = "name: ${File(session.projectPath).name}\npath: ${session.projectPath}\nbranch: $branch"
-            val levels = session.javaMcpContext(path)
+            val levels = session.javaMcpContext(path, server)
             text(listOfNotNull(project, levels).joinToString("\n"))
         },
     )
@@ -496,13 +517,14 @@ public fun registerIdeTools(
                     "query" to "Literal text to find",
                     "path" to "Optional project-relative directory (defaults to project root)",
                     required = listOf("query"),
-                ) { pageFields() },
+                ) { sizedPageFields() },
         ) { args ->
             val query = args.string("query")?.takeIf { it.isNotEmpty() } ?: return@Tool missing("query")
             val session = currentSession() ?: return@Tool text("No project is open.")
             val projectRoot = File(session.projectPath)
             val searchRoot = resolve(args.string("path") ?: ".")
-            val page = McpPage("search:$searchRoot", args.sourceString("cursor"), compact())
+            val preview = args.previewPage(compact()) ?: return@Tool ToolResult.Error("Invalid pageSize.")
+            val page = McpPage("search:$preview:$searchRoot", args.sourceString("cursor"), preview)
             page.revision(query)
             val searchContext = currentCoroutineContext()
             var skipped = 0
@@ -539,46 +561,39 @@ public fun registerIdeTools(
         Tool(
             name = "search_symbol",
             annotations = ToolAnnotations(readOnlyHint = true),
-            description = "Search indexed symbol names and return each match's name, kind, file, and line.",
+            description = "Find symbols. Navigate with path, line and column. Verify hits without a column.",
+            outputSchema = symbolOutputSchema,
             inputSchema =
                 objectSchema(
                     "query" to "Symbol name or camel-case pattern",
                     required = listOf("query"),
-                ),
+                ) { pageFields() },
         ) { args ->
             val query = args.string("query") ?: return@Tool missing("query")
-            val session = currentSession() ?: return@Tool text("No project is open.")
-            val hits = session.searchIndexedSymbols(query, MAX_SEARCH_RESULTS)
-            text(formatIndexedSymbols(session.projectPath, hits))
+            val session = currentSession() ?: return@Tool ToolResult.Error("No project is open.")
+            val result = session.symbolResults(query, args.sourceString("cursor"), compact(), fileSystem)
+            if (currentSession() !== session) return@Tool ToolResult.Error("Project changed.")
+            result
         },
     )
 
     server.tools.register(
         Tool(
             name = "run_gradle_task",
-            description = "Start a Gradle task and use the returned runId with build_status.",
-            inputSchema = objectSchema("task" to "Gradle task path", required = listOf("task")),
+            description = "Start Gradle once. Supply a fresh operationId for recovery.",
+            followUps = mapOf("build_status" to "Follow nextCall to check the build."),
+            inputSchema =
+                objectSchema(
+                    "task" to "Gradle task path",
+                    "operationId" to "One-hour key of 1–128 ASCII letters, digits, dots, underscores or hyphens.",
+                    required = listOf("task"),
+                ),
         ) { args ->
-            val task = args.string("task") ?: return@Tool missing("task")
-            if (!GradleTaskPath.isValid(task)) return@Tool ToolResult.Error("Not a Gradle task path: $task")
-            val session = currentSession() ?: return@Tool text("No project is open.")
-            if (session.currentBuild().isRunning) {
-                return@Tool ToolResult.Error("A Gradle task is already running")
-            }
-            val description = "Run Gradle task $task"
-            if (!authorize("run_gradle_task", McpSensitiveAction.RUN, description)) return@Tool denied(description)
-            if (currentSession() !== session || server.tools.get("run_gradle_task") == null) {
-                return@Tool ToolResult.Error("Project or permission changed.")
-            }
-            val id =
-                session.gradleViewModel.startReviewedTask(task)
-                    ?: return@Tool ToolResult.Error("Gradle is unavailable or busy.")
-            onDestructiveTool("Agent started $description")
-            structured(
-                buildJsonObject {
-                    put("runId", id)
-                    put("task", task)
-                },
+            server.tools.startBuild(
+                args,
+                currentSession,
+                { message -> authorize("run_gradle_task", McpSensitiveAction.RUN, message) },
+                onDestructiveTool,
             )
         },
     )
@@ -587,15 +602,26 @@ public fun registerIdeTools(
         Tool(
             name = "build_status",
             outputSchema = buildOutputSchema,
-            description = "Read Gradle results by runId. Retains 16 past runs until project close.",
+            description = "Look up a build by runId or operationId. Retains 16 past runs until project close.",
             annotations = ToolAnnotations(readOnlyHint = true),
-            inputSchema = objectSchema("runId" to "Build invocation ID", required = listOf("runId")),
+            inputSchema =
+                objectSchema(
+                    "runId" to "Build invocation ID",
+                    "operationId" to "Client ID supplied at start",
+                    required = emptyList(),
+                ),
         ) { args ->
             val session = currentSession() ?: return@Tool ToolResult.Error("No project is open.")
-            session.gradle.history.lookup(
-                session.currentBuild(),
-                args.sourceString("runId") ?: return@Tool missing("runId"),
-            )
+            val history = session.gradle.history
+
+            fun lookup(id: String) = history.lookup(session.currentBuild(), id)
+            val operation = args.sourceString("operationId")
+            val run = args.sourceString("runId")
+            when {
+                operation != null && "runId" !in args -> history.operations.lookup(operation, ::lookup)
+                run != null && "operationId" !in args -> lookup(run)
+                else -> ToolResult.Error("Supply exactly one of runId or operationId.")
+            }
         },
     )
     navigationTools.forEach { (name, description) ->
@@ -645,7 +671,7 @@ public fun registerIdeTools(
                     appendLine("branch: ${session.gitViewModel.state.value.branch ?: "(detached)"}")
                     appendLine("open files: ${editor.tabs.joinToString { it.name }}")
                     val activeJava = editorFilePath(session)?.takeIf { languageOf(it) == "java" }
-                    session.javaMcpContext(activeJava)?.let { appendLine(it) }
+                    session.javaMcpContext(activeJava, server)?.let { appendLine(it) }
                     appendLine("problems: ${editor.workspaceDiagnostics.size}")
                     appendLine("build running: ${gradle.isRunning}")
                     gradle.lastBuildResult?.let { appendLine("last build succeeded: ${it.success}") }
@@ -1090,19 +1116,6 @@ private fun oneLine(value: String): String =
         .replace('\t', ' ')
         .trim()
 
-internal fun formatIndexedSymbols(
-    projectPath: String,
-    hits: List<IndexedSymbolLookup>,
-): String {
-    if (hits.isEmpty()) return "No matches."
-    val root = File(projectPath)
-    return hits.joinToString("\n") { hit ->
-        val file = File(hit.filePath)
-        val shown = if (file.startsWith(root)) file.relativeTo(root).path else hit.filePath
-        "${hit.name} ${hit.kind} $shown:${hit.line + 1}"
-    }
-}
-
 private fun text(value: String): ToolResult = ToolResult.Success(listOf(ToolContent.Text(value)))
 
 private fun missing(parameter: String): ToolResult = ToolResult.Error("Missing required parameter: $parameter")
@@ -1120,7 +1133,6 @@ private fun projectRelativePath(
 }
 
 private val SEARCH_EXCLUDED_DIRECTORIES = setOf(".git", ".gradle", ".idea", ".jetaprog", "build", "node_modules")
-private const val MAX_SEARCH_RESULTS = 200
 private const val MAX_SEARCH_FILE_BYTES = 2L * 1024 * 1024
 private const val MAX_INSPECTION_RESULTS = 200
 private const val MAX_DEBUG_LINES = 200

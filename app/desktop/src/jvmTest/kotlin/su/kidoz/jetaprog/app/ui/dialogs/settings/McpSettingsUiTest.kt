@@ -1236,7 +1236,11 @@ class McpSettingsUiTest {
                 mcpMerge = pending,
                 selectedCategory = SettingsCategory.TOOLS,
                 mcpEndpoint = "Listening at http://127.0.0.1:3000/mcp",
-                tools = ToolsSettings(mcpServers = mapOf("local" to server)),
+                tools =
+                    ToolsSettings(
+                        mcpServers = mapOf("local" to server),
+                        disabledMcpEntries = setOf("read_file", "build_status"),
+                    ),
                 mcpStatus = mapOf("local" to "Needs approval"),
                 editingMcpServer = EditingMcpServer("local", false, server),
             )
@@ -1246,6 +1250,8 @@ class McpSettingsUiTest {
                 SettingsDialog(state, { intent = it })
             }
         }
+        onNodeWithText("Multi-file edits require both read_file and write_file.").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Enable build_status", substring = true).performScrollTo().assertIsDisplayed()
         onNodeWithText("Compact MCP catalog and results").performScrollTo().performClick()
         runOnIdle { assertEquals(SettingsIntent.CompactMcp(true), intent) }
         onNodeWithText("Inspection + Java").performScrollTo().performClick()

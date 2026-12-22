@@ -4,6 +4,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -30,6 +34,7 @@ import su.kidoz.jetaprog.mcp.server.protocol.McpDispatcher
 import su.kidoz.jetaprog.mcp.server.protocol.ServerInfo
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -43,6 +48,7 @@ class McpAgentTest {
     private var compact = false
     private var approved = true
     private var reviews = 0
+    private var waitForReview: CompletableDeferred<Unit>? = null
     private val server = newProjectMcpServer(0) { it !in disabled }
     private val dispatcher = McpDispatcher(ServerInfo("test", "1"), server.tools, server.resources)
     private var id = 0
@@ -60,6 +66,7 @@ class McpAgentTest {
         }
         registerIdeTools(server, JvmFileSystem(), { session }, compact = { compact }, approve = { _, _ ->
             reviews++
+            waitForReview?.await()
             approved
         })
     }
@@ -236,6 +243,149 @@ class McpAgentTest {
             assertIs<ToolResult.Error>(history.lookup(state, "unrelated"))
         }
 
+    @Test
+    fun recoverLostReplyAfterDispatchAndRouteStatusThroughTheActiveCatalog() =
+        runTest {
+            val dispatched = CompletableDeferred<Unit>()
+            coEvery { panel.startReviewedTask(":test", any()) } coAnswers {
+                state = GradleState(runId = "first", runningTask = ":test", isRunning = true)
+                secondArg<(String) -> Unit>()("first")
+                dispatched.complete(Unit)
+                awaitCancellation()
+            }
+            val pending = async { call("tools/call", keyed, false) }
+            dispatched.await()
+            pending.cancelAndJoin()
+            assertContains(call("tools/call", recover).toString(), "running")
+            history.remember(GradleState(runId = "first", lastBuildResult = BuildResult(false, 1, ":test", 300)))
+            state = GradleState(runId = "second", isRunning = true)
+            for (grouped in listOf(false, true)) {
+                compact = grouped
+                val result = call("tools/call", keyed, false).getValue("structuredContent").jsonObject
+                assertEquals(JsonPrimitive("first"), result["runId"])
+                val next = result.getValue("nextCall").jsonObject
+                assertEquals(JsonPrimitive(if (grouped) "inspect" else "build_status"), next["name"])
+                assertContains(call("tools/call", next.toString()).toString(), "failed")
+                assertContains(call("tools/call", recover).toString(), "failed")
+            }
+            disabled = setOf("build_status")
+            assertFalse("nextCall" in call("tools/call", keyed).toString())
+            assertFalse("failed" in call("tools/call", recover).toString())
+            disabled = emptySet()
+            history.clear()
+            assertContains(call("tools/call", recover).toString(), "expired")
+            assertEquals(1, reviews)
+            coVerify(exactly = 1) { panel.startReviewedTask(any(), any()) }
+        }
+
+    @Test
+    fun successfulOperationCanBePolledWithTasksOrTheOriginalKey() =
+        runTest {
+            coEvery { panel.startReviewedTask(":test", any()) } coAnswers {
+                state = GradleState(runId = "first", runningTask = ":test", isRunning = true)
+                secondArg<(String) -> Unit>()("first")
+                "first"
+            }
+            val result = call("tools/call", keyed)
+            assertEquals(JsonPrimitive("task"), result["resultType"])
+            assertEquals(JsonPrimitive("working"), call("tasks/get", handle)["status"])
+            val receipt = call("tools/call", keyed, false).getValue("structuredContent").jsonObject
+            assertEquals(JsonPrimitive("op-1"), receipt["operationId"])
+            assertEquals(JsonPrimitive("first"), receipt["runId"])
+            assertContains(call("tools/call", recover).toString(), "running")
+            assertEquals(1, reviews)
+            coVerify(exactly = 1) { panel.startReviewedTask(any(), any()) }
+        }
+
+    @Test
+    fun revokingPermissionDuringReviewPreventsTheReservedStart() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            waitForReview = gate
+            val pending = async { call("tools/call", keyed) }
+            kotlinx.coroutines.yield()
+            disabled = setOf("run_gradle_task")
+            gate.complete(Unit)
+            assertEquals(JsonPrimitive(true), pending.await()["isError"])
+            disabled = emptySet()
+            assertEquals(JsonPrimitive(true), call("tools/call", keyed)["isError"])
+            assertEquals(1, reviews)
+            coVerify(exactly = 0) { panel.startReviewedTask(any(), any()) }
+        }
+
+    @Test
+    fun duplicateOperationsCannotStartDuringReviewOrAfterDenial() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            waitForReview = gate
+            val pending = async { call("tools/call", keyed) }
+            kotlinx.coroutines.yield()
+            assertContains(call("tools/call", keyed).toString(), "pending")
+            assertContains(call("tools/call", recover).toString(), "pending")
+            assertContains(call("tools/call", keyed.replace(":test", ":build")).toString(), "different")
+            approved = false
+            gate.complete(Unit)
+            assertContains(pending.await().toString(), "denied")
+            approved = true
+            assertContains(call("tools/call", keyed).toString(), "denied")
+            assertEquals(1, reviews)
+            coVerify(exactly = 0) { panel.startReviewedTask(any(), any()) }
+        }
+
+    @Test
+    fun interruptedApprovalAndInvalidKeysNeverDispatch() =
+        runTest {
+            waitForReview = CompletableDeferred()
+            val pending = async { call("tools/call", keyed) }
+            kotlinx.coroutines.yield()
+            pending.cancelAndJoin()
+            waitForReview = null
+            assertContains(call("tools/call", keyed).toString(), "interrupted")
+            for (key in listOf("", "a".repeat(129), "two words")) {
+                assertEquals(JsonPrimitive(true), call("tools/call", keyed.replace("op-1", key))["isError"])
+            }
+            val ambiguous = """{"name":"build_status","arguments":{"runId":"run","operationId":"op-1"}}"""
+            assertEquals(JsonPrimitive(true), call("tools/call", ambiguous)["isError"])
+            assertEquals(1, reviews)
+            coVerify(exactly = 0) { panel.startReviewedTask(any(), any()) }
+        }
+
+    @Test
+    fun operationCapacityPreservesLiveReceiptsUntilExpiry() =
+        runTest {
+            var now = Instant.EPOCH
+            val operations = McpBuildOperations { now }
+            val denied = ToolResult.Error("denied")
+
+            suspend fun reserve(id: String) = operations.start(id, ":test", { error("unexpected replay") }) { denied }
+            repeat(128) { assertEquals(denied, reserve("key$it")) }
+            assertContains(reserve("overflow").toString(), "full")
+            assertEquals(denied, operations.lookup("key0") { error("no build") })
+            now = now.plusMillis(TASK_LIFETIME)
+            assertContains(operations.lookup("key0") { error("no build") }.toString(), "expired")
+            assertEquals(denied, reserve("overflow"))
+        }
+
+    @Test
+    fun discoveryOffersOnlyEnabledFollowUps() =
+        runTest {
+            compact = true
+            for (method in listOf("initialize", "server/discover")) {
+                disabled = emptySet()
+                val full = call(method).getValue("instructions").jsonPrimitive.content
+                assertContains(full, "inspect with tool build_status")
+                assertContains(full, "callers")
+                disabled = setOf("read_file", "build_status", "find_references", "call_hierarchy", "get_diagnostics")
+                val partial = call(method).getValue("instructions").jsonPrimitive.content
+                for (term in listOf("edit_files", "build_status", "references", "callers", "diagnostics")) {
+                    assertFalse(term in partial)
+                }
+                assertContains(partial, "rename_symbol")
+            }
+        }
+
+    private val keyed = """{"name":"run_gradle_task","arguments":{"task":":test","operationId":"op-1"}}"""
+    private val recover = """{"name":"build_status","arguments":{"operationId":"op-1"}}"""
     private val start = """{"name":"run_gradle_task","arguments":{"task":":test"}}"""
     private val handle = """{"taskId":"first"}"""
 }

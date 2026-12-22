@@ -29,6 +29,8 @@ internal suspend fun ProjectSession.readMcpFile(
     if ("since" in args && ("startLine" in args || "endLine" in args)) {
         return ToolResult.Error("File synchronization requires a whole file. Omit startLine and endLine.")
     }
+    if ("since" in args && "pageSize" in args) return ToolResult.Error("Omit pageSize with since.")
+    val small = args.previewPage(compact) ?: return ToolResult.Error("Invalid pageSize.")
     val source = args.sourceString("source") ?: "disk"
     val content =
         when (source) {
@@ -58,7 +60,7 @@ internal suspend fun ProjectSession.readMcpFile(
                 .take(end - start + 1)
                 .joinToString("\n")
         }
-    val revision = sourceSha256("$path:$source:$start:$end:$hash")
+    val revision = sourceSha256("$path:$source:$start:$end:$small:$hash")
     val cursor = args.sourceString("cursor")
     val offset = cursor?.substringBefore(':')?.toIntOrNull() ?: 0
     if (cursor != null && (
@@ -68,7 +70,7 @@ internal suspend fun ProjectSession.readMcpFile(
     ) {
         return ToolResult.Error("Invalid or stale cursor. Read the file again.")
     }
-    val byteLimit = if (compact) COMPACT_BYTES else PREVIEW_BYTES
+    val byteLimit = if (small) COMPACT_BYTES else PREVIEW_BYTES
     val preview = selection.fileChunk(offset, byteLimit)
     val next = offset + preview.length
     val clipped = next < selection.length

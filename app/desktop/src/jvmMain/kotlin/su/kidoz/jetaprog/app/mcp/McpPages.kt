@@ -24,6 +24,26 @@ internal fun JsonObjectBuilder.pageFields() {
     }
 }
 
+internal fun JsonObjectBuilder.sizedPageFields() {
+    pageFields()
+    putJsonObject("pageSize") {
+        put("type", "string")
+        put("description", "Preview: 4 KiB/20 rows. Standard: 32 KiB/200 rows. Keep across pages.")
+        putJsonArray("enum") {
+            add("preview")
+            add("standard")
+        }
+    }
+}
+
+internal fun JsonObject.previewPage(default: Boolean): Boolean? =
+    when {
+        "pageSize" !in this -> default
+        sourceString("pageSize") == "preview" -> true
+        sourceString("pageSize") == "standard" -> false
+        else -> null
+    }
+
 internal fun JsonObjectBuilder.positiveField(name: String) {
     putJsonObject(name) {
         put("type", "integer")
@@ -86,6 +106,7 @@ internal class McpPage(
         empty: String,
         skipped: Int = 0,
         changes: Boolean = false,
+        symbolLimitReached: Boolean? = null,
         checkpoint: (() -> String)? = null,
     ): ToolResult {
         revision(skipped.toString())
@@ -113,7 +134,8 @@ internal class McpPage(
                     }
                 }
                 completed?.let { put("revision", it) }
-                if (locations.isNotEmpty()) put("locations", JsonArray(locations))
+                if (locations.isNotEmpty() || symbolLimitReached != null) put("locations", JsonArray(locations))
+                symbolLimitReached?.let { put("truncated", it) }
                 put("total", total)
                 put("skippedFiles", skipped)
                 put("clipped", clipped)
@@ -123,6 +145,7 @@ internal class McpPage(
             buildString {
                 append(if (lines.isEmpty()) empty else lines.joinToString("\n"))
                 if (skipped > 0) append("\nIncomplete coverage. Skipped $skipped files.")
+                if (symbolLimitReached == true) append("\nMore index hits exist. Narrow the query.")
                 if (clipped) append("\nLong preview clipped.")
                 next?.let { append("\nnextCursor: $it") }
                 completed?.let { append("\nrevision: $it") }

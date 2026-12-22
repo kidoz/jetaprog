@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import su.kidoz.jetaprog.app.mcpClientConfigJson
 import su.kidoz.jetaprog.app.newProjectMcpServer
 import su.kidoz.jetaprog.mcp.server.EmbeddedMcpServer
@@ -112,6 +113,48 @@ class McpClientsLiveTest {
             cli("add-json", "-s", "user", "jeta", "-", input = config.toString())
             assertTrue(cli("list").lineSequence().any { "jeta:" in it && "Connected" in it })
         }
+
+    @Test
+    fun grokListsBothCatalogs() {
+        val grok = System.getenv("JETAPROG_TEST_GROK").orEmpty()
+        assumeTrue(grok.isNotBlank(), "Set JETAPROG_TEST_GROK to the Grok Build executable")
+        for (compact in listOf(false, true)) {
+            checkClient(compact) { server, home ->
+                home.resolve("config.toml").writeText(
+                    """
+                    [mcp_servers.jetaprog]
+                    url = "${server.endpoint}"
+                    headers = { Authorization = "Bearer ${'$'}{JETA_TOKEN}" }
+                    """.trimIndent(),
+                )
+                val builder = isolated(home, grok, "mcp", "list-tools", "jetaprog")
+                builder.environment()["GROK_HOME"] = home.path
+                builder.environment()["JETA_TOKEN"] = requireNotNull(server.authToken)
+                val process = builder.start()
+                try {
+                    assertTrue(process.waitFor(30, TimeUnit.SECONDS))
+                    assertEquals(0, process.exitValue())
+                    val names =
+                        process.inputStream.bufferedReader().useLines { lines ->
+                            lines
+                                .map { it.trim() }
+                                .filter { it.startsWith("- ") }
+                                .map { it.removePrefix("- ").substringBefore(" ") }
+                                .toSet()
+                        }
+                    assertEquals(
+                        server.tools
+                            .list()
+                            .map { it.name }
+                            .toSet(),
+                        names,
+                    )
+                } finally {
+                    if (process.isAlive) process.destroyForcibly()
+                }
+            }
+        }
+    }
 
     private fun checkClient(
         compact: Boolean = false,
