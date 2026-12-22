@@ -36,6 +36,13 @@ public data class DotNetCoverageReport(
 
 /** Parse Cobertura XML (`coverage.cobertura.xml`) into per-file line hit maps. */
 public fun parseCoberturaCoverage(xml: String): DotNetCoverageReport {
+    val sourceRoot =
+        SOURCE_REGEX
+            .find(xml)
+            ?.groupValues
+            ?.get(1)
+            ?.let { unescapeXml(it) }
+            .orEmpty()
     val files = mutableListOf<DotNetFileCoverage>()
     for (classMatch in CLASS_BLOCK_REGEX.findAll(xml)) {
         val attrs = classMatch.groupValues[1]
@@ -62,7 +69,14 @@ public fun parseCoberturaCoverage(xml: String): DotNetCoverageReport {
             lineHits[number] = maxOf(lineHits[number] ?: 0, hits)
         }
         if (lineHits.isNotEmpty()) {
-            files += DotNetFileCoverage(unescapeXml(filename), lineHits)
+            val decodedName = unescapeXml(filename)
+            val resolvedPath =
+                if (sourceRoot.isNotBlank() && !decodedName.startsWith('/')) {
+                    sourceRoot.trimEnd('/') + "/" + decodedName.trimStart('/')
+                } else {
+                    decodedName
+                }
+            files += DotNetFileCoverage(resolvedPath, lineHits)
         }
     }
     return DotNetCoverageReport(mergeByPath(files))
@@ -112,4 +126,5 @@ private fun unescapeXml(text: String): String =
         .replace("&amp;", "&")
 
 private val CLASS_BLOCK_REGEX = Regex("""<class\b([^>]*)>([\s\S]*?)</class>""")
+private val SOURCE_REGEX = Regex("""<source>([^<]+)</source>""")
 private val LINE_TAG_REGEX = Regex("""<line\b([^>]*)/?>""")

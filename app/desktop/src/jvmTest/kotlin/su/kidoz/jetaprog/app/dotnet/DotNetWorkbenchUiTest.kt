@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.build.DotNetInspection
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.DotNetSettingsPanel
@@ -22,10 +23,9 @@ import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
-import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.build.dotnet.DotNetCoverageReport
 import su.kidoz.jetaprog.build.dotnet.DotNetEndpoint
 import su.kidoz.jetaprog.build.dotnet.DotNetFileCoverage
-import su.kidoz.jetaprog.build.dotnet.DotNetCoverageReport
 import su.kidoz.jetaprog.build.dotnet.DotNetToolInstallResult
 import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
@@ -126,13 +126,21 @@ class DotNetWorkbenchUiTest {
                             if (intent is SettingsIntent.SetDotNetTools) settings.value = intent.settings
                         },
                         inspect = {
-                            DotNetInspection(DotNetToolchain(cli = "/usr/local/bin/dotnet"), listOf("10.0.405"), null, false, false)
+                            DotNetInspection(
+                                DotNetToolchain(cli = "/usr/local/bin/dotnet"),
+                                listOf("10.0.405"),
+                                null,
+                                false,
+                                false,
+                            )
                         },
                         installRoslyn = { _ ->
                             kotlin.Result.success(DotNetToolInstallResult("/tmp/managed/roslyn", "Roslyn installed ok"))
                         },
                         installDebugger = { _ ->
-                            kotlin.Result.success(DotNetToolInstallResult("/tmp/managed/netcoredbg", "Debugger ready ok"))
+                            kotlin.Result.success(
+                                DotNetToolInstallResult("/tmp/managed/netcoredbg", "Debugger ready ok"),
+                            )
                         },
                     )
                 }

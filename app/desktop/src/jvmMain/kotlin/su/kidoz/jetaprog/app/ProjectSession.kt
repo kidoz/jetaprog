@@ -2276,7 +2276,7 @@ public class ProjectSession(
         pythonConsoleCommandDisposable = null
         dotNetCommandDisposables.forEach { it.dispose() }
         dotNetCommandDisposables.clear()
-        dotNetWatchRunner.closeActive()
+        if (dotNetWatchRunnerDelegate.isInitialized()) dotNetWatchRunner.closeActive()
     }
 
     private val dotNetCommandDisposables = mutableListOf<Disposable>()
@@ -2292,10 +2292,12 @@ public class ProjectSession(
             dotNetTools(),
         )
     }
-    internal val dotNetWatchRunner by lazy {
-        su.kidoz.jetaprog.app.dotnet
-            .DotNetWorkbenchTools(dotNetTools, processExecutor, sessionScope)
-    }
+    private val dotNetWatchRunnerDelegate =
+        lazy {
+            su.kidoz.jetaprog.app.dotnet
+                .DotNetWorkbenchTools(dotNetTools, processExecutor, sessionScope)
+        }
+    internal val dotNetWatchRunner by dotNetWatchRunnerDelegate
 
     /** Create the MVI model for the .NET bottom workbench. */
     internal fun createDotNetWorkbench(): su.kidoz.jetaprog.app.dotnet.DotNetWorkbenchModel =

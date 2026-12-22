@@ -296,6 +296,44 @@ class DotNetEcosystemUnitTest {
         assertNotNull(parseVersionIndex(body, prerelease = false))
     }
 
+    @Test
+    fun nuGetSourcesUpsertDisableEnableAndRemoveRoundtrip() =
+        runBlocking {
+            val dir = Files.createTempDirectory("nuget-sources").toFile()
+            try {
+                File(dir, "NuGet.Config").writeText(
+                    "<configuration><packageSources><add key=\"nuget.org\" value=\"https://api.nuget.org/v3/index.json\" /></packageSources></configuration>",
+                )
+                val tools = DotNetNuGetTools(FakeExecutor { ProcessResult(0, "", "") }, DotNetToolchain())
+                tools.upsertSource(dir.path, "private", "https://packages.example.com/v3/index.json")
+                var sources = tools.sources(dir.path).associateBy { it.name }
+                assertEquals(2, sources.size)
+                assertEquals(true, sources.getValue("nuget.org").enabled)
+
+                tools.setSourceEnabled(sources.getValue("private"), false)
+                sources = tools.sources(dir.path).associateBy { it.name }
+                assertEquals(false, sources.getValue("private").enabled)
+
+                tools.setSourceEnabled(sources.getValue("private"), true)
+                sources = tools.sources(dir.path).associateBy { it.name }
+                assertEquals(true, sources.getValue("private").enabled)
+
+                tools.removeSource(sources.getValue("private"))
+                sources = tools.sources(dir.path).associateBy { it.name }
+                assertEquals(setOf("nuget.org"), sources.keys)
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun toolListJsonAndLocalManifestDiscovery() {
+        val json =
+            """{"version":1,"data":[{"packageId":"csharpier","version":"0.30.2","commands":["dotnet-csharpier"]}]}"""
+        val parsed = parseToolList("banner\n$json\n")
+        assertEquals(listOf(DotNetCliTool("csharpier", "0.30.2", listOf("dotnet-csharpier"))), parsed)
+    }
+
     private fun buildTarGz(entries: List<Pair<String, ByteArray>>): ByteArray {
         val raw = ByteArrayOutputStream()
         for ((name, bytes) in entries) {

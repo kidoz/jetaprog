@@ -426,9 +426,13 @@ private fun WatchSection(
         )
         IntelliJButton("Stop watch", { onIntent(DotNetWorkbenchIntent.StopWatch) }, enabled = state.watchRunning)
     }
-    BodyText(
-        if (state.watchRunning) "Watch is running (${if (state.watchTestMode) "test" else "run"} mode)" else "Watch is stopped",
-    )
+    val watchLabel =
+        if (state.watchRunning) {
+            "Watch is running (${if (state.watchTestMode) "test" else "run"} mode)"
+        } else {
+            "Watch is stopped"
+        }
+    BodyText(watchLabel)
     MonoBlock(state.watchLines.joinToString("\n").ifBlank { "No output yet" })
 }
 

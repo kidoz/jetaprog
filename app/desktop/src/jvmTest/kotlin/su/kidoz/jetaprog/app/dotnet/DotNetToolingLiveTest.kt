@@ -48,7 +48,12 @@ class DotNetToolingLiveTest {
             val csharpier = findTool("dotnet-csharpier")
             assumeTrue(csharpier != null, "dotnet-csharpier not installed")
             val runner = DotNetFormatRunner(JvmProcessExecutor(), DotNetToolchain(csharpier = csharpier!!.absolutePath))
-            val source = "using System;\nclass   Sample{public  int  Value {get;set;} void M(){Console.WriteLine(1);}}\n"
+            val source =
+                (
+                    "using System;\n" +
+                        "class   Sample{public  int  Value {get;set;}" +
+                        " void M(){Console.WriteLine(1);}}\n"
+                )
             val formatted = runner.formatCSharpier(File("/tmp/Sample.cs").absolutePath, source)
             assertTrue(formatted.isSuccess, formatted.exceptionOrNull()?.message)
             val text = formatted.getOrThrow()
