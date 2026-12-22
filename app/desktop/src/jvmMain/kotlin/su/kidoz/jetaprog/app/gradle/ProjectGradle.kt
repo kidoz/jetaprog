@@ -27,6 +27,7 @@ internal class ProjectGradle(
     projectPath: String,
     fileSystem: FileSystem,
     approve: suspend () -> Boolean,
+    saveBeforeBuild: suspend () -> Boolean = { true },
     create: () -> GradleExecutionService,
 ) : GradleExecutionService {
     val state = MutableStateFlow(GradleState())
@@ -39,7 +40,7 @@ internal class ProjectGradle(
             create = { _: Unit? ->
                 Tools(
                     TrustedGradleExecutionService(create(), trust),
-                    createPanel = { GradleViewModel(this, state, history) },
+                    createPanel = { GradleViewModel(this, state, history, saveBeforeBuild) },
                     createSync = { GradleImportCoordinator(projectPath, fileSystem, this, syncState) },
                 )
             },

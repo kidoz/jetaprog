@@ -169,6 +169,22 @@ public data class SettingsDiff(
                 fields.add("editor.autoSaveDelayMs")
                 changed = true
             }
+            if (old.autoSaveAfterEdit != new.autoSaveAfterEdit) {
+                fields.add("editor.autoSaveAfterEdit")
+                changed = true
+            }
+            if (old.saveOnFocusLoss != new.saveOnFocusLoss) {
+                fields.add("editor.saveOnFocusLoss")
+                changed = true
+            }
+            if (old.autoSaveOnIdle != new.autoSaveOnIdle) {
+                fields.add("editor.autoSaveOnIdle")
+                changed = true
+            }
+            if (old.autoSaveIdleSeconds != new.autoSaveIdleSeconds) {
+                fields.add("editor.autoSaveIdleSeconds")
+                changed = true
+            }
             if (old.trimTrailingWhitespace != new.trimTrailingWhitespace) {
                 fields.add("editor.trimTrailingWhitespace")
                 changed = true

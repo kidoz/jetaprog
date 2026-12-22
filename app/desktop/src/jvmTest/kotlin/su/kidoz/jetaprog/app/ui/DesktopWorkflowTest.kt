@@ -100,6 +100,10 @@ class DesktopWorkflowTest {
             firstSettingMatch("ui scale"),
         )
         assertEquals(
+            SettingsIntent.SelectSubItem("Save When Idle", SettingsCategory.EDITOR),
+            firstSettingMatch("save when idle"),
+        )
+        assertEquals(
             SettingsIntent.SelectSubItem("Trim Trailing Whitespace", SettingsCategory.EDITOR),
             firstSettingMatch("trailing whitespace"),
         )
@@ -123,6 +127,9 @@ class DesktopWorkflowTest {
                     }
                 }
             }
+            runOnIdle { target.value = "Automatic Saving" }
+            onNodeWithText("Auto-Save").assertIsDisplayed()
+            onNodeWithText("Save on Focus Loss").assertIsDisplayed()
             runOnIdle { target.value = "Save Actions" }
             onNodeWithText("Trim Trailing Whitespace").assertIsDisplayed()
             onNodeWithText("Insert Final Newline").assertIsDisplayed()

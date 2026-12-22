@@ -271,6 +271,25 @@ public object SettingsSchemaGenerator {
             ),
         )
         fields.add(
+            SettingsFieldSchema("editor.autoSaveAfterEdit", SchemaType.BOOLEAN, "Save After Editing", "true"),
+        )
+        fields.add(
+            SettingsFieldSchema("editor.saveOnFocusLoss", SchemaType.BOOLEAN, "Save on Focus Loss", "true"),
+        )
+        fields.add(
+            SettingsFieldSchema("editor.autoSaveOnIdle", SchemaType.BOOLEAN, "Save When Idle", "false"),
+        )
+        fields.add(
+            SettingsFieldSchema(
+                "editor.autoSaveIdleSeconds",
+                SchemaType.INTEGER,
+                "Idle time before saving (seconds)",
+                "15",
+                minimum = 1.0,
+                maximum = 300.0,
+            ),
+        )
+        fields.add(
             SettingsFieldSchema(
                 "editor.trimTrailingWhitespace",
                 SchemaType.BOOLEAN,

@@ -289,6 +289,26 @@ public sealed interface SettingsIntent : Intent {
         val delayMs: Long,
     ) : SettingsIntent
 
+    /** Save each file after its own delay. */
+    public data class SetAutoSaveAfterEdit(
+        val value: Boolean,
+    ) : SettingsIntent
+
+    /** Save all modified files when switching apps or entering the terminal. */
+    public data class SetSaveOnFocusLoss(
+        val value: Boolean,
+    ) : SettingsIntent
+
+    /** Save all modified files after inactivity across IDE windows. */
+    public data class SetAutoSaveOnIdle(
+        val value: Boolean,
+    ) : SettingsIntent
+
+    /** Seconds of inactivity before saving (1–300). */
+    public data class SetAutoSaveIdleSeconds(
+        val value: Int,
+    ) : SettingsIntent
+
     public data class SetTrimTrailingWhitespace(
         val trim: Boolean,
     ) : SettingsIntent

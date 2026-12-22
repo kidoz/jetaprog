@@ -89,6 +89,37 @@ public class SettingsViewModelScopeTest {
         }
 
     @Test
+    fun autosaveTriggersRespectWorkspaceInheritanceAndCancel() =
+        runTest {
+            val service = mockk<SettingsService>()
+            coEvery { service.getRawSettings(any()) } returns null
+            val model = SettingsViewModel(service)
+
+            fun shown() = SettingLayers(model.state.value) {}.shown.editor
+            model.perform(SettingsIntent.SetScope(SettingsScope.WORKSPACE))
+            model.state.first { !it.isLoading }
+            val inherited = shown()
+            model.perform(SettingsIntent.SetAutoSaveAfterEdit(false))
+            model.perform(SettingsIntent.SetSaveOnFocusLoss(false))
+            model.perform(SettingsIntent.SetAutoSaveOnIdle(true))
+            model.perform(SettingsIntent.SetAutoSaveIdleSeconds(60))
+            assertEquals(
+                inherited.copy(
+                    autoSaveAfterEdit = false,
+                    saveOnFocusLoss = false,
+                    autoSaveOnIdle = true,
+                    autoSaveIdleSeconds = 60,
+                ),
+                shown(),
+            )
+            model.perform(SettingsIntent.Inherit(SettingField.AUTO_SAVE_IDLE_SECONDS))
+            assertEquals(15, shown().autoSaveIdleSeconds)
+            model.perform(SettingsIntent.Cancel)
+            assertEquals(inherited, shown())
+            model.dispose()
+        }
+
+    @Test
     fun editorFamilyAndLigaturesRespectScopeInheritanceAndCancel() =
         runTest {
             val service = mockk<SettingsService>()

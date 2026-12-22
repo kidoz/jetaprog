@@ -3,8 +3,10 @@ package su.kidoz.jetaprog.app.viewmodel
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -15,9 +17,11 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
+import su.kidoz.jetaprog.app.observeIdleSaves
 import su.kidoz.jetaprog.app.refactoring.RenameOccurrence
 import su.kidoz.jetaprog.app.refactoring.RenameOutcome
 import su.kidoz.jetaprog.app.refactoring.RenamePlan
@@ -33,6 +37,7 @@ import su.kidoz.jetaprog.editor.state.ReplacementPreview
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
+import su.kidoz.jetaprog.settings.model.EditorSettings
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -44,21 +49,25 @@ import kotlin.test.assertTrue
 class EditorEditingRegressionTest {
     private fun testEditor(
         autoSave: Boolean = false,
+        options: EditorSettings = EditorSettings(autoSave = autoSave),
+        liveSettings: MutableStateFlow<AllSettings> = MutableStateFlow(AllSettings(editor = options)),
+        active: () -> Boolean = { true },
+        beforeWrite: suspend (String) -> Unit = {},
         block: suspend TestScope.(EditorViewModel, MutableMap<String, String>) -> Unit,
     ) = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val disk = ConcurrentHashMap(mapOf("/a.kt" to "cat cat", "/b.kt" to "dog dog"))
         val fs = mockk<FileSystem>()
         coEvery { fs.readText(any(), any()) } answers { Result.success(disk.getValue(firstArg())) }
-        coEvery { fs.writeText(any(), any(), any()) } answers {
+        coEvery { fs.writeText(any(), any(), any()) } coAnswers {
+            beforeWrite(firstArg())
             disk[firstArg()] = secondArg()
             Result.success(Unit)
         }
         val settings = mockk<SettingsService>()
-        val all = AllSettings().let { it.copy(editor = it.editor.copy(autoSave = autoSave)) }
-        every { settings.getCurrentSettings() } returns all
-        every { settings.settings } returns MutableStateFlow(all)
-        val vm = EditorViewModel(fs, settings)
+        every { settings.getCurrentSettings() } answers { liveSettings.value }
+        every { settings.settings } returns liveSettings
+        val vm = EditorViewModel(fs, settings, sessionActive = active)
         try {
             block(vm, disk)
         } finally {
@@ -366,6 +375,169 @@ class EditorEditingRegressionTest {
             vm.perform(EditorIntent.SwitchTab(0))
             vm.perform(EditorIntent.ReplaceCurrent)
             assertEquals("fox cat", vm.state.value.content)
+        }
+
+    @Test
+    fun launchWaitsForEveryWriteAndCoalescesFocusSaves() {
+        val writing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val writes = mutableListOf<String>()
+        testEditor(autoSave = true, beforeWrite = { path ->
+            writes.add(path)
+            if (path == "/b.kt") {
+                writing.complete(Unit)
+                release.await()
+            }
+        }) { vm, disk ->
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.UpdateContent("first"))
+            vm.perform(EditorIntent.OpenFile("/b.kt"))
+            vm.perform(EditorIntent.UpdateContent("second"))
+            val launch =
+                async {
+                    check(vm.saveBeforeLaunch { error("Unexpected prompt") })
+                    disk.toMap()
+                }
+            writing.await()
+            vm.requestAutoSave()
+            assertFalse(launch.isCompleted)
+            release.complete(Unit)
+            assertEquals(mapOf("/a.kt" to "first\n", "/b.kt" to "second\n"), launch.await())
+            advanceUntilIdle()
+            assertEquals(listOf("/a.kt", "/b.kt"), writes)
+            assertEquals(DocumentUri.file("/b.kt"), vm.state.value.activeDocumentUri)
+        }
+    }
+
+    @Test
+    fun conflictAndUnconfirmedReplacementBlockLaunch() =
+        testEditor(autoSave = true) { vm, disk ->
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.SetReplacementPreview(DocumentUri.file("/a.kt"), 1, draft))
+            assertFalse(vm.saveBeforeLaunch { error("Unexpected prompt") })
+            assertEquals("cat cat", disk["/a.kt"])
+            vm.perform(EditorIntent.SetReplacementPreview(DocumentUri.file("/a.kt"), 1, null))
+            vm.perform(EditorIntent.OpenFile("/b.kt"))
+            vm.perform(EditorIntent.UpdateContent("local"))
+            disk["/b.kt"] = "external"
+            assertFalse(vm.saveBeforeLaunch { error("Unexpected prompt") })
+            assertEquals("local", vm.state.value.content)
+            assertTrue(
+                vm.state.value.activeTab!!
+                    .isDirty,
+            )
+            assertEquals("external", disk["/b.kt"])
+        }
+
+    @Test
+    fun manualModeRequiresConsentOnlyForDirtyLaunch() =
+        testEditor { vm, disk ->
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            assertTrue(vm.saveBeforeLaunch { error("Clean editor") })
+            vm.perform(EditorIntent.UpdateContent("manual"))
+            vm.requestAutoSave()
+            advanceUntilIdle()
+            assertFalse(vm.saveBeforeLaunch { false })
+            assertEquals("cat cat", disk["/a.kt"])
+            assertTrue(vm.saveBeforeLaunch { true })
+            assertEquals("manual\n", disk["/a.kt"])
+        }
+
+    @Test
+    fun changingTriggersCancelsPendingWritesAndReschedulesDirtyFiles() {
+        val settings = MutableStateFlow(AllSettings())
+        testEditor(liveSettings = settings) { vm, disk ->
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.UpdateContent("pending"))
+            advanceTimeBy(500)
+            settings.value = AllSettings(editor = EditorSettings(autoSaveAfterEdit = false))
+            advanceTimeBy(2000)
+            assertEquals("cat cat", disk["/a.kt"])
+            settings.value = AllSettings(editor = EditorSettings(autoSaveDelayMs = 200))
+            advanceTimeBy(199)
+            assertEquals("cat cat", disk["/a.kt"])
+            vm.state.first { !it.hasUnsavedChanges }
+            assertEquals("pending\n", disk["/a.kt"])
+        }
+    }
+
+    @Test
+    fun writeFailureKeepsTheDraftAndAllowsRetry() {
+        var writable = false
+        testEditor(autoSave = true, beforeWrite = { check(writable) { "Read only" } }) { vm, disk ->
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.UpdateContent("pending  "))
+            assertFalse(vm.saveBeforeLaunch { true })
+            assertEquals("pending  ", vm.state.value.content)
+            assertEquals("cat cat", disk["/a.kt"])
+            writable = true
+            assertTrue(vm.saveBeforeLaunch { true })
+            assertEquals("pending\n", disk["/a.kt"])
+        }
+    }
+
+    @Test
+    fun inactiveProjectCannotSaveOrLaunch() {
+        var current = true
+        testEditor(autoSave = true, active = { current }) { vm, disk ->
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.UpdateContent("stale"))
+            vm.requestAutoSave()
+            current = false
+            advanceUntilIdle()
+            assertFalse(vm.saveBeforeLaunch { true })
+            assertEquals("cat cat", disk["/a.kt"])
+        }
+    }
+
+    @Test
+    fun idleClockResetsOnActivityAnywhereAndFocusCanBeDisabled() =
+        testEditor(
+            options = EditorSettings(autoSaveAfterEdit = false, autoSaveOnIdle = true, saveOnFocusLoss = false),
+        ) { vm, disk ->
+            val activity = MutableStateFlow(0L)
+            val observation = backgroundScope.launch { vm.observeIdleSaves(activity) }
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.UpdateContent("first"))
+            vm.perform(EditorIntent.OpenFile("/b.kt"))
+            vm.perform(EditorIntent.UpdateContent("second"))
+            vm.requestAutoSave()
+            advanceTimeBy(14000)
+            activity.value++
+            advanceTimeBy(14999)
+            assertEquals("cat cat", disk["/a.kt"])
+            assertEquals("dog dog", disk["/b.kt"])
+            advanceTimeBy(1)
+            runCurrent()
+            vm.state.first { !it.hasUnsavedChanges }
+            assertEquals("first\n", disk["/a.kt"])
+            assertEquals("second\n", disk["/b.kt"])
+            observation.cancel()
+        }
+
+    @Test
+    fun focusSavePreservesIndentationAndMultilineStringsWithTimersOff() =
+        testEditor(options = EditorSettings(autoSaveAfterEdit = false)) { vm, disk ->
+            val raw = "val s = \"\"\"\ncontent   \n\"\"\"\n"
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.UpdateContent(raw))
+            vm.perform(EditorIntent.OpenFile("/b.kt"))
+            vm.perform(EditorIntent.UpdateContent("if (ready) {\n    "))
+            vm.requestAutoSave()
+            vm.state.first { !it.hasUnsavedChanges }
+            assertEquals(raw, disk["/a.kt"])
+            assertEquals("if (ready) {\n    \n", disk["/b.kt"])
+        }
+
+    @Test
+    fun automaticSaveDoesNotRemoveTheSpaceJustTypedAtTheCaret() =
+        testEditor(autoSave = true) { vm, disk ->
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.MoveCursor(TextPosition(0, 7)))
+            vm.perform(EditorIntent.InsertText(" "))
+            vm.state.first { !it.hasUnsavedChanges }
+            assertEquals("cat cat \n", disk["/a.kt"])
+            assertEquals(TextPosition(0, 8), vm.state.value.cursor.position)
         }
 
     @Test

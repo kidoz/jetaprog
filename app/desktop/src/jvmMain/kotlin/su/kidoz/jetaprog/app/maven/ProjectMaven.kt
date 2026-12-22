@@ -54,6 +54,7 @@ internal class ProjectMaven(
     private val refreshed: () -> Unit,
     private val edited: (String) -> Unit,
     private val dirty: (File) -> Boolean,
+    private val saveBeforeBuild: suspend () -> Boolean = { true },
 ) {
     val root = File(workspace).canonicalFile
     private val trust = GradleTrust(root.path, approve)
@@ -160,7 +161,11 @@ internal class ProjectMaven(
 
     fun sync() = work("Syncing Maven") { importModel() }
 
-    fun compileAndSync() = work("Compiling reactor and syncing Maven") { importModel(compile = true) }
+    fun compileAndSync() =
+        work("Compiling reactor and syncing Maven") {
+            check(saveBeforeBuild()) { "Build cancelled" }
+            importModel(compile = true)
+        }
 
     fun build(goals: String) =
         work("Running $goals") {
@@ -169,6 +174,7 @@ internal class ProjectMaven(
             require(args.all { it.matches(Regex("[A-Za-z0-9_.:+-]+")) && !it.startsWith('-') }) {
                 "Enter lifecycle phases or plugin goals separated by spaces."
             }
+            check(saveBeforeBuild()) { "Build cancelled" }
             val selection = state.value.selected ?: root
             val code = cli().run(args, selection)
             mutable.update { it.copy(status = "Maven exited with code $code") }

@@ -57,6 +57,18 @@ public enum class SettingField(
     AUTO_SAVE_DELAY_MS("editor.autoSaveDelayMs", {
         it.editor.autoSaveDelayMs
     }, { copy(editor = editor.copy(autoSaveDelayMs = it.editor.autoSaveDelayMs)) }),
+    AUTO_SAVE_AFTER_EDIT("editor.autoSaveAfterEdit", {
+        it.editor.autoSaveAfterEdit
+    }, { copy(editor = editor.copy(autoSaveAfterEdit = it.editor.autoSaveAfterEdit)) }),
+    SAVE_ON_FOCUS_LOSS("editor.saveOnFocusLoss", {
+        it.editor.saveOnFocusLoss
+    }, { copy(editor = editor.copy(saveOnFocusLoss = it.editor.saveOnFocusLoss)) }),
+    AUTO_SAVE_ON_IDLE("editor.autoSaveOnIdle", {
+        it.editor.autoSaveOnIdle
+    }, { copy(editor = editor.copy(autoSaveOnIdle = it.editor.autoSaveOnIdle)) }),
+    AUTO_SAVE_IDLE_SECONDS("editor.autoSaveIdleSeconds", {
+        it.editor.autoSaveIdleSeconds
+    }, { copy(editor = editor.copy(autoSaveIdleSeconds = it.editor.autoSaveIdleSeconds)) }),
     TRIM_TRAILING_WHITESPACE("editor.trimTrailingWhitespace", {
         it.editor.trimTrailingWhitespace
     }, { copy(editor = editor.copy(trimTrailingWhitespace = it.editor.trimTrailingWhitespace)) }),

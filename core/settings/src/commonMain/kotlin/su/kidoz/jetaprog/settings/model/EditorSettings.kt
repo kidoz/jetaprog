@@ -42,8 +42,7 @@ public data class EditorSettings(
      */
     val autoCloseBrackets: Boolean = true,
     /**
-     * Enable auto-save after a delay. On by default, so an edit reaches disk without a
-     * Save and survives a crash or an accidental close.
+     * Allow automatic saves, including before running, debugging and building.
      */
     val autoSave: Boolean = true,
     /**
@@ -62,7 +61,18 @@ public data class EditorSettings(
      * Maximum line length indicator column (0 = disabled).
      */
     val maxLineLength: Int = DEFAULT_MAX_LINE_LENGTH,
+    /** Save each file after its own delay. */
+    val autoSaveAfterEdit: Boolean = true,
+    /** Save all modified files when switching apps or entering the terminal. */
+    val saveOnFocusLoss: Boolean = true,
+    /** Save all modified files after inactivity across IDE windows. */
+    val autoSaveOnIdle: Boolean = false,
+    /** Seconds of inactivity before saving (1–300). */
+    val autoSaveIdleSeconds: Int = 15,
 ) {
+    /** Whether edits schedule an independent timer for each document. */
+    public val delayedSaveEnabled: Boolean get() = autoSave && autoSaveAfterEdit
+
     public companion object {
         public const val DEFAULT_TAB_SIZE: Int = 4
         public const val DEFAULT_AUTO_SAVE_DELAY_MS: Long = 1000L

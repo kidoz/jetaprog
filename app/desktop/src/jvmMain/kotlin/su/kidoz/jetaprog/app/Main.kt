@@ -100,6 +100,7 @@ internal fun DesktopWindows(
     windows: ProjectWindows,
     onLastClose: () -> Unit,
 ) {
+    DesktopAutoSave(windows)
     val desktopScope = rememberCoroutineScope()
     DisposableEffect(windows) {
         val desktop =

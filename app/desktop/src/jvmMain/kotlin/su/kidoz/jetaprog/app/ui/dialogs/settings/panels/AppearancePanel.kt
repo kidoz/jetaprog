@@ -91,7 +91,7 @@ public fun AppearancePanel(
                 label = "Font Size",
                 description = "Editor font size (8–72)",
             ) {
-                NumericAppearanceField("Font Size", settings.fontSize.toString()) { draft ->
+                NumericSettingsField("Font Size", settings.fontSize.toString()) { draft ->
                     draft.toIntOrNull()?.takeIf { it in 8..72 }?.let {
                         onIntent(SettingsIntent.SetFontSize(it))
                     }
@@ -103,7 +103,7 @@ public fun AppearancePanel(
                 label = "Line Height",
                 description = "Line height multiplier (1–3)",
             ) {
-                NumericAppearanceField("Line Height", settings.lineHeight.toString()) { draft ->
+                NumericSettingsField("Line Height", settings.lineHeight.toString()) { draft ->
                     draft.toFloatOrNull()?.takeIf { it in 1f..3f }?.let {
                         onIntent(SettingsIntent.SetLineHeight(it))
                     }
@@ -185,7 +185,7 @@ private val UI_SCALES = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
 
 /** Allow intermediate values such as an empty field or a trailing decimal point. */
 @Composable
-private fun NumericAppearanceField(
+internal fun NumericSettingsField(
     label: String,
     value: String,
     onChange: (String) -> Unit,

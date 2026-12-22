@@ -53,6 +53,25 @@ class GradleExecutionFeedbackTest {
     }
 
     @Test
+    fun blockedBuildDoesNotChangeHistoryAndReviewedTaskDoesNotRequestEditorWrites() =
+        runTest {
+            model.dispose()
+            var requests = 0
+            model =
+                GradleViewModel(service, MutableStateFlow(GradleState()), history) {
+                    requests++
+                    false
+                }
+            model.dispatch(GradleIntent.Initialize("/atlas"))
+            model.dispatch(GradleIntent.RunTask("build"))
+            assertNull(model.state.value.runId)
+            assertFalse(model.state.value.isRunning)
+            every { service.runTask(any(), any(), any(), any()) } returns flow { awaitCancellation() }
+            assertNotNull(model.startReviewedTask(":test"))
+            assertEquals(1, requests)
+        }
+
+    @Test
     fun reviewedRunClaimsAnIdlePanelAndRetainsItsOwnResult() =
         runTest {
             every { service.runTask(any(), any(), any(), any()) } returns flow { awaitCancellation() }

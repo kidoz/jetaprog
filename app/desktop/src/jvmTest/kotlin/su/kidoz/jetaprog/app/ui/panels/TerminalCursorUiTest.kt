@@ -135,19 +135,22 @@ class TerminalCursorUiTest {
         runComposeUiTest {
             val frame = TerminalEmulator().accept("shell % ")
             lateinit var focus: FocusManager
+            var focusEvents = 0
             setContent {
                 focus = LocalFocusManager.current
-                Terminal(frame)
+                Terminal(frame, onShellFocus = { focusEvents++ })
             }
             val input = onNodeWithContentDescription("Terminal input", useUnmergedTree = true)
             runOnIdle { focus.clearFocus(force = true) }
             input.assertIsNotFocused()
 
+            val previousEvents = focusEvents
             // Sample the background while a default Material ripple would still be visible.
             mainClock.autoAdvance = false
             onRoot().performMouseInput { click(center) }
             mainClock.advanceTimeBy(64)
             input.assertIsFocused()
+            assertEquals(previousEvents + 1, focusEvents)
             val pixels = onRoot().captureToImage().toPixelMap()
             assertEquals(IntelliJColors.terminalBackground, pixels[pixels.width / 2, pixels.height / 2])
         }
@@ -229,6 +232,7 @@ class TerminalCursorUiTest {
         frame: TerminalScreenSnapshot,
         appearance: AppearanceSettings? = null,
         options: TerminalOptions = TerminalOptions(),
+        onShellFocus: () -> Unit = {},
         onIntent: (TerminalIntent) -> Unit = {},
     ) {
         val tab =
@@ -245,7 +249,9 @@ class TerminalCursorUiTest {
                 editorAppearance = appearance,
                 options = options,
             )
-        JetaProgTheme(darkTheme = true) { TerminalPanel(TerminalState(listOf(tab), 0), onIntent, embedded = true) }
+        JetaProgTheme(darkTheme = true) {
+            TerminalPanel(TerminalState(listOf(tab), 0), onIntent, embedded = true, onShellFocus = onShellFocus)
+        }
     }
 
     private fun ComposeUiTest.assertCursor(

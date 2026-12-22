@@ -254,7 +254,7 @@ public class SettingsSearchIndex {
             SettingsSearchEntry(
                 "editor.autoSave",
                 "Auto Save",
-                "Automatically save files after a delay",
+                "Save files automatically and before running, debugging or building",
                 "editor",
                 listOf("auto", "save", "file"),
             ),
@@ -266,6 +266,42 @@ public class SettingsSearchIndex {
                 "Delay in milliseconds before auto-save",
                 "editor",
                 listOf("auto", "save", "delay", "time"),
+            ),
+        )
+        addEntry(
+            SettingsSearchEntry(
+                "editor.autoSaveAfterEdit",
+                "Save After Editing",
+                "Save each file after its own delay",
+                "editor",
+                listOf("autosave", "save", "delay"),
+            ),
+        )
+        addEntry(
+            SettingsSearchEntry(
+                "editor.saveOnFocusLoss",
+                "Save on Focus Loss",
+                "Save all modified files when switching apps or entering the terminal",
+                "editor",
+                listOf("autosave", "save", "terminal"),
+            ),
+        )
+        addEntry(
+            SettingsSearchEntry(
+                "editor.autoSaveOnIdle",
+                "Save When Idle",
+                "Save all modified files after inactivity across IDE windows",
+                "editor",
+                listOf("autosave", "save", "idle"),
+            ),
+        )
+        addEntry(
+            SettingsSearchEntry(
+                "editor.autoSaveIdleSeconds",
+                "Idle Time",
+                "Seconds of inactivity before saving (1–300)",
+                "editor",
+                listOf("autosave", "save", "idle"),
             ),
         )
         addEntry(

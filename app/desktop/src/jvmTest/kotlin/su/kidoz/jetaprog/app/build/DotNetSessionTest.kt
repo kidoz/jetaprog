@@ -8,6 +8,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import su.kidoz.jetaprog.app.ui.editor.gutterTargets
 import su.kidoz.jetaprog.build.dotnet.DotNetTarget
+import su.kidoz.jetaprog.build.dotnet.DotNetTestRequest
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.dotnet.PackageReference
 import su.kidoz.jetaprog.build.dotnet.nuGetChange
@@ -47,6 +48,28 @@ class DotNetSessionTest {
         Preferences.userRoot().node("su/kidoz/jetaprog/dotnet/$key").removeNode()
         root.deleteRecursively()
     }
+
+    @Test
+    fun testExplorerRequiresASaveOnlyForExecution() =
+        runBlocking {
+            var saves = 0
+            val session =
+                DotNetSession(root.path, fs, processes, this, { false }, saveBeforeTests = {
+                    saves++
+                    false
+                }) {}
+            val target = TestTarget("Tests.csproj", null)
+            assertFailsWith<IllegalStateException> {
+                session.executeTests(root.path, target, DotNetTestRequest.Discover)
+            }
+            assertEquals(0, saves)
+            val failure =
+                assertFailsWith<IllegalStateException> {
+                    session.executeTests(root.path, target, DotNetTestRequest.All)
+                }
+            assertEquals("Test run cancelled", failure.message)
+            assertEquals(1, saves)
+        }
 
     @Test
     fun failedSyncReportsTheProjectAndSuccessfulSyncClearsDiagnostics() =

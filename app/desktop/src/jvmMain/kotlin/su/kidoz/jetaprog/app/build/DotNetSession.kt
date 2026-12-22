@@ -58,6 +58,7 @@ internal class DotNetSession(
     private val approve: suspend () -> Boolean,
     private val tools: () -> DotNetToolchain = { DotNetToolchain() },
     private val testDebugger: DotNetTestDebugger? = null,
+    private val saveBeforeTests: suspend () -> Boolean = { true },
     private val changed: suspend (DotNetWorkspace) -> Unit,
 ) : NuGetSession,
     TestExplorerSession {
@@ -195,6 +196,7 @@ internal class DotNetSession(
         key: TestTarget,
         request: DotNetTestRequest,
     ): List<DotNetTest> {
+        if (request != DotNetTestRequest.Discover) check(saveBeforeTests()) { "Test run cancelled" }
         val target =
             lock.withLock {
                 val current = state.value

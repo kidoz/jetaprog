@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.configuration.ConfigurationId
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationManager
@@ -117,6 +118,62 @@ class ConfigurationAvailabilityTest {
                 coVerify(exactly = 0) { debugger.startDebugSession(any(), any()) }
             } finally {
                 vm.dispose()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun runDebugAndRerunStopBeforePreparingTargetsWhenSavingFails() =
+        runTest {
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            val config =
+                RunConfiguration(
+                    id = ConfigurationId("app"),
+                    name = "Sample",
+                    type = ConfigurationType.APPLICATION,
+                    settings = ConfigurationSettings.Application("my-program"),
+                )
+            val state = ConfigurationState(configurations = listOf(config), activeConfigurationId = config.id)
+            val manager = mockk<ConfigurationManager>()
+            coEvery { manager.initialize(any()) } returns Result.success(state)
+            every { manager.refreshPython(emptyList()) } returns state
+            val executor = mockk<ProcessExecutor>()
+            var saves = 0
+            var preparations = 0
+            val model =
+                ConfigurationViewModel(
+                    manager,
+                    executor,
+                    mockk(),
+                    mockk(),
+                    mockk(),
+                    startDebug = { _, _ -> error("Debugger started") },
+                    stopDebug = {},
+                    dotNet = { DotNetWorkspace() },
+                    discoverPython = { false },
+                    prepareTarget = { target, _ ->
+                        preparations++
+                        target
+                    },
+                    saveBeforeLaunch = {
+                        saves++
+                        false
+                    },
+                )
+            try {
+                model.perform(ConfigurationIntent.Initialize("/project"))
+                model.perform(ConfigurationIntent.RunActive)
+                model.perform(ConfigurationIntent.DebugActive)
+                model.perform(ConfigurationIntent.Run(config.id))
+                model.perform(ConfigurationIntent.EditorTarget(config))
+                model.perform(ConfigurationIntent.EditorTarget(config, debug = true))
+                advanceUntilIdle()
+                assertEquals(5, saves)
+                assertEquals(0, preparations)
+                assertFalse(model.state.value.isRunning)
+                coVerify(exactly = 0) { executor.start(any()) }
+            } finally {
+                model.dispose()
                 Dispatchers.resetMain()
             }
         }

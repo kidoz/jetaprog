@@ -206,12 +206,11 @@ public fun EditorPanel(
             }
         }
 
-        // Save Actions section
-        SettingSection(title = "SAVE ACTIONS") {
+        SettingSection(title = "AUTOMATIC SAVING") {
             SettingRow(
                 field = SettingField.AUTO_SAVE,
                 label = "Auto-Save",
-                description = "Automatically save files after a delay",
+                description = "Save before Run, Debug and Build, and enable the triggers below",
             ) {
                 IntelliJCheckbox(
                     accessibleLabel = "Auto-Save",
@@ -222,22 +221,68 @@ public fun EditorPanel(
 
             if (settings.autoSave) {
                 SettingRow(
-                    field = SettingField.AUTO_SAVE_DELAY_MS,
-                    label = "Auto-Save Delay",
-                    description = "Delay in milliseconds before saving",
+                    field = SettingField.AUTO_SAVE_AFTER_EDIT,
+                    label = "Save After Editing",
+                    description = "Save each file after its own delay",
                 ) {
-                    IntelliJTextField(
-                        value = settings.autoSaveDelayMs.toString(),
-                        onValueChange = { value ->
-                            value.toLongOrNull()?.let {
-                                onIntent(SettingsIntent.SetAutoSaveDelay(it.coerceIn(100, 10000)))
-                            }
-                        },
-                        modifier = Modifier.width(100.dp),
+                    IntelliJCheckbox(
+                        accessibleLabel = "Save After Editing",
+                        checked = settings.autoSaveAfterEdit,
+                        onCheckedChange = { onIntent(SettingsIntent.SetAutoSaveAfterEdit(it)) },
                     )
                 }
+                if (settings.autoSaveAfterEdit) {
+                    SettingRow(
+                        field = SettingField.AUTO_SAVE_DELAY_MS,
+                        label = "Auto-Save Delay",
+                        description = "Milliseconds after the last edit (100–10,000)",
+                    ) {
+                        NumericSettingsField("Auto-Save Delay", settings.autoSaveDelayMs.toString()) { input ->
+                            input.toLongOrNull()?.let {
+                                onIntent(
+                                    SettingsIntent.SetAutoSaveDelay(it.coerceIn(100, 10000)),
+                                )
+                            }
+                        }
+                    }
+                }
+                SettingRow(
+                    field = SettingField.SAVE_ON_FOCUS_LOSS,
+                    label = "Save on Focus Loss",
+                    description = "Save all modified files when switching apps or entering the terminal",
+                ) {
+                    IntelliJCheckbox(
+                        accessibleLabel = "Save on Focus Loss",
+                        checked = settings.saveOnFocusLoss,
+                        onCheckedChange = { onIntent(SettingsIntent.SetSaveOnFocusLoss(it)) },
+                    )
+                }
+                SettingRow(
+                    field = SettingField.AUTO_SAVE_ON_IDLE,
+                    label = "Save When Idle",
+                    description = "Save all modified files after inactivity across IDE windows",
+                ) {
+                    IntelliJCheckbox(
+                        accessibleLabel = "Save When Idle",
+                        checked = settings.autoSaveOnIdle,
+                        onCheckedChange = { onIntent(SettingsIntent.SetAutoSaveOnIdle(it)) },
+                    )
+                }
+                if (settings.autoSaveOnIdle) {
+                    SettingRow(
+                        field = SettingField.AUTO_SAVE_IDLE_SECONDS,
+                        label = "Idle Time",
+                        description = "Seconds of inactivity before saving (1–300)",
+                    ) {
+                        NumericSettingsField("Idle Time", settings.autoSaveIdleSeconds.toString()) { input ->
+                            input.toIntOrNull()?.let { onIntent(SettingsIntent.SetAutoSaveIdleSeconds(it)) }
+                        }
+                    }
+                }
             }
+        }
 
+        SettingSection(title = "SAVE ACTIONS") {
             SettingRow(
                 field = SettingField.TRIM_TRAILING_WHITESPACE,
                 label = "Trim Trailing Whitespace",

@@ -215,6 +215,24 @@ public class SettingsViewModel(
                 updateEditor(SettingField.AUTO_SAVE_DELAY_MS) { copy(autoSaveDelayMs = intent.delayMs) }
             }
 
+            is SettingsIntent.SetAutoSaveAfterEdit -> {
+                updateEditor(SettingField.AUTO_SAVE_AFTER_EDIT) { copy(autoSaveAfterEdit = intent.value) }
+            }
+
+            is SettingsIntent.SetSaveOnFocusLoss -> {
+                updateEditor(SettingField.SAVE_ON_FOCUS_LOSS) { copy(saveOnFocusLoss = intent.value) }
+            }
+
+            is SettingsIntent.SetAutoSaveOnIdle -> {
+                updateEditor(SettingField.AUTO_SAVE_ON_IDLE) { copy(autoSaveOnIdle = intent.value) }
+            }
+
+            is SettingsIntent.SetAutoSaveIdleSeconds -> {
+                updateEditor(
+                    SettingField.AUTO_SAVE_IDLE_SECONDS,
+                ) { copy(autoSaveIdleSeconds = intent.value.coerceIn(1, 300)) }
+            }
+
             is SettingsIntent.SetTrimTrailingWhitespace -> {
                 updateEditor(SettingField.TRIM_TRAILING_WHITESPACE) { copy(trimTrailingWhitespace = intent.trim) }
             }

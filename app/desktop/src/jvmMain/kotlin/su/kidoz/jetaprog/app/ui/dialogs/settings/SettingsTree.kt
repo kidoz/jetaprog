@@ -252,10 +252,13 @@ private fun getCategoryIcon(category: SettingsCategory): ImageVector =
         SettingsCategory.KEYMAP -> Icons.Default.Keyboard
     }
 
+private val editorSections =
+    listOf("Tabs & Indentation", "Display", "Code Folding", "Editing", "Automatic Saving", "Save Actions")
+
 private fun getSubItems(category: SettingsCategory): List<String> =
     when (category) {
         SettingsCategory.APPEARANCE -> listOf("Theme", "Font", "UI Scale")
-        SettingsCategory.EDITOR -> listOf("Tabs & Indentation", "Display", "Code Folding", "Editing", "Save Actions")
+        SettingsCategory.EDITOR -> editorSections
         SettingsCategory.LANGUAGES -> listOf(".NET", "Java", "Kotlin", "Vala", "LSP Servers")
         SettingsCategory.TOOLS -> listOf("Build Systems", "MCP Servers", "External Tools", "Terminal")
         SettingsCategory.PLUGINS -> emptyList()
@@ -289,7 +292,10 @@ private val searchableRows =
                 "Bracket Matching",
                 "Auto-Close Brackets",
                 "Auto-Save",
+                "Save After Editing",
                 "Auto-Save Delay",
+                "Save on Focus Loss",
+                "Save When Idle",
                 "Trim Trailing Whitespace",
                 "Insert Final Newline",
             ),
@@ -327,6 +333,8 @@ internal fun matchingSettings(
         .distinct()
         .filter {
             needle in it.searchKey() ||
+                (it == "Save When Idle" && needle == "idletime") ||
+                (it == "Save on Focus Loss" && needle == "saveonterminalfocus") ||
                 (it == "Terminal" && terminalKeywords.any { keyword -> needle in keyword }) ||
                 (it == PerformanceSettings.labels[SettingField.INDEX_HEAP] && needle in "memorypressure") ||
                 (it == PerformanceSettings.labels[SettingField.INDEX_IDLE] && needle in "symbolindexes") ||

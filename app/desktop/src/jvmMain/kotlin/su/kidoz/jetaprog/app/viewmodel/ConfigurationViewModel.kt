@@ -83,6 +83,7 @@ public class ConfigurationViewModel internal constructor(
     private val dotNet: () -> DotNetWorkspace,
     private val discoverPython: () -> Boolean,
     private val prepareTarget: suspend (RunConfiguration, Boolean) -> RunConfiguration,
+    private val saveBeforeLaunch: suspend () -> Boolean = { true },
     private val dotNetBuildFinished: (List<MsBuildDiagnostic>) -> Unit = {},
 ) : MviViewModel<ConfigurationIntent, ConfigurationState, ConfigurationEffect>(ConfigurationState()) {
     /** Construct a standalone configuration model with existing execution services. */
@@ -327,7 +328,7 @@ public class ConfigurationViewModel internal constructor(
             startServer(config, true)
             return
         }
-        if (currentState.isRunning) return
+        if (currentState.isRunning || executionJob?.isActive == true || !saveBeforeLaunch()) return
         val debugTarget =
             try {
                 prepareTarget(config, true)
@@ -408,6 +409,7 @@ public class ConfigurationViewModel internal constructor(
 
         if (rejectUnavailableConfiguration(config)) return
 
+        if (!saveBeforeLaunch()) return
         // Update to recent
         if (target == null) selectConfiguration(id)
 

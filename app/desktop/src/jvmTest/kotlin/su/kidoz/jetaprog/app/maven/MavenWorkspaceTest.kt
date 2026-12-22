@@ -29,6 +29,27 @@ import kotlin.test.assertTrue
 
 class MavenWorkspaceTest {
     @Test
+    fun cancelledSaveStopsBothMavenBuildPaths() =
+        runBlocking {
+            val dir = Files.createTempDirectory("maven-save").toFile()
+            try {
+                var saves = 0
+                val session =
+                    ProjectMaven(this, dir.path, mockk(), { true }, {}, {}, { false }) {
+                        saves++
+                        false
+                    }
+                session.build("package")
+                assertEquals("Build cancelled", withTimeout(5000) { session.state.first { !it.busy } }.status)
+                session.compileAndSync()
+                assertEquals("Build cancelled", withTimeout(5000) { session.state.first { !it.busy } }.status)
+                assertEquals(2, saves)
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+
+    @Test
     fun readingIsPassiveAndSyncRequiresTrust() =
         runBlocking {
             val dir = Files.createTempDirectory("passive maven").toFile()

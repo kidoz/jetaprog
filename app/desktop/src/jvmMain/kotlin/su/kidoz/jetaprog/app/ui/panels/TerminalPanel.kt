@@ -157,6 +157,7 @@ internal fun WorkspaceTerminalPanel(
     focusRequest: Int,
     projectPath: String? = null,
     onOpenFile: ((String, TextPosition?) -> Unit)? = null,
+    onShellFocus: () -> Unit = {},
     onSettings: (() -> Unit)? = null,
 ) {
     val state by model.state.collectAsState()
@@ -177,6 +178,7 @@ internal fun WorkspaceTerminalPanel(
         settings = model::terminalSettings,
         projectPath = projectPath,
         onOpenFile = onOpenFile,
+        onShellFocus = onShellFocus,
         onSettings = onSettings,
     )
 }
@@ -186,6 +188,7 @@ internal fun WorkspaceTerminalPanel(
  *
  * @param projectPath Root for local file links. Omit to disable file navigation.
  * @param onOpenFile Opens a verified project path and optional zero-based position.
+ * @param onShellFocus Called when the shell input gains focus.
  * @param focusRequest Increment to focus the active shell or its filter when the panel is already visible.
  */
 @Composable
@@ -198,6 +201,7 @@ public fun TerminalPanel(
     settings: () -> TerminalSettings = { TerminalSettings() },
     projectPath: String? = null,
     onOpenFile: ((String, TextPosition?) -> Unit)? = null,
+    onShellFocus: () -> Unit = {},
     onSettings: (() -> Unit)? = null,
 ) {
     if (!embedded && !state.isVisible) return
@@ -282,6 +286,7 @@ public fun TerminalPanel(
                 searching = state.isSearchVisible,
                 filter = state.searchQuery,
                 showCursor = state.searchQuery.isEmpty() && activeTab.isCursorVisible,
+                onShellFocus = onShellFocus,
                 onInput = { input -> onIntent(TerminalIntent.SendInput(input)) },
                 onViewportResize = { columns, rows -> onIntent(TerminalIntent.ResizeTerminal(columns, rows)) },
                 onClear = { onIntent(TerminalIntent.ClearOutput) },
@@ -727,6 +732,7 @@ private fun TerminalContent(
     searching: Boolean,
     filter: String,
     showCursor: Boolean,
+    onShellFocus: () -> Unit,
     onInput: (String) -> Unit,
     onViewportResize: (Int, Int) -> Unit,
     onClear: () -> Unit,
@@ -982,6 +988,7 @@ private fun TerminalContent(
 
         TerminalInputCapture(
             onInput = ::sendUserInput,
+            onShellFocus = onShellFocus,
             onFocusInput = onInput,
             inputMode = inputMode,
             focusRequester = focusRequester,
@@ -1059,6 +1066,7 @@ private fun Modifier.terminalMouse(
 @Composable
 private fun TerminalInputCapture(
     onInput: (String) -> Unit,
+    onShellFocus: () -> Unit,
     onFocusInput: (String) -> Unit,
     inputMode: TerminalInputMode,
     focusRequester: FocusRequester,
@@ -1097,6 +1105,7 @@ private fun TerminalInputCapture(
                 .onFocusChanged { focusState ->
                     if (hasFocus != focusState.isFocused) {
                         hasFocus = focusState.isFocused
+                        if (focusState.isFocused) onShellFocus()
                         inputMode.focusChanged(focusState.isFocused)?.let(onFocusInput)
                     }
                 }.onPreviewKeyEvent { keyEvent ->

@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -158,6 +159,7 @@ public class EditorViewModel(
     completionStatistics: CompletionStatistics? = null,
     private val formatters: FormatterRegistry = FormatterRegistry,
     private val breakpointModel: ((file: String, restoring: Boolean) -> DebugViewModel?)? = null,
+    private val sessionActive: () -> Boolean = { true },
     private val javaLevel: (String) -> LanguageLevel? = { null },
 ) : MviViewModel<EditorIntent, EditorState, EditorEffect>(EditorState()) {
     private val completionUsage = completionStatistics ?: CompletionStatistics()
@@ -287,7 +289,18 @@ public class EditorViewModel(
         // Observe settings changes
         viewModelScope.launch {
             settingsService.settings.collect { newSettings ->
+                val previous = _settings.value.editor
                 _settings.value = newSettings
+                val editor = newSettings.editor
+                if (previous.delayedSaveEnabled != editor.delayedSaveEnabled ||
+                    previous.autoSaveDelayMs != editor.autoSaveDelayMs
+                ) {
+                    withIntentLock {
+                        autoSaveJobs.values.forEach { it.cancel() }
+                        autoSaveJobs.clear()
+                        currentState.tabs.filter { it.canAutoSave() }.forEach { scheduleAutoSave(it.uri) }
+                    }
+                }
                 updateState {
                     copy(
                         showLineNumbers = newSettings.editor.showLineNumbers,
@@ -405,14 +418,11 @@ public class EditorViewModel(
             }
 
             is EditorIntent.AutoSave -> {
-                if (_settings.value.editor.autoSave &&
+                if (sessionActive() && _settings.value.editor.delayedSaveEnabled &&
                     documentSessions[intent.uri.value]?.version == intent.expectedVersion &&
-                    currentState.tabs.any {
-                        it.uri == intent.uri && it.isDirty && !it.isMissing &&
-                            it.replacementPreview == null && it.diskChange == null
-                    }
+                    currentState.tabs.any { it.uri == intent.uri && it.canAutoSave() }
                 ) {
-                    saveDocument(intent.uri, announce = false)
+                    saveDocument(intent.uri, automatic = true)
                 }
             }
 
@@ -1583,13 +1593,26 @@ public class EditorViewModel(
         saveDocument(currentState.activeDocumentUri ?: return)
     }
 
-    /**
-     * @param announce Whether to confirm the save with a notification. Auto-saves pass
-     * `false`: they follow every typing pause and would otherwise notify constantly.
-     */
+    private suspend fun writeExistingDocument(
+        path: String,
+        session: DocumentSession,
+        content: String,
+    ) = withContext(Dispatchers.IO) {
+        val destination = saveDestination(path, session)
+        if (fileSystem is JvmFileSystem) {
+            val saved = fileSystem.replaceExistingText(destination, content, session.diskContent).getOrThrow()
+            if (!saved) throw ExternalFileChangeException()
+        } else {
+            val current = fileSystem.readText(destination).getOrThrow()
+            if (current != session.diskContent) throw ExternalFileChangeException()
+            fileSystem.writeText(destination, content).getOrThrow()
+        }
+    }
+
+    /** Automatic saves preserve in-progress typing and omit the success notification. */
     private suspend fun saveDocument(
         uri: DocumentUri,
-        announce: Boolean = true,
+        automatic: Boolean = false,
     ) {
         val tab = currentState.tabs.firstOrNull { it.uri == uri } ?: return
         val path = uri.toPath() ?: return
@@ -1613,24 +1636,19 @@ public class EditorViewModel(
             )
             return
         }
-        val diskContent = session.diskContent
-        val contentToSave = prepareContentForSave(session.content)
+        val caret =
+            if (automatic && currentState.activeDocumentUri == uri) {
+                positionToOffset(session.content, currentState.cursor.position)
+            } else {
+                null
+            }
+        val contentToSave = prepareContentForSave(session.content, automatic, caret)
         autoSaveJobs.remove(uri)?.cancel()
 
         updateState { copy(isSaving = true, error = null) }
 
         try {
-            withContext(Dispatchers.IO) {
-                val destination = saveDestination(path, session)
-                if (fileSystem is JvmFileSystem) {
-                    val saved = fileSystem.replaceExistingText(destination, contentToSave, diskContent).getOrThrow()
-                    if (!saved) throw ExternalFileChangeException()
-                } else {
-                    val currentDiskContent = fileSystem.readText(destination).getOrThrow()
-                    if (currentDiskContent != diskContent) throw ExternalFileChangeException()
-                    fileSystem.writeText(destination, contentToSave).getOrThrow()
-                }
-            }
+            writeExistingDocument(path, session, contentToSave)
             // A failed save must leave even trailing spaces and the missing final newline recoverable.
             prepareDocumentForSave(uri, session, contentToSave)
             autoSaveJobs.remove(uri)?.cancel()
@@ -1654,7 +1672,10 @@ public class EditorViewModel(
             emitEffect(EditorEffect.FileSaved(path))
             syncDocumentSaved(uri, languageId, contentToSave)
             scheduleLint(uri, languageId, contentToSave, LintTrigger.SAVE)
-            if (announce) emitEffect(EditorEffect.ShowNotification("File saved", NotificationType.SUCCESS))
+            if (!automatic) emitEffect(EditorEffect.ShowNotification("File saved", NotificationType.SUCCESS))
+        } catch (cancelled: CancellationException) {
+            updateState { copy(isSaving = false) }
+            throw cancelled
         } catch (error: ExternalFileChangeException) {
             markSaveFailed(uri, error)
             emitEffect(
@@ -1711,18 +1732,52 @@ public class EditorViewModel(
         }
     }
 
-    private suspend fun saveAllFiles() {
-        val originalUri = currentState.activeTab?.uri
-        val dirtyUris = currentState.tabs.filter { it.isDirty && it.replacementPreview == null }.map { it.uri }
-        dirtyUris.forEach { uri ->
-            val index = currentState.tabs.indexOfFirst { it.uri == uri }
-            if (index >= 0) {
-                switchTab(index)
-                saveCurrentFile()
+    private fun canSaveInSession(): Boolean = viewModelScope.isActive && sessionActive()
+
+    private fun EditorTab.canAutoSave(): Boolean =
+        isDirty && !isMissing && replacementPreview == null && diskChange == null && uri.toPath() != null
+
+    /** Run the write in the editor scope so a subsequent input event cannot cancel a save in progress. */
+    internal fun requestAutoSave(idle: Boolean = false) {
+        viewModelScope.launch {
+            withIntentLock {
+                val options = settings.value.editor
+                val enabled = if (idle) options.autoSaveOnIdle else options.saveOnFocusLoss
+                if (options.autoSave && enabled) saveModifiedFiles()
             }
         }
-        val originalIndex = currentState.tabs.indexOfFirst { it.uri == originalUri }
-        if (originalIndex >= 0) switchTab(originalIndex)
+    }
+
+    /** Serialize with edits, but leave the editor unlocked while a manual-save user decides. */
+    internal suspend fun saveBeforeLaunch(confirm: suspend () -> Boolean): Boolean =
+        withContext(Dispatchers.Main.immediate) {
+            if (!canSaveInSession()) return@withContext false
+            val ask = withIntentLock { currentState.hasUnsavedChanges && !settings.value.editor.autoSave }
+            if (ask && !confirm()) return@withContext false
+            withIntentLock {
+                if (!canSaveInSession()) return@withIntentLock false
+                val allowed = ask || settings.value.editor.autoSave
+                if (!allowed && currentState.hasUnsavedChanges) return@withIntentLock false
+                saveModifiedFiles()
+                if (!canSaveInSession()) return@withIntentLock false
+                val remaining = currentState.tabs.filter { it.isDirty || it.replacementPreview != null }
+                if (remaining.isNotEmpty()) {
+                    val names = remaining.joinToString(limit = 5) { it.name }
+                    emitEffect(EditorEffect.ShowError("Launch cancelled. Review unsaved changes in $names."))
+                }
+                remaining.isEmpty()
+            }
+        }
+
+    private suspend fun saveModifiedFiles() {
+        for (tab in currentState.tabs) {
+            if (!canSaveInSession()) return
+            if (tab.canAutoSave()) saveDocument(tab.uri, automatic = true)
+        }
+    }
+
+    private suspend fun saveAllFiles() {
+        currentState.tabs.filter { it.isDirty && it.replacementPreview == null }.forEach { saveDocument(it.uri) }
         if (currentState.tabs.any { it.replacementPreview != null }) {
             emitEffect(
                 EditorEffect.ShowNotification(
@@ -2325,7 +2380,7 @@ public class EditorViewModel(
         autoSaveJobs.remove(uri)?.cancel()
         if (uri.toPath() == null) return
         val editorSettings = _settings.value.editor
-        if (!editorSettings.autoSave) return
+        if (!editorSettings.delayedSaveEnabled || !sessionActive()) return
         val expectedVersion = documentSessions[uri.value]?.version ?: return
         autoSaveJobs[uri] =
             viewModelScope.launch {
@@ -2335,11 +2390,22 @@ public class EditorViewModel(
             }
     }
 
-    private fun prepareContentForSave(content: String): String {
+    private fun prepareContentForSave(
+        content: String,
+        automatic: Boolean = false,
+        caret: Int? = null,
+    ): String {
         val editorSettings = _settings.value.editor
         var prepared = content
-        if (editorSettings.trimTrailingWhitespace) {
-            prepared = TRAILING_WHITESPACE.replace(prepared, "")
+        // A pause while typing indentation or a raw string must not remove significant spaces.
+        if (editorSettings.trimTrailingWhitespace && !(automatic && content.contains("\"\"\""))) {
+            prepared =
+                TRAILING_WHITESPACE.replace(prepared) { match ->
+                    val previous = content.getOrNull(match.range.first - 1)
+                    val indentation = previous == null || previous == '\n' || previous == '\r'
+                    val typing = caret != null && caret in match.range.first..(match.range.last + 1)
+                    if (automatic && (indentation || typing)) match.value else ""
+                }
         }
         if (editorSettings.insertFinalNewline && prepared.isNotEmpty() && !prepared.endsWith('\n')) {
             val lineSeparator = if (prepared.contains("\r\n")) "\r\n" else "\n"

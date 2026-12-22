@@ -37,6 +37,7 @@ public class GradleViewModel internal constructor(
     private val executionService: GradleExecutionService,
     buildState: MutableStateFlow<GradleState>,
     private val history: McpBuildHistory = McpBuildHistory(),
+    private val saveBeforeBuild: suspend () -> Boolean = { true },
 ) : Disposable {
     /** Standalone panel with its own build history. */
     public constructor(executionService: GradleExecutionService, initialProject: GradleProject? = null) :
@@ -65,7 +66,7 @@ public class GradleViewModel internal constructor(
     private suspend fun handleIntent(intent: GradleIntent) {
         when (intent) {
             is GradleIntent.Initialize -> initialize(intent.projectPath)
-            is GradleIntent.RunTask -> runTask(intent.taskPath, intent.args)
+            is GradleIntent.RunTask -> runEditorTask(intent)
             is GradleIntent.CancelTask -> cancelTask()
             is GradleIntent.ClearOutput -> clearOutput()
             is GradleIntent.ToggleVisibility -> toggleVisibility()
@@ -73,6 +74,16 @@ public class GradleViewModel internal constructor(
             is GradleIntent.RefreshTasks -> loadTasks(force = true)
             is GradleIntent.AddFavorite -> addFavorite(intent.taskPath)
             is GradleIntent.RemoveFavorite -> removeFavorite(intent.taskPath)
+        }
+    }
+
+    // Reviewed MCP requests enter through startReviewedTask and never authorize editor writes.
+    private suspend fun runEditorTask(intent: GradleIntent.RunTask) {
+        val project = state.value.project ?: return
+        if (saveBeforeBuild() &&
+            state.value.project?.rootPath == project.rootPath
+        ) {
+            runTask(intent.taskPath, intent.args)
         }
     }
 

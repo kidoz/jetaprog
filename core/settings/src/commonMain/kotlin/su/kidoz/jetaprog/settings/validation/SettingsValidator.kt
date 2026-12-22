@@ -205,7 +205,9 @@ public class SettingsValidationRegistry {
             }
         }
 
-        // Auto-save delay: 100-60000ms
+        register("editor.autoSaveIdleSeconds") { value ->
+            if (value.toIntOrNull() in 1..300) ValidationResult.OK else ValidationResult.error("Enter 1 to 300 seconds")
+        }
         register("editor.autoSaveDelayMs") { value ->
             val num = value.toLongOrNull()
             when {
