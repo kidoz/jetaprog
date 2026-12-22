@@ -91,6 +91,9 @@ internal fun fileBadgeFor(
         LanguageId.YAML -> palette.fileIconMarkup to "Y"
         LanguageId.TOML -> palette.fileIconToml to "T"
         LanguageId.DOTENV -> palette.fileIconData to "E"
+        LanguageId.DOCKERFILE -> palette.info to "D"
+        LanguageId.MAKEFILE -> palette.fileIconGradle to "M"
+        LanguageId.PKGBUILD -> palette.fileIconGradle to "PK"
         LanguageId.CMAKE -> palette.fileIconGradle to "CM"
         LanguageId.MESON -> palette.fileIconGradle to "Me"
         LanguageId.GITIGNORE -> palette.iconGit to "G"
@@ -113,14 +116,6 @@ private fun otherFileBadge(
 
         ".env", ".env.local" -> {
             palette.fileIconData to "E"
-        }
-
-        "dockerfile" -> {
-            palette.info to "D"
-        }
-
-        "makefile" -> {
-            palette.fileIconGradle to "M"
         }
 
         else -> {
