@@ -26,7 +26,8 @@ public class DotNetTestClient(
         request: DotNetTestRequest,
     ): List<DotNetTest> =
         withContext(Dispatchers.IO) {
-            require(target.test && target.path.endsWith(".csproj", true)) { "Select a C# test project." }
+            val projectExt = target.path.substringAfterLast('.').lowercase()
+            require(target.test && projectExt in setOf("csproj", "vbproj", "fsproj")) { "Select a .NET test project." }
             val root = File(entry).canonicalFile.parentFile
             val directory = Files.createTempDirectory("jetaprog-tests-").toRealPath().toFile()
             try {

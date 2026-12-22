@@ -48,6 +48,18 @@ public object BuiltinLexers {
         LexerRegistry.register(CLexer())
         LexerRegistry.register(CppLexer())
         LexerRegistry.register(CSharpLexer())
+        LexerRegistry.register(
+            su.kidoz.jetaprog.editor.syntax.razor
+                .RazorLexer(),
+        )
+        LexerRegistry.register(
+            su.kidoz.jetaprog.editor.syntax.visualbasic
+                .VisualBasicLexer(),
+        )
+        LexerRegistry.register(
+            su.kidoz.jetaprog.editor.syntax.fsharp
+                .FSharpLexer(),
+        )
         LexerRegistry.register(SqlLexer())
         LexerRegistry.register(SqlLexer(SqlDialect.POSTGRESQL))
         LexerRegistry.register(SqlLexer(SqlDialect.STARROCKS))

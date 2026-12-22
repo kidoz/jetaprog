@@ -28,7 +28,7 @@ public data class DotNetTarget(
     /** True for an application the IDE can start directly. */
     public val runnable: Boolean get() =
         executable && !test &&
-            path.substringAfterLast('.').lowercase() in setOf("csproj", "dplproj")
+            path.substringAfterLast('.').lowercase() in setOf("csproj", "vbproj", "fsproj", "dplproj")
 }
 
 /** Optional one-based source location from the SDK console logger. */

@@ -533,12 +533,13 @@ public class HybridLanguageProvider(
         context: CodeActionContext,
     ): List<CodeAction> {
         val providers = getOrderedProviders(LanguageFeature.CodeAction, forDocument(codeActionProviders, document))
+        val byTitle = LinkedHashMap<String, CodeAction>()
 
         for (registered in providers) {
             try {
                 val result = registered.provider.provideCodeActions(document, range, context)
-                if (result.isNotEmpty()) {
-                    return result
+                for (action in result) {
+                    byTitle.putIfAbsent(action.title, action)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -548,7 +549,7 @@ public class HybridLanguageProvider(
             }
         }
 
-        return emptyList()
+        return byTitle.values.toList()
     }
 
     /**

@@ -792,6 +792,59 @@ public class LanguageRegistry(
         return provider.provideCodeActions(document, range, context)
     }
 
+    /** Code actions supplied only by running LSP servers (skips in-process providers). */
+    public suspend fun provideLspCodeActions(
+        document: TextDocument,
+        range: TextRange,
+        context: CodeActionContext,
+    ): List<CodeAction> {
+        val uri = document.uri.value
+        val languageId = document.languageId.value
+        val result = mutableListOf<CodeAction>()
+        val seen = mutableSetOf<String>()
+        for (server in lspServers.values.toList()) {
+            if (!server.isRunning || languageId !in server.config.languageIds || !server.config.accepts(uri)) continue
+            val actions =
+                try {
+                    server.createCodeActionProvider().provideCodeActions(document, range, context)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            for (action in actions) {
+                if (seen.add(action.title)) result += action
+            }
+        }
+        return result
+    }
+
+    /** Full semantic token data and server legend for a document handled by a running LSP server. */
+    public suspend fun semanticTokens(
+        uri: String,
+        languageId: String,
+    ): Pair<List<Int>, List<String>>? {
+        for (server in lspServers.values.toList()) {
+            if (!server.isRunning || !server.supportsSemanticTokens) continue
+            if (languageId !in server.config.languageIds || !server.config.accepts(uri)) continue
+            try {
+                val result = server.semanticTokensFull(uri)
+                if (result != null) return result
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Try the next matching server.
+            }
+        }
+        return null
+    }
+
+    /** Apply an LSP workspace edit through the registered editor listeners. */
+    public suspend fun applyWorkspaceEdit(
+        label: String?,
+        edit: su.kidoz.jetaprog.lsp.protocol.LspWorkspaceEdit,
+    ): Boolean = workspaceEditListeners.anyApplied { listener -> listener(label, edit) }
+
     // ========================================================================
     // Lifecycle
     // ========================================================================

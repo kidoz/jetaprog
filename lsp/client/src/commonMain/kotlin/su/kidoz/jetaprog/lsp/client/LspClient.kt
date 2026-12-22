@@ -409,6 +409,15 @@ public class LspClient(
                     handleWorkspaceApplyEdit(request)
                 }
 
+                "window/workDoneProgress/create",
+                "client/registerCapability",
+                "client/unregisterCapability",
+                "window/showMessageRequest",
+                "window/showDocument",
+                -> {
+                    send(JsonRpcResponse(request.id, JsonNull))
+                }
+
                 else -> {
                     // Unknown request, send error
                     val response =
@@ -995,13 +1004,35 @@ internal fun configurationSections(
     JsonArray(
         items.map { item ->
             val section = ((item as? JsonObject)?.get("section") as? JsonPrimitive)?.content
-            var result: JsonElement? = settings
-            if (!section.isNullOrEmpty()) {
-                for (key in section.split('.')) result = (result as? JsonObject)?.get(key)
-            }
-            result ?: JsonNull
+            resolveSection(settings, section) ?: JsonNull
         },
     )
+
+private fun resolveSection(
+    settings: JsonObject?,
+    section: String?,
+): JsonElement? {
+    if (settings == null || section.isNullOrEmpty()) return settings
+    val pipe = section.indexOf('|')
+    val language = if (pipe >= 0) section.substring(0, pipe) else null
+    val path = if (pipe >= 0) section.substring(pipe + 1) else section
+    val keys = path.split('.').filter { it.isNotEmpty() }
+
+    fun walk(root: JsonElement?): JsonElement? {
+        var current: JsonElement? = root
+        for (key in keys) current = (current as? JsonObject)?.get(key)
+        return current
+    }
+
+    val candidates =
+        buildList {
+            if (language != null) add(walk(settings[language]))
+            add(walk(settings))
+            add(settings[path])
+            if (language != null) add(settings["$language.$path"])
+        }
+    return candidates.firstOrNull { it != null && it !is JsonNull }
+}
 
 private const val SHUTDOWN_TIMEOUT_MS = 2_000L
 private const val DIAGNOSTIC_DELAY_MS = 350L

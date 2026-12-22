@@ -371,6 +371,8 @@ public data class LanguageServerConfig(
     val documentScope: String? = null,
     /** Workspace settings delivered through `workspace/configuration` and `workspace/didChangeConfiguration`. */
     val settings: Map<String, Any?> = emptyMap(),
+    /** File extension (without dot) to protocol language ID, for servers like Roslyn serving VB as `visualbasic`. */
+    val languageIdOverrides: Map<String, String> = emptyMap(),
 )
 
 /**

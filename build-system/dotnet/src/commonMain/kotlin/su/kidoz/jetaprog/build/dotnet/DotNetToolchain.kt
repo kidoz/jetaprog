@@ -6,4 +6,9 @@ public data class DotNetToolchain(
     val roslyn: String = "roslyn-language-server",
     val debugger: String = "netcoredbg",
     val environment: Map<String, String> = emptyMap(),
+    val csharpier: String = "dotnet-csharpier",
+    val ilspy: String = "ilspycmd",
+    val fsautomation: String = "fsautomation",
+    val logDirectory: String? = null,
+    val roslynLogLevel: String = "Warning",
 )

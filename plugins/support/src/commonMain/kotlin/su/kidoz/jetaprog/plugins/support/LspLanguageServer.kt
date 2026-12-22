@@ -118,6 +118,28 @@ public class LspLanguageServer(
 
     internal val supportsInlayHints: Boolean get() = client.serverCapabilities?.inlayHintProvider == true
 
+    /** Whether the running server advertises full semantic tokens. */
+    public val supportsSemanticTokens: Boolean
+        get() = client.serverCapabilities?.semanticTokensProvider?.full == true
+
+    /**
+     * Full-document semantic tokens plus the server's token type legend.
+     * Returns null when unsupported or when no tokens are produced.
+     */
+    public suspend fun semanticTokensFull(uri: String): Pair<List<Int>, List<String>>? {
+        val options = client.serverCapabilities?.semanticTokensProvider ?: return null
+        if (!isRunning || options.full != true) return null
+        val tokens =
+            client.semanticTokensFull(
+                su.kidoz.jetaprog.lsp.protocol.SemanticTokensParams(
+                    su.kidoz.jetaprog.lsp.protocol
+                        .TextDocumentIdentifier(uri),
+                ),
+            ) ?: return null
+        if (tokens.data.isEmpty()) return null
+        return tokens.data to options.legend.tokenTypes
+    }
+
     /** Inline type and parameter hints for [uri] over [range] when supported and running. */
     public suspend fun inlayHints(
         uri: String,
@@ -497,9 +519,44 @@ public class LspLanguageServer(
      * Create a code action provider backed by this LSP server.
      */
     public fun createCodeActionProvider(): CodeActionProvider =
-        CodeActionProvider { document, range, _ ->
-            // Get diagnostics that overlap with the requested range
+        CodeActionProvider { document, range, context ->
             val diagnosticsInRange = getDiagnosticsInRange(document.uri.value, range)
+            val requestedOnly =
+                context.only?.map { kind ->
+                    when (kind) {
+                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.QuickFix -> {
+                            "quickfix"
+                        }
+
+                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.Refactor -> {
+                            "refactor"
+                        }
+
+                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.RefactorExtract -> {
+                            "refactor.extract"
+                        }
+
+                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.RefactorInline -> {
+                            "refactor.inline"
+                        }
+
+                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.RefactorRewrite -> {
+                            "refactor.rewrite"
+                        }
+
+                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.Source -> {
+                            "source"
+                        }
+
+                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.SourceOrganizeImports -> {
+                            "source.organizeImports"
+                        }
+
+                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.SourceFixAll -> {
+                            "source.fixAll"
+                        }
+                    }
+                }
 
             val params =
                 CodeActionParams(
@@ -508,20 +565,34 @@ public class LspLanguageServer(
                     context =
                         CodeActionContext(
                             diagnostics = diagnosticsInRange,
-                            only = null,
+                            only = requestedOnly,
                         ),
                 )
 
-            client.codeActions(params).orEmpty().filter { it.disabled == null }.map { action ->
-                val converted = action.toCodeAction()
-                if (action.edit == null && action.data != null && action.command == null) {
-                    converted.copy(resolveEdit = {
-                        client.resolveCodeAction(action)?.edit?.toWorkspaceEdit()
-                    })
-                } else {
-                    converted
+            client
+                .codeActions(params)
+                .orEmpty()
+                .filter { action ->
+                    action.disabled == null &&
+                        action.command?.command?.startsWith("roslyn.client.") != true
+                }.map { action ->
+                    val converted = action.toCodeAction()
+                    if (action.edit == null && action.data != null && action.command == null) {
+                        converted.copy(
+                            kind =
+                                if (action.data.toString().contains("OrganizeImports")) {
+                                    su.kidoz.jetaprog.plugins.api.services.CodeActionKind.SourceOrganizeImports
+                                } else {
+                                    converted.kind
+                                },
+                            resolveEdit = {
+                                client.resolveCodeAction(action)?.edit?.toWorkspaceEdit()
+                            },
+                        )
+                    } else {
+                        converted
+                    }
                 }
-            }
         }
 
     override fun dispose() {

@@ -245,7 +245,17 @@ class ProjectPluginsTest {
             val documents = MutableStateFlow(mapOf("file:///App.csproj" to "msbuild"))
             val ids = listOf("restore", "build", "run", "test", "publish", "pack", "info").map { "dotnet.$it" }
             assertEquals(ids, manifest.contributes.commands.map { it.command })
-            val triggers = listOf("csharp", "msbuild", "sln", "slnx", "slnf").map { "onLanguage:$it" }
+            val triggers =
+                listOf(
+                    "csharp",
+                    "msbuild",
+                    "sln",
+                    "slnx",
+                    "slnf",
+                    "razor",
+                    "vb",
+                    "fsharp",
+                ).map { "onLanguage:$it" }
             assertEquals(triggers + ids.map { "onCommand:$it" }, manifest.activationEvents)
             try {
                 host.start(backgroundScope, documents, disabled, commands.runningCommands, emptySet())

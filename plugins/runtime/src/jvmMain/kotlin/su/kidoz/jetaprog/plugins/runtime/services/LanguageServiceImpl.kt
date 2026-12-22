@@ -219,6 +219,7 @@ public class LanguageServiceImpl(
                 settings = config.settings.takeIf { it.isNotEmpty() },
                 languageIds = languageIds,
                 documentScope = config.documentScope,
+                languageIdOverrides = config.languageIdOverrides,
             )
 
         val rootUri = fileUri(workspacePath)

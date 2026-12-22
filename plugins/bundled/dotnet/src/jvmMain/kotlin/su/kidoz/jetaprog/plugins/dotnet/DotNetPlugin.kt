@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import su.kidoz.jetaprog.build.dotnet.DotNetConfiguration
+import su.kidoz.jetaprog.build.dotnet.DotNetFormatRunner
 import su.kidoz.jetaprog.build.dotnet.DotNetProject
 import su.kidoz.jetaprog.build.dotnet.DotNetRunner
 import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
@@ -20,7 +21,10 @@ import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
 import su.kidoz.jetaprog.build.dotnet.JvmDotNetRunner
 import su.kidoz.jetaprog.build.dotnet.MsBuildDiagnostic
 import su.kidoz.jetaprog.build.dotnet.MsBuildDiagnostics
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.fileUri
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.plugins.api.BasePlugin
@@ -29,9 +33,13 @@ import su.kidoz.jetaprog.plugins.api.Contributions
 import su.kidoz.jetaprog.plugins.api.LanguageContribution
 import su.kidoz.jetaprog.plugins.api.PluginManifest
 import su.kidoz.jetaprog.plugins.api.language.DocumentSelector
+import su.kidoz.jetaprog.plugins.api.services.CodeActionProvider
+import su.kidoz.jetaprog.plugins.api.services.CompletionProvider
+import su.kidoz.jetaprog.plugins.api.services.FormattingProvider
 import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
+import su.kidoz.jetaprog.plugins.api.services.TextEdit
 
 private val logger = KotlinLogging.logger {}
 
@@ -92,6 +100,7 @@ public class DotNetPlugin(
         active = true
         registerDotNetCommands()
         DotNetEditing(context.workspace.rootPath, selection).register(context)
+        registerEditorAssists()
         observation = observeRoslyn?.invoke(this)
 
         logger.info { ".NET plugin activated" }
@@ -149,7 +158,7 @@ public class DotNetPlugin(
         serverLock.withLock {
             if (!active) return
             val file = workspace?.entry
-            if (file == null || !workspace.evaluated || workspace.problem != null ||
+            if (file == null || !workspace.evaluated ||
                 file.substringAfterLast('.').lowercase() !in ROSLYN_ENTRIES
             ) {
                 stopRoslyn()
@@ -160,16 +169,39 @@ public class DotNetPlugin(
             if (requested == opened) return
             stopRoslyn()
             try {
+                val logDir =
+                    host.logDirectory?.let { dir ->
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            java.io
+                                .File(dir)
+                                .apply { mkdirs() }
+                                .absolutePath
+                        }
+                    }
                 val config =
                     LanguageServerConfig(
                         name = "roslyn-language-server",
                         command = listOf(host.roslyn),
                         environment = host.environment,
-                        args = listOf("--stdio"),
+                        args =
+                            buildList {
+                                add("--stdio")
+                                add("--telemetryLevel")
+                                add("off")
+                                add("--logLevel")
+                                add(host.roslynLogLevel.ifBlank { "Warning" })
+                                logDir?.let { addAll(listOf("--extensionLogDirectory", it)) }
+                            },
                         pullDiagnostics = true,
                         documentScope = documentScope,
-                        documentSelector = DocumentSelector(languages = listOf(LanguageId.CSHARP)),
+                        documentSelector =
+                            DocumentSelector(
+                                languages = listOf(LanguageId.CSHARP, LanguageId.RAZOR, LanguageId.VB),
+                            ),
                         workingDirectory = workspace.project(file)?.rootPath,
+                        initializationOptions = mapOf("autoLoadProjects" to 0),
+                        settings = mapOf("csharp" to emptyMap<String, Any>()),
+                        languageIdOverrides = mapOf("vb" to "visualbasic"),
                     )
                 val server = context.languages.startLanguageServer(config)
                 client = server
@@ -195,6 +227,51 @@ public class DotNetPlugin(
         client = null
         opened = null
         withContext(NonCancellable) { previous.stop() }
+    }
+
+    private fun registerEditorAssists() {
+        val subscriptions = context.subscriptions
+        subscriptions.add(
+            context.languages.registerCompletionProvider(
+                DocumentSelector(languages = listOf(LanguageId.RAZOR)),
+                CompletionProvider { document, position, _ ->
+                    CSharpCodeAssist.razorCompletion(document, position)
+                },
+                triggerCharacters = listOf('@', '<'),
+            ),
+        )
+        subscriptions.add(
+            context.languages.registerCodeActionProvider(
+                DocumentSelector(languages = listOf(LanguageId.CSHARP)),
+                CodeActionProvider { document, range, _ ->
+                    CSharpCodeAssist.addUsingAction(document, range.start)
+                },
+            ),
+        )
+        subscriptions.add(
+            context.languages.registerDocumentFormattingProvider(
+                DocumentSelector(languages = listOf(LanguageId.CSHARP)),
+                FormattingProvider { document, _ ->
+                    val csPath = document.uri.value.filePath()
+                    val text = document.getText()
+                    val formatted =
+                        if (csPath.endsWith(".cs", ignoreCase = true)) {
+                            DotNetFormatRunner(
+                                JvmProcessExecutor(),
+                                tools(),
+                            ).formatCSharpier(csPath, text).getOrNull()
+                        } else {
+                            null
+                        }
+                    if (formatted == null) {
+                        emptyList()
+                    } else {
+                        val end = document.positionAt(text.length)
+                        listOf(TextEdit(TextRange(TextPosition(0, 0), end), formatted))
+                    }
+                },
+            ),
+        )
     }
 
     private fun registerDotNetCommands() {
@@ -310,12 +387,15 @@ public class DotNetPlugin(
                 LanguageContribution("sln", listOf(".sln"), aliases = listOf("Visual Studio Solution")),
                 LanguageContribution("slnx", listOf(".slnx"), aliases = listOf("XML Solution")),
                 LanguageContribution("slnf", listOf(".slnf"), aliases = listOf("Solution Filter")),
+                LanguageContribution("razor", listOf(".razor", ".cshtml"), aliases = listOf("Razor")),
+                LanguageContribution("vb", listOf(".vb"), aliases = listOf("Visual Basic", "VB")),
+                LanguageContribution("fsharp", listOf(".fs", ".fsx", ".fsi"), aliases = listOf("F#", "FSharp")),
             )
 
         /** Plugin identifier used by the bundled plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.dotnet"
 
-        private val ROSLYN_ENTRIES = setOf("csproj", "sln", "slnx")
+        private val ROSLYN_ENTRIES = setOf("csproj", "sln", "slnx", "vbproj")
         private val COMMANDS =
             listOf(
                 CommandContribution("dotnet.restore", "Restore Packages", ".NET"),

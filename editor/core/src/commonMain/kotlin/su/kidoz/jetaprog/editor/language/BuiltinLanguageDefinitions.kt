@@ -47,6 +47,24 @@ internal object BuiltinLanguageDefinitions {
                 aliases = listOf("C#"),
                 lexerId = "csharp",
             ),
+            LanguageDefinition(
+                id = LanguageId.RAZOR,
+                extensions = listOf("razor", "cshtml"),
+                aliases = listOf("Razor"),
+                lexerId = "razor",
+            ),
+            LanguageDefinition(
+                id = LanguageId.VB,
+                extensions = listOf("vb"),
+                aliases = listOf("Visual Basic", "VB"),
+                lexerId = "vb",
+            ),
+            LanguageDefinition(
+                id = LanguageId.FSHARP,
+                extensions = listOf("fs", "fsx", "fsi"),
+                aliases = listOf("F#", "FSharp"),
+                lexerId = "fsharp",
+            ),
             LanguageDefinition(id = LanguageId.PLAIN_TEXT),
             LanguageDefinition(
                 id = LanguageId.SLN,
