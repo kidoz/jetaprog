@@ -416,12 +416,23 @@ private fun ConfigurationListPanel(
                     ConfigurationTypeHeader(type = type)
                 }
 
-                items(configs) { config ->
-                    ConfigurationListItem(
-                        configuration = config,
-                        isSelected = config.id == selectedId,
-                        onClick = { onSelect(config.id) },
-                    )
+                configs.groupBy { it.folderName }.forEach { (folder, members) ->
+                    if (folder != null) {
+                        item {
+                            Text(
+                                folder,
+                                color = LocalIntelliJColors.current.textSecondary,
+                                modifier = Modifier.padding(8.dp),
+                            )
+                        }
+                    }
+                    items(members) { config ->
+                        ConfigurationListItem(
+                            configuration = config,
+                            isSelected = config.id == selectedId,
+                            onClick = { onSelect(config.id) },
+                        )
+                    }
                 }
             }
         }
@@ -658,6 +669,7 @@ private fun ConfigurationEditorPanel(
 
             is ConfigurationSettings.Compound -> {
                 CompoundSettingsEditor(
+                    choices = configurations.filter { it.settings !is ConfigurationSettings.Compound },
                     settings = settings,
                     onSettingsChange = { onConfigurationChange(configuration.copy(settings = it)) },
                 )
@@ -787,6 +799,20 @@ private fun ConfigurationEditorPanel(
         }
 
         HorizontalDivider(color = LocalIntelliJColors.current.border)
+        IntelliJTextField(
+            value = configuration.folderName.orEmpty(),
+            onValueChange = { onConfigurationChange(configuration.copy(folderName = it.ifBlank { null })) },
+            label = "Folder",
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (configuration.isTemporary) {
+            IntelliJButton("Make permanent", { onConfigurationChange(configuration.copy(isTemporary = false)) })
+        }
+        IntelliJCheckbox(
+            checked = configuration.useAsTemplate,
+            onCheckedChange = { onConfigurationChange(configuration.copy(useAsTemplate = it)) },
+            label = "Use as defaults for new ${configuration.type.displayName} configurations",
+        )
         IntelliJCheckbox(
             checked = configuration.storeAsProjectFile,
             onCheckedChange = { onConfigurationChange(configuration.copy(storeAsProjectFile = it)) },
@@ -1043,6 +1069,7 @@ private fun ShellScriptSettingsEditor(
 
 @Composable
 private fun CompoundSettingsEditor(
+    choices: List<RunConfiguration>,
     settings: ConfigurationSettings.Compound,
     onSettingsChange: (ConfigurationSettings.Compound) -> Unit,
 ) {
@@ -1071,6 +1098,16 @@ private fun CompoundSettingsEditor(
             )
         }
 
+        choices.forEach { child ->
+            IntelliJCheckbox(
+                checked = child.id in settings.configurationIds,
+                onCheckedChange = { checked ->
+                    val ids = settings.configurationIds
+                    onSettingsChange(settings.copy(configurationIds = if (checked) ids + child.id else ids - child.id))
+                },
+                label = child.name,
+            )
+        }
         Text(
             text = "Configurations: ${settings.configurationIds.size}",
             color = LocalIntelliJColors.current.textMuted,

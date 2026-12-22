@@ -1436,7 +1436,14 @@ public class ConfigurationViewModel internal constructor(
     }
 
     private fun createNewConfiguration(type: ConfigurationType) {
-        val newConfig = createConfigurationForType(type, defaultNameForType(type))
+        val template = currentState.configurations.firstOrNull { it.type == type && it.useAsTemplate }
+        val newConfig =
+            template?.copy(
+                id = ConfigurationId.generate(),
+                name = defaultNameForType(type),
+                useAsTemplate = false,
+                isTemporary = false,
+            ) ?: createConfigurationForType(type, defaultNameForType(type))
         openDialog(newConfig)
     }
 

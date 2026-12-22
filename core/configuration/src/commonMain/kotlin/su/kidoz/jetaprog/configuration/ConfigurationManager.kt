@@ -87,7 +87,7 @@ public class ConfigurationManager(
                 val temps = state.temporaryConfigurations
                 if (temps.size >= ConfigurationState.MAX_TEMPORARY_CONFIGURATIONS) {
                     // Remove oldest temporary
-                    val oldest = temps.last()
+                    val oldest = temps.first()
                     state.configurations.filter { it.id != oldest.id } + configuration
                 } else {
                     state.configurations + configuration
@@ -164,6 +164,7 @@ public class ConfigurationManager(
             original.copy(
                 id = ConfigurationId.generate(),
                 name = generateUniqueName(original.name),
+                useAsTemplate = false,
                 isTemporary = false,
             )
 
@@ -314,10 +315,18 @@ public class ConfigurationManager(
                 configurations =
                     proposed.configurations.map { config ->
                         val local = config.settings as? TomcatLocalSettings
-                        if (server != null && local?.serverName == server.serverName) {
-                            config.copy(settings = local.copy(tomcatHome = server.tomcatHome))
+                        val linked =
+                            if (server != null && local?.serverName == server.serverName) {
+                                config.copy(settings = local.copy(tomcatHome = server.tomcatHome))
+                            } else {
+                                config
+                            }
+                        if (selected?.useAsTemplate == true && selected.type == config.type &&
+                            config.id != selected.id
+                        ) {
+                            linked.copy(useAsTemplate = false)
                         } else {
-                            config
+                            linked
                         }
                     },
             )

@@ -207,6 +207,7 @@ public data class RunConfiguration(
     val storeAsProjectFile: Boolean = true,
     /** Optional folder for grouping configurations. */
     val folderName: String? = null,
+    val useAsTemplate: Boolean = false,
 )
 
 /**

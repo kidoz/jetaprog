@@ -265,6 +265,10 @@ logpoint support, the outlined diamond’s tooltip explains why logging is inact
 
 ### Run configurations and Tomcat
 
+Open **Edit run configurations** from the toolbar. Use **+** to add a configuration.
+You can group configurations in folders, duplicate an entry, or use one as the defaults
+for new configurations of that type. **Compound** launches a selection in sequence or together.
+
 1. Choose **Tomcat Local**. Set Tomcat home to an unpacked installation containing
    `bin/bootstrap.jar`. Give the installation a name to reuse it across project configurations.
    Editing the home for that name updates its other references. Select a Java home if needed.
