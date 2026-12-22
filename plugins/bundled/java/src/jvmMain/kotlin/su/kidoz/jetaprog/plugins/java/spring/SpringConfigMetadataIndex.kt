@@ -24,6 +24,8 @@ public data class SpringConfigProperty(
     val description: String? = null,
     /** Default value rendered as text, when declared. */
     val defaultValue: String? = null,
+    val deprecation: String? = null,
+    val hints: Map<String, String?> = emptyMap(),
 )
 
 /**
@@ -34,10 +36,27 @@ public data class SpringConfigProperty(
  * uses — plus a small built-in set of common keys so completion works before the
  * build import provides a classpath.
  */
-public class SpringConfigMetadataIndex {
+public class SpringConfigMetadataIndex(
+    private val boot: Boolean = true,
+    private val micronaut: Boolean = false,
+) {
+    private fun defaults(): Map<String, SpringConfigProperty> =
+        buildMap {
+            if (boot) putAll(builtinProperties())
+            if (micronaut) {
+                put(
+                    "micronaut.application.name",
+                    SpringConfigProperty("micronaut.application.name", "java.lang.String"),
+                )
+                put("micronaut.server.port", SpringConfigProperty("micronaut.server.port", "int"))
+            }
+        }
+
     private val mutex = Mutex()
-    private var properties: Map<String, SpringConfigProperty> = builtinProperties()
-    private var loadedJars: Set<String> = emptySet()
+
+    @Volatile
+    private var properties: Map<String, SpringConfigProperty> = defaults()
+    private var loadedFiles = emptyList<Triple<String, Long, Long>>()
 
     /**
      * Loads metadata from any classpath jars not read yet. Cheap when the classpath
@@ -46,12 +65,23 @@ public class SpringConfigMetadataIndex {
     public suspend fun ensureLoaded(classpathJars: List<String>): Unit =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val jars = classpathJars.toSet()
-                if (jars == loadedJars) return@withLock
-                val collected = builtinProperties().toMutableMap()
-                jars.forEach { jarPath -> collectFromJar(jarPath, collected) }
-                properties = collected
-                loadedJars = jars
+                val files =
+                    classpathJars.distinct().flatMap { path ->
+                        val file = File(path)
+                        if (file.isDirectory) METADATA_ENTRIES.map(file::resolve) else listOf(file)
+                    }
+                val stamps = files.map { Triple(it.path, it.lastModified(), it.length()) }
+                if (stamps == loadedFiles) return@withLock
+                val collected = mutableMapOf<String, SpringConfigProperty>()
+                files.forEach { file ->
+                    if (file.name.endsWith(".json") && file.isFile && file.length() <= MAX_BYTES) {
+                        runCatching { file.readText() }.getOrNull()?.let { parseMetadata(it, collected) }
+                    } else {
+                        collectFromJar(file.path, collected)
+                    }
+                }
+                properties = defaults() + collected
+                loadedFiles = stamps
             }
         }
 
@@ -81,7 +111,8 @@ public class SpringConfigMetadataIndex {
             ZipFile(file).use { zip ->
                 for (entryName in METADATA_ENTRIES) {
                     val entry = zip.getEntry(entryName) ?: continue
-                    val text = zip.getInputStream(entry).bufferedReader().readText()
+                    if (entry.size !in 0..MAX_BYTES) continue
+                    val text = zip.getInputStream(entry).bufferedReader().use { it.readText() }
                     parseMetadata(text, into)
                 }
             }
@@ -95,7 +126,7 @@ public class SpringConfigMetadataIndex {
         into: MutableMap<String, SpringConfigProperty>,
     ) {
         val root = runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject ?: return
-        val declared = root["properties"] as? JsonArray ?: return
+        val declared = (root["properties"] as? JsonArray).orEmpty()
         for (element in declared) {
             val property = element as? JsonObject ?: continue
             val name = property.string("name") ?: continue
@@ -103,17 +134,36 @@ public class SpringConfigMetadataIndex {
                 into[name] =
                     SpringConfigProperty(
                         name = name,
+                        deprecation =
+                            (property["deprecation"] as? JsonObject)?.let {
+                                listOfNotNull(
+                                    it.string("reason"),
+                                    it.string("replacement"),
+                                ).joinToString(" ").ifBlank { "Deprecated" }
+                            },
                         type = property.string("type"),
                         description = property.string("description"),
                         defaultValue = (property["defaultValue"] as? JsonPrimitive)?.content,
                     )
             }
         }
+        for (element in (root["hints"] as? JsonArray).orEmpty()) {
+            val hint = element as? JsonObject ?: continue
+            val key = hint.string("name") ?: continue
+            val property = into[key] ?: continue
+            val values =
+                (hint["values"] as? JsonArray).orEmpty().mapNotNull { item ->
+                    val value = item as? JsonObject ?: return@mapNotNull null
+                    value.string("value")?.let { it to value.string("description") }
+                }
+            if (values.isNotEmpty()) into[key] = property.copy(hints = property.hints + values)
+        }
     }
 
     private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.content
 
     private companion object {
+        const val MAX_BYTES = 8_388_608L
         val METADATA_ENTRIES =
             listOf(
                 "META-INF/spring-configuration-metadata.json",

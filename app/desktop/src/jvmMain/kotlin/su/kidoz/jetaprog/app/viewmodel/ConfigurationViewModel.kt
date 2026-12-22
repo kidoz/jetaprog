@@ -1687,8 +1687,9 @@ public class ConfigurationViewModel internal constructor(
     private fun detectJavaBuildExecutable(buildTool: JavaBuildTool): String? {
         if (projectPath.isBlank() || buildTool == JavaBuildTool.GRADLE) return null
         val root = File(projectPath)
-        return File(root, "mvnw").takeIf(File::exists)?.absolutePath
-            ?: File(root, "mvnw.cmd").takeIf(File::exists)?.absolutePath
+        return su.kidoz.jetaprog.build.maven
+            .mavenLauncher(root)
+            .takeUnless { it == "mvn" }
     }
 
     private fun detectJavaMainClass(buildTool: JavaBuildTool): String? {

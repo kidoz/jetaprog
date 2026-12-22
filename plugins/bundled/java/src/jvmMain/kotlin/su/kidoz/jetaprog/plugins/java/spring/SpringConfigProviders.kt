@@ -25,7 +25,32 @@ public class SpringConfigCompletionProvider(
         context: CompletionContext,
     ): CompletionList? {
         index.ensureLoaded(classpathJars())
-        return if (SpringConfigDocuments.isPropertiesFile(document)) {
+        val line = document.getLine(position.line)
+        val before = line.take(position.column.coerceIn(0, line.length))
+        val properties = SpringConfigDocuments.isPropertiesFile(document)
+        val separator = if (properties) before.indexOfAny(charArrayOf('=', ':')) else before.indexOf(':')
+        if (separator >= 0) {
+            val key =
+                if (properties) {
+                    SpringConfigDocuments.propertiesKeyAt(document, position.line)
+                } else {
+                    SpringConfigDocuments.yamlKeyAt(document, position.line)
+                } ?: return null
+            val property = index.find(key) ?: return null
+            val prefix = before.substring(separator + 1).trimStart()
+            val hints =
+                if (property.hints.isEmpty() && property.type in setOf("boolean", "java.lang.Boolean")) {
+                    mapOf("true" to null, "false" to null)
+                } else {
+                    property.hints
+                }
+            val items =
+                hints.filterKeys { it.startsWith(prefix, ignoreCase = true) }.map { (value, description) ->
+                    CompletionItem(label = value, kind = CompletionItemKind.Value, documentation = description)
+                }
+            return if (items.isEmpty()) null else CompletionList(items)
+        }
+        return if (properties) {
             completeProperties(document, position)
         } else {
             completeYaml(document, position)
@@ -115,6 +140,7 @@ public class SpringConfigHoverProvider(
 private fun SpringConfigProperty.renderDocumentation(): String =
     buildString {
         append("`").append(name).append("`")
+        deprecation?.let { append("\n\nDeprecated: ").append(it) }
         type?.let { append("\n\n").append(it) }
         description?.let { append("\n\n").append(it) }
         defaultValue?.let { append("\n\nDefault: `").append(it).append("`") }

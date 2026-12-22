@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import su.kidoz.jetaprog.build.gradle.importer.GradleImportModel
+import su.kidoz.jetaprog.build.maven.MavenProject
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.language.LanguageDefinitionRegistry
 import su.kidoz.jetaprog.plugins.api.services.LanguageLevel
@@ -97,6 +98,16 @@ internal class SessionJavaLevels(
                 active.imported(result)
                 current.value = active.levels.value
             }
+        }
+    }
+
+    suspend fun mavenImported(project: MavenProject?) {
+        if (project == null && !started) return
+        awaitLevels()
+        lock.withLock {
+            val active = checkNotNull(index)
+            active.mavenImported(project)
+            current.value = active.levels.value
         }
     }
 

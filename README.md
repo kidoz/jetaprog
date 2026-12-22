@@ -50,9 +50,19 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
   and applies it as one undoable edit.
 - Per-language code formatting (format on demand)
 
+### Maven and JVM frameworks
+- Open a folder containing `pom.xml` and choose **Build → Maven Projects and Dependencies...**.
+  **Sync Maven** resolves the modules, dependency trees, managed versions and classpaths.
+  Use **Compile and sync** if a sibling dependency has no build output.
+- Build the selected module with its prerequisites, preview direct dependency changes
+  and run or debug a Java, Spring Boot or Micronaut application. The **Run** tab
+  accepts Spring profiles or Micronaut environments separately from Maven profiles.
+- **Beans and routes** links to Java, Kotlin and XML source candidates.
+  Configuration completion and hover use the current module's metadata.
+
 ### Language intelligence
 - LSP client with a hybrid model: fast in-process providers with LSP fallback
-- Bundled language plugins: **Kotlin, Java (+Spring), Python, Rust, Vala, Go,
+- Bundled language plugins: **Kotlin, Java (+Spring and Micronaut), Python, Rust, Vala, Go,
   JavaScript/TypeScript, C/C++ (clangd), .NET (Roslyn), just** — with framework
   sub-plugins for Spring Boot, Kotlin Multiplatform, Entity Framework Core, and DotProlog
 - Editor syntax support for Markdown, TOML, XML, Meson, Prolog, MSBuild, and more

@@ -5,6 +5,8 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.plugins.api.services.CompletionContext
+import su.kidoz.jetaprog.plugins.api.services.CompletionTriggerKind
 import su.kidoz.jetaprog.plugins.api.services.TextDocument
 import java.io.File
 import java.util.zip.ZipEntry
@@ -95,6 +97,61 @@ class SpringConfigTest {
             val index = SpringConfigMetadataIndex()
             index.ensureLoaded(emptyList())
             assertTrue(index.withPrefix("server.po").any { it.name == "server.port" })
+        }
+
+    @Test
+    fun micronautMetadataUsesItsOwnDefaultsAndRefreshesInPlace() =
+        runTest {
+            val dir =
+                java.nio.file.Files
+                    .createTempDirectory("config")
+                    .toFile()
+            try {
+                val index = SpringConfigMetadataIndex(boot = false, micronaut = true)
+                val file = dir.resolve("META-INF/spring-configuration-metadata.json")
+                file.parentFile.mkdir()
+                file.writeText("""{"properties":[{"name":"micronaut.server.port","type":"actual"}]}""")
+                index.ensureLoaded(listOf(dir.path))
+                assertNull(index.find("server.port"))
+                assertEquals("actual", index.find("micronaut.server.port")?.type)
+                file.writeText("""{"properties":[{"name":"app.mode","type":"enum"}]}""")
+                index.ensureLoaded(listOf(dir.path))
+                assertEquals("enum", index.find("app.mode")?.type)
+                assertEquals("int", index.find("micronaut.server.port")?.type)
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun metadataSuggestsOnlyMatchingValues() =
+        runTest {
+            val dir =
+                java.nio.file.Files
+                    .createTempDirectory("hints")
+                    .toFile()
+            try {
+                val file = dir.resolve("META-INF/spring-configuration-metadata.json")
+                file.parentFile.mkdir()
+                file.writeText(
+                    """
+                    {"properties":[{"name":"app.mode","deprecation":{"replacement":"app.choice"}}],
+                    "hints":[{"name":"app.mode","values":[{"value":"safe"},{"value":"fast"}]}]}
+                    """.trimIndent(),
+                )
+                val index = SpringConfigMetadataIndex()
+                val provider = SpringConfigCompletionProvider(index) { listOf(dir.path) }
+                val context = CompletionContext(CompletionTriggerKind.Invoked)
+                val properties = FakeDocument("app.mode=s", "application.properties")
+                val yaml = FakeDocument("app:\n  mode: f", "application.yml")
+                val first = provider.provideCompletionItems(properties, TextPosition(0, 10), context)
+                val second = provider.provideCompletionItems(yaml, TextPosition(1, 9), context)
+                assertEquals("safe", first?.items?.single()?.label)
+                assertEquals("fast", second?.items?.single()?.label)
+                assertEquals("app.choice", index.find("app.mode")?.deprecation)
+            } finally {
+                dir.deleteRecursively()
+            }
         }
 
     @Test

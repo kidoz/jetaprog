@@ -7,10 +7,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import su.kidoz.jetaprog.build.dotnet.DotNetDiscovery
 import su.kidoz.jetaprog.build.dotnet.DotNetWorkspace
+import su.kidoz.jetaprog.build.maven.mavenWrapperName
+import su.kidoz.jetaprog.build.maven.readMavenModule
 import su.kidoz.jetaprog.build.python.PythonBuildTool
 import su.kidoz.jetaprog.build.python.PythonProjects
 import su.kidoz.jetaprog.configuration.NodePackageManager
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import java.io.File
 
 /**
  * Detects project type based on files present in the project directory.
@@ -115,6 +118,8 @@ public class ProjectDetector(
 
         val content = fileSystem.readText(pom).getOrNull().orEmpty()
         val projectContent = content.replace(MAVEN_PARENT_BLOCK_PATTERN, "")
+        val module = runCatching { readMavenModule(File(projectPath), content) }.getOrNull()
+        val frameworkGoal = module?.runGoals()?.firstOrNull { it.endsWith(":run") }
         val projectName =
             MAVEN_ARTIFACT_PATTERN
                 .find(projectContent)
@@ -127,16 +132,14 @@ public class ProjectDetector(
                 ?.groupValues
                 ?.get(1)
                 ?.trim()
+                ?.takeUnless { it.contains('$') || module?.packaging == "pom" }
         val isJavaProject =
             fileSystem.exists("$projectPath/src/main/java") ||
+                fileSystem.exists("$projectPath/src/main/kotlin") ||
                 content.contains("maven-compiler-plugin") ||
                 content.contains("maven.compiler.source")
-        val executable =
-            when {
-                fileSystem.exists("$projectPath/mvnw") -> "$projectPath/mvnw"
-                fileSystem.exists("$projectPath/mvnw.cmd") -> "$projectPath/mvnw.cmd"
-                else -> "mvn"
-            }
+        val wrapper = "$projectPath/${mavenWrapperName()}"
+        val executable = if (fileSystem.exists(wrapper)) wrapper else "mvn"
 
         return DetectedProject(
             type = ProjectType.MAVEN,
@@ -147,7 +150,8 @@ public class ProjectDetector(
             metadata =
                 buildMap {
                     if (isJavaProject) put(JAVA_PROJECT_METADATA_KEY, "true")
-                    if (mainClass != null) put(JAVA_RUNNABLE_METADATA_KEY, "true")
+                    if (mainClass != null || frameworkGoal != null) put(JAVA_RUNNABLE_METADATA_KEY, "true")
+                    frameworkGoal?.let { put(MAVEN_GOAL_METADATA_KEY, it) }
                     mainClass?.let { put(JAVA_MAIN_CLASS_METADATA_KEY, it) }
                     put(JAVA_EXECUTABLE_METADATA_KEY, executable)
                 },

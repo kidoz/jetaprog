@@ -65,6 +65,7 @@ kotlin {
                 implementation(projects.buildSystem.cargo)
                 implementation(project(":build-system:dotnet"))
                 implementation(projects.buildSystem.gradle)
+                implementation(projects.buildSystem.maven)
                 implementation(projects.lsp.client)
                 implementation(projects.lsp.protocol)
                 implementation(project(":lsp:server"))
@@ -124,6 +125,20 @@ tasks.register<Test>("uiTest") {
     systemProperty("java.awt.headless", "true")
     systemProperty("skiko.renderApi", "SOFTWARE")
     outputs.dir(artifacts)
+}
+
+// The Maven fixture exercises sync and editor activation with a private local repository.
+tasks.register<Test>("mavenWorkspaceTest") {
+    group = "verification"
+    description = "Checks Maven imports, framework completion and the Maven dialog."
+    val desktopTests = tasks.named<Test>("jvmTest").get()
+    testClassesDirs = desktopTests.testClassesDirs
+    classpath = desktopTests.classpath
+    javaLauncher.set(desktopTests.javaLauncher)
+    useJUnitPlatform()
+    filter { includeTestsMatching("su.kidoz.jetaprog.app.maven.*") }
+    systemProperty("java.awt.headless", "true")
+    systemProperty("skiko.renderApi", "SOFTWARE")
 }
 
 // Real provider calls are explicitly opt-in and use disposable Git checkouts.

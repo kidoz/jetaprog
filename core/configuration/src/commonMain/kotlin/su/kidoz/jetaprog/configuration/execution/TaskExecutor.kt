@@ -4,6 +4,7 @@ import su.kidoz.jetaprog.configuration.BeforeLaunchTask
 import su.kidoz.jetaprog.configuration.CargoProfileType
 import su.kidoz.jetaprog.configuration.gradleCommand
 import su.kidoz.jetaprog.configuration.managerProblem
+import su.kidoz.jetaprog.configuration.mavenCommand
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 
 /**
@@ -82,6 +83,7 @@ public class TaskExecutor(
             listOf(
                 "build.gradle.kts",
                 "build.gradle",
+                "pom.xml",
                 "Cargo.toml",
                 "meson.build",
                 "pyproject.toml",
@@ -90,6 +92,7 @@ public class TaskExecutor(
         val command =
             when (buildFile) {
                 "build.gradle.kts", "build.gradle" -> listOf(gradleCommand(workspacePath), "build")
+                "pom.xml" -> listOf(mavenCommand(workspacePath), "package")
                 "Cargo.toml" -> listOf("cargo", "build")
                 "meson.build" -> listOf("meson", "compile", "-C", "builddir")
                 "pyproject.toml" -> listOf("python", "-m", "build")

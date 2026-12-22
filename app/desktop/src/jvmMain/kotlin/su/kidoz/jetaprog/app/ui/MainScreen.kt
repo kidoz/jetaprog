@@ -102,6 +102,7 @@ import su.kidoz.jetaprog.app.library.Capture
 import su.kidoz.jetaprog.app.library.LibraryIntent
 import su.kidoz.jetaprog.app.library.LibraryKind
 import su.kidoz.jetaprog.app.library.LibraryPanel
+import su.kidoz.jetaprog.app.maven.MavenDialog
 import su.kidoz.jetaprog.app.notification.Notification
 import su.kidoz.jetaprog.app.notification.NotificationAction
 import su.kidoz.jetaprog.app.notification.NotificationSeverity
@@ -617,6 +618,14 @@ private fun MainScreenContent(
         .collectAsState()
         .value
         ?.let { NuGetDialog(it, session.dotNet, session.projectPath) }
+    val buildApproval by app.gradleApprovals.requests.collectAsState()
+    if (buildApproval == null) {
+        MavenDialog(session.maven, session.configurationViewModel::dispatch) { file, line ->
+            session.editorViewModel.dispatch(
+                EditorIntent.NavigateTo(path = file.path, position = TextPosition(line, 0)),
+            )
+        }
+    }
     val pythonEnabled by session.pythonEnabled.collectAsState()
     val pythonTools by session.pythonTools.collectAsState()
     val python = pythonTools?.state?.collectAsState()?.value
@@ -3643,6 +3652,7 @@ private fun IntelliJMenuBar(
             entries =
                 listOf(
                     MenuEntry("Toggle Build Tool Window", onClick = onToggleBuildTab),
+                    MenuEntry("Maven Projects and Dependencies...", onClick = session.maven::open),
                     null,
                     MenuEntry(
                         "Build Project",

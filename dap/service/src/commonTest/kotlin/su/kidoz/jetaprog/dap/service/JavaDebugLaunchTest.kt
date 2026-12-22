@@ -64,6 +64,28 @@ class JavaDebugLaunchTest {
         assertTrue(mavenOptions.contains("address=127.0.0.1:5005"))
     }
 
+    @Test
+    fun frameworkDebugTargetsApplicationJvm() {
+        for (task in listOf("spring-boot:run", "mn:run")) {
+            val settings =
+                ConfigurationSettings.Java(
+                    command = JavaCommand.DEBUG,
+                    buildTool = JavaBuildTool.MAVEN,
+                    task = task,
+                    executable = "/workspace/mvnw",
+                    jvmArguments = listOf("-Xmx256m"),
+                )
+            val launch = service.buildJavaLaunchArgs(settings, "/workspace").getOrThrow()
+            assertTrue("MAVEN_OPTS" !in launch.env.orEmpty())
+            if (task == "mn:run") {
+                assertTrue("-Dmn.debug.suspend=true" in launch.args.orEmpty())
+                assertTrue("-Dmn.debug.host=127.0.0.1" in launch.args.orEmpty())
+            } else {
+                assertTrue(launch.args.orEmpty().any { it.contains("address=127.0.0.1:5005") })
+            }
+        }
+    }
+
     private object UnusedProcessExecutor : ProcessExecutor {
         override suspend fun execute(
             command: List<String>,

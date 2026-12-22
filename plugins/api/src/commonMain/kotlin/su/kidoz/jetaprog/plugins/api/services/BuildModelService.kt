@@ -23,6 +23,9 @@ public data class BuildDependency(
  * configuration metadata out of jars on the classpath).
  */
 public interface BuildModelService {
+    /** Owning JVM module only. Unknown ownership must never expose unrelated workspace artifacts. */
+    public suspend fun jvmModule(filePath: String): JvmModule? = null
+
     /** Editor language level for an absolute file path, or null when unknown. */
     public fun languageLevel(
         filePath: String,
@@ -53,6 +56,16 @@ public interface BuildModelService {
      */
     public suspend fun classpathJars(): List<String>
 }
+
+/** Classpath visible to one document. Outputs include generated configuration metadata. */
+public data class JvmModule(
+    val directory: String,
+    val dependencies: List<BuildDependency>,
+    val classpath: List<String>,
+    val outputs: List<String> = emptyList(),
+    val test: Boolean = false,
+    val estimated: Boolean = false,
+)
 
 /** A file's effective editor language level and the evidence behind it. */
 public data class LanguageLevel(

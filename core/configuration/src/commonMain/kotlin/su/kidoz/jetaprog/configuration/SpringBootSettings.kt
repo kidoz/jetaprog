@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.configuration
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * Spring Boot application configuration settings.
@@ -43,6 +44,8 @@ public data class SpringBootSettings(
     val useGradleTask: Boolean = false,
     /** Gradle task to use if useGradleTask is true. */
     val gradleTask: String = "bootRun",
+    @Transient
+    val runtimeClasspath: List<String> = emptyList(),
 ) : ConfigurationSettings {
     /**
      * Build Spring profiles argument.
@@ -60,7 +63,7 @@ public data class SpringBootSettings(
     public fun buildDebugArgs(): String =
         if (enableDebug) {
             val suspend = if (debugSuspend) "y" else "n"
-            "-agentlib:jdwp=transport=dt_socket,server=y,suspend=$suspend,address=*:$debugPort"
+            "-agentlib:jdwp=transport=dt_socket,server=y,suspend=$suspend,address=127.0.0.1:$debugPort"
         } else {
             ""
         }

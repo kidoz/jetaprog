@@ -150,6 +150,11 @@ internal object BuiltinLanguageDefinitions {
                 aliases = listOf("JSON"),
             ),
             LanguageDefinition(
+                id = LanguageId("properties"),
+                extensions = listOf("properties"),
+                aliases = listOf("Properties"),
+            ),
+            LanguageDefinition(
                 id = LanguageId.YAML,
                 extensions = listOf("yaml", "yml"),
                 aliases = listOf("YAML"),

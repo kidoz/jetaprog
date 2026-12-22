@@ -67,6 +67,7 @@ public data class DetectedProject(
 
 internal const val NODE_PACKAGE_MANAGER_METADATA_KEY: String = "node.packageManager"
 internal const val NODE_SCRIPT_METADATA_PREFIX: String = "node.script."
+internal const val MAVEN_GOAL_METADATA_KEY: String = "maven.goal"
 internal const val JAVA_PROJECT_METADATA_KEY: String = "java.project"
 internal const val JAVA_RUNNABLE_METADATA_KEY: String = "java.runnable"
 internal const val JAVA_MAIN_CLASS_METADATA_KEY: String = "java.mainClass"

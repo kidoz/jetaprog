@@ -514,6 +514,14 @@ public class JetaProgApplication(
                             "Allow evaluation and automatic refresh for this session only if you trust these files.",
                 )
             },
+            approveMaven = {
+                gradleApprovals.confirm(
+                    title = "Allow Maven for this project?",
+                    message =
+                        "Maven wrappers, plugins and extensions can execute code from $projectPath. " +
+                            "Allow sync and builds for this session only if you trust this project.",
+                )
+            },
             approveGradle = {
                 gradleApprovals.confirm(
                     title = "Allow Gradle for this project?",

@@ -134,7 +134,12 @@ internal class ProjectPluginScan(
         val wanted = markers.filterValues { globs -> globs.any { it in matches } }.keys.toMutableSet()
 
         if (SpringPlugin.PLUGIN_ID in wanted &&
-            (!springConfigurationOpen || !build.hasDependency("org.springframework.boot"))
+            (
+                !springConfigurationOpen || (
+                    !build.hasDependency("org.springframework.boot") &&
+                        !build.hasDependency("io.micronaut")
+                )
+            )
         ) {
             wanted.remove(SpringPlugin.PLUGIN_ID)
         }
@@ -295,7 +300,7 @@ internal class ProjectPlugins(
         if (id !in demand.workspace) return null
         if (id == SpringPlugin.PLUGIN_ID && !hasSpringConfiguration(demand.documents)) return null
         return when (id) {
-            SpringPlugin.PLUGIN_ID -> "Open Spring Boot configuration"
+            SpringPlugin.PLUGIN_ID -> "Open Spring Boot or Micronaut configuration"
             else -> "Matching workspace files"
         }
     }

@@ -71,6 +71,7 @@ import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.library.LibraryIntent
 import su.kidoz.jetaprog.app.library.LibraryStore
 import su.kidoz.jetaprog.app.library.LibraryViewModel
+import su.kidoz.jetaprog.app.maven.ProjectMaven
 import su.kidoz.jetaprog.app.mcp.McpConnections
 import su.kidoz.jetaprog.app.navigation.DefaultNavigationService
 import su.kidoz.jetaprog.app.navigation.DiskFileContentProvider
@@ -155,6 +156,7 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationManager
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
+import su.kidoz.jetaprog.configuration.JavaBuildTool
 import su.kidoz.jetaprog.configuration.JvmConfigurationStorage
 import su.kidoz.jetaprog.configuration.discovery.ConfigurationDiscovery
 import su.kidoz.jetaprog.configuration.discovery.ProjectDetector
@@ -290,6 +292,7 @@ public class ProjectSession(
     private val ideMcpEndpoint: () -> IdeMcpEndpoint? = { null },
     approveDotNet: suspend () -> Boolean = { false },
     approveGradle: suspend () -> Boolean = { false },
+    approveMaven: suspend () -> Boolean = { false },
 ) : Disposable {
     private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val libraryDelegate =
@@ -319,6 +322,20 @@ public class ProjectSession(
         ProjectGradle(sessionScope, projectPath, fileSystem, approveGradle) {
             JvmGradleExecutionService(processExecutor)
         }
+    internal val maven =
+        ProjectMaven(
+            sessionScope,
+            projectPath,
+            processExecutor,
+            approveMaven,
+            ::refreshMaven,
+            edited = { editorViewModel.dispatch(EditorIntent.ReloadFile(it)) },
+            dirty = { file ->
+                editorViewModel.state.value.tabs.any {
+                    (it.isDirty || it.replacementPreview != null) && File(it.uri.value.filePath()).canonicalFile == file
+                }
+            },
+        )
     private val dotNetLocator = DotNetTools()
     private val dotNetTools = { dotNetLocator.resolve(settingsService.getCurrentSettings().languages.dotNet) }
     private val executionOrchestrator = ExecutionOrchestrator(processExecutor, sessionScope, dotNetTools)
@@ -974,6 +991,14 @@ public class ProjectSession(
     internal val javaLevels = javaSupport.levels
     internal val javaLevelsStarted: Boolean get() = javaSupport.started
 
+    private fun refreshMaven() {
+        refreshPluginScope()
+        val snapshot = maven.state.value
+        sessionScope.launch {
+            javaSupport.mavenImported(snapshot.project?.takeUnless { snapshot.stale || it.problems.isNotEmpty() })
+        }
+    }
+
     internal fun requestJavaLevels() = javaSupport.request()
 
     internal suspend fun awaitJavaLevels(): JavaLevels = javaSupport.awaitLevels()
@@ -1022,6 +1047,7 @@ public class ProjectSession(
         WorkspaceBuildModelService(
             workspacePath = projectPath,
             gradleModelProvider = { gradleImportModel },
+            maven = { maven.state.value.resolved },
             dotNet = { dotNet.state.value },
             javaLevelProvider = { file ->
                 requestJavaLevels()
@@ -1292,7 +1318,19 @@ public class ProjectSession(
             dotNet = { dotNet.state.value },
             discoverPython = { pythonEnabled.value && projectPlugins.features.value.python },
             prepareTarget = { config, debug ->
-                when (config.settings) {
+                when (val settings = config.settings) {
+                    is ConfigurationSettings.Java -> {
+                        if (settings.buildTool == JavaBuildTool.MAVEN) maven.requireTrust()
+                        config
+                    }
+
+                    is su.kidoz.jetaprog.configuration.SpringBootSettings -> {
+                        maven.prepareBoot(config, settings, debug) {
+                            val path = File(projectPath).resolve(settings.modulePath).resolve("application.properties")
+                            buildModelService.jvmModule(path.path)?.classpath.orEmpty()
+                        }
+                    }
+
                     is ConfigurationSettings.Python, is ConfigurationSettings.Uv, is ConfigurationSettings.Poetry -> {
                         check(
                             pythonEnabled.value,
@@ -1618,6 +1656,7 @@ public class ProjectSession(
                 agentSessionViewModel.invalidateCheckEvidence()
             }
             val changed = File(event.path)
+            if (!event.isDirectory) maven.invalidate(changed)
             if (event.isDirectory || pluginScan.relevant(changed, event.type == FileSystemEventType.MODIFIED)) {
                 refreshPluginScope()
             }
@@ -1954,6 +1993,18 @@ public class ProjectSession(
     }
 
     private fun kotlinClasspath(filePath: String?): List<String> {
+        if (filePath != null) {
+            val file = File(projectPath).resolve(filePath).normalize()
+            val module =
+                maven.state.value.resolved
+                    ?.owner(file)
+            if (module != null && module.sources.any { file.toPath().startsWith(it.toPath()) }) {
+                val test =
+                    file.toPath().startsWith(module.directory.resolve("src/test").toPath()) ||
+                        file.toPath().startsWith(module.sources[1].toPath())
+                return module.classpaths[if (test) "test" else "compile"].orEmpty()
+            }
+        }
         val resolver = kotlinClasspathResolver ?: return emptyList()
         return filePath?.let(resolver::classpathFor) ?: resolver.workspaceClasspath()
     }
@@ -1969,6 +2020,7 @@ public class ProjectSession(
             library.dispose()
         }
         agentSessionHost.shutdown()
+        maven.cancel()
         gradle.tools.dispose()
         gradle.history.clear()
         executionOrchestrator.dispose()
@@ -2004,6 +2056,7 @@ public class ProjectSession(
         packages.dispose()
         if (libraryDelegate.isInitialized()) library.dispose()
         agentAttention.close()
+        maven.cancel()
         gradle.tools.dispose()
         gradle.history.clear()
         debugger.dispose()

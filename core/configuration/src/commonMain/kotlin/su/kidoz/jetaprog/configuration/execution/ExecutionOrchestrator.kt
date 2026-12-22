@@ -13,6 +13,7 @@ import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.DockerBuildSettings
 import su.kidoz.jetaprog.configuration.DockerComposeSettings
 import su.kidoz.jetaprog.configuration.DockerRunSettings
+import su.kidoz.jetaprog.configuration.JavaBuildTool
 import su.kidoz.jetaprog.configuration.PYTHON_ENTRY_POINT
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.configuration.SpringBootDevServerSettings
@@ -21,12 +22,13 @@ import su.kidoz.jetaprog.configuration.TomcatLocalSettings
 import su.kidoz.jetaprog.configuration.TomcatRemoteSettings
 import su.kidoz.jetaprog.configuration.gradleCommand
 import su.kidoz.jetaprog.configuration.launchEnvironment
-import su.kidoz.jetaprog.configuration.mavenCommand
+import su.kidoz.jetaprog.configuration.mavenLaunch
 import su.kidoz.jetaprog.configuration.pythonProblem
 import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.platform.process.ProcessOutput
 import su.kidoz.jetaprog.platform.process.RunningProcess
+import java.io.File
 
 /**
  * Orchestrates the execution of run configurations.
@@ -620,32 +622,11 @@ public class ExecutionOrchestrator(
         workspacePath: String,
     ): ProcessConfig {
         val workingDirectory = settings.workingDirectory ?: workspacePath
-        val command =
-            when (settings.buildTool) {
-                su.kidoz.jetaprog.configuration.JavaBuildTool.GRADLE -> {
-                    buildGradleJavaCommand(settings, workingDirectory)
-                }
-
-                su.kidoz.jetaprog.configuration.JavaBuildTool.MAVEN -> {
-                    buildMavenJavaCommand(settings, workingDirectory)
-                }
-            }
-        val environment = settings.environment.toMutableMap()
-        if (
-            settings.buildTool == su.kidoz.jetaprog.configuration.JavaBuildTool.MAVEN &&
-            settings.jvmArguments.isNotEmpty()
-        ) {
-            environment["MAVEN_OPTS"] =
-                listOfNotNull(
-                    environment["MAVEN_OPTS"]?.takeIf { it.isNotBlank() },
-                    settings.jvmArguments.joinToString(" "),
-                ).joinToString(" ")
-        }
-
+        if (settings.buildTool == JavaBuildTool.MAVEN) return settings.mavenLaunch(workspacePath)
         return ProcessConfig(
-            command = command,
+            command = buildGradleJavaCommand(settings, workingDirectory),
             workingDirectory = workingDirectory,
-            environment = environment,
+            environment = settings.environment,
         )
     }
 
@@ -665,21 +646,6 @@ public class ExecutionOrchestrator(
                 add("--args=${settings.programArguments.joinToString(" ")}")
             }
             settings.jvmArguments.forEach { add("-D$it") }
-        }
-
-    private fun buildMavenJavaCommand(
-        settings: ConfigurationSettings.Java,
-        workingDirectory: String,
-    ): List<String> =
-        buildList {
-            add(mavenCommand(workingDirectory, settings.executable))
-            addAll(settings.task.split(' ').filter(String::isNotBlank))
-            addAll(settings.buildArguments)
-            settings.mainClass?.takeIf { it.isNotBlank() }?.let { add("-Dexec.mainClass=$it") }
-            if (settings.programArguments.isNotEmpty()) {
-                add("-Dexec.args=${settings.programArguments.joinToString(" ")}")
-            }
-            settings.testFilter?.takeIf { it.isNotBlank() }?.let { add("-Dtest=$it") }
         }
 
     private fun buildDotNetBuildConfig(
@@ -861,9 +827,6 @@ public class ExecutionOrchestrator(
                     add(settings.buildDebugArgs())
                 }
 
-                // Add Spring profiles
-                settings.buildProfilesArg()?.let { add(it) }
-
                 // Add Spring properties
                 settings.springProperties.forEach { (key, value) ->
                     add("-D$key=$value")
@@ -881,8 +844,12 @@ public class ExecutionOrchestrator(
 
                 // Main class
                 add("-cp")
-                add("${settings.modulePath}/build/classes/java/main:${settings.modulePath}/build/resources/main")
+                val module = File(workspacePath).resolve(settings.modulePath)
+                val paths = listOf("classes/java/main", "classes/kotlin/main", "resources/main")
+                val outputs = paths.map { module.resolve("build/$it").absolutePath }
+                add((outputs + settings.runtimeClasspath).distinct().joinToString(File.pathSeparator))
                 add(settings.mainClass)
+                settings.buildProfilesArg()?.let { add(it) }
 
                 // Program arguments
                 if (settings.programArguments.isNotBlank()) {

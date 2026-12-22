@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.build.gradle.importer.GradleImportModel
+import su.kidoz.jetaprog.build.maven.MavenProject
 import su.kidoz.jetaprog.project.config.ModuleConfig
 import java.io.File
 
@@ -19,6 +20,7 @@ internal class JavaLevelIndex(
     private val lock = Mutex()
     private var passive = emptyList<JavaScope>()
     private var synced = emptyList<JavaScope>()
+    private var maven = emptyList<JavaScope>()
     private val current = MutableStateFlow(JavaLevels(root.invariantSeparatorsPath))
     val levels = current.asStateFlow()
 
@@ -50,6 +52,38 @@ internal class JavaLevelIndex(
             }
         }
 
+    suspend fun mavenImported(project: MavenProject?) =
+        lock.withLock {
+            maven = project?.modules?.flatMap { module ->
+                val path =
+                    module.directory
+                        .relativeTo(root)
+                        .invariantSeparatorsPath
+                        .ifEmpty { "." }
+                val release = module.release.javaRelease()
+                val version = release ?: module.source.javaRelease() ?: return@flatMap emptyList()
+                listOf("main", "test").mapIndexed { index, name ->
+                    val hint = passive.firstOrNull { it.module == path && it.name == name } ?: standardScope(path, name)
+                    val source = module.sources[index].relativeToOrNull(root)?.invariantSeparatorsPath
+                    val testOverride =
+                        name == "test" && hint.version != null &&
+                            hint.version != passive.firstOrNull { it.module == path && it.name == "main" }?.version
+                    if (testOverride) {
+                        hint
+                    } else {
+                        hint.copy(
+                            roots = (hint.roots + listOfNotNull(source)).distinct(),
+                            version = version,
+                            api = release,
+                            origin = "Maven effective POM",
+                            estimated = false,
+                        )
+                    }
+                }
+            } ?: maven.map { it.copy(stale = true) }
+            publish()
+        }
+
     private fun markStale() {
         synced = synced.map { it.copy(stale = true) }
     }
@@ -57,7 +91,7 @@ internal class JavaLevelIndex(
     private fun publish() {
         val hints = passive.associateBy { it.module to it.name }
         val scopes = hints.toMutableMap()
-        for (scope in synced) {
+        for (scope in synced + maven) {
             val key = scope.module to scope.name
             val hint = hints[key]
             scopes[key] =

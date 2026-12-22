@@ -11,14 +11,15 @@ import su.kidoz.jetaprog.configuration.ConfigurationId
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.ConfigurationType
 import su.kidoz.jetaprog.configuration.JavaBuildTool
-import su.kidoz.jetaprog.configuration.JavaCommand
 import su.kidoz.jetaprog.configuration.PYTHON_ENTRY_POINT
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.configuration.launchEnvironment
+import su.kidoz.jetaprog.configuration.mavenLaunch
 import su.kidoz.jetaprog.dap.client.DapClient
 import su.kidoz.jetaprog.dap.protocol.AttachRequestArguments
 import su.kidoz.jetaprog.dap.protocol.InitializeRequestArguments
 import su.kidoz.jetaprog.dap.protocol.LaunchRequestArguments
+import su.kidoz.jetaprog.platform.process.CommandResolver
 import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import java.io.File
@@ -493,44 +494,19 @@ public class DebugService(
         workspacePath: String,
     ): Result<LaunchRequestArguments> {
         val cwd = settings.workingDirectory ?: workspacePath
-        val mavenCommand = settings.executable ?: discoverMavenCommand(cwd)
-        val debugAgent =
-            "-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:$GRADLE_JDWP_PORT"
-        val environment = settings.environment.toMutableMap()
-        environment["MAVEN_OPTS"] =
-            listOfNotNull(
-                environment["MAVEN_OPTS"]?.takeIf { it.isNotBlank() },
-                settings.jvmArguments.takeIf { it.isNotEmpty() }?.joinToString(" "),
-                debugAgent,
-            ).joinToString(" ")
-
+        val process = settings.mavenLaunch(workspacePath, GRADLE_JDWP_PORT)
         return Result.success(
             LaunchRequestArguments(
-                program = mavenCommand,
-                args =
-                    buildList {
-                        addAll(settings.task.split(' ').filter(String::isNotBlank))
-                        addAll(settings.buildArguments)
-                        settings.mainClass?.takeIf { it.isNotBlank() }?.let { add("-Dexec.mainClass=$it") }
-                        if (settings.programArguments.isNotEmpty()) {
-                            add("-Dexec.args=${settings.programArguments.joinToString(" ")}")
-                        }
-                        settings.testFilter?.takeIf { it.isNotBlank() }?.let { add("-Dtest=$it") }
-                        if (settings.command == JavaCommand.TEST) add("-DforkCount=0")
-                    },
+                program = CommandResolver.resolve(process.command.first()),
+                args = process.command.drop(1),
                 cwd = cwd,
-                env = environment,
+                env = process.environment,
                 attachPort = GRADLE_JDWP_PORT,
                 attachHost = "127.0.0.1",
                 attachTimeoutMs = GRADLE_ATTACH_TIMEOUT_MS,
                 sourceRoots = discoverSourceRoots(cwd),
             ),
         )
-    }
-
-    private fun discoverMavenCommand(workspacePath: String): String {
-        val wrapper = File(workspacePath, if (isWindows()) "mvnw.cmd" else "mvnw")
-        return wrapper.takeIf(File::exists)?.absolutePath ?: "mvn"
     }
 
     private fun isWindows(): Boolean = System.getProperty("os.name").lowercase().contains("win")

@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.configuration
 
+import su.kidoz.jetaprog.build.maven.mavenLauncher
 import java.io.File
 
 /**
@@ -10,7 +11,7 @@ import java.io.File
  * [CommandResolver][su.kidoz.jetaprog.platform.process.CommandResolver] resolves
  * through `PATHEXT` on Windows.
  */
-internal fun gradleCommand(
+public fun gradleCommand(
     workingDirectory: String,
     executable: String? = null,
     osName: String = System.getProperty("os.name").orEmpty(),
@@ -26,16 +27,11 @@ internal fun gradleCommand(
  *
  * Prefers the project wrapper, with `mvnw.cmd` on Windows, then the `mvn` command.
  */
-internal fun mavenCommand(
+public fun mavenCommand(
     workingDirectory: String,
     executable: String? = null,
     osName: String = System.getProperty("os.name").orEmpty(),
-): String {
-    if (!executable.isNullOrBlank()) return executable
-    val wrapperName = if (isWindowsOs(osName)) MAVEN_WINDOWS_WRAPPER else MAVEN_WRAPPER
-    val wrapper = File(workingDirectory, wrapperName)
-    return if (wrapper.isFile) wrapper.absolutePath else MAVEN_COMMAND
-}
+): String = mavenLauncher(File(workingDirectory), executable, osName)
 
 /** Default Python interpreter for the host platform. */
 public fun defaultPythonInterpreter(osName: String = System.getProperty("os.name").orEmpty()): String =
@@ -48,8 +44,5 @@ internal fun isWindowsOs(osName: String = System.getProperty("os.name").orEmpty(
 private const val GRADLE_WRAPPER: String = "gradlew"
 private const val GRADLE_WINDOWS_WRAPPER: String = "gradlew.bat"
 private const val GRADLE_COMMAND: String = "gradle"
-private const val MAVEN_WRAPPER: String = "mvnw"
-private const val MAVEN_WINDOWS_WRAPPER: String = "mvnw.cmd"
-private const val MAVEN_COMMAND: String = "mvn"
 private const val WINDOWS_PYTHON_INTERPRETER: String = "python"
 private const val UNIX_PYTHON_INTERPRETER: String = "python3"

@@ -76,6 +76,7 @@ class JavaConfigurationDiscoveryTest {
                                 </project>
                                 """.trimIndent(),
                             "/workspace/mvnw" to "",
+                            "/workspace/mvnw.cmd" to "",
                         ),
                     directories = setOf("/workspace/src/main/java"),
                 )
@@ -89,8 +90,32 @@ class JavaConfigurationDiscoveryTest {
             val run = assertIs<ConfigurationSettings.Java>(configurations.first().settings)
             assertEquals(JavaBuildTool.MAVEN, run.buildTool)
             assertEquals("compile exec:java", run.task)
-            assertEquals("/workspace/mvnw", run.executable)
+            val wrapper =
+                su.kidoz.jetaprog.build.maven
+                    .mavenWrapperName()
+            assertEquals("/workspace/$wrapper", run.executable)
             assertEquals("com.example.App", run.mainClass)
+        }
+
+    @Test
+    fun discoversMavenFrameworkPluginsWithoutExplicitMain() =
+        runTest {
+            val goals = mapOf("micronaut-maven-plugin" to "mn:run", "spring-boot-maven-plugin" to "spring-boot:run")
+            for ((plugin, goal) in goals) {
+                val pom =
+                    "<project><artifactId>app</artifactId><build><plugins><plugin>" +
+                        "<artifactId>$plugin</artifactId></plugin></plugins></build></project>"
+                val files =
+                    MapFileSystem(
+                        mapOf("/workspace/pom.xml" to pom),
+                        directories = setOf("/workspace/src/main/kotlin"),
+                    )
+                val configs = ConfigurationDiscovery(ProjectDetector(files)).discoverConfigurations("/workspace")
+                assertEquals(
+                    listOf(goal, goal, "test"),
+                    configs.map { (it.settings as ConfigurationSettings.Java).task },
+                )
+            }
         }
 
     private class MapFileSystem(
