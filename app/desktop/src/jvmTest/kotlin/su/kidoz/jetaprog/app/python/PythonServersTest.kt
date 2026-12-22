@@ -113,4 +113,52 @@ class PythonServersTest {
             assertEquals("pylsp · /b", stopped.last())
             coVerify(exactly = 1) { registry.stopLspServer("pylsp · /b") }
         }
+
+    @Test
+    fun pyrightUsesVirtualEnvironmentServerExecutableAndEnvironment() =
+        runTest {
+            val root = Files.createTempDirectory("py-venv-bin").toRealPath().toFile()
+            try {
+                val bin = root.resolve(".venv/bin").apply { mkdirs() }
+                val python =
+                    bin.resolve("python").apply {
+                        writeText("")
+                        setExecutable(true)
+                    }
+                root.resolve(".venv/pyvenv.cfg").writeText("version = 3.12")
+                val langServer =
+                    bin.resolve("pyright-langserver").apply {
+                        writeText("")
+                        setExecutable(true)
+                    }
+                val registry = mockk<LanguageRegistry>(relaxUnitFun = true)
+                val open = MutableStateFlow(emptyMap<String, String>())
+                every { registry.openDocuments } returns open
+                val started = mutableListOf<LspServerConfig>()
+                coEvery { registry.registerLspServer(any(), any(), any()) } coAnswers {
+                    started += firstArg<LspServerConfig>()
+                    Disposable {}
+                }
+                val resolver = mockk<PythonEnvironments>()
+                val manifest = PythonManifest(PythonProject(root.path))
+                coEvery { resolver.locate(any()) } returns manifest
+                coEvery { resolver.resolve(any()) } returns
+                    PythonEnvironment(manifest, python.absolutePath, ".venv", "3.12", null, null, null)
+                val servers = PythonServers(registry, resolver, MutableStateFlow(0L))
+                val job = servers.start(backgroundScope)
+                runCurrent()
+                open.value = mapOf(fileUri(root.resolve("main.py").path) to "python")
+                runCurrent()
+                val pyright =
+                    started.firstOrNull { it.name.startsWith("pyright") }
+                        ?: error("Started configs: ${started.map { it.name }}")
+                assertEquals(langServer.absolutePath, pyright.command.first())
+                assertEquals(root.resolve(".venv").absolutePath, pyright.environment["VIRTUAL_ENV"])
+                assertTrue(pyright.environment["PATH"].orEmpty().startsWith(bin.absolutePath))
+                assertEquals(python.absolutePath, (pyright.settings?.get("python") as Map<*, *>)["pythonPath"])
+                job.cancelAndJoin()
+            } finally {
+                root.deleteRecursively()
+            }
+        }
 }
