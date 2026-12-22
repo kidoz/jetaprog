@@ -150,11 +150,10 @@ class CSharpCodeAssistTest {
                 assertTrue(levelIdx >= 0 && config.args[levelIdx + 1] == "Debug")
                 val logIdx = config.args.indexOf("--extensionLogDirectory")
                 assertTrue(logIdx >= 0 && config.args[logIdx + 1] == "/tmp/roslyn-logs-test")
-                assertEquals("visualbasic", config.languageIdOverrides["vb"])
                 assertEquals(0, config.initializationOptions["autoLoadProjects"])
                 assertTrue(config.settings.isNotEmpty())
                 val languages = config.documentSelector.languages.map { it.value }
-                assertTrue("csharp" in languages && "razor" in languages && "vb" in languages, "$languages")
+                assertEquals(listOf("csharp", "razor"), languages)
             } finally {
                 plugin.deactivate()
             }

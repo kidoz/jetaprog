@@ -11,4 +11,5 @@ public data class DotNetToolchain(
     val fsautomation: String = "fsautomation",
     val logDirectory: String? = null,
     val roslynLogLevel: String = "Warning",
+    val inlayHintsEnabled: Boolean = true,
 )

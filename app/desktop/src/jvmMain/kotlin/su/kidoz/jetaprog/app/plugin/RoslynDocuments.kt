@@ -17,7 +17,7 @@ import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
 import su.kidoz.jetaprog.plugins.support.LanguageRegistry
 import java.io.File
 
-private val ROSLYN_LANGUAGES = setOf("csharp", "razor", "vb")
+private val ROSLYN_LANGUAGES = setOf("csharp", "razor")
 
 /**
  * Route C# files belonging to the selected, evaluated build (including linked sources),

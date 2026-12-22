@@ -96,6 +96,7 @@ internal class DotNetTools(
             ilspy = find(settings.ilspy, "ilspycmd"),
             logDirectory = File(System.getProperty("java.io.tmpdir"), "jetaprog-roslyn-logs").path,
             roslynLogLevel = settings.roslynLogLevel.ifBlank { "Warning" },
+            inlayHintsEnabled = settings.inlayHintsEnabled,
         )
     }
 

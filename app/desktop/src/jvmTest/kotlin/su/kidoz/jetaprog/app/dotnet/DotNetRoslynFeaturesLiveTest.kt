@@ -6,7 +6,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -27,7 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** Live Roslyn LSP test for C# semantic tokens/inlay hints/usings, Razor symbols, and VB via visualbasic ID. */
+/** Live Roslyn LSP test for C# semantic tokens/inlay hints/usings and Razor symbols. */
 @EnabledIfEnvironmentVariable(named = "JETAPROG_ROSLYN", matches = ".+")
 class DotNetRoslynFeaturesLiveTest {
     @Test
@@ -64,10 +63,7 @@ class DotNetRoslynFeaturesLiveTest {
                 razorFile.writeText(
                     "@page \"/widget\"\n<h1>Hello @name</h1>\n@code { private string name = \"World\"; public int Count { get; set; } }\n",
                 )
-                val vbFile = vbDir.resolve("Greeter.vb")
-                vbFile.writeText(
-                    "Public Class Greeter\n    Public Function Greet() As String\n        Return \"hi\"\n    End Function\nEnd Class\n",
-                )
+                vbDir.resolve("Greeter.vb").writeText("Module Module1\nEnd Module\n")
                 root.dotnet("build", solution.absolutePath, "-v:q")
 
                 val name = "roslyn-language-server"
@@ -78,10 +74,11 @@ class DotNetRoslynFeaturesLiveTest {
                         command = listOf(executable, "--stdio", "--telemetryLevel", "off", "--logLevel", "Warning"),
                         workingDirectory = root.path,
                         initializationOptions = mapOf("autoLoadProjects" to 0),
-                        languageIds = listOf("csharp", "razor", "vb"),
+                        languageIds = listOf("csharp", "razor"),
                         pullDiagnostics = true,
-                        settings = mapOf("csharp" to emptyMap<String, Any>()),
-                        languageIdOverrides = mapOf("vb" to "visualbasic"),
+                        settings =
+                            su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
+                                .roslynWorkspaceSettings(true),
                     )
                 registry.registerLspServer(config, fileUri(root.path), listOf(root.path))
                 registry.notifyExtension(
@@ -109,7 +106,7 @@ class DotNetRoslynFeaturesLiveTest {
                 assertTrue(semantic.second.isNotEmpty())
 
                 val csDoc = SnapshotTextDocument.of(csFile.path, LanguageId.CSHARP, csSource)
-                val hints = registry.provideInlayHints(csDoc, TextRange(TextPosition(4, 0), TextPosition(5, 0)))
+                val hints = registry.provideInlayHints(csDoc, TextRange(TextPosition(4, 0), TextPosition(7, 0)))
                 assertTrue(hints.isNotEmpty(), "expected Roslyn inlay hints on local declaration")
 
                 val codeActions =
@@ -124,24 +121,21 @@ class DotNetRoslynFeaturesLiveTest {
                 )
                 val sortUsings = codeActions.first { it.title == "Sort Usings" }
                 val edit = assertNotNull(sortUsings.resolveEdit?.invoke() ?: sortUsings.edit)
-                val sortedText =
-                    edit.changes.getValue(csUri).fold(csSource) { acc, e ->
-                        val start = csDoc.offsetAt(e.range.start)
-                        val end = csDoc.offsetAt(e.range.end)
-                        acc.replaceRange(start, end, e.newText)
-                    }
+                val ranges =
+                    edit.changes
+                        .getValue(csUri)
+                        .map { e -> Triple(csDoc.offsetAt(e.range.start), csDoc.offsetAt(e.range.end), e.newText) }
+                        .sortedByDescending { it.first }
+                var sortedText = csSource
+                for ((start, end, replacement) in ranges) {
+                    sortedText = sortedText.replaceRange(start, end, replacement)
+                }
                 assertTrue(sortedText.startsWith("using System;\nusing System.IO;"), sortedText.take(80))
 
                 val razorUri = fileUri(razorFile.path)
                 registry.notifyDocumentOpened(razorUri, "razor", razorFile.readText())
                 withTimeout(60_000) {
                     while (registry.provideDocumentSymbols("razor", razorUri).none { it.name == "Count" }) delay(300)
-                }
-
-                val vbUri = fileUri(vbFile.path)
-                registry.notifyDocumentOpened(vbUri, "vb", vbFile.readText())
-                withTimeout(60_000) {
-                    while (registry.provideDocumentSymbols("vb", vbUri).none { it.name.contains("Greet") }) delay(300)
                 }
 
                 assertNotNull(registry.synchronizedServer(name, csUri, csSource))

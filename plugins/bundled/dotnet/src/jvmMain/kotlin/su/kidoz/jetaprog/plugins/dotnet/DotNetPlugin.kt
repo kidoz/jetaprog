@@ -196,12 +196,11 @@ public class DotNetPlugin(
                         documentScope = documentScope,
                         documentSelector =
                             DocumentSelector(
-                                languages = listOf(LanguageId.CSHARP, LanguageId.RAZOR, LanguageId.VB),
+                                languages = listOf(LanguageId.CSHARP, LanguageId.RAZOR),
                             ),
                         workingDirectory = workspace.project(file)?.rootPath,
                         initializationOptions = mapOf("autoLoadProjects" to 0),
-                        settings = mapOf("csharp" to emptyMap<String, Any>()),
-                        languageIdOverrides = mapOf("vb" to "visualbasic"),
+                        settings = roslynWorkspaceSettings(host.inlayHintsEnabled),
                     )
                 val server = context.languages.startLanguageServer(config)
                 client = server
@@ -391,6 +390,26 @@ public class DotNetPlugin(
                 LanguageContribution("vb", listOf(".vb"), aliases = listOf("Visual Basic", "VB")),
                 LanguageContribution("fsharp", listOf(".fs", ".fsx", ".fsi"), aliases = listOf("F#", "FSharp")),
             )
+
+        /**
+         * Workspace configuration sections consumed by Roslyn on initialized (`csharp|inlay_hints.*`).
+         * Roslyn parses each configuration result via `JsonNode.ToString()`, so values are strings.
+         */
+        public fun roslynWorkspaceSettings(inlayHintsEnabled: Boolean): Map<String, Any?> {
+            if (!inlayHintsEnabled) return mapOf("csharp" to emptyMap<String, Any>())
+            return mapOf(
+                "inlay_hints" to
+                    mapOf(
+                        "csharp_enable_inlay_hints_for_types" to "true",
+                        "csharp_enable_inlay_hints_for_implicit_variable_types" to "true",
+                        "csharp_enable_inlay_hints_for_lambda_parameter_types" to "true",
+                        "csharp_enable_inlay_hints_for_implicit_object_creation" to "true",
+                        "dotnet_enable_inlay_hints_for_parameters" to "true",
+                        "dotnet_enable_inlay_hints_for_literal_parameters" to "true",
+                        "dotnet_enable_inlay_hints_for_other_parameters" to "true",
+                    ),
+            )
+        }
 
         /** Plugin identifier used by the bundled plugin manager. */
         public const val PLUGIN_ID: String = "su.kidoz.jetaprog.dotnet"
