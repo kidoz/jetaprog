@@ -260,6 +260,16 @@ class TerminalEmulatorTest {
     }
 
     @Test
+    fun modifyOtherKeysDoesNotStyleTheClaudeCodeScreen() {
+        val emulator = TerminalEmulator()
+        emulator.accept("\u001b[>4;2m\u001b[?1049h\u001b[2J\u001b[H")
+
+        val snapshot = emulator.accept("\u001b[1mClaude Code\u001b[22m\r\n❯ prompt")
+        val styles = snapshot.styledLines.map { it.segments.single().style }
+        assertEquals(listOf(TerminalCellStyle(isBold = true), TerminalCellStyle()), styles)
+    }
+
+    @Test
     fun sgrStylesAndTrueColorArePreserved() {
         val emulator = TerminalEmulator(columns = 20, rows = 5)
 

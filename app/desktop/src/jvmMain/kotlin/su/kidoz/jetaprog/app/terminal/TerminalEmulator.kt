@@ -457,6 +457,8 @@ internal class TerminalEmulator(
             return
         }
         if (final == 'u' && sequence.startsWith('>')) return
+        // Private CSI commands such as xterm's >4;2m (modifyOtherKeys) are not text attributes.
+        if (final == 'm' && sequence.isNotEmpty() && sequence.first() in '<'..'?') return
 
         val params = parseCsiParams(sequence)
         when (final) {
