@@ -77,6 +77,7 @@ private fun PluginInputDialog(request: PluginDialogRequest.Input) {
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
             )
+            @Suppress("DEPRECATION")
             IntelliJTextField(
                 value = text,
                 onValueChange = { text = it },

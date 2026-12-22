@@ -53,6 +53,7 @@ public fun IntelliJTextField(
     error: String? = null,
     enabled: Boolean = true,
     singleLine: Boolean = true,
+    @Suppress("DEPRECATION")
     visualTransformation: VisualTransformation = VisualTransformation.None,
     inputModifier: Modifier = Modifier,
     trailingContent: (@Composable () -> Unit)? = null,
@@ -72,6 +73,7 @@ public fun IntelliJTextField(
         }
 
         // TextField
+        @Suppress("DEPRECATION")
         BasicTextField(
             value = value,
             onValueChange = onValueChange,

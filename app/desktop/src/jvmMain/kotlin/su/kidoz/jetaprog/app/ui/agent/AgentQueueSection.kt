@@ -191,6 +191,7 @@ private fun QueueItem(
                                 RoundedCornerShape(Dimensions.cornerRadiusSmall.dp),
                             ).padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
                 ) {
+                    @Suppress("DEPRECATION")
                     BasicTextField(
                         value = draft,
                         onValueChange = { onEdit(QueueEdit(item.id, it)) },

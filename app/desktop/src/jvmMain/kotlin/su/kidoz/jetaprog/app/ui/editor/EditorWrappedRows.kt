@@ -217,7 +217,14 @@ internal class WrappedRows private constructor(
             val text =
                 checkNotNull(editorParagraphs(lines, showWhitespace = showWhitespace, measureWrap = true))
                     .highlight(highlighted.spanStyles)
-            val measurer = TextMeasurer(createFontFamilyResolver(), input.density, input.layoutDirection, cacheSize = 0)
+            val measurer =
+                TextMeasurer(
+                    createFontFamilyResolver(),
+                    input.defaultLocaleList,
+                    input.density,
+                    input.layoutDirection,
+                    cacheSize = 0,
+                )
             measure(lines, measurer.measure(text, input.style, constraints = input.constraints))
         }
 

@@ -7,8 +7,8 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 **embedded MCP server** for first-class AI-agent integration.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.4.20-7F52FF.svg?logo=kotlin&logoColor=white)](https://kotlinlang.org)
-[![Compose Multiplatform](https://img.shields.io/badge/Compose-1.12.1-4285F4.svg?logo=jetpackcompose&logoColor=white)](https://www.jetbrains.com/compose-multiplatform/)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-7F52FF.svg?logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![Compose Multiplatform](https://img.shields.io/badge/Compose-1.13.0-4285F4.svg?logo=jetpackcompose&logoColor=white)](https://www.jetbrains.com/compose-multiplatform/)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-informational.svg)](#getting-started)
 
 > **Status:** under active development. The core editor, language services, build integration,
@@ -836,7 +836,7 @@ issues.
 | Area | Technology |
 |------|------------|
 | Language | Kotlin 2.5.0 (JVM target 25) |
-| UI | Compose Multiplatform 1.12.2 (Desktop) |
+| UI | Compose Multiplatform 1.13.0 (Desktop) |
 | Async | Kotlin Coroutines 1.11.0 |
 | DI | Manual constructor injection |
 | Serialization | kotlinx.serialization 1.13.0 (JSON settings/storage) |

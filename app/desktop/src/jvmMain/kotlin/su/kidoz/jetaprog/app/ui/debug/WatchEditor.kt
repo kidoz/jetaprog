@@ -122,6 +122,7 @@ internal fun WatchEditor(
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            @Suppress("DEPRECATION")
             BasicTextField(
                 value = draft,
                 onValueChange = { draft = it },

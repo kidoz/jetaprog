@@ -248,6 +248,7 @@ internal fun DatabaseConnectionDialog(
                         error = fieldError(DatabaseProfileField.USERNAME),
                         modifier = Modifier.weight(1f),
                     )
+                    @Suppress("DEPRECATION")
                     IntelliJTextField(
                         value = password,
                         onValueChange = {
@@ -554,6 +555,7 @@ private fun DatabasePasswordDialog(
                 color = LocalIntelliJColors.current.textSecondary,
                 fontSize = 12.sp,
             )
+            @Suppress("DEPRECATION")
             IntelliJTextField(
                 value = password,
                 onValueChange = { password = it },

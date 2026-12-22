@@ -33,6 +33,7 @@ private const val MAX_GAP_ROWS = 8192
  * grid while the field keeps the original text. The widest row and document end stay
  * addressable. Visible CRLF pairs map to one LF, with clicks landing before CR.
  */
+@Suppress("DEPRECATION")
 internal class EditorViewport(
     private val lines: EditorLineIndex,
     first: Int,
@@ -364,6 +365,7 @@ private fun TextLayoutResult.withSource(source: AnnotatedString): TextLayoutResu
                     density,
                     layoutDirection,
                     fontFamilyResolver,
+                    defaultLocaleList,
                     constraints,
                 ),
         )

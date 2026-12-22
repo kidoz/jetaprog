@@ -234,6 +234,7 @@ private fun MergeEditor(
             else -> "No trailing line break"
         }
     McpNote("Result · $detail")
+    @Suppress("DEPRECATION")
     BasicTextField(
         value = value,
         onValueChange = edit,

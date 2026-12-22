@@ -252,6 +252,7 @@ internal fun LogSearchField(
     val palette = LocalIntelliJColors.current
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
+    @Suppress("DEPRECATION")
     BasicTextField(
         value = query,
         onValueChange = onQueryChange,

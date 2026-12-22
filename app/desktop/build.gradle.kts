@@ -74,7 +74,7 @@ kotlin {
                 implementation(project(":dap:service"))
                 runtimeOnly(project(":dap:jvm"))
 
-                implementation(compose.desktop.currentOs)
+                implementation(libs.compose.desktop)
                 implementation(libs.compose.material3)
                 implementation(libs.compose.material.icons.extended)
                 implementation(libs.markdown.renderer)

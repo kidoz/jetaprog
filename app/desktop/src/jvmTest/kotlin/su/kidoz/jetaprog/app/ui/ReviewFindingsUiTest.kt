@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -63,12 +64,12 @@ class ReviewFindingsUiTest {
     fun wizardOwnsTypingAndKeepsNavigationVisibleOverAFocusedEditor() =
         runComposeUiTest {
             val wizard = NewProjectViewModel(mockk(relaxed = true), mockk())
-            val editor = mutableStateOf("saved buffer")
+            val editor = TextFieldState("saved buffer")
             val picker = mutableStateOf(false)
             setContent {
                 JetaProgTheme(darkTheme = true) {
                     Box(Modifier.size(640.dp, 390.dp)) {
-                        BasicTextField(editor.value, { editor.value = it }, Modifier.testTag("editor"))
+                        BasicTextField(editor, Modifier.testTag("editor"))
                         NewProjectDialog(wizard, { picker.value = true })
                         if (picker.value) {
                             FilePickerDialog(
@@ -102,7 +103,7 @@ class ReviewFindingsUiTest {
             waitUntil { !wizard.state.value.isVisible }
             onNodeWithTag("editor").assertIsFocused()
             runOnIdle {
-                assertEquals("saved buffer", editor.value)
+                assertEquals("saved buffer", editor.text.toString())
                 wizard.dispose()
             }
         }

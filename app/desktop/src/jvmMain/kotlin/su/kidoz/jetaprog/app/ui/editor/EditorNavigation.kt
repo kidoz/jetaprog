@@ -52,6 +52,7 @@ internal fun KeyEvent.editorBoundary(): EditorBoundary? {
 internal fun EditorBoundary.target(
     active: Int,
     projection: FoldProjection,
+    @Suppress("DEPRECATION")
     mapping: OffsetMapping,
     layout: TextLayoutResult?,
 ): Int {

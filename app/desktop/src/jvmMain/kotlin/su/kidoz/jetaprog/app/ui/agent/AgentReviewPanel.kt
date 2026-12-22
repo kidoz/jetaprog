@@ -991,6 +991,7 @@ private fun InlineAnnotationComposer(
                     fontSize = 11.5.sp,
                 )
             }
+            @Suppress("DEPRECATION")
             BasicTextField(
                 value = draft,
                 onValueChange = onDraftChange,

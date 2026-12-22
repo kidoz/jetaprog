@@ -1958,6 +1958,7 @@ private fun AgentComposer(
                         lineHeight = 21.sp,
                     )
                 }
+                @Suppress("DEPRECATION")
                 BasicTextField(
                     value = editor.value,
                     onValueChange = {

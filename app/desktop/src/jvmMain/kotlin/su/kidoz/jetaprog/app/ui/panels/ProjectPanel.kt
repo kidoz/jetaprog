@@ -1053,6 +1053,7 @@ private fun InlineNameEditor(
         focusRequester.requestFocus()
     }
 
+    @Suppress("DEPRECATION")
     BasicTextField(
         value = name,
         onValueChange = { name = it },

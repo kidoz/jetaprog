@@ -260,6 +260,7 @@ private fun FeedbackField(
                     .border(Dimensions.dividerThickness.dp, colors.inputBorder, shape)
                     .padding(Spacing.sm.dp),
         ) {
+            @Suppress("DEPRECATION")
             BasicTextField(
                 value,
                 onChange,

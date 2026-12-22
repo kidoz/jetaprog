@@ -2,8 +2,8 @@
 jdk = "25"
 tomlj = "2.2.0"
 kotlin = "2.5.0"
-compose = "1.12.2"
-composeMaterial3 = "1.12.0-alpha03"
+compose = "1.13.0"
+composeMaterial3 = "1.13.0"
 composeMaterialIconsExtended = "1.7.3"
 coroutines = "1.11.0"
 koin = "4.2.2"
@@ -31,7 +31,8 @@ jsvg = "2.2.0"
 
 [libraries]
 tomlj = { module = "org.tomlj:tomlj", version.ref = "tomlj" }
-# Compose libraries deprecated by the plugin's convenience accessors
+# Compose Desktop
+compose-desktop = { module = "org.jetbrains.compose.desktop:desktop", version.ref = "compose" }
 compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "composeMaterial3" }
 compose-material-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "composeMaterialIconsExtended" }
 

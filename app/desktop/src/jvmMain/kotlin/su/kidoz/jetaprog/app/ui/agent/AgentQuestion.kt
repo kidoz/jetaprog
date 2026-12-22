@@ -274,6 +274,7 @@ private fun QuestionTextField(
         if (value.isEmpty()) {
             Text(placeholder, color = colors.inputPlaceholder, fontSize = 12.sp)
         }
+        @Suppress("DEPRECATION")
         BasicTextField(
             value = value,
             onValueChange = onValueChange,

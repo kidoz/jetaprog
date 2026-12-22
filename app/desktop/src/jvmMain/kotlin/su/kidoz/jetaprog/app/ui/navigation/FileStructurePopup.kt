@@ -266,6 +266,7 @@ private fun StructureSearchInput(
             modifier = Modifier.size(18.dp),
         )
 
+        @Suppress("DEPRECATION")
         BasicTextField(
             value = query,
             onValueChange = onQueryChange,

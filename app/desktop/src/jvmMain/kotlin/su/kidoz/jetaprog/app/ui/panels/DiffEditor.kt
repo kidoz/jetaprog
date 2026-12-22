@@ -272,6 +272,7 @@ internal fun DiffLineField(
             }
             val theme = if (palette.isDark) DarkSyntaxTheme else LightSyntaxTheme
             val extension = editing.relativePath.substringAfterLast('.', "")
+            @Suppress("DEPRECATION")
             BasicTextField(
                 value = field,
                 onValueChange = {

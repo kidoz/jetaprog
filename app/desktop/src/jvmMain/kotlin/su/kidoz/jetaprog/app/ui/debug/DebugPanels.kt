@@ -1448,6 +1448,7 @@ private fun WatchesPanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         ) {
+            @Suppress("DEPRECATION")
             BasicTextField(
                 value = input,
                 onValueChange = { input = it },

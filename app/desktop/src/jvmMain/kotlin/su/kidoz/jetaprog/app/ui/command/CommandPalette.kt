@@ -233,6 +233,7 @@ private fun PaletteInput(
             modifier = Modifier.size(Dimensions.iconLg.dp),
         )
 
+        @Suppress("DEPRECATION")
         BasicTextField(
             value = query,
             onValueChange = onQueryChange,

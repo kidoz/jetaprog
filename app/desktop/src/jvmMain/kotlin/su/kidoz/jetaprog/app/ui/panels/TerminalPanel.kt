@@ -482,6 +482,7 @@ private fun TerminalNameField(
     var focused by remember { mutableStateOf(false) }
     var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
     LaunchedEffect(Unit) { focus.requestFocus() }
+    @Suppress("DEPRECATION")
     BasicTextField(
         value = value,
         onValueChange = { value = it },
@@ -650,6 +651,7 @@ private fun SearchBar(
             modifier = Modifier.size(Dimensions.iconMd.dp),
         )
 
+        @Suppress("DEPRECATION")
         BasicTextField(
             value = query,
             onValueChange = onQueryChange,
@@ -1069,6 +1071,7 @@ private fun TerminalInputCapture(
             inputMode.focusChanged(focused = true)?.let(onFocusInput)
         }
     }
+    @Suppress("DEPRECATION")
     BasicTextField(
         value = inputValue,
         onValueChange = { value ->

@@ -179,6 +179,7 @@ private fun FindBarField(
     val borderColor =
         if (isFocused) LocalIntelliJColors.current.inputBorderFocused else LocalIntelliJColors.current.inputBorder
 
+    @Suppress("DEPRECATION")
     BasicTextField(
         value = value,
         onValueChange = onValueChange,

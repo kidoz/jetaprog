@@ -335,6 +335,7 @@ private fun BranchSearchField(
                     maxLines = 1,
                 )
             }
+            @Suppress("DEPRECATION")
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,

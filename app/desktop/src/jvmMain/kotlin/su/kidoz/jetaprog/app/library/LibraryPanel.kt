@@ -451,6 +451,7 @@ private fun LibraryText(
     val colors = LocalIntelliJColors.current
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) { focus.requestFocus() }
+    @Suppress("DEPRECATION")
     val transformation =
         remember(language, colors) {
             val theme = if (colors.isDark) DarkSyntaxTheme else LightSyntaxTheme
@@ -466,6 +467,7 @@ private fun LibraryText(
                 TransformedText(text.toAnnotatedString(), OffsetMapping.Identity)
             }
         }
+    @Suppress("DEPRECATION")
     BasicTextField(
         value = body,
         onValueChange = change,

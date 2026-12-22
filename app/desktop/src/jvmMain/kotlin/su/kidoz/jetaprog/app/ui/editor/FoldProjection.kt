@@ -6,6 +6,7 @@ import androidx.compose.ui.text.input.OffsetMapping
 import su.kidoz.jetaprog.editor.folding.DependencyFold
 
 /** A reversible display projection: the editable buffer always retains the complete source. */
+@Suppress("DEPRECATION")
 internal class FoldProjection(
     index: EditorLineIndex,
     val folds: List<DependencyFold>,

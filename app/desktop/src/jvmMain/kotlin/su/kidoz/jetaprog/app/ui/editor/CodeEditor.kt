@@ -856,6 +856,7 @@ public fun CodeEditor(
             if (measuredWraps === wraps) measuredWraps = settled
         }
     }
+    @Suppress("DEPRECATION")
     val transformation =
         remember(projection, paragraphs, highlighted, settings.showWhitespace) {
             if (paragraphs == null && projection.folds.isEmpty() && highlighted.spanStyles.isEmpty() &&
@@ -1597,6 +1598,7 @@ public fun CodeEditor(
                         // Compose's keyboard processor still holds its own value until recomposition.
                         val composedValue = textFieldValue
                         var processorValue = composedValue
+                        @Suppress("DEPRECATION")
                         BasicTextField(
                             value = textFieldValue,
                             onValueChange = change@{ value ->

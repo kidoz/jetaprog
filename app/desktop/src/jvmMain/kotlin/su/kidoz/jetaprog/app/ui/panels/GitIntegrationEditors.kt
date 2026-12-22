@@ -285,6 +285,7 @@ private fun ConflictPane(
     val palette = LocalIntelliJColors.current
     Column(modifier.background(palette.background).padding(Spacing.sm.dp)) {
         Text(title, color = if (onChange != null) palette.accent else palette.textSecondary, fontSize = 12.sp)
+        @Suppress("DEPRECATION")
         BasicTextField(
             value = value,
             onValueChange = { onChange?.invoke(it) },
