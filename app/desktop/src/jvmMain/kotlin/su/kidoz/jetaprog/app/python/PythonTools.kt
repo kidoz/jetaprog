@@ -15,12 +15,14 @@ import su.kidoz.jetaprog.configuration.ConfigurationId
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.ConfigurationType
+import su.kidoz.jetaprog.configuration.DotEnv
 import su.kidoz.jetaprog.configuration.PoetryCommand
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.configuration.UvCommand
 import su.kidoz.jetaprog.configuration.defaultPythonInterpreter
 import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
+import su.kidoz.jetaprog.plugins.python.frameworks.PydanticSupport
 import java.io.File
 
 @Immutable
@@ -31,6 +33,10 @@ internal data class PythonToolsState(
     val busy: Boolean = false,
     val output: String = "",
     val tests: List<String> = emptyList(),
+    val fastApiApps: List<FastApiAppCandidate> = emptyList(),
+    val endpoints: List<FastApiEndpointItem> = emptyList(),
+    val endpointsScanned: Boolean = false,
+    val scanningFrameworks: Boolean = false,
 ) : State
 
 internal sealed interface PythonIntent : Intent {
@@ -60,6 +66,47 @@ internal sealed interface PythonIntent : Intent {
     data object Refresh : PythonIntent
 
     data object Cancel : PythonIntent
+
+    data object RefreshFrameworks : PythonIntent
+
+    data class LaunchFastApi(
+        val app: FastApiAppCandidate,
+        val host: String,
+        val port: Int,
+        val reload: Boolean,
+        val workers: Int,
+        val debug: Boolean,
+        val saveOnly: Boolean,
+    ) : PythonIntent
+
+    data class RunEndpoint(
+        val method: String,
+        val url: String,
+        val body: String,
+    ) : PythonIntent
+
+    data class ModelJsonSchema(
+        val filePath: String,
+        val className: String,
+    ) : PythonIntent
+
+    data class OpenApiSchema(
+        val app: FastApiAppCandidate,
+    ) : PythonIntent
+
+    data class JsonToModel(
+        val json: String,
+        val className: String,
+    ) : PythonIntent
+
+    data class OpenEndpoint(
+        val filePath: String,
+        val line: Int,
+    ) : PythonIntent
+
+    data class ShowText(
+        val text: String,
+    ) : PythonIntent
 }
 
 internal fun poetryPlugins(listing: String): Set<PoetryCommand> {
@@ -135,9 +182,12 @@ internal class PythonTools(
     private val executor: ProcessExecutor,
     private val refreshServers: () -> Unit,
     private val dispatchConfiguration: (ConfigurationIntent) -> Unit,
+    private val openFileAt: (path: String, line: Int) -> Unit = { _, _ -> },
 ) : MviViewModel<PythonIntent, PythonToolsState, Effect>(PythonToolsState()) {
     private var operation: Job? = null
     private var resolution: Job? = null
+    private var frameworkScan: Job? = null
+    private val astRunner = PythonAstRunner(executor)
 
     override suspend fun handleIntent(intent: PythonIntent) {
         when (intent) {
@@ -149,6 +199,9 @@ internal class PythonTools(
                         tests = emptyList(),
                         output = "",
                         open = false,
+                        fastApiApps = emptyList(),
+                        endpoints = emptyList(),
+                        endpointsScanned = false,
                     )
                 }
                 refresh(onFocus = true)
@@ -156,6 +209,7 @@ internal class PythonTools(
 
             is PythonIntent.Show -> {
                 updateState { copy(open = intent.visible) }
+                if (intent.visible) refreshFrameworks()
             }
 
             is PythonIntent.Select -> {
@@ -180,7 +234,151 @@ internal class PythonTools(
 
             PythonIntent.Cancel -> {
                 operation?.cancel()
+                frameworkScan?.cancel()
             }
+
+            PythonIntent.RefreshFrameworks -> {
+                refreshFrameworks()
+            }
+
+            is PythonIntent.LaunchFastApi -> {
+                launchFastApi(intent)
+            }
+
+            is PythonIntent.RunEndpoint -> {
+                runWithOutput("Send ${intent.method} ${intent.url}") {
+                    val env = currentState.environment ?: return@runWithOutput "Select a Python environment first."
+                    val exe = env.executable ?: return@runWithOutput "Select a Python interpreter first."
+                    astRunner.httpRequest(exe, intent.method, intent.url, intent.body, env.root)
+                }
+            }
+
+            is PythonIntent.ModelJsonSchema -> {
+                runWithOutput("JSON Schema for ${intent.className}") {
+                    val env = currentState.environment ?: return@runWithOutput "Select a Python environment first."
+                    val exe = env.executable ?: return@runWithOutput "Select a Python interpreter first."
+                    astRunner.pydanticJsonSchema(
+                        exe,
+                        intent.filePath,
+                        intent.className,
+                        env.root,
+                        extraPaths(env),
+                        dotEnvFor(env.root),
+                    )
+                }
+            }
+
+            is PythonIntent.OpenApiSchema -> {
+                runWithOutput("OpenAPI schema for ${intent.app.uvicornTarget}") {
+                    val env = currentState.environment ?: return@runWithOutput "Select a Python environment first."
+                    val exe = env.executable ?: return@runWithOutput "Select a Python interpreter first."
+                    astRunner.openApiSchema(
+                        exe,
+                        intent.app.filePath,
+                        intent.app.objectName,
+                        intent.app.factory,
+                        env.root,
+                        extraPaths(env),
+                        dotEnvFor(env.root),
+                    )
+                }
+            }
+
+            is PythonIntent.JsonToModel -> {
+                val generated = PydanticSupport.jsonToModel(intent.json, intent.className)
+                updateState { copy(output = generated.getOrElse { it.message ?: "Could not generate model" }) }
+            }
+
+            is PythonIntent.OpenEndpoint -> {
+                openFileAt(intent.filePath, intent.line)
+                updateState { copy(open = false) }
+            }
+
+            is PythonIntent.ShowText -> {
+                updateState { copy(output = intent.text) }
+            }
+        }
+    }
+
+    private fun extraPaths(env: PythonEnvironment): List<String> =
+        buildList {
+            add(env.root)
+            val src = File(env.root, "src")
+            if (src.isDirectory) add(src.absolutePath)
+        }
+
+    private fun dotEnvFor(root: String): Map<String, String> =
+        DotEnv.mergedEnvironment(
+            ConfigurationSettings.Python(scriptPath = "", workingDirectory = root),
+            projectRoot = root,
+        )
+
+    private fun refreshFrameworks() {
+        val env = currentState.environment ?: return
+        val exe = env.executable ?: return
+        frameworkScan?.cancel()
+        updateState { copy(scanningFrameworks = true) }
+        frameworkScan =
+            viewModelScope.launch {
+                try {
+                    val (apps, endpoints) = astRunner.scan(exe, env.root)
+                    updateState {
+                        copy(
+                            fastApiApps = apps,
+                            endpoints = endpoints,
+                            endpointsScanned = true,
+                            scanningFrameworks = false,
+                        )
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    updateState { copy(scanningFrameworks = false, endpointsScanned = true) }
+                }
+            }
+    }
+
+    private fun runWithOutput(
+        heading: String,
+        block: suspend () -> String,
+    ) {
+        if (operation?.isActive == true) return
+        updateState { copy(busy = true, output = heading) }
+        operation =
+            viewModelScope.launch {
+                try {
+                    val body = block()
+                    updateState { copy(output = "$heading\n\n$body".takeLast(24000)) }
+                } catch (cancelled: CancellationException) {
+                    updateState { copy(output = "Cancelled $heading") }
+                    throw cancelled
+                } catch (error: Exception) {
+                    updateState { copy(output = (error.message ?: "Operation failed").take(8000)) }
+                } finally {
+                    updateState { copy(busy = false) }
+                }
+            }
+    }
+
+    private fun launchFastApi(intent: PythonIntent.LaunchFastApi) {
+        val env = currentState.environment ?: return
+        val config =
+            FastApiRunConfigs.buildUvicornConfiguration(
+                app = intent.app,
+                pythonExecutable = env.executable,
+                rootDirectory = env.root,
+                host = intent.host,
+                port = intent.port,
+                reload = intent.reload,
+                workers = intent.workers,
+                envFile = null,
+            )
+        if (intent.saveOnly) {
+            dispatchConfiguration(ConfigurationIntent.Create(config))
+            updateState { copy(output = "Saved run configuration '${config.name}'. Run it from the toolbar.") }
+        } else {
+            dispatchConfiguration(ConfigurationIntent.EditorTarget(config, intent.debug))
+            updateState { copy(open = false) }
         }
     }
 

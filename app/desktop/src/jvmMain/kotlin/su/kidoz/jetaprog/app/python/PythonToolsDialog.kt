@@ -121,6 +121,7 @@ internal fun PythonToolsDialog(
                         IntelliJButton("Run all", { dispatch(PythonIntent.Launch("")) }, enabled = ready)
                     }
                 }
+                PythonFrameworkSections(state, env, ready, dispatch)
             }
         }
     }

@@ -1286,6 +1286,10 @@ public class ProjectSession(
             processExecutor,
             refreshServers = { pythonServers.refresh() },
             dispatchConfiguration = configurationViewModel::dispatch,
+            openFileAt = { path, line ->
+                editorViewModel.dispatch(EditorIntent.OpenFile(path, requestFocus = true))
+                editorViewModel.dispatch(EditorIntent.GoToLine(line))
+            },
         )
 
     private val projectDetector: ProjectDetector =
