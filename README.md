@@ -68,7 +68,11 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - Native JSON highlighting and syntax checks. The editor flags the first error on open
   and save. Set `"lintOnType": true` in `.jetaprog/lint.json` for checks while typing.
   Formatting leaves invalid JSON unchanged.
-- Editor syntax support for Markdown, TOML, XML, Meson, Prolog, MSBuild, and more
+- Native XML highlighting and offline syntax checks for `.xml` files, including `pom.xml`.
+  The `xml/syntax` inspection reports the first structural or namespace error on open
+  and save. Enable `lintOnType` for unsaved edits. Checks skip external resources and
+  documents over 1,000,000 characters. The inspection does not validate against a schema.
+- Editor syntax support for Markdown, TOML, Meson, Prolog, MSBuild, and more
 - Arch Linux `PKGBUILD` files get syntax highlighting and inline checks for required
   fields, packaging functions, and checksum formats and counts. Checks run without
   executing the recipe. Computed values and full Bash syntax still need separate verification.

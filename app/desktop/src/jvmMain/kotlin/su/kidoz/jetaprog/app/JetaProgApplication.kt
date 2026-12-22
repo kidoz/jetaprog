@@ -55,6 +55,7 @@ import su.kidoz.jetaprog.lint.engine.DefaultLintEngine
 import su.kidoz.jetaprog.lint.provider.LintProviderRegistry
 import su.kidoz.jetaprog.lint.providers.JsonLintProvider
 import su.kidoz.jetaprog.lint.providers.PkgbuildLintProvider
+import su.kidoz.jetaprog.lint.providers.XmlLintProvider
 import su.kidoz.jetaprog.mcp.server.EmbeddedMcpServer
 import su.kidoz.jetaprog.mcp.server.McpServerConfig
 import su.kidoz.jetaprog.mcp.server.SecurityConfig
@@ -133,6 +134,7 @@ public class JetaProgApplication(
         LintProviderRegistry(lintEngine).apply {
             register(JsonLintProvider())
             register(PkgbuildLintProvider())
+            register(XmlLintProvider())
         }
 
     /** Password-free database profile persistence under the IDE configuration directory. */

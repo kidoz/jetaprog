@@ -18,7 +18,8 @@ public class XmlLexer(
         lineNumber: Int,
         startOffset: Int,
         state: LexerState,
-    ): Pair<List<Token>, LexerState> = XmlLine(text, startOffset, lineNumber, languageId == "msbuild").scan(state)
+    ): Pair<List<Token>, LexerState> =
+        XmlLine(text.removeSuffix("\r"), startOffset, lineNumber, languageId == "msbuild").scan(state)
 }
 
 private class XmlLine(
@@ -44,6 +45,10 @@ private class XmlLine(
         while (i < text.length) {
             val c = text[i]
             when {
+                mode.startsWith("<!") -> {
+                    mode = declaration(mode, i)
+                }
+
                 mode in specialEnds -> {
                     mode = special(mode, i)
                 }
@@ -74,7 +79,7 @@ private class XmlLine(
                 }
 
                 text.startsWith("<!", i) -> {
-                    mode = special(">", i + 2)
+                    mode = declaration("<!", i + 2)
                 }
 
                 c == '<' -> {
@@ -120,6 +125,60 @@ private class XmlLine(
         val end = text.indexOf(delimiter, from)
         emit(specialEnds.getValue(delimiter), if (end < 0) text.length else end + delimiter.length)
         return if (end < 0) delimiter else ""
+    }
+
+    // A declaration can span lines. Keep its subset marker and any pending quote, comment
+    // or processing instruction terminator together in the line cache.
+    private fun declaration(
+        mode: String,
+        from: Int,
+    ): String {
+        var subset = mode.startsWith("<![")
+        var pending = mode.drop(if (subset) 3 else 2)
+        var pos = from
+        while (pos < text.length) {
+            when {
+                pending.isNotEmpty() -> {
+                    val end = text.indexOf(pending, pos)
+                    if (end < 0) break
+                    pos = end + pending.length
+                    pending = ""
+                    continue
+                }
+
+                text.startsWith("<!--", pos) -> {
+                    pending = "-->"
+                    pos += 4
+                    continue
+                }
+
+                text.startsWith("<?", pos) -> {
+                    pending = "?>"
+                    pos += 2
+                    continue
+                }
+
+                text[pos] == '"' || text[pos] == '\'' -> {
+                    pending = text[pos].toString()
+                }
+
+                text[pos] == '[' -> {
+                    subset = true
+                }
+
+                text[pos] == ']' -> {
+                    subset = false
+                }
+
+                text[pos] == '>' && !subset -> {
+                    emit(TokenType.KEYWORD, pos + 1)
+                    return ""
+                }
+            }
+            pos++
+        }
+        emit(TokenType.KEYWORD, text.length)
+        return (if (subset) "<![" else "<!") + pending
     }
 
     private fun tagType(name: String): TokenType =
@@ -201,14 +260,19 @@ private class XmlLine(
                 "-->" to TokenType.COMMENT_BLOCK,
                 "]]>" to TokenType.STRING,
                 "?>" to TokenType.KEYWORD,
-                ">" to TokenType.KEYWORD,
             )
-        val entity = Regex("""&[#\w.-]+;""")
+
+        // XML 1.0 (fifth edition), productions 4, 4a, 66 and 68.
+        const val NAME_START =
+            ":A-Z_a-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF" +
+                "\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD" +
+                "\uD800\uDC00-\uDB7F\uDFFF"
+        const val NAME_CHAR = "$NAME_START.0-9\u00B7\u0300-\u036F\u203F-\u2040-"
+        val entity = Regex("""&(?:#(?:[0-9]+|x[0-9A-Fa-f]+)|[$NAME_START][$NAME_CHAR]*);""")
         val expressions = Regex(entity.pattern + """|[$@%]\([^()]*\)""")
         val conditions =
             Regex(
-                expressions.pattern + """|\b(?:And|Or)\b|\b\w+(?=\s*\()|==|!=|>=?|!""",
-                RegexOption.IGNORE_CASE,
+                expressions.pattern + """|\b(?:[Aa][Nn][Dd]|[Oo][Rr])\b|\b\w+(?=\s*\()|==|!=|>=?|!""",
             )
     }
 }

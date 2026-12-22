@@ -29,6 +29,7 @@ import su.kidoz.jetaprog.lint.model.LintRuleId
 import su.kidoz.jetaprog.lint.model.LintSeverity
 import su.kidoz.jetaprog.lint.provider.LintProviderRegistry
 import su.kidoz.jetaprog.lint.providers.JsonLintProvider
+import su.kidoz.jetaprog.lint.providers.XmlLintProvider
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.services.LintService
 import su.kidoz.jetaprog.plugins.runtime.services.LintServiceImpl
@@ -84,6 +85,33 @@ class EditorViewModelLintTest {
                 assertEquals(DiagnosticSeverity.ERROR, error.severity)
                 assertEquals(TextRange(TextPosition(0, 6), TextPosition(0, 7)), error.range)
                 editor.perform(EditorIntent.UpdateContent("""{"a":1}"""))
+                editor.state.first { it.diagnostics.isEmpty() && it.workspaceDiagnostics.isEmpty() }
+            } finally {
+                editor.dispose()
+            }
+        }
+
+    @Test
+    fun xmlShowsTheBrokenClosingTagAndClearsBothDiagnosticViewsAfterAnUnsavedEdit() =
+        runTest {
+            val broken = "<project id='a > b'>\n<name>demo</project>"
+            coEvery { fileSystem.readText(any(), any()) } returns Result.success(broken)
+            val engine = DefaultLintEngine()
+            val registry = LintProviderRegistry(engine).apply { register(XmlLintProvider()) }
+            val service = LintServiceImpl(engine, registry)
+            service.setConfiguration(LintConfiguration(lintOnType = true, lintOnTypeDelayMs = 0))
+            val editor = EditorViewModel(fileSystem, settingsService, lintService = service)
+            try {
+                editor.perform(EditorIntent.OpenFile("/p/pom.xml"))
+                val state = editor.state.first { it.diagnostics.isNotEmpty() }
+                assertEquals(TokenType.PARAMETER, state.tokens.tokenAt(broken.indexOf("id"))?.type)
+                assertEquals(TokenType.STRING, state.tokens.tokenAt(broken.indexOf('>'))?.type)
+                val error = state.diagnostics.single()
+                assertEquals("xml/syntax", error.code)
+                assertEquals(DiagnosticSeverity.ERROR, error.severity)
+                assertEquals(TextRange(TextPosition(1, 12), TextPosition(1, 19)), error.range)
+                assertEquals(error, state.workspaceDiagnostics.single().diagnostic)
+                editor.perform(EditorIntent.UpdateContent(broken.replace("demo", "demo</name>")))
                 editor.state.first { it.diagnostics.isEmpty() && it.workspaceDiagnostics.isEmpty() }
             } finally {
                 editor.dispose()
