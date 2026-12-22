@@ -56,6 +56,7 @@ import su.kidoz.jetaprog.app.build.nuGetFeature
 import su.kidoz.jetaprog.app.build.testExplorerFeature
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.command.CommandPaletteViewModel
+import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseViewModel
 import su.kidoz.jetaprog.app.database.SqlDatabaseCompletionProvider
 import su.kidoz.jetaprog.app.gradle.GradleImportCoordinator
@@ -105,10 +106,14 @@ import su.kidoz.jetaprog.app.plugin.rustServers
 import su.kidoz.jetaprog.app.plugin.valaServers
 import su.kidoz.jetaprog.app.project.ProjectFileActions
 import su.kidoz.jetaprog.app.project.registerGitignoreCompletion
+import su.kidoz.jetaprog.app.python.PythonAnalysisSettings
+import su.kidoz.jetaprog.app.python.PythonAnalysisSettingsStore
+import su.kidoz.jetaprog.app.python.PythonEnvInfo
 import su.kidoz.jetaprog.app.python.PythonEnvironments
 import su.kidoz.jetaprog.app.python.PythonIntent
 import su.kidoz.jetaprog.app.python.PythonServers
 import su.kidoz.jetaprog.app.python.PythonTools
+import su.kidoz.jetaprog.app.python.PythonWorkbench
 import su.kidoz.jetaprog.app.quickfix.KotlinQuickFixService
 import su.kidoz.jetaprog.app.refactoring.KotlinRenameService
 import su.kidoz.jetaprog.app.refactoring.RenameOutcome
@@ -119,6 +124,7 @@ import su.kidoz.jetaprog.app.refactoring.prepareCSharpRename
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.app.ui.agent.isCheckInput
 import su.kidoz.jetaprog.app.ui.debug.DebugUiState
+import su.kidoz.jetaprog.app.ui.editor.evaluationSelection
 import su.kidoz.jetaprog.app.ui.navigation.NavigationIntent
 import su.kidoz.jetaprog.app.ui.navigation.NavigationViewModel
 import su.kidoz.jetaprog.app.ui.navigation.SearchMode
@@ -831,6 +837,21 @@ public class ProjectSession(
                 PythonPlugin(
                     startProjectServers = { pythonServers.start(sessionScope) },
                     ruffForDocument = { path -> pythonServers.ruffFor(path) },
+                    pythonForDocument = { path ->
+                        pythonServers.pythonFor(path)
+                            ?: pythonEnvironments.resolve(pythonEnvironments.locate(path)).executable
+                    },
+                    mypyOptionsFor = {
+                        val config = pythonAnalysisSettings.value
+                        su.kidoz.jetaprog.plugins.python.lint.MypyLintOptions(
+                            config.mypyEnabled,
+                            su.kidoz.jetaprog.app.python
+                                .mypyExtraArgsList(config.mypyExtraArgs),
+                        )
+                    },
+                    projectRootForDocument = { path ->
+                        runCatching { pythonEnvironments.locate(path).project.rootPath }.getOrNull() ?: projectPath
+                    },
                 )
             },
             BundledPlugin(PyprojectPlugin.descriptor()) { PyprojectPlugin() },
@@ -1240,11 +1261,17 @@ public class ProjectSession(
     }
 
     private val pythonEnvironments by lazy { PythonEnvironments(projectPath, fileSystem, processExecutor) }
+    internal val pythonAnalysisSettings =
+        MutableStateFlow(PythonAnalysisSettingsStore(projectPath).load())
     private val pythonServers: PythonServers by lazy {
-        PythonServers(languageRegistry, pythonEnvironments, projectPlugins.idleMillis)
+        PythonServers(languageRegistry, pythonEnvironments, projectPlugins.idleMillis) { pythonAnalysisSettings.value }
     }
     internal val pythonEnabled =
         MutableStateFlow(PYTHON_ID !in settingsService.getCurrentSettings().plugins.disabledPlugins)
+    internal val pythonConsoleInputs = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 64)
+    internal val pythonConsoleFocusRequests = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 16)
+    private var pythonConsoleCommandDisposable: Disposable? = null
+    internal val pythonOpenDatabaseRequests = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     private val tools = MutableStateFlow<PythonTools?>(null)
     internal val pythonTools = tools.asStateFlow()
     private var releaseTools: Job? = null
@@ -1291,6 +1318,130 @@ public class ProjectSession(
                 editorViewModel.dispatch(EditorIntent.GoToLine(line))
             },
         )
+
+    internal fun createPythonWorkbench(): PythonWorkbench {
+        ensurePythonConsoleCommand()
+        return PythonWorkbench(
+            root = projectPath,
+            pythonFor = { path -> pythonEnvironments.resolve(pythonEnvironments.locate(path)).executable },
+            processExecutor = processExecutor,
+            launchConfiguration = { config, debug ->
+                configurationViewModel.dispatch(ConfigurationIntent.EditorTarget(config, debug))
+            },
+            openFileAt = { path, line ->
+                editorViewModel.dispatch(EditorIntent.OpenFile(path, requestFocus = true))
+                editorViewModel.dispatch(EditorIntent.GoToLine(line))
+            },
+            envInfo = {
+                val env = pythonEnvironments.resolve(pythonEnvironments.locate(null))
+                PythonEnvInfo(env.label, env.executable, env.manifest.versionRequest, env.root)
+            },
+            selectInterpreter = { interpreter -> selectPythonInterpreter(interpreter) },
+            consoleInputs = pythonConsoleInputs,
+            consoleFocusRequests = pythonConsoleFocusRequests,
+            sendEditorToConsole = { sendActiveEditorToPythonConsole() },
+            activeEditorPath = {
+                editorViewModel.state.value.activeDocumentUri?.value?.let { uri ->
+                    runCatching { java.io.File(java.net.URI(uri)).path }.getOrNull()
+                }
+            },
+            activeEditorSource = {
+                editorViewModel.state.value.activeDocumentUri?.let { uri ->
+                    val path = runCatching { java.io.File(java.net.URI(uri.value)).path }.getOrNull()
+                    if (path != null && path.endsWith(".py")) editorViewModel.state.value.content else null
+                }
+            },
+            readLaunchJson = {
+                val file = java.io.File(projectPath, ".vscode/launch.json")
+                if (file.isFile) {
+                    kotlinx.coroutines.withContext(
+                        kotlinx.coroutines.Dispatchers.IO,
+                    ) { file.readText() }
+                } else {
+                    null
+                }
+            },
+            openDatabaseProfile = { profile, credential ->
+                databaseViewModel.dispatch(DatabaseIntent.SaveProfile(profile, credential))
+                databaseViewModel.dispatch(DatabaseIntent.SelectProfile(profile.id))
+                pythonOpenDatabaseRequests.tryEmit(Unit)
+            },
+            saveConfigurations = { configs ->
+                configs.forEach { config -> configurationViewModel.dispatch(ConfigurationIntent.Create(config)) }
+                configurationViewModel.dispatch(ConfigurationIntent.Initialize(projectPath))
+            },
+            analysisSettings = { pythonAnalysisSettings.value },
+            saveAnalysisSettings = { next -> updatePythonAnalysisSettings(next) },
+            runRuffOnActive = { mode ->
+                val active = editorViewModel.state.value
+                val uri = active.activeDocumentUri
+                val path = uri?.value?.let { java.io.File(java.net.URI(it)).path }
+                val source = active.content
+                if (path == null || !path.endsWith(".py")) {
+                    su.kidoz.jetaprog.plugins.python.RuffBatchResult(
+                        false,
+                        source,
+                        "Open a Python file in the editor first",
+                    )
+                } else {
+                    val result =
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            su.kidoz.jetaprog.plugins.python
+                                .RuffBatchRunner(
+                                    ruffForDocument = { pythonServers.ruffFor(path) },
+                                ).apply(source, path, mode)
+                        }
+                    if (result.ok && result.source != source && editorViewModel.state.value.activeDocumentUri == uri) {
+                        editorViewModel.dispatch(EditorIntent.UpdateContent(result.source))
+                    }
+                    result
+                }
+            },
+        )
+    }
+
+    private fun ensurePythonConsoleCommand() {
+        if (pythonConsoleCommandDisposable != null) return
+        pythonConsoleCommandDisposable =
+            commandService.registerCommand("python.console.sendSelection") {
+                sendActiveEditorToPythonConsole()
+                null
+            }
+    }
+
+    private suspend fun sendActiveEditorToPythonConsole() {
+        val active = editorViewModel.state.value
+        val selected = active.evaluationSelection()
+        val code =
+            selected.ifBlank {
+                active.content
+                    .lines()
+                    .getOrNull(active.cursor.position.line)
+                    .orEmpty()
+                    .trim()
+            }
+        if (code.isNotBlank()) {
+            pythonConsoleInputs.emit(code)
+            pythonConsoleFocusRequests.tryEmit(Unit)
+        }
+    }
+
+    internal fun updatePythonAnalysisSettings(next: PythonAnalysisSettings) {
+        PythonAnalysisSettingsStore(projectPath).save(next)
+        pythonAnalysisSettings.value = next
+        pythonServers.refresh()
+        tools.value?.dispatch(PythonIntent.Refresh)
+        configurationViewModel.dispatch(ConfigurationIntent.RefreshPython)
+        editorViewModel.relintActiveDocument()
+    }
+
+    private suspend fun selectPythonInterpreter(interpreter: String) {
+        val env = pythonEnvironments.resolve(pythonEnvironments.locate(interpreter))
+        pythonEnvironments.select(env.root, env.preference, interpreter)
+        pythonServers.refresh()
+        tools.value?.dispatch(PythonIntent.Refresh)
+        configurationViewModel.dispatch(ConfigurationIntent.RefreshPython)
+    }
 
     private val projectDetector: ProjectDetector =
         ProjectDetector(fileSystem, pythonFactory = { pythonEnvironments.projects }) { dotNet.state.value }
@@ -2087,6 +2238,8 @@ public class ProjectSession(
         debugger.dispose()
         sessionScope.cancel()
         kotlinSemanticAnalyzer.dispose()
+        pythonConsoleCommandDisposable?.dispose()
+        pythonConsoleCommandDisposable = null
     }
 
     private companion object {

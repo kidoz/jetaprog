@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Science
@@ -68,6 +69,7 @@ public enum class BottomTab {
     RUN,
     BUILD,
     TESTS,
+    PYTHON,
     PROBLEMS,
     DEBUGGER,
     VCS,
@@ -229,6 +231,13 @@ public fun BottomPanel(
                         badgeCount = failedTestsCount,
                         badgeColor = LocalIntelliJColors.current.error,
                         onClick = { onSelectTab(BottomTab.TESTS) },
+                    )
+                    BottomTabItem(
+                        scroll = tabScroll,
+                        icon = Icons.Filled.Code,
+                        label = "Python",
+                        selected = selectedTab == BottomTab.PYTHON,
+                        onClick = { onSelectTab(BottomTab.PYTHON) },
                     )
                     BottomTabItem(
                         scroll = tabScroll,

@@ -109,6 +109,7 @@ import su.kidoz.jetaprog.app.notification.NotificationSeverity
 import su.kidoz.jetaprog.app.previewToReview
 import su.kidoz.jetaprog.app.python.PythonIntent
 import su.kidoz.jetaprog.app.python.PythonToolsDialog
+import su.kidoz.jetaprog.app.python.PythonWorkbenchPanel
 import su.kidoz.jetaprog.app.python.pytestTargets
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutLoading
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
@@ -205,6 +206,7 @@ import su.kidoz.jetaprog.app.ui.editor.SvgEditor
 import su.kidoz.jetaprog.app.ui.editor.evaluationSelection
 import su.kidoz.jetaprog.app.ui.editor.recoveryRequest
 import su.kidoz.jetaprog.app.ui.editor.rememberCSharpGutter
+import su.kidoz.jetaprog.app.ui.editor.rememberLspInlayHints
 import su.kidoz.jetaprog.app.ui.editor.toEditorUsageHighlights
 import su.kidoz.jetaprog.app.ui.mcp.McpApprovalHost
 import su.kidoz.jetaprog.app.ui.navigation.NavigationHost
@@ -630,6 +632,7 @@ private fun MainScreenContent(
         }
     }
     val pythonEnabled by session.pythonEnabled.collectAsState()
+    val pythonAnalysisState by session.pythonAnalysisSettings.collectAsState()
     val pythonTools by session.pythonTools.collectAsState()
     val python = pythonTools?.state?.collectAsState()?.value
     val pythonPath =
@@ -883,6 +886,12 @@ private fun MainScreenContent(
         if (target == null && workspace.activeTabUri != null) editorFocusRequest++
         if (panelOnly) closeBottomPanel()
         changeActivity(target)
+    }
+
+    LaunchedEffect(session) {
+        session.pythonOpenDatabaseRequests.collect {
+            onSelectedActivityItemChange(ActivityBarItem.DATABASE)
+        }
     }
 
     val showChanges: () -> Unit = {
@@ -2530,6 +2539,18 @@ private fun MainScreenContent(
                                             onRunAction = if (isSqlTab) runActiveSql else null,
                                             sqlHighlight = sqlRange?.highlight,
                                             sqlTiming = if (isSqlTab) databaseState.inlineTiming(editorState) else null,
+                                            inlayHints =
+                                                rememberLspInlayHints(
+                                                    languageRegistry = session.languageRegistry,
+                                                    document =
+                                                        remember(
+                                                            editorState,
+                                                        ) { TextDocumentAdapter(editorState) },
+                                                    text = editorState.content,
+                                                    enabled =
+                                                        editorState.languageId.value != "python" ||
+                                                            pythonAnalysisState.inlayHintsEnabled,
+                                                ),
                                             runTargets =
                                                 if (pythonPath != null && !activeTab.isDirty &&
                                                     python?.environment?.executable != null
@@ -2621,6 +2642,7 @@ private fun MainScreenContent(
                                 BottomTab.DEBUGGER -> openDebuggerTab()
                                 BottomTab.LIBRARY -> selectedBottomTab = BottomTab.LIBRARY
                                 BottomTab.DATABASE -> openDatabaseTab()
+                                BottomTab.PYTHON -> selectedBottomTab = BottomTab.PYTHON
                             }
                         },
                         onClose = dismissBottomPanel,
@@ -2778,6 +2800,14 @@ private fun MainScreenContent(
                                     },
                                     embedded = true,
                                 )
+                            }
+
+                            BottomTab.PYTHON -> {
+                                val workbench = remember(session) { session.createPythonWorkbench() }
+                                DisposableEffect(workbench) {
+                                    onDispose { workbench.close() }
+                                }
+                                PythonWorkbenchPanel(workbench, Modifier.fillMaxSize())
                             }
 
                             BottomTab.TESTS -> {
@@ -3619,6 +3649,7 @@ private fun IntelliJMenuBar(
                     MenuEntry("Run", null) { onSelectBottomTab(BottomTab.RUN) },
                     MenuEntry("Build", onClick = onOpenBuildTab),
                     MenuEntry("Tests", onClick = onOpenTestsTab),
+                    MenuEntry("Python") { onSelectBottomTab(BottomTab.PYTHON) },
                     MenuEntry("Debugger", onClick = onOpenDebuggerTab),
                     MenuEntry("Problems", null) { onSelectBottomTab(BottomTab.PROBLEMS) },
                     MenuEntry("Scratches & Notes") { onSelectBottomTab(BottomTab.LIBRARY) },
