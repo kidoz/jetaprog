@@ -66,6 +66,9 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
   JavaScript/TypeScript, C/C++ (clangd), .NET (Roslyn), just** — with framework
   sub-plugins for Spring Boot, Kotlin Multiplatform, Entity Framework Core, and DotProlog
 - Editor syntax support for Markdown, TOML, XML, Meson, Prolog, MSBuild, and more
+- Arch Linux `PKGBUILD` files get syntax highlighting and inline checks for required
+  fields, packaging functions, and checksum formats and counts. Checks run without
+  executing the recipe. Computed values and full Bash syntax still need separate verification.
 
 ### Debugging & VCS
 - DAP-based debugger with a bundled JVM/JDI adapter: breakpoints, stepping,

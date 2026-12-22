@@ -224,5 +224,11 @@ internal object BuiltinLanguageDefinitions {
                 aliases = listOf("Just", "justfile"),
                 lexerId = "just",
             ),
+            LanguageDefinition(
+                id = LanguageId.PKGBUILD,
+                filenames = listOf("PKGBUILD"),
+                aliases = listOf("PKGBUILD", "Arch Linux PKGBUILD"),
+                lexerId = "pkgbuild",
+            ),
         )
 }

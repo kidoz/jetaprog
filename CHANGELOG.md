@@ -4,6 +4,8 @@
 
 ### Added
 
+- Open an Arch Linux `PKGBUILD` to see syntax highlighting and inline errors for
+  package metadata, missing packaging functions, and invalid checksum arrays.
 - In Version Control, right-click a selected file or use its revert icon to
   review and revert all selected files together. Staging checkboxes are separate
   from the selection.

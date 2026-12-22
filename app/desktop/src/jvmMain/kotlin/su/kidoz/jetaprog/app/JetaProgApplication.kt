@@ -53,6 +53,7 @@ import su.kidoz.jetaprog.editor.state.EditorTab
 import su.kidoz.jetaprog.editor.state.RecoverySource
 import su.kidoz.jetaprog.lint.engine.DefaultLintEngine
 import su.kidoz.jetaprog.lint.provider.LintProviderRegistry
+import su.kidoz.jetaprog.lint.providers.PkgbuildLintProvider
 import su.kidoz.jetaprog.mcp.server.EmbeddedMcpServer
 import su.kidoz.jetaprog.mcp.server.McpServerConfig
 import su.kidoz.jetaprog.mcp.server.SecurityConfig
@@ -127,7 +128,8 @@ public class JetaProgApplication(
     /**
      * The lint provider registry.
      */
-    private val lintProviderRegistry: LintProviderRegistry = LintProviderRegistry(lintEngine)
+    private val lintProviderRegistry: LintProviderRegistry =
+        LintProviderRegistry(lintEngine).apply { register(PkgbuildLintProvider()) }
 
     /** Password-free database profile persistence under the IDE configuration directory. */
     private val databaseProfileStore: JvmDatabaseProfileStore =

@@ -14,6 +14,7 @@ import su.kidoz.jetaprog.editor.syntax.just.JustLexer
 import su.kidoz.jetaprog.editor.syntax.kotlin.KotlinLexer
 import su.kidoz.jetaprog.editor.syntax.markdown.MarkdownLexer
 import su.kidoz.jetaprog.editor.syntax.meson.MesonLexer
+import su.kidoz.jetaprog.editor.syntax.pkgbuild.PkgbuildLexer
 import su.kidoz.jetaprog.editor.syntax.prolog.PrologLexer
 import su.kidoz.jetaprog.editor.syntax.python.PythonLexer
 import su.kidoz.jetaprog.editor.syntax.rust.RustLexer
@@ -56,5 +57,6 @@ public object BuiltinLexers {
         LexerRegistry.register(GitignoreLexer())
         LexerRegistry.register(PrologLexer())
         LexerRegistry.register(JustLexer())
+        LexerRegistry.register(PkgbuildLexer())
     }
 }

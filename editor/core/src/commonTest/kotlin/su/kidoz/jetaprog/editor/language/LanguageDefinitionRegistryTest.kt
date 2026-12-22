@@ -27,6 +27,14 @@ class LanguageDefinitionRegistryTest {
     }
 
     @Test
+    fun detectsPkgbuildByBasenameOnly() {
+        assertEquals(LanguageId.PKGBUILD, LanguageDefinitionRegistry.detect("packaging/archlinux/PKGBUILD"))
+        assertEquals("pkgbuild", LanguageDefinitionRegistry.lexerIdFor(LanguageId.PKGBUILD))
+        assertEquals("PKGBUILD", LanguageId.PKGBUILD.displayName)
+        assertNull(LanguageDefinitionRegistry.detect("example.pkgbuild"))
+    }
+
+    @Test
     fun filenameTakesPrecedenceOverExtension() {
         // meson_options.txt would otherwise fall through to no language at all
         assertEquals(LanguageId.MESON, LanguageDefinitionRegistry.detect("meson_options.txt"))

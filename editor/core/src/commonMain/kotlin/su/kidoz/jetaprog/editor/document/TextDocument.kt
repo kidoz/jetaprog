@@ -76,6 +76,7 @@ public value class LanguageId(
         public val GO_SUM: LanguageId = LanguageId("go.sum")
         public val GITIGNORE: LanguageId = LanguageId("gitignore")
         public val JUST: LanguageId = LanguageId("just")
+        public val PKGBUILD: LanguageId = LanguageId("pkgbuild")
 
         private val displayNames: Map<String, String> =
             mapOf(
@@ -111,6 +112,7 @@ public value class LanguageId(
                 "go.sum" to "Go Checksum",
                 "gitignore" to "Git Ignore",
                 "just" to "Just",
+                "pkgbuild" to "PKGBUILD",
             )
     }
 

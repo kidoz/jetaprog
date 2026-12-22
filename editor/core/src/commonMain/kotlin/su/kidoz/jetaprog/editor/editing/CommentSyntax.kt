@@ -31,6 +31,7 @@ public object CommentSyntax {
             LanguageId.CMAKE.value to "#",
             LanguageId.DOTPROLOG.value to "%",
             LanguageId.JUST.value to "#",
+            LanguageId.PKGBUILD.value to "#",
         )
 
     /**
