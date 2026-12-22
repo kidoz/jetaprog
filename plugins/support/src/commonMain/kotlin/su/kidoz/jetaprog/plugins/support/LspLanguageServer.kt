@@ -120,7 +120,7 @@ public class LspLanguageServer(
 
     /** Whether the running server advertises full semantic tokens. */
     public val supportsSemanticTokens: Boolean
-        get() = client.serverCapabilities?.semanticTokensProvider?.full == true
+        get() = client.serverCapabilities?.semanticTokensProvider != null
 
     /**
      * Full-document semantic tokens plus the server's token type legend.
@@ -128,14 +128,20 @@ public class LspLanguageServer(
      */
     public suspend fun semanticTokensFull(uri: String): Pair<List<Int>, List<String>>? {
         val options = client.serverCapabilities?.semanticTokensProvider ?: return null
-        if (!isRunning || options.full != true) return null
+        if (!isRunning) return null
         val tokens =
-            client.semanticTokensFull(
-                su.kidoz.jetaprog.lsp.protocol.SemanticTokensParams(
-                    su.kidoz.jetaprog.lsp.protocol
-                        .TextDocumentIdentifier(uri),
-                ),
-            ) ?: return null
+            try {
+                client.semanticTokensFull(
+                    su.kidoz.jetaprog.lsp.protocol.SemanticTokensParams(
+                        su.kidoz.jetaprog.lsp.protocol
+                            .TextDocumentIdentifier(uri),
+                    ),
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } ?: return null
         if (tokens.data.isEmpty()) return null
         return tokens.data to options.legend.tokenTypes
     }

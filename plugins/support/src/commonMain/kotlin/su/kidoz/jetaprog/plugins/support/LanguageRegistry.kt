@@ -832,8 +832,8 @@ public class LanguageRegistry(
                 if (result != null) return result
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                // Try the next matching server.
+            } catch (error: Exception) {
+                logger.warn(error) { "${server.config.name} semanticTokens failed: ${error.message}" }
             }
         }
         return null
