@@ -72,6 +72,9 @@ public value class LanguageId(
         public val VALA: LanguageId = LanguageId("vala")
         public val VAPI: LanguageId = LanguageId("vapi")
         public val MESON: LanguageId = LanguageId("meson")
+
+        /** GNU Make build files and included fragments. */
+        public val MAKEFILE: LanguageId = LanguageId("makefile")
         public val CMAKE: LanguageId = LanguageId("cmake")
         public val GO: LanguageId = LanguageId("go")
         public val GO_MOD: LanguageId = LanguageId("go.mod")
@@ -112,6 +115,7 @@ public value class LanguageId(
                 "vala" to "Vala",
                 "vapi" to "Vala API",
                 "meson" to "Meson",
+                "makefile" to "Makefile",
                 "cmake" to "CMake",
                 "go" to "Go",
                 "go.mod" to "Go Module",

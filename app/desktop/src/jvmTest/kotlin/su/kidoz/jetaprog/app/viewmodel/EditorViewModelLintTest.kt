@@ -29,6 +29,7 @@ import su.kidoz.jetaprog.lint.model.LintRuleId
 import su.kidoz.jetaprog.lint.model.LintSeverity
 import su.kidoz.jetaprog.lint.provider.LintProviderRegistry
 import su.kidoz.jetaprog.lint.providers.JsonLintProvider
+import su.kidoz.jetaprog.lint.providers.MakefileLintProvider
 import su.kidoz.jetaprog.lint.providers.XmlLintProvider
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.api.services.LintService
@@ -85,6 +86,31 @@ class EditorViewModelLintTest {
                 assertEquals(DiagnosticSeverity.ERROR, error.severity)
                 assertEquals(TextRange(TextPosition(0, 6), TextPosition(0, 7)), error.range)
                 editor.perform(EditorIntent.UpdateContent("""{"a":1}"""))
+                editor.state.first { it.diagnostics.isEmpty() && it.workspaceDiagnostics.isEmpty() }
+            } finally {
+                editor.dispose()
+            }
+        }
+
+    @Test
+    fun makefileHighlightsTheTargetAndClearsTheRecipeErrorAfterAnEdit() =
+        runTest {
+            val broken = "all:\n    @echo done"
+            coEvery { fileSystem.readText(any(), any()) } returns Result.success(broken)
+            val engine = DefaultLintEngine()
+            val registry = LintProviderRegistry(engine).apply { register(MakefileLintProvider()) }
+            val service = LintServiceImpl(engine, registry)
+            service.setConfiguration(LintConfiguration(lintOnType = true, lintOnTypeDelayMs = 0))
+            val editor = EditorViewModel(fileSystem, settingsService, lintService = service)
+            try {
+                editor.perform(EditorIntent.OpenFile("/p/Makefile"))
+                val state = editor.state.first { it.diagnostics.isNotEmpty() }
+                assertEquals(TokenType.FUNCTION, state.tokens.tokenAt(0)?.type)
+                val error = state.diagnostics.single()
+                assertEquals("makefile/syntax", error.code)
+                assertEquals(TextRange(TextPosition(1, 0), TextPosition(1, 4)), error.range)
+                assertEquals(error, state.workspaceDiagnostics.single().diagnostic)
+                editor.perform(EditorIntent.UpdateContent(broken.replace("    ", "\t")))
                 editor.state.first { it.diagnostics.isEmpty() && it.workspaceDiagnostics.isEmpty() }
             } finally {
                 editor.dispose()

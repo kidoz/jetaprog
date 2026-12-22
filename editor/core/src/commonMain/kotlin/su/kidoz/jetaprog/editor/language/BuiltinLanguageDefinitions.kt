@@ -224,6 +224,13 @@ internal object BuiltinLanguageDefinitions {
                 aliases = listOf("CSS"),
             ),
             LanguageDefinition(
+                id = LanguageId.MAKEFILE,
+                extensions = listOf("mk", "mak", "make", "makefile"),
+                filenames = listOf("makefile", "gnumakefile"),
+                aliases = listOf("Makefile", "GNU Make"),
+                lexerId = "makefile",
+            ),
+            LanguageDefinition(
                 id = LanguageId.CMAKE,
                 extensions = listOf("cmake"),
                 filenames = listOf("cmakelists.txt", "cmakecache.txt"),

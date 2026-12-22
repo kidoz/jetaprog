@@ -2502,7 +2502,10 @@ private fun MainScreenContent(
                                                     }
                                                 },
                                             indentUnit =
-                                                if (editorSettings.editor.useTabs) {
+                                                if (
+                                                    editorSettings.editor.useTabs ||
+                                                    editorState.languageId == LanguageId.MAKEFILE
+                                                ) {
                                                     "\t"
                                                 } else {
                                                     " ".repeat(editorSettings.editor.tabSize)

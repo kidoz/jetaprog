@@ -13,6 +13,7 @@ import su.kidoz.jetaprog.editor.syntax.javascript.TypeScriptLexer
 import su.kidoz.jetaprog.editor.syntax.json.JsonLexer
 import su.kidoz.jetaprog.editor.syntax.just.JustLexer
 import su.kidoz.jetaprog.editor.syntax.kotlin.KotlinLexer
+import su.kidoz.jetaprog.editor.syntax.makefile.MakefileLexer
 import su.kidoz.jetaprog.editor.syntax.markdown.MarkdownLexer
 import su.kidoz.jetaprog.editor.syntax.meson.MesonLexer
 import su.kidoz.jetaprog.editor.syntax.pkgbuild.PkgbuildLexer
@@ -52,6 +53,7 @@ public object BuiltinLexers {
         LexerRegistry.register(SqlLexer(SqlDialect.STARROCKS))
         LexerRegistry.register(MesonLexer())
         LexerRegistry.register(CMakeLexer())
+        LexerRegistry.register(MakefileLexer())
         LexerRegistry.register(XmlLexer())
         LexerRegistry.register(XmlLexer("msbuild"))
         LexerRegistry.register(SlnLexer())

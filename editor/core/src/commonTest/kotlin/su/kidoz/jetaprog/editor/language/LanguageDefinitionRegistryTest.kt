@@ -27,6 +27,25 @@ class LanguageDefinitionRegistryTest {
     }
 
     @Test
+    fun detectsMakefilesAndIncludedFragments() {
+        for (file in listOf(
+            "Makefile",
+            "makefile",
+            "C:\\src\\GNUmakefile",
+            "rules.mk",
+            "test.MAK",
+            "a.make",
+            "a.makefile",
+        )) {
+            assertEquals(LanguageId.MAKEFILE, LanguageDefinitionRegistry.detect(file))
+        }
+        assertEquals("makefile", LanguageDefinitionRegistry.lexerIdFor(LanguageId.MAKEFILE))
+        assertEquals("Makefile", LanguageId.MAKEFILE.displayName)
+        assertNull(LanguageDefinitionRegistry.detect("Makefile.bak"))
+        assertEquals(LanguageId.CMAKE, LanguageDefinitionRegistry.detect("config.cmake"))
+    }
+
+    @Test
     fun detectsPkgbuildByBasenameOnly() {
         assertEquals(LanguageId.PKGBUILD, LanguageDefinitionRegistry.detect("packaging/archlinux/PKGBUILD"))
         assertEquals("pkgbuild", LanguageDefinitionRegistry.lexerIdFor(LanguageId.PKGBUILD))

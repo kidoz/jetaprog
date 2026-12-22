@@ -30,6 +30,7 @@ public object CommentSyntax {
             LanguageId.YAML.value to "#",
             LanguageId.TOML.value to "#",
             LanguageId.MESON.value to "#",
+            LanguageId.MAKEFILE.value to "#",
             LanguageId.CMAKE.value to "#",
             LanguageId.DOTPROLOG.value to "%",
             LanguageId.JUST.value to "#",

@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.editor.syntax
 
+import su.kidoz.jetaprog.editor.syntax.makefile.MakefileState
+
 /**
  * State for incremental lexing across lines.
  * Used to handle multi-line constructs like block comments and multiline strings.
@@ -19,6 +21,8 @@ public data class LexerState(
     val inIndentedBody: Boolean = false,
     /** Number of brackets left open at the end of the line, for expressions wrapped across lines. */
     val openBrackets: Int = 0,
+    /** Makefile rule, recipe prefix and logical line context. */
+    val makefile: MakefileState? = null,
 ) {
     public companion object {
         /** Initial lexer state. */
