@@ -83,6 +83,13 @@ public class DefaultNavigationService(
     private val history: NavigationHistory = NavigationHistory(),
     /** Text of a file as the editor currently holds it, or null when it is not open. */
     private val liveContent: (String) -> String? = { null },
+    /** Optional decompilation fallback when LSP definition returns nothing (for C# external types). */
+    private val csharpDecompileFallback: (
+        suspend (
+            filePath: String,
+            position: TextPosition,
+        ) -> NavigationTarget?
+    )? = null,
 ) : NavigationService {
     private val adapter = LspNavigationAdapter()
 
@@ -213,6 +220,11 @@ public class DefaultNavigationService(
                 },
             )
         if (registryTargets.isNotEmpty()) return registryTargets
+
+        if (csharpDecompileFallback != null && filePath.endsWith(".cs", ignoreCase = true)) {
+            val fallback = csharpDecompileFallback.invoke(filePath, position)
+            if (fallback != null) return listOf(fallback)
+        }
 
         // Fall back to external LSP client
         val client = lspClient ?: return emptyList()

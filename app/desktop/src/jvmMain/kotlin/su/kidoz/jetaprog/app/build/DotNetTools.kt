@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.build.dotnet.DotNetToolBootstrap
 import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
@@ -16,19 +17,27 @@ internal data class DotNetInspection(
     val problem: String?,
     val hasRoslyn: Boolean = executable(tools.roslyn),
     val hasDebugger: Boolean = executable(tools.debugger),
+    val hasCSharpier: Boolean = executable(tools.csharpier),
+    val hasIlspy: Boolean = executable(tools.ilspy),
 )
 
 private fun executable(path: String): Boolean = File(path).let { it.isAbsolute && it.isFile && it.canExecute() }
 
 internal fun DotNetToolSettings.validPaths(): Boolean =
-    listOf(cli, roslyn, debugger).all { it.isBlank() || File(it.trim()).isAbsolute }
+    listOf(cli, roslyn, debugger, csharpier, ilspy).all { it.isBlank() || File(it.trim()).isAbsolute }
 
 /** Search the host environment only. Relative PATH entries could point into an open project. */
 internal class DotNetTools(
     private val environment: Map<String, String> = System.getenv(),
     private val home: File = File(System.getProperty("user.home")),
     private val windows: Boolean = File.separatorChar == '\\',
+    private val managedToolsDir: File = home.resolve(".jetaprog/tools"),
 ) {
+    private val bootstrap =
+        DotNetToolBootstrap(
+            su.kidoz.jetaprog.platform.process
+                .JvmProcessExecutor(),
+        )
     private val path = environment["PATH"].orEmpty()
     private val directories =
         buildList {
@@ -51,18 +60,42 @@ internal class DotNetTools(
             val file = File(override.trim())
             return if (file.isAbsolute) file.path else name
         }
+        return findOnPath(name) ?: name
+    }
+
+    private fun findOnPath(name: String): String? {
         val executable = if (windows) "$name.exe" else name
         val candidates = directories.asSequence().map { it.resolve(executable) }
-        return candidates.firstOrNull { it.isFile && it.canExecute() }?.path ?: name
+        return candidates.firstOrNull { it.isFile && it.canExecute() }?.path
+    }
+
+    private fun findWithManaged(
+        override: String,
+        name: String,
+        managed: String?,
+    ): String {
+        if (override.isNotBlank()) return find(override, name)
+        val fromPath = findOnPath(name)
+        if (fromPath != null) return fromPath
+        if (managed != null && File(managed).isFile && File(managed).canExecute()) return managed
+        return name
     }
 
     fun resolve(settings: DotNetToolSettings): DotNetToolchain {
         val cli = find(settings.cli, "dotnet")
+        val roslyn =
+            findWithManaged(settings.roslyn, "roslyn-language-server", bootstrap.findManagedRoslyn(managedToolsDir))
+        val debugger =
+            findWithManaged(settings.debugger, "netcoredbg", bootstrap.findManagedNetCoreDbg(managedToolsDir))
         return DotNetToolchain(
             cli = cli,
-            roslyn = find(settings.roslyn, "roslyn-language-server"),
-            debugger = find(settings.debugger, "netcoredbg"),
+            roslyn = roslyn,
+            debugger = debugger,
             environment = hostEnvironment(File(cli)),
+            csharpier = find(settings.csharpier, "dotnet-csharpier"),
+            ilspy = find(settings.ilspy, "ilspycmd"),
+            logDirectory = File(System.getProperty("java.io.tmpdir"), "jetaprog-roslyn-logs").path,
+            roslynLogLevel = settings.roslynLogLevel.ifBlank { "Warning" },
         )
     }
 

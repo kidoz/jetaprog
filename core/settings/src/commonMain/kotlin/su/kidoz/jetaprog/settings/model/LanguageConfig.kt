@@ -174,6 +174,16 @@ public data class DotNetToolSettings(
     val roslyn: String = "",
     /** Default .NET debug adapter. */
     val debugger: String = "",
+    /** Optional CSharpier executable path. */
+    val csharpier: String = "",
+    /** Optional ILSpy command (`ilspycmd`) executable path. */
+    val ilspy: String = "",
+    /** Minimum Roslyn LSP log verbosity written to the log directory. */
+    val roslynLogLevel: String = "Warning",
+    /** Enable Roslyn LSP inlay hints in C#, Razor and VB editors. */
+    val inlayHintsEnabled: Boolean = true,
+    /** Format C# documents with CSharpier or Roslyn before saving. */
+    val formatOnSave: Boolean = false,
 )
 
 /** An explicit Java editor choice. Absence means automatic build detection. */

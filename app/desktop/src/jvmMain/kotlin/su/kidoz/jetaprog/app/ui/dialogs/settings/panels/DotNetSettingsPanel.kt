@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -14,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.build.DotNetInspection
 import su.kidoz.jetaprog.app.build.DotNetTools
 import su.kidoz.jetaprog.app.build.validPaths
@@ -30,6 +34,8 @@ import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.build.dotnet.DotNetToolBootstrap
+import su.kidoz.jetaprog.build.dotnet.DotNetToolInstallResult
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.settings.model.DotNetToolSettings
 import java.awt.FileDialog
@@ -42,9 +48,19 @@ internal fun DotNetSettingsPanel(
     settings: DotNetToolSettings,
     onIntent: (SettingsIntent) -> Unit,
     inspect: suspend (DotNetToolSettings) -> DotNetInspection = { DotNetTools().inspect(it, JvmProcessExecutor()) },
+    installRoslyn: suspend (DotNetToolSettings) -> Result<DotNetToolInstallResult> = { current ->
+        val resolved = DotNetTools().resolve(current)
+        DotNetToolBootstrap(JvmProcessExecutor()).installRoslyn(resolved.cli, resolved.environment)
+    },
+    installDebugger: suspend (DotNetToolSettings) -> Result<DotNetToolInstallResult> = {
+        DotNetToolBootstrap(JvmProcessExecutor()).downloadNetCoreDbg()
+    },
 ) {
     var request by remember(saved) { mutableStateOf(saved to 0) }
     var result by remember(request) { mutableStateOf<DotNetInspection?>(null) }
+    val scope = rememberCoroutineScope()
+    var installing by remember { mutableStateOf<String?>(null) }
+    var installFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     // Never execute a path as the user types it. Only probe saved paths or an explicit check.
     LaunchedEffect(request) { result = inspect(request.first) }
     val current = result.takeIf { request.first == settings }
@@ -94,16 +110,46 @@ internal fun DotNetSettingsPanel(
             label = "Roslyn language server",
             path = settings.roslyn,
             detected = current?.tools?.roslyn,
-            help = "Provides C# completion, navigation and diagnostics.",
-            link = "Install Roslyn",
+            help = "Provides C#, Razor and VB completion, navigation and diagnostics. Requires .NET 10+ runtime.",
+            link = "NuGet package",
             url = "https://www.nuget.org/packages/roslyn-language-server",
             warning =
                 if (current?.hasRoslyn == false) {
-                    "Install roslyn-language-server or choose its executable."
+                    "Roslyn not found. Click Install Roslyn to download it into JetaProg's managed tools folder."
                 } else {
                     null
                 },
         ) { update(settings.copy(roslyn = it)) }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IntelliJButton(
+                text = if (installing == "roslyn") "Installing Roslyn…" else "Install Roslyn",
+                enabled = installing == null,
+                onClick = {
+                    installing = "roslyn"
+                    installFeedback = null
+                    scope.launch {
+                        installRoslyn(settings)
+                            .onSuccess { installed ->
+                                installFeedback = true to installed.message
+                                val next = settings.copy(roslyn = installed.executablePath)
+                                update(next)
+                                request = next to (request.second + 1)
+                            }.onFailure { failure ->
+                                installFeedback = false to (failure.message ?: "Roslyn installation failed")
+                            }
+                        installing = null
+                    }
+                },
+            )
+            Text(
+                "Downloads the official prerelease dotnet tool locally (no global changes).",
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         ToolField(
             label = ".NET debugger",
             path = settings.debugger,
@@ -113,11 +159,92 @@ internal fun DotNetSettingsPanel(
             url = "https://github.com/Samsung/netcoredbg/releases",
             warning =
                 if (current?.hasDebugger == false) {
-                    "Extract netcoredbg and choose its executable."
+                    "Extract netcoredbg and choose its executable, or click Download netcoredbg."
                 } else {
                     null
                 },
         ) { update(settings.copy(debugger = it)) }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IntelliJButton(
+                text = if (installing == "debugger") "Downloading netcoredbg…" else "Download netcoredbg",
+                enabled = installing == null,
+                onClick = {
+                    installing = "debugger"
+                    installFeedback = null
+                    scope.launch {
+                        installDebugger(settings)
+                            .onSuccess { installed ->
+                                installFeedback = true to installed.message
+                                val next = settings.copy(debugger = installed.executablePath)
+                                update(next)
+                                request = next to (request.second + 1)
+                            }.onFailure { failure ->
+                                installFeedback = false to (failure.message ?: "netcoredbg download failed")
+                            }
+                        installing = null
+                    }
+                },
+            )
+        }
+        installFeedback?.let { (ok, message) ->
+            Text(
+                message,
+                color = if (ok) colors.success else colors.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
+            Text("Roslyn log level", color = colors.textPrimary, style = MaterialTheme.typography.bodyLarge)
+            IntelliJTextField(
+                value = settings.roslynLogLevel,
+                onValueChange = { update(settings.copy(roslynLogLevel = it)) },
+                placeholder = "Warning",
+                inputModifier = Modifier.semantics { contentDescription = "Roslyn log level" },
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = settings.inlayHintsEnabled,
+                onCheckedChange = { update(settings.copy(inlayHintsEnabled = it)) },
+                colors =
+                    CheckboxDefaults.colors(
+                        checkedColor = colors.accent,
+                    ),
+            )
+            Text("Show inline type and parameter hints in C#, Razor and VB", color = colors.textPrimary)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = settings.formatOnSave,
+                onCheckedChange = { update(settings.copy(formatOnSave = it)) },
+                colors =
+                    CheckboxDefaults.colors(
+                        checkedColor = colors.accent,
+                    ),
+            )
+            Text("Format C# on save (CSharpier, fallback to Roslyn)", color = colors.textPrimary)
+        }
+        ToolField(
+            label = "CSharpier formatter",
+            path = settings.csharpier,
+            detected = current?.tools?.csharpier?.takeIf { File(it).isAbsolute },
+            help = "Formats C# documents via CSharpier CLI. Falls back to Roslyn formatting when unavailable.",
+            link = "CSharpier",
+            url = "https://csharpier.com/",
+            warning = null,
+        ) { update(settings.copy(csharpier = it)) }
+        ToolField(
+            label = "ILSpy decompiler (ilspycmd)",
+            path = settings.ilspy,
+            detected = current?.tools?.ilspy?.takeIf { File(it).isAbsolute },
+            help = "Decompiles BCL and NuGet types to read-only C# when source is unavailable.",
+            link = "ilspycmd",
+            url = "https://www.nuget.org/packages/ilspycmd",
+            warning = null,
+        ) { update(settings.copy(ilspy = it)) }
     }
 }
 
