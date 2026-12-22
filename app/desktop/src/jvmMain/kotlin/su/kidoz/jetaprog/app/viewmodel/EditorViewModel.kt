@@ -1652,7 +1652,7 @@ public class EditorViewModel(
             }
         val sourceForSave =
             if (languageId == LanguageId.CSHARP && csharpFormatOnSave) {
-                val editorConfig = withContext(Dispatchers.IO) { editorConfigResolver?.resolveForPath(path) }
+                val editorConfig = editorConfigResolver?.resolveForPath(path)
                 val options =
                     FormattingOptions(
                         tabSize = (editorConfig?.indentSize ?: editorConfig?.tabWidth ?: 4).coerceIn(1, 32),
@@ -3488,12 +3488,18 @@ public class EditorViewModel(
         semanticTokensJob =
             viewModelScope.launch {
                 kotlinx.coroutines.delay(SEMANTIC_TOKENS_DEBOUNCE_MS)
-                val result = runCatching { registry.semanticTokens(documentKey, languageId.value) }.getOrNull()
-                if (result != null &&
-                    currentState.activeDocumentUri?.value == documentKey &&
-                    currentState.content == content
-                ) {
-                    layeredHighlighter.applySemanticTokens(result.first, result.second)
+                try {
+                    val result = registry.semanticTokens(documentKey, languageId.value)
+                    if (result != null &&
+                        currentState.activeDocumentUri?.value == documentKey &&
+                        currentState.content == content
+                    ) {
+                        layeredHighlighter.applySemanticTokens(result.first, result.second)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Semantic highlighting is best-effort over base lexer tokens.
                 }
             }
     }
@@ -4622,7 +4628,7 @@ public class EditorViewModel(
             if (filePath !=
                 null
             ) {
-                withContext(Dispatchers.IO) { editorConfigResolver?.resolveForPath(filePath) }
+                editorConfigResolver?.resolveForPath(filePath)
             } else {
                 null
             }
