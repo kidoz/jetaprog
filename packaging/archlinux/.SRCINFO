@@ -6,7 +6,7 @@ pkgbase = jetaprog-git
 	arch = x86_64
 	license = MIT
 	makedepends = git
-	makedepends = java-environment=26
+	makedepends = java-environment=25
 	depends = alsa-lib
 	depends = fontconfig
 	depends = freetype2

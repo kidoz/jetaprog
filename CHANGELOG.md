@@ -31,6 +31,7 @@
 
 ### Changed
 
+- JetaProg now builds and runs on JDK 25 LTS. Desktop packages bundle the Java 25 runtime.
 - Find in Files groups matches by file, shows surrounding text, and reports both
   the match count and the number of files.
 - Build and run output now appear in separate panels. The Problems view combines

@@ -1,3 +1,4 @@
+import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.language.jvm.tasks.ProcessResources
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
@@ -266,8 +267,17 @@ tasks.withType<JavaExec>().matching { it.name == "jvmRun" || it.name == "hotRunJ
     systemProperty("apple.awt.application.name", "JetaProg")
 }
 
+// Compose's run, jlink and jpackage tasks default to the JVM running Gradle, not
+// the Kotlin toolchain. Pin them to the application toolchain so the bundled
+// runtime matches the compiled bytecode.
+val appJdkHome =
+    javaToolchains
+        .launcherFor { languageVersion.set(JavaLanguageVersion.of(libs.versions.jdk.get())) }
+        .map { it.metadata.installationPath.asFile.absolutePath }
+
 compose.desktop {
     application {
+        javaHome = appJdkHome.get()
         mainClass = "su.kidoz.jetaprog.app.MainKt"
 
         jvmArgs +=
@@ -276,8 +286,6 @@ compose.desktop {
                 "-Dapple.awt.application.name=JetaProg",
             )
 
-        // ProGuard 7.7 cannot read this project's Java 26 (class v70) bytecode, so the
-        // release distribution skips minification. Re-enable once ProGuard supports Java 26.
         buildTypes.release.proguard {
             isEnabled.set(false)
         }

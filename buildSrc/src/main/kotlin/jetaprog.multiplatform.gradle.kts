@@ -1,3 +1,4 @@
+import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -5,12 +6,14 @@ plugins {
     id("jetaprog.base")
 }
 
+val jdkVersion = extensions.getByType<VersionCatalogsExtension>().named("libs").findVersion("jdk").get().requiredVersion
+
 kotlin {
     jvm {
         compilations.all {
             compileTaskProvider.configure {
                 compilerOptions {
-                    jvmTarget.set(JvmTarget.JVM_26)
+                    jvmTarget.set(JvmTarget.fromTarget(jdkVersion))
                     allWarningsAsErrors.set(true)
                     freeCompilerArgs.addAll(
                         "-Xjsr305=strict",
@@ -23,7 +26,7 @@ kotlin {
         }
     }
 
-    jvmToolchain(26)
+    jvmToolchain(jdkVersion.toInt())
 
     sourceSets {
         commonMain {

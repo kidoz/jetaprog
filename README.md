@@ -835,7 +835,7 @@ issues.
 
 | Area | Technology |
 |------|------------|
-| Language | Kotlin 2.5.0 (JVM target 26) |
+| Language | Kotlin 2.5.0 (JVM target 25) |
 | UI | Compose Multiplatform 1.12.2 (Desktop) |
 | Async | Kotlin Coroutines 1.11.0 |
 | DI | Manual constructor injection |
@@ -868,7 +868,7 @@ docs/          public tutorials, how-to guides, reference and explanations
 ## Getting started
 
 ### Prerequisites
-- **JDK 26** (the configured Gradle/Foojay toolchain provisions it automatically when needed)
+- **JDK 25 LTS** (the configured Gradle/Foojay toolchain provisions it automatically when needed)
 - No separate Gradle install needed — use the included wrapper (`./gradlew`)
 
 ### Build & run

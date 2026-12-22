@@ -7,10 +7,13 @@ plugins {
     id("io.gitlab.arturbosch.detekt")
 }
 
+val catalog = extensions.getByType<VersionCatalogsExtension>().named("libs")
+val jdkVersion = catalog.findVersion("jdk").get().requiredVersion
+
 tasks.withType<KotlinCompile>().configureEach {
     compilerOptions {
         allWarningsAsErrors.set(true)
-        jvmTarget.set(JvmTarget.JVM_26)
+        jvmTarget.set(JvmTarget.fromTarget(jdkVersion))
         freeCompilerArgs.addAll(
             "-Xjsr305=strict",
         )
@@ -18,20 +21,13 @@ tasks.withType<KotlinCompile>().configureEach {
 }
 
 tasks.withType<JavaCompile>().configureEach {
-    sourceCompatibility = "26"
-    targetCompatibility = "26"
+    sourceCompatibility = jdkVersion
+    targetCompatibility = jdkVersion
     options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
 }
 
 ktlint {
-    version.set(
-        extensions
-            .getByType<VersionCatalogsExtension>()
-            .named("libs")
-            .findVersion("ktlintEngine")
-            .get()
-            .requiredVersion,
-    )
+    version.set(catalog.findVersion("ktlintEngine").get().requiredVersion)
     outputToConsole.set(true)
     ignoreFailures.set(false)
     filter {
@@ -54,8 +50,7 @@ detekt {
 
 tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
     // Detekt 1.23.8's embedded compiler supports targets through 22. These
-    // source-only checks need no JDK classpath and cannot inspect the Java 26
-    // toolchain automatically supplied by Gradle. Application compilation stays on 26.
+    // source-only checks need no JDK classpath and run independently of the application toolchain.
     jvmTarget = "22"
     jdkHome.unset()
     jdkHome.unsetConvention()

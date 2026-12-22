@@ -1,4 +1,5 @@
 [versions]
+jdk = "25"
 tomlj = "2.2.0"
 kotlin = "2.5.0"
 compose = "1.12.2"

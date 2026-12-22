@@ -25,8 +25,8 @@ depends=(
   'libxrender'
   'libxtst'
 )
-# The build targets Java 26 and needs a full JDK (jlink + jpackage).
-makedepends=('git' 'java-environment=26')
+# The build targets Java 25 and needs a full JDK (jlink + jpackage).
+makedepends=('git' 'java-environment=25')
 optdepends=(
   'git: version control integration'
   'gradle: Gradle projects without a wrapper'
@@ -62,7 +62,7 @@ pkgver() {
 build() {
   cd "$_pkgname"
 
-  export JAVA_HOME=/usr/lib/jvm/java-26-openjdk
+  export JAVA_HOME=/usr/lib/jvm/java-25-openjdk
   # Keep Gradle's caches inside $srcdir instead of the packager's home.
   export GRADLE_USER_HOME="$srcdir/gradle-home"
 
