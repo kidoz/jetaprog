@@ -40,6 +40,7 @@ kotlin {
                 implementation(projects.core.platform)
                 implementation(projects.core.project)
                 implementation(projects.core.configuration)
+                implementation(project(":build-system:server"))
                 implementation(projects.core.database)
                 implementation(projects.core.settings)
                 implementation(projects.core.lint)
@@ -125,6 +126,25 @@ tasks.register<Test>("uiTest") {
     systemProperty("java.awt.headless", "true")
     systemProperty("skiko.renderApi", "SOFTWARE")
     outputs.dir(artifacts)
+}
+
+// Include the installation path in the cache key so enabling live Tomcat checks reruns the tests.
+tasks.register<Test>("tomcatTest") {
+    group = "verification"
+    description = "Checks configuration management, Tomcat services, deployment UI and JVM attachment."
+    val desktopTests = tasks.named<Test>("jvmTest").get()
+    testClassesDirs = desktopTests.testClassesDirs
+    classpath = desktopTests.classpath
+    javaLauncher.set(desktopTests.javaLauncher)
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("*Tomcat*")
+        includeTestsMatching("*ConfigurationAvailabilityTest")
+        includeTestsMatching("*IdeMcpRunConfigurationsToolTest")
+    }
+    inputs.property("tomcatHome", providers.environmentVariable("JETAPROG_TEST_TOMCAT").orElse(""))
+    systemProperty("java.awt.headless", "true")
+    systemProperty("skiko.renderApi", "SOFTWARE")
 }
 
 // The Maven fixture exercises sync and editor activation with a private local repository.

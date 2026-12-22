@@ -3,13 +3,16 @@ package su.kidoz.jetaprog.app
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.configuration.pythonProblem
+import su.kidoz.jetaprog.configuration.tomcatProblem
 
 /** Shared by the editor and every entry point, including previously saved configurations. */
 internal val RunConfiguration.launchProblem: String?
     get() = type.unavailableReason ?: validationProblem
 
 internal val RunConfiguration.validationProblem: String?
-    get() = (settings as? ConfigurationSettings.Application)?.pathProblem ?: settings.pythonProblem
+    get() =
+        (settings as? ConfigurationSettings.Application)?.pathProblem ?: settings.pythonProblem
+            ?: settings.tomcatProblem()
 
 internal fun RunConfiguration.nameProblem(configurations: List<RunConfiguration>): String? =
     when {

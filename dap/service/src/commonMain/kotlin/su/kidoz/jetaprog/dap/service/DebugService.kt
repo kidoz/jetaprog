@@ -13,6 +13,8 @@ import su.kidoz.jetaprog.configuration.ConfigurationType
 import su.kidoz.jetaprog.configuration.JavaBuildTool
 import su.kidoz.jetaprog.configuration.PYTHON_ENTRY_POINT
 import su.kidoz.jetaprog.configuration.RunConfiguration
+import su.kidoz.jetaprog.configuration.TomcatLocalSettings
+import su.kidoz.jetaprog.configuration.TomcatRemoteSettings
 import su.kidoz.jetaprog.configuration.launchEnvironment
 import su.kidoz.jetaprog.configuration.mavenLaunch
 import su.kidoz.jetaprog.dap.client.DapClient
@@ -227,24 +229,42 @@ public class DebugService(
         workspacePath: String,
     ): DebugAdapterConfig? =
         when (val settings = configuration.settings) {
-            is ConfigurationSettings.Python -> getPythonDebugAdapter(settings, workspacePath)
+            is ConfigurationSettings.Python -> {
+                getPythonDebugAdapter(settings, workspacePath)
+            }
 
             is ConfigurationSettings.CargoRun,
             is ConfigurationSettings.CargoBuild,
             is ConfigurationSettings.CargoTest,
-            -> getRustDebugAdapter(workspacePath)
+            -> {
+                getRustDebugAdapter(workspacePath)
+            }
 
-            is ConfigurationSettings.Gradle -> getJvmDebugAdapter(workspacePath)
+            is ConfigurationSettings.Gradle -> {
+                getJvmDebugAdapter(workspacePath)
+            }
 
-            is ConfigurationSettings.Java -> getJvmDebugAdapter(workspacePath)
+            is ConfigurationSettings.Java, is TomcatLocalSettings, is TomcatRemoteSettings -> {
+                getJvmDebugAdapter(
+                    workspacePath,
+                )
+            }
 
-            is ConfigurationSettings.Application -> getGenericDebugAdapter(workspacePath)
+            is ConfigurationSettings.Application -> {
+                getGenericDebugAdapter(workspacePath)
+            }
 
-            is ConfigurationSettings.DotNetDebug -> getDotNetDebugAdapter(settings, workspacePath)
+            is ConfigurationSettings.DotNetDebug -> {
+                getDotNetDebugAdapter(settings, workspacePath)
+            }
 
-            is ConfigurationSettings.GoDebug -> getGoDebugAdapter(settings, workspacePath)
+            is ConfigurationSettings.GoDebug -> {
+                getGoDebugAdapter(settings, workspacePath)
+            }
 
-            else -> null
+            else -> {
+                null
+            }
         }
 
     /**
@@ -333,7 +353,7 @@ public class DebugService(
         when (configuration.settings) {
             is ConfigurationSettings.Gradle -> "jetaprog-jvm"
 
-            is ConfigurationSettings.Java -> "jetaprog-jvm"
+            is ConfigurationSettings.Java, is TomcatLocalSettings, is TomcatRemoteSettings -> "jetaprog-jvm"
 
             is ConfigurationSettings.Python -> "debugpy"
 
@@ -358,6 +378,18 @@ public class DebugService(
         return when (settings) {
             is ConfigurationSettings.Gradle -> {
                 buildGradleLaunchArgs(settings, workspacePath)
+            }
+
+            is TomcatLocalSettings, is TomcatRemoteSettings -> {
+                val remote = settings as? TomcatRemoteSettings
+                Result.success(
+                    LaunchRequestArguments(
+                        attachHost = remote?.debugHost ?: "127.0.0.1",
+                        attachPort = remote?.debugPort ?: (settings as TomcatLocalSettings).debugPort,
+                        attachTimeoutMs = 15000L,
+                        sourceRoots = discoverSourceRoots(workspacePath),
+                    ),
+                )
             }
 
             is ConfigurationSettings.Java -> {

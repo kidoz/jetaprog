@@ -17,6 +17,7 @@ public data class ConfigurationStorageData(
     val activeConfigurationId: ConfigurationId? = null,
     /** Recent configuration IDs. */
     val recentConfigurationIds: List<ConfigurationId> = emptyList(),
+    val servers: Map<String, String> = emptyMap(),
 ) {
     public companion object {
         public const val CURRENT_VERSION: Int = 1

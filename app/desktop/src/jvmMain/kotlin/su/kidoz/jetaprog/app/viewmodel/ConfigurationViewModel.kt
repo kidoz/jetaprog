@@ -1,14 +1,19 @@
 package su.kidoz.jetaprog.app.viewmodel
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.CANCELLED_EXECUTION_EXIT_CODE
 import su.kidoz.jetaprog.app.EXECUTION_OUTPUT_LIMIT
 import su.kidoz.jetaprog.app.appendOutputLine
@@ -21,7 +26,9 @@ import su.kidoz.jetaprog.build.gradle.GradleOutput
 import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionEvent
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionService
+import su.kidoz.jetaprog.build.server.TomcatRunner
 import su.kidoz.jetaprog.common.mvi.MviViewModel
+import su.kidoz.jetaprog.configuration.BeforeLaunchTask
 import su.kidoz.jetaprog.configuration.CargoProfileType
 import su.kidoz.jetaprog.configuration.ConfigurationEffect
 import su.kidoz.jetaprog.configuration.ConfigurationId
@@ -50,6 +57,8 @@ import su.kidoz.jetaprog.configuration.execution.ExecutionOrchestrator
 import su.kidoz.jetaprog.configuration.execution.ExecutionOutput
 import su.kidoz.jetaprog.configuration.execution.ExecutionResult
 import su.kidoz.jetaprog.configuration.execution.GoTestJsonAccumulator
+import su.kidoz.jetaprog.configuration.execution.TaskExecutor
+import su.kidoz.jetaprog.configuration.execution.TaskResult
 import su.kidoz.jetaprog.dap.service.DebugService
 import su.kidoz.jetaprog.dap.service.DebugSession
 import su.kidoz.jetaprog.dap.service.DebugState
@@ -102,6 +111,20 @@ public class ConfigurationViewModel internal constructor(
     private var executionSessionId: String? = null
     private var executionJob: Job? = null
 
+    private class ServerRun(
+        val config: RunConfiguration,
+        val scope: CoroutineScope,
+        val debug: Boolean,
+    ) {
+        val job: Job get() = scope.coroutineContext.job
+        lateinit var runner: TomcatRunner
+        var output = emptyList<RunOutputLine>()
+        var update: Job? = null
+        var session: DebugSession? = null
+    }
+
+    private val servers = linkedMapOf<ConfigurationId, ServerRun>()
+
     override suspend fun handleIntent(intent: ConfigurationIntent) {
         when (intent) {
             ConfigurationIntent.RefreshDotNet -> {
@@ -151,9 +174,23 @@ public class ConfigurationViewModel internal constructor(
                 stopConfiguration()
             }
 
+            is ConfigurationIntent.ShowServer -> {
+                showServer(intent.id)
+            }
+
+            ConfigurationIntent.Redeploy -> {
+                redeploy()
+            }
+
             is ConfigurationIntent.Restart -> {
+                val previous = servers[currentState.runningConfigurationId]
                 stopConfiguration()
-                debugActiveConfiguration()
+                if (previous == null) {
+                    debugActiveConfiguration()
+                } else {
+                    val latest = configurationManager.getConfiguration(previous.config.id) ?: previous.config
+                    startServer(latest, previous.debug, restarting = true)
+                }
             }
 
             is ConfigurationIntent.Create -> {
@@ -269,6 +306,11 @@ public class ConfigurationViewModel internal constructor(
     }
 
     private fun startConfiguration(id: ConfigurationId) {
+        val config = currentState.configurations.find { it.id == id } ?: return
+        if (config.settings is TomcatLocalSettings || config.settings is TomcatRemoteSettings) {
+            startServer(config, false)
+            return
+        }
         if (executionJob?.isActive == true || currentState.isRunning) return
         executionJob = viewModelScope.launch { runConfiguration(id) }
     }
@@ -278,6 +320,11 @@ public class ConfigurationViewModel internal constructor(
 
         if (rejectUnavailableConfiguration(config)) return
 
+        if (config.settings is TomcatLocalSettings || config.settings is TomcatRemoteSettings) {
+            startServer(config, true)
+            return
+        }
+        if (currentState.isRunning) return
         val debugTarget =
             try {
                 prepareTarget(config, true)
@@ -507,16 +554,16 @@ public class ConfigurationViewModel internal constructor(
             }
 
             is ConfigurationSettings.Compound -> {
+                prepareExecutionOutput(config.id)
                 executeCompound(settings)
             }
 
-            // Server configurations - not yet implemented in this ViewModel
-            is TomcatLocalSettings -> {
-                Result.failure(UnsupportedOperationException("Tomcat execution not implemented"))
-            }
-
-            is TomcatRemoteSettings -> {
-                Result.failure(UnsupportedOperationException("Tomcat execution not implemented"))
+            is TomcatLocalSettings, is TomcatRemoteSettings -> {
+                val runner =
+                    TomcatRunner(processExecutor, File(projectPath)) {
+                        appendExecutionOutput(RunOutputLine(it, RunOutputType.STDOUT))
+                    }
+                Result.success(runner.run(settings))
             }
 
             is SpringBootSettings -> {
@@ -899,22 +946,39 @@ public class ConfigurationViewModel internal constructor(
             ).map { it.exitCode }
     }
 
-    private suspend fun executeCompound(settings: ConfigurationSettings.Compound): Result<Int> {
-        if (settings.parallel) {
-            // Run all configurations in parallel
-            val results =
+    private suspend fun executeCompound(settings: ConfigurationSettings.Compound): Result<Int> =
+        coroutineScope {
+            require(settings.configurationIds.isNotEmpty()) { "Choose at least one configuration." }
+            val children =
                 settings.configurationIds.map { id ->
-                    viewModelScope.launch { runConfiguration(id) }
+                    val child = configurationManager.getConfiguration(id) ?: error("Missing configuration: ${id.value}")
+                    require(
+                        child.settings !is ConfigurationSettings.Compound,
+                    ) { "Nested compound targets are unsupported." }
+                    child.launchProblem?.let { error(it) }
+                    child
                 }
-            results.forEach { it.join() }
-        } else {
-            // Run sequentially
-            for (id in settings.configurationIds) {
-                runConfiguration(id)
+
+            suspend fun runChild(child: RunConfiguration) {
+                val target = prepareTarget(child, false)
+                val log: (String) -> Unit = {
+                    appendExecutionOutput(RunOutputLine("[${child.name}] $it", RunOutputType.STDOUT))
+                }
+                beforeLaunch(target, log)
+                if (target.settings is TomcatLocalSettings || target.settings is TomcatRemoteSettings) {
+                    val code = TomcatRunner(processExecutor, File(projectPath), log).run(target.settings)
+                    check(code == 0) { "${child.name} exited with $code." }
+                } else {
+                    runChildProcess(target, log)
+                }
             }
+            if (settings.parallel) {
+                children.forEach { child -> launch { runChild(child) } }
+            } else {
+                children.forEach { runChild(it) }
+            }
+            Result.success(0)
         }
-        return Result.success(0)
-    }
 
     private suspend fun executeCargoBuild(settings: ConfigurationSettings.CargoBuild): Result<Int> {
         val command =
@@ -1043,7 +1107,182 @@ public class ConfigurationViewModel internal constructor(
             }
         }
 
+    private fun startServer(
+        config: RunConfiguration,
+        debug: Boolean,
+        restarting: Boolean = false,
+    ) {
+        if (config.id in servers) return showServer(config.id)
+        val concurrent = config.allowParallelRun || restarting
+        if (currentState.isRunning && (servers.isEmpty() || !concurrent)) return
+        if (debug && servers.values.any { it.debug }) {
+            viewModelScope.launch { emitEffect(ConfigurationEffect.ShowError("Stop the other Tomcat debugger first.")) }
+            return
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (rejectUnavailableConfiguration(config)) return@launch
+            val run = ServerRun(config, this, debug)
+            servers[config.id] = run
+            run.runner = TomcatRunner(processExecutor, File(projectPath)) { serverLog(run, it) }
+            showServer(config.id)
+            var exitCode = -1
+            try {
+                emitEffect(ConfigurationEffect.ConfigurationStarted(config))
+                val target = prepareTarget(config, debug)
+                beforeLaunch(target, { serverLog(run, it) })
+                exitCode =
+                    run.runner.run(target.settings, debug) {
+                        if (run.session == null) {
+                            val session = startDebug(target, projectPath).getOrThrow()
+                            run.session = session
+                            emitEffect(ConfigurationEffect.DebugConfigurationStarted(config))
+                            if (target.settings is TomcatRemoteSettings) {
+                                session.state.first { it == DebugState.STOPPED }
+                            } else {
+                                launch {
+                                    session.state.first { it == DebugState.STOPPED }
+                                    run.job.cancel()
+                                }
+                            }
+                        }
+                    }
+            } catch (cancelled: CancellationException) {
+                exitCode = CANCELLED_EXECUTION_EXIT_CODE
+                throw cancelled
+            } catch (failure: Exception) {
+                val message = failure.message ?: "Tomcat launch failed"
+                serverLog(run, message, RunOutputType.ERROR)
+                emitEffect(ConfigurationEffect.ShowError(message))
+            } finally {
+                run.update?.cancel()
+                servers.remove(config.id)
+                val next = servers.keys.lastOrNull()
+                if (next != null && currentState.runningConfigurationId == config.id) {
+                    showServer(next)
+                } else {
+                    updateState {
+                        copy(
+                            runningServers = servers.keys.toList(),
+                            isRunning = servers.isNotEmpty(),
+                            runningConfigurationId = runningConfigurationId.takeUnless { it == config.id },
+                            lastExecutionExitCode =
+                                if (outputConfigurationId ==
+                                    config.id
+                                ) {
+                                    exitCode
+                                } else {
+                                    lastExecutionExitCode
+                                },
+                        )
+                    }
+                }
+                run.session?.let { withContext(NonCancellable) { stopDebug(it.id) } }
+            }
+            emitEffect(ConfigurationEffect.ConfigurationFinished(config, exitCode == 0, exitCode))
+        }
+    }
+
+    private suspend fun beforeLaunch(
+        config: RunConfiguration,
+        log: (String) -> Unit,
+        parents: Set<ConfigurationId> = emptySet(),
+    ) {
+        require(config.id !in parents) { "Circular before-launch dependency: ${config.name}" }
+        val executor = TaskExecutor(processExecutor)
+        for (task in config.beforeLaunch) {
+            log(executor.getTaskDescription(task))
+            if (task is BeforeLaunchTask.RunConfiguration) {
+                val other =
+                    configurationManager.getConfiguration(task.configurationId) ?: error("Missing prerequisite.")
+                require(
+                    other.settings !is ConfigurationSettings.Compound &&
+                        other.settings !is TomcatLocalSettings && other.settings !is TomcatRemoteSettings,
+                ) { "Select a finite build or application prerequisite." }
+                other.launchProblem?.let { error(it) }
+                val target = prepareTarget(other, false)
+                beforeLaunch(target, log, parents + config.id)
+                runChildProcess(target, log)
+            } else {
+                val result = executor.execute(task, projectPath)
+                if (result is TaskResult.Failure) error(result.message)
+            }
+        }
+    }
+
+    private suspend fun runChildProcess(
+        target: RunConfiguration,
+        log: (String) -> Unit,
+    ) = coroutineScope {
+        // Prerequisites were already executed above, including nested configuration references.
+        val session = executionOrchestrator.execute(target.copy(beforeLaunch = emptyList()), projectPath)
+        val output = launch { session.output.collect { log(it.toRunOutputLine().text) } }
+        try {
+            when (val result = session.result.filterNotNull().first()) {
+                is ExecutionResult.Success -> {
+                    check(result.exitCode == 0) {
+                        "${target.name} exited with ${result.exitCode}"
+                    }
+                }
+
+                is ExecutionResult.Failure -> {
+                    error("${target.name}: ${result.message}")
+                }
+
+                is ExecutionResult.Cancelled -> {
+                    error("${target.name} was cancelled")
+                }
+            }
+        } finally {
+            if (!session.isCompleted) executionOrchestrator.stop(session.id)
+            output.cancelAndJoin()
+        }
+    }
+
+    private fun serverLog(
+        run: ServerRun,
+        text: String,
+        type: RunOutputType = RunOutputType.STDOUT,
+    ) {
+        run.output = run.output.appendOutputLine(RunOutputLine(text, type))
+        if (currentState.outputConfigurationId == run.config.id) updateState { copy(executionOutput = run.output) }
+    }
+
+    private fun showServer(id: ConfigurationId) {
+        val run = servers[id] ?: return
+        updateState {
+            copy(
+                runningServers = servers.keys.toList(),
+                isRunning = true,
+                runningConfigurationId = id,
+                outputConfigurationId = id,
+                executionOutput = run.output,
+                lastExecutionExitCode = null,
+            )
+        }
+    }
+
+    private fun redeploy() {
+        val run = servers[currentState.runningConfigurationId] ?: return
+        val settings = run.config.settings as? TomcatLocalSettings ?: return
+        if (run.update?.isActive == true) return
+        run.update =
+            run.scope.launch {
+                try {
+                    beforeLaunch(run.config, { serverLog(run, it) })
+                    run.runner.redeploy(settings)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    serverLog(run, error.message ?: "Redeploy failed", RunOutputType.ERROR)
+                }
+            }
+    }
+
     private suspend fun stopConfiguration() {
+        servers[currentState.runningConfigurationId]?.let {
+            it.job.cancelAndJoin()
+            return
+        }
         gradleExecutionService.cancel()
         executionSessionId?.let(executionOrchestrator::stop)
         executionSessionId = null
@@ -1101,6 +1340,10 @@ public class ConfigurationViewModel internal constructor(
     }
 
     private suspend fun deleteConfiguration(id: ConfigurationId) {
+        if (id in servers) {
+            updateState { copy(dialogError = "Stop this server before deleting it.") }
+            return
+        }
         configurationManager
             .deleteConfiguration(id)
             .onSuccess { state ->
@@ -1511,6 +1754,7 @@ public class ConfigurationViewModel internal constructor(
                     id = ConfigurationId.generate(),
                     name = name,
                     type = ConfigurationType.TOMCAT_LOCAL,
+                    storeAsProjectFile = false,
                     settings =
                         TomcatLocalSettings(
                             tomcatHome = "",
@@ -1526,9 +1770,10 @@ public class ConfigurationViewModel internal constructor(
                     id = ConfigurationId.generate(),
                     name = name,
                     type = ConfigurationType.TOMCAT_REMOTE,
+                    storeAsProjectFile = false,
                     settings =
                         TomcatRemoteSettings(
-                            host = "",
+                            host = "localhost",
                             username = "",
                             password = "",
                             deploymentSource =
@@ -1738,6 +1983,7 @@ public class ConfigurationViewModel internal constructor(
     }
 
     private fun clearExecutionOutput() {
+        servers[currentState.outputConfigurationId]?.output = emptyList()
         updateState {
             val keepOutputSelected = isRunning && runningConfigurationId == outputConfigurationId
             copy(

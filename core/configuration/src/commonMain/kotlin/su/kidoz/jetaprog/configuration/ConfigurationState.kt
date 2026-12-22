@@ -20,6 +20,7 @@ public data class ConfigurationState(
     val runningConfigurationId: ConfigurationId? = null,
     /** Whether configuration is currently executing. */
     val isRunning: Boolean = false,
+    val runningServers: List<ConfigurationId> = emptyList(),
     /** Whether the configuration dialog is open. */
     val isDialogOpen: Boolean = false,
     /** Configuration being edited in dialog. */
@@ -117,6 +118,12 @@ public sealed interface ConfigurationIntent : Intent {
 
     /** Stop the running configuration. */
     public data object Stop : ConfigurationIntent
+
+    public data object Redeploy : ConfigurationIntent
+
+    public data class ShowServer(
+        val id: ConfigurationId,
+    ) : ConfigurationIntent
 
     /** Stop the running configuration (if any), then debug the active one. */
     public data object Restart : ConfigurationIntent

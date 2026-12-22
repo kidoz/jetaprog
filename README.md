@@ -263,6 +263,40 @@ logpoint support, the outlined diamond’s tooltip explains why logging is inact
 - Run-configuration system (JetBrains-style)
 - Integrated terminal and build-output panels
 
+### Run configurations and Tomcat
+
+1. Choose **Tomcat Local**. Set Tomcat home to an unpacked installation containing
+   `bin/bootstrap.jar`. Give the installation a name to reuse it across project configurations.
+   Editing the home for that name updates its other references. Select a Java home if needed.
+2. On **Deployment**, choose a WAR, an exploded directory, or a Maven or Gradle WAR build.
+   File paths resolve from the project root. Build outputs resolve from `target/` or `build/`.
+   A directory containing exactly one WAR works too. Add each application at a distinct
+   context such as `/demo`. Optional **Before launch** tasks run first.
+3. Choose **Run** or **Debug** and open `http://127.0.0.1:8080/demo/` for that example.
+   The local server uses a temporary Catalina base with a loopback HTTP connector.
+   Its generated configuration does not import custom connectors or applications from
+   the installation. Debug starts the JVM suspended on the configured loopback JDWP port.
+4. Use **Run** to inspect logs, redeploy, restart or stop a service. Static files in an exploded
+   directory are served directly. Redeploy after recompiling classes. To run a second configuration,
+   give it separate ports and enable **Allow parallel run** on that configuration.
+
+**Tomcat Remote** uploads WARs to an already running Tomcat Manager text endpoint with
+`update=true`, replacing deployments at the selected contexts. Use a user with the
+`manager-script` role and set `TOMCAT_MANAGER_PASSWORD` in the IDE process environment
+(or specify another variable name). HTTPS is required outside loopback. Debug also
+requires an existing JDWP listener, preferably through a local tunnel. Disconnecting
+leaves the external server running. Stopping a transfer does not undo completed deployments.
+
+Tomcat configurations start out private. **Store as project file** exports configurations to
+`.jetaprog/runConfigurations.json`. Named installation paths, private configurations, selection
+and history stay in the IDE home. Explicit JVM options, Java home and environment overrides
+are plain text, so keep secrets out of shared settings. Existing Manager passwords in old
+project files must be moved to the selected environment variable before use.
+
+For live verification, set `JETAPROG_TEST_TOMCAT` to an unpacked Tomcat distribution
+with its Manager webapp, then run `./gradlew :build-system:server:jvmTest :app:desktop:tomcatTest`.
+These tests use temporary server bases and loopback ports. Without the variable the live cases are skipped.
+
 ### Integrated terminal
 
 Open **Settings → Tools → Terminal** in the **User** scope. Select a default shell or use **Add profile**
@@ -888,8 +922,7 @@ The optional Python integration tests use absolute executable paths in
 
 - Tree-sitter interfaces and lexer adapters exist, but no native parser is connected
   to the desktop editor. Highlighting currently uses the lexers described above.
-- Tomcat and Docker configurations are retained for compatibility but cannot be run
-  or debugged. Their editors and selectors label them unavailable.
+- Docker configurations are retained for compatibility but cannot be run or debugged.
 - Plugin marketplace, third-party installation, and update delivery are not implemented.
   Update-policy controls are disabled; bundled plugins can be enabled or disabled.
 - Symbol-aware rename is available for Kotlin. Extract/move/inline refactorings and

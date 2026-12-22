@@ -112,9 +112,17 @@ public fun RunConfigurationSelector(
             },
         )
 
+        val selected = state.activeConfiguration
+        val busy =
+            state.isRunning &&
+                !(
+                    state.runningServers.isNotEmpty() && selected?.allowParallelRun == true &&
+                        selected.type in setOf(ConfigurationType.TOMCAT_LOCAL, ConfigurationType.TOMCAT_REMOTE) &&
+                        selected.id !in state.runningServers
+                )
         val reason =
             when {
-                state.isRunning -> "A process is running"
+                busy -> "A process is running"
                 state.activeConfiguration == null -> "No run configuration selected. Choose a target in Set up Run…"
                 else -> state.activeConfiguration?.launchProblem
             }
@@ -124,7 +132,7 @@ public fun RunConfigurationSelector(
             contentDescription = "Run",
             shortcut = shortcut(RunActions.RUN),
             reason = reason,
-            enabled = state.activeConfiguration?.let { it.launchProblem == null } == true && !state.isRunning,
+            enabled = state.activeConfiguration?.let { it.launchProblem == null } == true && !busy,
             onClick = onRun,
             tint = LocalIntelliJColors.current.success,
         )
@@ -135,7 +143,7 @@ public fun RunConfigurationSelector(
             contentDescription = "Start debugging",
             shortcut = shortcut(RunActions.DEBUG),
             reason = reason,
-            enabled = state.activeConfiguration?.let { it.launchProblem == null } == true && !state.isRunning,
+            enabled = state.activeConfiguration?.let { it.launchProblem == null } == true && !busy,
             onClick = onDebug,
             tint = LocalIntelliJColors.current.accent,
         )

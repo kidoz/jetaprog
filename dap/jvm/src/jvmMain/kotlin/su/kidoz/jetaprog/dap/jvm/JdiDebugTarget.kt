@@ -139,8 +139,14 @@ public class JdiDebugTarget(
         attachTimeoutMs: Long,
         sourceRoots: List<String>,
     ) {
-        require(command.isNotEmpty()) { "Launch command must not be empty" }
         this.sourceRoots = sourceRoots
+        // An external server owns its process. Never terminate it on a debugger disconnect.
+        if (command.isEmpty()) {
+            thread(name = "jdi-server-attach", isDaemon = true) {
+                attachLoop(null, attachHost, attachPort, attachTimeoutMs)
+            }
+            return
+        }
 
         val builder = ProcessBuilder(command)
         workingDirectory?.let { builder.directory(File(it)) }
@@ -176,7 +182,7 @@ public class JdiDebugTarget(
     ): List<DapBreakpoint> =
         synchronized(lock) {
             val valid = breakpoints.filter { it.hitCondition == null || it.hitCount() != null }
-            val fileName = path.substringAfterLast('/')
+            val fileName = File(path).name
             val existing = breakpointsByPath[path]
             val assigned = valid.associateWith { existing?.ids?.get(it) ?: nextBreakpointId++ }
             val fileBreakpoints =
@@ -370,7 +376,7 @@ public class JdiDebugTarget(
     public fun disconnect(terminateDebuggee: Boolean) {
         shuttingDown = true
         val machine = vm
-        if (terminateDebuggee) {
+        if (terminateDebuggee && process != null) {
             runCatching { machine?.exit(0) }.onFailure { /* Best effort exit. */ }
             process?.let { debuggee ->
                 debuggee.descendants().forEach(ProcessHandle::destroy)
@@ -386,13 +392,13 @@ public class JdiDebugTarget(
     // ========================================================================
 
     private fun attachLoop(
-        debuggee: Process,
+        debuggee: Process?,
         host: String,
         port: Int,
         timeoutMs: Long,
     ) {
         val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline && debuggee.isAlive && !shuttingDown) {
+        while (System.currentTimeMillis() < deadline && debuggee?.isAlive != false && !shuttingDown) {
             val machine =
                 try {
                     attachOnce(host, port)
@@ -430,7 +436,7 @@ public class JdiDebugTarget(
                     output = "Timed out attaching to JDWP agent on $host:$port\n",
                 ),
             )
-            debuggee.destroy()
+            if (debuggee == null) listener.onTerminated() else debuggee.destroy()
         }
     }
 
@@ -520,6 +526,8 @@ public class JdiDebugTarget(
             Thread.currentThread().interrupt()
         } catch (exception: Exception) {
             // VMDisconnectedException and transport errors end the session
+        } finally {
+            if (process == null && !shuttingDown) listener.onTerminated()
         }
     }
 

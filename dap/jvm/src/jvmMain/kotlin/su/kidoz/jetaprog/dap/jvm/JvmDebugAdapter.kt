@@ -83,6 +83,7 @@ public class JvmDebugAdapter(
             "launch" -> {
                 val args = decode(request, LaunchRequestArguments.serializer())
                 val command = listOfNotNull(args.program) + args.args.orEmpty()
+                require(command.isNotEmpty() || args.attachPort != null) { "Missing launch command or JDWP port" }
                 target.launch(
                     command = command,
                     workingDirectory = args.cwd,

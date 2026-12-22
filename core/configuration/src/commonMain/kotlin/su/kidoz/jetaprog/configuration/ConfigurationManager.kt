@@ -62,10 +62,6 @@ public class ConfigurationManager(
                         recentConfigurationIds = data.recentConfigurationIds,
                     )
                 state
-            }.recoverCatching {
-                // If no file exists, start with empty state
-                state = ConfigurationState()
-                state
             }
     }
 
@@ -106,6 +102,7 @@ public class ConfigurationManager(
                 activeConfigurationId = configuration.id,
                 recentConfigurationIds = updateRecent(configuration.id),
             ),
+            configuration.id,
         )
     }
 
@@ -304,9 +301,26 @@ public class ConfigurationManager(
         )
 
     private suspend fun saveState(
-        candidate: ConfigurationState,
+        proposed: ConfigurationState,
         edited: ConfigurationId? = null,
     ): Result<ConfigurationState> {
+        val selected = proposed.configurations.find { it.id == edited }
+        val server =
+            (selected?.settings as? TomcatLocalSettings)?.takeIf {
+                it.serverName.isNotBlank() && it.tomcatHome.isNotBlank()
+            }
+        val candidate =
+            proposed.copy(
+                configurations =
+                    proposed.configurations.map { config ->
+                        val local = config.settings as? TomcatLocalSettings
+                        if (server != null && local?.serverName == server.serverName) {
+                            config.copy(settings = local.copy(tomcatHome = server.tomcatHome))
+                        } else {
+                            config
+                        }
+                    },
+            )
         val transient = generated.filterNot { it == edited }.toSet()
         val data =
             ConfigurationStorageData(

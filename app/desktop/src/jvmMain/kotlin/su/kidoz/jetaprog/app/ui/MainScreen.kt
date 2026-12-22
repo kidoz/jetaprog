@@ -133,6 +133,7 @@ import su.kidoz.jetaprog.app.ui.components.CommandPopup
 import su.kidoz.jetaprog.app.ui.components.FileMenu
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
 import su.kidoz.jetaprog.app.ui.components.IntelliJEditorTabs
 import su.kidoz.jetaprog.app.ui.components.IntelliJStatusBar
 import su.kidoz.jetaprog.app.ui.components.ManageRecentProjects
@@ -262,6 +263,8 @@ import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.SpringBootDevServerSettings
 import su.kidoz.jetaprog.configuration.SpringBootSettings
+import su.kidoz.jetaprog.configuration.TomcatLocalSettings
+import su.kidoz.jetaprog.configuration.TomcatRemoteSettings
 import su.kidoz.jetaprog.database.DatabaseDialect
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.document.LanguageId
@@ -1236,6 +1239,9 @@ private fun MainScreenContent(
                 is ConfigurationEffect.ConfigurationStarted -> {
                     val settings = effect.configuration.settings
                     if (
+                        settings is ConfigurationSettings.Compound ||
+                        settings is TomcatLocalSettings ||
+                        settings is TomcatRemoteSettings ||
                         settings is ConfigurationSettings.Application ||
                         settings is ConfigurationSettings.CMakeBuild ||
                         settings is SpringBootSettings ||
@@ -2664,40 +2670,79 @@ private fun MainScreenContent(
                                             ?: configurationState.editorTarget?.takeIf { it.id == id }
                                     }
                                 if (outputConfiguration != null) {
-                                    RunOutputPanel(
-                                        configurationName = outputConfiguration.name,
-                                        onRerun =
-                                            if (!configurationState.isRunning) {
-                                                {
-                                                    session.configurationViewModel.dispatch(
-                                                        ConfigurationIntent.Run(outputConfiguration.id),
-                                                    )
+                                    Column(Modifier.fillMaxSize()) {
+                                        if (outputConfiguration.id in configurationState.runningServers) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                IntelliJDropdown(
+                                                    outputConfiguration.id,
+                                                    configurationState.runningServers,
+                                                    {
+                                                        session.configurationViewModel.dispatch(
+                                                            ConfigurationIntent.ShowServer(it),
+                                                        )
+                                                    },
+                                                    modifier = Modifier.weight(1f),
+                                                    itemToString = { id ->
+                                                        configurationState.configurations.find { it.id == id }?.name
+                                                            ?: id.value
+                                                    },
+                                                    accessibleLabel = "Running Tomcat services",
+                                                )
+                                                if (outputConfiguration.settings is TomcatLocalSettings) {
+                                                    IntelliJButton("Redeploy", {
+                                                        session.configurationViewModel.dispatch(
+                                                            ConfigurationIntent.Redeploy,
+                                                        )
+                                                    })
+                                                    IntelliJButton("Restart", {
+                                                        session.configurationViewModel.dispatch(
+                                                            ConfigurationIntent.Restart,
+                                                        )
+                                                    })
                                                 }
-                                            } else {
-                                                null
+                                            }
+                                        }
+                                        RunOutputPanel(
+                                            configurationName = outputConfiguration.name,
+                                            onRerun =
+                                                if (!configurationState.isRunning) {
+                                                    {
+                                                        session.configurationViewModel.dispatch(
+                                                            ConfigurationIntent.Run(outputConfiguration.id),
+                                                        )
+                                                    }
+                                                } else {
+                                                    null
+                                                },
+                                            onEdit =
+                                                if (outputConfiguration.id == configurationState.editorTarget?.id) {
+                                                    null
+                                                } else {
+                                                    {
+                                                        session.configurationViewModel.dispatch(
+                                                            ConfigurationIntent.EditConfiguration(
+                                                                outputConfiguration.id,
+                                                            ),
+                                                        )
+                                                    }
+                                                },
+                                            output = configurationState.executionOutput,
+                                            isRunning =
+                                                configurationState.isRunning &&
+                                                    configurationState.runningConfigurationId == outputConfiguration.id,
+                                            exitCode = configurationState.lastExecutionExitCode,
+                                            onStop = {
+                                                session.configurationViewModel.dispatch(
+                                                    ConfigurationIntent.Stop,
+                                                )
                                             },
-                                        onEdit =
-                                            if (outputConfiguration.id == configurationState.editorTarget?.id) {
-                                                null
-                                            } else {
-                                                {
-                                                    session.configurationViewModel.dispatch(
-                                                        ConfigurationIntent.EditConfiguration(outputConfiguration.id),
-                                                    )
-                                                }
+                                            onClear = {
+                                                session.configurationViewModel.dispatch(
+                                                    ConfigurationIntent.ClearExecutionOutput,
+                                                )
                                             },
-                                        output = configurationState.executionOutput,
-                                        isRunning =
-                                            configurationState.isRunning &&
-                                                configurationState.runningConfigurationId == outputConfiguration.id,
-                                        exitCode = configurationState.lastExecutionExitCode,
-                                        onStop = { session.configurationViewModel.dispatch(ConfigurationIntent.Stop) },
-                                        onClear = {
-                                            session.configurationViewModel.dispatch(
-                                                ConfigurationIntent.ClearExecutionOutput,
-                                            )
-                                        },
-                                    )
+                                        )
+                                    }
                                 } else {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                         IntelliJButton(

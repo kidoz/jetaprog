@@ -3,6 +3,8 @@ package su.kidoz.jetaprog.settings.storage
 import java.io.File
 import java.util.Locale
 
+public fun ideHomeDirectory(): File = JvmIdeHome.current()
+
 internal object JvmIdeHome {
     fun current(): File =
         resolve(

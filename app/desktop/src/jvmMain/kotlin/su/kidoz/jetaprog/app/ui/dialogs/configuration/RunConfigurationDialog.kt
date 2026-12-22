@@ -100,6 +100,7 @@ import su.kidoz.jetaprog.configuration.PoetryCommand
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.configuration.UvCommand
 import su.kidoz.jetaprog.configuration.pythonProblem
+import su.kidoz.jetaprog.configuration.tomcatProblem
 
 /**
  * Dialog for editing run configurations.
@@ -221,6 +222,7 @@ public fun RunConfigurationDialog(
                         key(editingConfig?.id) {
                             ConfigurationEditorPanel(
                                 configuration = editingConfig,
+                                configurations = state.configurations,
                                 poetryPlugins = state.poetryPlugins,
                                 nameError = nameError,
                                 onRecommended = onCreateRecommended,
@@ -234,7 +236,7 @@ public fun RunConfigurationDialog(
 
                 HorizontalDivider(color = LocalIntelliJColors.current.border)
 
-                state.dialogError?.let { message ->
+                (state.dialogError ?: editingConfig?.settings?.tomcatProblem())?.let { message ->
                     Text(
                         text = message,
                         color = LocalIntelliJColors.current.error,
@@ -569,6 +571,7 @@ private fun ConfigurationTypeChooser(
 
 @Composable
 private fun ConfigurationEditorPanel(
+    configurations: List<RunConfiguration>,
     configuration: RunConfiguration?,
     poetryPlugins: Set<PoetryCommand>,
     nameError: String?,
@@ -752,11 +755,7 @@ private fun ConfigurationEditorPanel(
             is su.kidoz.jetaprog.configuration.TomcatLocalSettings,
             is su.kidoz.jetaprog.configuration.TomcatRemoteSettings,
             -> {
-                Text(
-                    text = "Tomcat configuration editing and execution are not available in this version.",
-                    color = LocalIntelliJColors.current.textSecondary,
-                    modifier = Modifier.padding(16.dp),
-                )
+                TomcatEditor(configuration, configurations, onConfigurationChange)
             }
 
             is su.kidoz.jetaprog.configuration.SpringBootSettings -> {
@@ -1967,6 +1966,8 @@ private val configurationCreationTypes =
         ConfigurationType.UV,
         ConfigurationType.SHELL_SCRIPT,
         ConfigurationType.COMPOUND,
+        ConfigurationType.TOMCAT_LOCAL,
+        ConfigurationType.TOMCAT_REMOTE,
     )
 
 private fun parseArguments(value: String): List<String> =

@@ -176,7 +176,6 @@ public enum class ConfigurationType(
     public val unavailableReason: String?
         get() =
             when (this) {
-                TOMCAT_LOCAL, TOMCAT_REMOTE -> "Tomcat execution is not available in this version."
                 DOCKER_BUILD, DOCKER_RUN, DOCKER_COMPOSE -> "Docker execution is not available in this version."
                 else -> null
             }

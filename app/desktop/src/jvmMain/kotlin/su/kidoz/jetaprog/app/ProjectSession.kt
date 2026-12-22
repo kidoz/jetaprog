@@ -156,11 +156,15 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationManager
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
+import su.kidoz.jetaprog.configuration.DeploymentSource
 import su.kidoz.jetaprog.configuration.JavaBuildTool
 import su.kidoz.jetaprog.configuration.JvmConfigurationStorage
+import su.kidoz.jetaprog.configuration.TomcatLocalSettings
+import su.kidoz.jetaprog.configuration.TomcatRemoteSettings
 import su.kidoz.jetaprog.configuration.discovery.ConfigurationDiscovery
 import su.kidoz.jetaprog.configuration.discovery.ProjectDetector
 import su.kidoz.jetaprog.configuration.execution.ExecutionOrchestrator
+import su.kidoz.jetaprog.configuration.tomcatDeployments
 import su.kidoz.jetaprog.dap.service.DebugService
 import su.kidoz.jetaprog.database.DatabaseProfileStore
 import su.kidoz.jetaprog.database.JvmDatabaseExecutionService
@@ -247,6 +251,7 @@ import su.kidoz.jetaprog.project.state.TabState
 import su.kidoz.jetaprog.project.state.WorkspaceState
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.PerformanceSettings
+import su.kidoz.jetaprog.settings.storage.ideHomeDirectory
 import su.kidoz.jetaprog.vcs.GitLineChangeType
 import su.kidoz.jetaprog.vcs.MercurialService
 import su.kidoz.jetaprog.vcs.RepositoryInitializer
@@ -1173,7 +1178,7 @@ public class ProjectSession(
     // Configuration
     // ========================================================================
 
-    private val configurationStorage: JvmConfigurationStorage = JvmConfigurationStorage()
+    private val configurationStorage: JvmConfigurationStorage = JvmConfigurationStorage(ideHomeDirectory())
 
     private val configurationManager: ConfigurationManager =
         ConfigurationManager(configurationStorage)
@@ -1319,6 +1324,18 @@ public class ProjectSession(
             discoverPython = { pythonEnabled.value && projectPlugins.features.value.python },
             prepareTarget = { config, debug ->
                 when (val settings = config.settings) {
+                    is TomcatLocalSettings, is TomcatRemoteSettings -> {
+                        val mavenBuild =
+                            su.kidoz.jetaprog.configuration.BeforeLaunchTask.Build in config.beforeLaunch &&
+                                File(projectPath, "pom.xml").isFile
+                        if (mavenBuild ||
+                            settings.tomcatDeployments.any { it.source is DeploymentSource.MavenArtifact }
+                        ) {
+                            maven.requireTrust()
+                        }
+                        config
+                    }
+
                     is ConfigurationSettings.Java -> {
                         if (settings.buildTool == JavaBuildTool.MAVEN) maven.requireTrust()
                         config

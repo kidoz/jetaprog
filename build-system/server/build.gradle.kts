@@ -14,10 +14,14 @@ kotlin {
                 implementation(libs.serialization.json)
             }
         }
-        jvmMain {
+        jvmTest {
             dependencies {
-                // JVM-specific dependencies for server management
+                implementation(libs.bundles.testing)
             }
         }
     }
+}
+
+tasks.named<Test>("jvmTest") {
+    inputs.property("tomcatHome", providers.environmentVariable("JETAPROG_TEST_TOMCAT").orElse(""))
 }
