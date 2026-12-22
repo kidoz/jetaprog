@@ -152,6 +152,29 @@ class GitWorkflowRegressionTest {
         }
 
     @Test
+    fun overwritingBranchRefreshesCheckoutAndSelectedHistory() =
+        runBlocking {
+            val dir = repo()
+            git(dir, "branch", "topic")
+            git(dir, "commit", "--allow-empty", "-m", "New base")
+            val vm = GitViewModel(JvmProcessExecutor(), dir.path)
+            try {
+                withTimeout(15_000) {
+                    val initial = vm.state.first { it.commitLog.size == 2 }
+                    val topic = initial.branches.single { it.name == "topic" }
+                    vm.showHistory(topic)
+                    vm.state.first { it.historyBranch == topic && it.commitLog.size == 1 }
+                    vm.overwriteBranch(topic)
+                    val updated = vm.state.first { !it.isBusy && it.branch == "topic" && it.commitLog.size == 2 }
+                    assertEquals(initial.branches.single { it.isCurrent }.sha, updated.historyBranch?.sha)
+                    assertEquals("New base", updated.commitLog.first().message)
+                }
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
     fun deletingSelectedLocalBranchRestoresAllHistoryAndProtectsUnmergedWork() =
         runBlocking {
             val dir = repo()

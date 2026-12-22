@@ -92,6 +92,9 @@ public interface GitService : VcsReview {
     /** Creates the branch [name] and checks it out; returns git's output. */
     public suspend fun createBranch(name: String): Result<String>
 
+    /** Resets the confirmed local [target] to HEAD and checks it out, preserving working changes. */
+    public suspend fun overwriteBranch(target: GitBranch): Result<String>
+
     /** Creates and checks out a new local branch tracking [remote], without replacing an existing branch. */
     public suspend fun checkoutTrackingBranch(
         remote: GitBranch,
@@ -261,6 +264,10 @@ public class DefaultGitService(
         check(status.changes.all { it.type == GitChangeType.UNTRACKED }) {
             "Commit or stash tracked changes before starting a merge or rebase."
         }
+        return verifyBranchTip(target)
+    }
+
+    private suspend fun verifyBranchTip(target: GitBranch): String {
         val ref = run("show-ref", "--verify", "--hash", target.fullRef).getOrThrow()
         check(ref.isSuccess && (target.sha == null || ref.stdout.trim() == target.sha)) {
             "The selected branch changed. Refresh and try again."
@@ -371,6 +378,19 @@ public class DefaultGitService(
     override suspend fun createBranch(name: String): Result<String> =
         run("checkout", "-b", name).mapCatching { result ->
             if (!result.isSuccess) error(result.stderr.ifBlank { result.stdout.ifBlank { "git checkout -b failed" } })
+            result.stderr.ifBlank { result.stdout }
+        }
+
+    override suspend fun overwriteBranch(target: GitBranch): Result<String> =
+        gitCatching {
+            require(!target.isRemote && target.kind == VcsRefKind.BRANCH) { "Select a local branch." }
+            val current = run("symbolic-ref", "-q", "HEAD").getOrThrow()
+            // A detached HEAD has no symbolic ref and exits with status 1.
+            check(current.isSuccess || current.exitCode == 1) { current.stderr.ifBlank { "Cannot read HEAD." } }
+            check(!target.isCurrent && current.stdout.trim() != target.fullRef) { "Select a different branch." }
+            verifyBranchTip(target)
+            val result = run("checkout", "-B", target.name, "HEAD", "--").getOrThrow()
+            if (!result.isSuccess) error(result.stderr.ifBlank { result.stdout.ifBlank { "git checkout -B failed" } })
             result.stderr.ifBlank { result.stdout }
         }
 

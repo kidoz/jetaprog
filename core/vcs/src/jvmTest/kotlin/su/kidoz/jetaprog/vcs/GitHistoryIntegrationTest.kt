@@ -52,6 +52,50 @@ class GitHistoryIntegrationTest {
     }
 
     @Test
+    fun duplicateBranchRequiresExplicitOverwriteAndKeepsWorkingChanges() =
+        runTest {
+            val feature = diverge()
+            val before = requireNotNull(reader.read())
+            dir.resolve("shared").writeText("staged")
+            command("add", "shared")
+            dir.resolve("shared").writeText("in progress")
+            assertTrue(git.createBranch(feature.name).isFailure)
+            assertEquals(before.branches, reader.read()!!.branches)
+
+            assertTrue(git.overwriteBranch(feature).getOrThrow().isNotBlank())
+            val after = requireNotNull(reader.read())
+            assertEquals(feature.name, after.currentBranch)
+            assertEquals(before.headSha, after.branches.single { it.isCurrent }.sha)
+            assertEquals(before.remoteBranches, after.remoteBranches)
+            assertEquals("in progress", dir.resolve("shared").readText())
+            assertTrue(git.diff("shared", staged = true).getOrThrow().contains("+staged"))
+        }
+
+    @Test
+    fun overwriteRejectsCurrentRemoteAndChangedBranches() =
+        runTest {
+            val feature = diverge()
+            val before = requireNotNull(reader.read())
+            assertTrue(git.overwriteBranch(before.branches.single { it.isCurrent }).isFailure)
+            assertTrue(git.overwriteBranch(before.remoteBranches.single()).isFailure)
+            command("branch", "-f", feature.name, "HEAD~1")
+            assertTrue(git.overwriteBranch(feature).isFailure)
+            assertEquals("main", reader.read()!!.currentBranch)
+            command("diff", "--exit-code", "HEAD~1", feature.fullRef)
+        }
+
+    @Test
+    fun overwriteLeavesBranchInAnotherWorktreeIntact() =
+        runTest {
+            val feature = diverge()
+            command("worktree", "add", "linked", feature.name)
+            assertTrue(git.overwriteBranch(feature).isFailure)
+            val after = requireNotNull(reader.read())
+            assertEquals("main", after.currentBranch)
+            assertEquals(feature, after.branches.single { it.name == feature.name })
+        }
+
+    @Test
     fun pushOnlySendsReviewedCommitsAndProtectsUnseenRemoteChanges() =
         runTest {
             diverge()

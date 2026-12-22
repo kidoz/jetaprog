@@ -76,6 +76,7 @@ class GitUiEnhancementsTest {
                         onCheckoutBranch = {},
                         onCheckoutRemote = { _, _ -> },
                         onCreateBranch = {},
+                        onOverwriteBranch = {},
                         onDeleteBranch = {},
                         onRenameBranch = { _, _ -> },
                     )

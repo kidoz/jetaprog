@@ -10,6 +10,7 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -37,6 +38,8 @@ class BranchSelectorUiTest {
     private var checkout: String? = null
     private var tracking: Pair<GitBranch, String>? = null
     private var deleted: String? = null
+    private var created: String? = null
+    private var overwritten: GitBranch? = null
 
     private fun ComposeUiTest.open(dark: Boolean = true) {
         setContent {
@@ -46,7 +49,8 @@ class BranchSelectorUiTest {
                     branches = branches,
                     onCheckoutBranch = { checkout = it },
                     onCheckoutRemote = { branch, name -> tracking = branch to name },
-                    onCreateBranch = {},
+                    onCreateBranch = { created = it },
+                    onOverwriteBranch = { overwritten = it },
                     onDeleteBranch = { deleted = it },
                     onRenameBranch = { _, _ -> },
                 )
@@ -54,6 +58,43 @@ class BranchSelectorUiTest {
         }
         onNodeWithContentDescription("Branch: ${current.name}").performClick()
     }
+
+    @Test
+    fun duplicateNameRequiresExplicitOverwriteEvenAfterEnter() =
+        runComposeUiTest {
+            open()
+            onNodeWithText("New Branch...").performClick()
+            onNode(hasSetTextAction()).performTextReplacement(" ${sibling.name} ")
+            onNode(hasSetTextAction()).performImeAction()
+            assertNull(created)
+            assertNull(overwritten)
+            onNodeWithText("Commits unique to the branch may be lost.", substring = true).assertIsDisplayed()
+            onAllNodes(isRoot())[1].saveUiArtifacts("branch-overwrite-dark")
+            onNodeWithText("Overwrite").performClick()
+            assertEquals(sibling, overwritten)
+            assertNull(created)
+            onNodeWithText("Overwrite").assertDoesNotExist()
+        }
+
+    @Test
+    fun cancelAndCurrentBranchNeverOverwriteAndRemoteNamesAllowLocalCreation() =
+        runComposeUiTest {
+            open(dark = false)
+            onNodeWithText("New Branch...").performClick()
+            onNode(hasSetTextAction()).performTextReplacement("develop")
+            onNodeWithText("Overwrite").assertIsDisplayed()
+            onAllNodes(isRoot())[1].saveUiArtifacts("branch-overwrite-light")
+            onNodeWithText("Cancel").performClick()
+            onNodeWithText("New Branch...").performClick()
+            onNodeWithText("Create").assertIsNotEnabled()
+            onNode(hasSetTextAction()).performTextReplacement(current.name)
+            onNodeWithText("Overwrite").assertDoesNotExist()
+            onNodeWithText("Create").assertIsNotEnabled()
+            onNode(hasSetTextAction()).performTextReplacement(" ${remote.name} ")
+            onNode(hasSetTextAction()).performImeAction()
+            assertEquals(remote.name, created)
+            assertNull(overwritten)
+        }
 
     @Test
     fun currentPathOpensAndFolderClicksNeverCheckOutBranches() =

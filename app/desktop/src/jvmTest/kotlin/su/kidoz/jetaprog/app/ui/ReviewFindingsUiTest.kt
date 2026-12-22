@@ -172,6 +172,7 @@ class ReviewFindingsUiTest {
                                 onCheckoutBranch = {},
                                 onCheckoutRemote = { _, _ -> },
                                 onCreateBranch = {},
+                                onOverwriteBranch = {},
                                 onDeleteBranch = {},
                                 onRenameBranch = { _, _ -> },
                                 configurationState =

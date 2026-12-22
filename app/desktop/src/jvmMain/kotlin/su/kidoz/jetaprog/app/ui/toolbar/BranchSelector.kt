@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
@@ -87,6 +88,7 @@ import su.kidoz.jetaprog.vcs.GitBranch
 /**
  * Searchable tree of local and remote-tracking branches for the toolbar and status bar.
  * [onCheckoutRemote] creates a tracking branch with the local name confirmed by the user.
+ * [onOverwriteBranch] runs only when the user explicitly chooses to reset an existing local branch.
  *
  * Styled to match IntelliJ IDEA's branch widget in the main toolbar.
  */
@@ -98,6 +100,7 @@ public fun BranchSelector(
     onCheckoutBranch: (String) -> Unit,
     onCheckoutRemote: (GitBranch, String) -> Unit,
     onCreateBranch: (String) -> Unit,
+    onOverwriteBranch: (GitBranch) -> Unit,
     onDeleteBranch: (String) -> Unit,
     onRenameBranch: (oldName: String, newName: String) -> Unit,
     modifier: Modifier = Modifier,
@@ -108,7 +111,6 @@ public fun BranchSelector(
     var searchQuery by remember { mutableStateOf("") }
     var tracking by remember { mutableStateOf<GitBranch?>(null) }
     var isCreating by remember { mutableStateOf(false) }
-    var newBranchName by remember { mutableStateOf("") }
     var renamingBranch by remember { mutableStateOf<String?>(null) }
     var renameValue by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<String?>(null) }
@@ -118,7 +120,6 @@ public fun BranchSelector(
         searchQuery = ""
         tracking = null
         isCreating = false
-        newBranchName = ""
         renamingBranch = null
         renameValue = ""
     }
@@ -192,20 +193,18 @@ public fun BranchSelector(
                         }
 
                         isCreating -> {
-                            BranchNameField(
-                                name = newBranchName,
-                                placeholder = "New branch name",
-                                onNameChange = { newBranchName = it },
-                                onConfirm = {
-                                    if (newBranchName.isNotBlank()) {
-                                        onCreateBranch(newBranchName.trim())
-                                        closeMenu()
-                                    }
+                            NewBranchForm(
+                                branchName,
+                                branches,
+                                onCreate = { name ->
+                                    onCreateBranch(name)
+                                    closeMenu()
                                 },
-                                onCancel = {
-                                    isCreating = false
-                                    newBranchName = ""
+                                onOverwrite = { target ->
+                                    onOverwriteBranch(target)
+                                    closeMenu()
                                 },
+                                onCancel = { isCreating = false },
                             )
                         }
 
@@ -551,6 +550,48 @@ private fun BranchMenuItem(
                     tint = palette.textSecondary,
                     modifier = Modifier.size(Dimensions.gitBranchActionIconSize.dp),
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewBranchForm(
+    currentBranch: String,
+    branches: List<GitBranch>,
+    onCreate: (String) -> Unit,
+    onOverwrite: (GitBranch) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    val local = name.trim()
+    val existing = branches.firstOrNull { !it.isRemote && it.name == local }
+    val current = local == currentBranch || existing?.isCurrent == true
+    val canCreate = local.isNotEmpty() && !current && existing == null
+    val create = { if (canCreate) onCreate(local) }
+    val palette = LocalIntelliJColors.current
+    Column(Modifier.padding(Spacing.sm.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+        BranchNameField(name, "New branch name", { name = it }, create, onCancel)
+        if (current) {
+            Text(
+                "This branch is already checked out.",
+                color = palette.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        } else if (existing != null) {
+            Text(
+                "This local branch already exists. Overwriting resets it to the current commit and checks it out. " +
+                    "Commits unique to the branch may be lost.",
+                color = palette.warning,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End)) {
+            IntelliJButton("Cancel", onCancel)
+            if (existing != null && !current) {
+                IntelliJButton("Overwrite", { onOverwrite(existing) }, style = ButtonStyle.DANGER)
+            } else {
+                IntelliJButton("Create", create, enabled = canCreate)
             }
         }
     }

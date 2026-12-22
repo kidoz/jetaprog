@@ -795,6 +795,15 @@ public class GitViewModel(
         }
     }
 
+    internal fun overwriteBranch(target: GitBranch) {
+        runOperation {
+            service
+                .overwriteBranch(target)
+                .onSuccess { refreshStatus() }
+                .onFailure(::fail)
+        }
+    }
+
     internal fun checkoutTrackingBranch(
         remote: GitBranch,
         localName: String,
