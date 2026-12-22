@@ -204,6 +204,7 @@ public class LanguageServiceImpl(
                 environment = config.environment,
                 pullDiagnostics = config.pullDiagnostics,
                 initializationOptions = config.initializationOptions,
+                settings = config.settings.takeIf { it.isNotEmpty() },
                 languageIds = languageIds,
                 documentScope = config.documentScope,
             )

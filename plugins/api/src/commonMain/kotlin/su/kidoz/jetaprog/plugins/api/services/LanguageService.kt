@@ -363,6 +363,8 @@ public data class LanguageServerConfig(
     val environment: Map<String, String> = emptyMap(),
     /** When set, only documents routed to this project scope are sent to the server. */
     val documentScope: String? = null,
+    /** Workspace settings delivered through `workspace/configuration` and `workspace/didChangeConfiguration`. */
+    val settings: Map<String, Any?> = emptyMap(),
 )
 
 /**

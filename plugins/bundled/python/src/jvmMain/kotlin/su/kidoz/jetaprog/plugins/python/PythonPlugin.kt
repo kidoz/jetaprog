@@ -13,6 +13,7 @@ import su.kidoz.jetaprog.plugins.api.language.DocumentSelector
 import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
+import su.kidoz.jetaprog.plugins.python.frameworks.registerPythonFrameworks
 import su.kidoz.jetaprog.plugins.python.lint.RuffLintProvider
 import su.kidoz.jetaprog.plugins.support.formatters.formatters
 
@@ -23,8 +24,8 @@ private val logger = KotlinLogging.logger {}
  *
  * Provides:
  * - Language server integration (Pyright or Pylsp)
- * - Ruff linting
- * - Code formatting
+ * - Ruff linting and code formatting
+ * - FastAPI, Pydantic, pydantic-settings and structguru assistance
  */
 public class PythonPlugin(
     private val startProjectServers: (() -> Job)? = null,
@@ -75,6 +76,9 @@ public class PythonPlugin(
         val ruffProvider = RuffLintProvider(ruffForDocument = ruffForDocument)
         context.lint.registerProvider(ruffProvider).also { context.subscriptions.add(it) }
 
+        // FastAPI, Pydantic and structguru providers share the Python switch and lifetime.
+        context.registerPythonFrameworks()
+
         projectServers = startProjectServers?.invoke()
         if (projectServers == null) {
             // Hosts without project routing use a single server for the workspace.
@@ -88,6 +92,12 @@ public class PythonPlugin(
                                 args = command.drop(1),
                                 documentSelector = selector,
                                 workingDirectory = workspacePath,
+                                settings =
+                                    if (name == "pyright") {
+                                        mapOf("python" to mapOf("analysis" to mapOf("autoImportCompletions" to true)))
+                                    } else {
+                                        emptyMap()
+                                    },
                             ),
                         )
                     break
@@ -110,6 +120,9 @@ public class PythonPlugin(
     }
 
     public companion object {
+        /** Plugin identifier shared with dependent Python support plugins. */
+        public const val PLUGIN_ID: String = "su.kidoz.jetaprog.python"
+
         /** Server commands in preference order, with the same fallback for each project. */
         public val serverCommands: Map<String, List<String>> =
             mapOf("pyright" to listOf("pyright-langserver", "--stdio"), "pylsp" to listOf("pylsp"))
@@ -120,8 +133,8 @@ public class PythonPlugin(
                 id = "su.kidoz.jetaprog.python",
                 name = "Python Language Support",
                 version = "1.0.0",
-                description = "Python language support with LSP, Ruff linting, and formatting",
-                activationEvents = listOf("onLanguage:python"),
+                description = "Python language support with LSP, Ruff, and FastAPI/Pydantic/structguru tools",
+                activationEvents = listOf("onLanguage:python", "onLanguage:dotenv"),
                 contributes =
                     Contributions(
                         languages =
