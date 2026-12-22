@@ -28,6 +28,7 @@ import su.kidoz.jetaprog.lint.model.LintResult
 import su.kidoz.jetaprog.lint.model.LintRuleId
 import su.kidoz.jetaprog.lint.model.LintSeverity
 import su.kidoz.jetaprog.lint.provider.LintProviderRegistry
+import su.kidoz.jetaprog.lint.providers.DockerfileLintProvider
 import su.kidoz.jetaprog.lint.providers.JsonLintProvider
 import su.kidoz.jetaprog.lint.providers.MakefileLintProvider
 import su.kidoz.jetaprog.lint.providers.XmlLintProvider
@@ -87,6 +88,40 @@ class EditorViewModelLintTest {
                 assertEquals(TextRange(TextPosition(0, 6), TextPosition(0, 7)), error.range)
                 editor.perform(EditorIntent.UpdateContent("""{"a":1}"""))
                 editor.state.first { it.diagnostics.isEmpty() && it.workspaceDiagnostics.isEmpty() }
+            } finally {
+                editor.dispose()
+            }
+        }
+
+    @Test
+    fun dockerfileHighlightsAndClearsBothDiagnosticViewsAfterAnUnsavedEdit() = checkDockerfile(lintOnType = true)
+
+    @Test
+    fun dockerfileRechecksOnSaveByDefault() = checkDockerfile(lintOnType = false)
+
+    private fun checkDockerfile(lintOnType: Boolean) =
+        runTest {
+            val broken = "FROM scratch\nCOPY <<'END' /example.txt\nCOPI is text here\nEND\nCOPI example.txt /backup.txt"
+            coEvery { fileSystem.readText(any(), any()) } returns Result.success(broken)
+            coEvery { fileSystem.writeText(any(), any(), any()) } returns Result.success(Unit)
+            val engine = DefaultLintEngine()
+            val registry = LintProviderRegistry(engine).apply { register(DockerfileLintProvider()) }
+            val service = LintServiceImpl(engine, registry)
+            if (lintOnType) service.setConfiguration(LintConfiguration(lintOnType = true, lintOnTypeDelayMs = 0))
+            val editor = EditorViewModel(fileSystem, settingsService, lintService = service)
+            try {
+                editor.perform(EditorIntent.OpenFile("/p/Dockerfile"))
+                val state = editor.state.first { it.diagnostics.isNotEmpty() }
+                assertEquals(TokenType.KEYWORD, state.tokens.tokenAt(0)?.type)
+                assertEquals(TokenType.STRING, state.tokens.tokenAt(broken.indexOf("COPI"))?.type)
+                val error = state.diagnostics.single()
+                assertEquals("dockerfile/syntax", error.code)
+                assertEquals(TextRange(TextPosition(4, 0), TextPosition(4, 4)), error.range)
+                assertEquals(error, state.workspaceDiagnostics.single().diagnostic)
+                editor.perform(EditorIntent.UpdateContent(broken.replace("COPI example", "COPY example")))
+                if (!lintOnType) editor.perform(EditorIntent.Save)
+                editor.state.first { it.diagnostics.isEmpty() && it.workspaceDiagnostics.isEmpty() }
+                coVerify(exactly = if (lintOnType) 0 else 1) { fileSystem.writeText(any(), any(), any()) }
             } finally {
                 editor.dispose()
             }

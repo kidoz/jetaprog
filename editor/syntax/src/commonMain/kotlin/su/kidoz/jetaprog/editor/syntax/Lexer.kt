@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.editor.syntax
 
+import su.kidoz.jetaprog.editor.syntax.dockerfile.DockerfileState
 import su.kidoz.jetaprog.editor.syntax.makefile.MakefileState
 
 /**
@@ -23,6 +24,8 @@ public data class LexerState(
     val openBrackets: Int = 0,
     /** Makefile rule, recipe prefix and logical line context. */
     val makefile: MakefileState? = null,
+    /** Dockerfile directives, continued instructions and pending here-documents. */
+    val dockerfile: DockerfileState? = null,
 ) {
     public companion object {
         /** Initial lexer state. */

@@ -242,6 +242,13 @@ internal object BuiltinLanguageDefinitions {
                 aliases = listOf("CSS"),
             ),
             LanguageDefinition(
+                id = LanguageId.DOCKERFILE,
+                filenames = listOf("dockerfile"),
+                extensions = listOf("dockerfile"),
+                aliases = listOf("Dockerfile"),
+                lexerId = "dockerfile",
+            ),
+            LanguageDefinition(
                 id = LanguageId.MAKEFILE,
                 extensions = listOf("mk", "mak", "make", "makefile"),
                 filenames = listOf("makefile", "gnumakefile"),

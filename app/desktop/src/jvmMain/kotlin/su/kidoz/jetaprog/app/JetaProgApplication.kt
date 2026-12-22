@@ -53,6 +53,7 @@ import su.kidoz.jetaprog.editor.state.EditorTab
 import su.kidoz.jetaprog.editor.state.RecoverySource
 import su.kidoz.jetaprog.lint.engine.DefaultLintEngine
 import su.kidoz.jetaprog.lint.provider.LintProviderRegistry
+import su.kidoz.jetaprog.lint.providers.DockerfileLintProvider
 import su.kidoz.jetaprog.lint.providers.JsonLintProvider
 import su.kidoz.jetaprog.lint.providers.MakefileLintProvider
 import su.kidoz.jetaprog.lint.providers.PkgbuildLintProvider
@@ -133,6 +134,7 @@ public class JetaProgApplication(
      */
     private val lintProviderRegistry: LintProviderRegistry =
         LintProviderRegistry(lintEngine).apply {
+            register(DockerfileLintProvider())
             register(JsonLintProvider())
             register(MakefileLintProvider())
             register(PkgbuildLintProvider())

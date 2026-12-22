@@ -76,6 +76,9 @@ public value class LanguageId(
         public val VAPI: LanguageId = LanguageId("vapi")
         public val MESON: LanguageId = LanguageId("meson")
 
+        /** Docker image build instructions. */
+        public val DOCKERFILE: LanguageId = LanguageId("dockerfile")
+
         /** GNU Make build files and included fragments. */
         public val MAKEFILE: LanguageId = LanguageId("makefile")
         public val CMAKE: LanguageId = LanguageId("cmake")
@@ -118,6 +121,7 @@ public value class LanguageId(
                 "vala" to "Vala",
                 "vapi" to "Vala API",
                 "meson" to "Meson",
+                "dockerfile" to "Dockerfile",
                 "makefile" to "Makefile",
                 "cmake" to "CMake",
                 "go" to "Go",

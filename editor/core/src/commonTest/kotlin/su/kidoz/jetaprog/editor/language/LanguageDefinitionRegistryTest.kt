@@ -27,6 +27,18 @@ class LanguageDefinitionRegistryTest {
     }
 
     @Test
+    fun detectsDockerfilesWithoutClaimingIgnoreFilesOrOtherExtensions() {
+        for (file in listOf("Dockerfile", "dockerfile", "/build/test.Dockerfile", "C:\\src\\APP.DOCKERFILE")) {
+            assertEquals(LanguageId.DOCKERFILE, LanguageDefinitionRegistry.detect(file))
+        }
+        assertEquals("dockerfile", LanguageDefinitionRegistry.lexerIdFor(LanguageId.DOCKERFILE))
+        assertEquals("Dockerfile", LanguageId.DOCKERFILE.displayName)
+        assertNull(LanguageDefinitionRegistry.detect("Dockerfile.dockerignore"))
+        assertNull(LanguageDefinitionRegistry.detect("Dockerfile.dev"))
+        assertEquals(LanguageId.YAML, LanguageDefinitionRegistry.detect("Dockerfile.yml"))
+    }
+
+    @Test
     fun detectsMakefilesAndIncludedFragments() {
         for (file in listOf(
             "Makefile",

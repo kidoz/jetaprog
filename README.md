@@ -72,6 +72,11 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
   The `xml/syntax` inspection reports the first structural or namespace error on open
   and save. Enable `lintOnType` for unsaved edits. Checks skip external resources and
   documents over 1,000,000 characters. The inspection does not validate against a schema.
+- Open `Dockerfile` or `*.Dockerfile` for native highlighting and offline syntax checks.
+  The `dockerfile/syntax` inspection flags unknown instructions, malformed arguments,
+  invalid escape directives and unterminated here-documents on open and save.
+  Set `"lintOnType": true` in `.jetaprog/lint.json` for unsaved edits. Checks skip
+  custom frontends and never start Docker, resolve images or execute commands.
 - Editor syntax support for Markdown, TOML, Meson, Prolog, MSBuild, and more
 - Arch Linux `PKGBUILD` files get syntax highlighting and inline checks for required
   fields, packaging functions, and checksum formats and counts. Checks run without
