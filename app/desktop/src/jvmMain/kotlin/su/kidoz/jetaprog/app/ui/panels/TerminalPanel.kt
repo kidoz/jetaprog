@@ -64,6 +64,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -1148,7 +1149,11 @@ private fun TerminalOutputLine(
             line.toAnnotatedString(cursor, colors, fill, shape == TerminalCursor.BLOCK, symbolStyle, underline)
         }
     // A cursor move need not trigger text layout. Resolve its current bounds while drawing.
-    val overlay = cursor?.takeIf { shape != TerminalCursor.BLOCK || it.start >= line.plainText.length }
+    val overlay = cursor?.takeIf { shape != TerminalCursor.BLOCK }
+    val trailingStart = line.plainText.length
+    val hasTrailingBackground =
+        annotated.length > trailingStart &&
+            annotated.spanStyles.any { it.end > trailingStart && it.item.background != Color.Unspecified }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     // A full PTY screen must fit exactly. Extra padding per row scrolls the top of the grid out of view.
     val lineModifier = Modifier.height(rowHeight).then(if (fill == null) Modifier else Modifier.background(fill))
@@ -1161,18 +1166,22 @@ private fun TerminalOutputLine(
         softWrap = false,
         onTextLayout = { layout = it },
         modifier =
-            if (overlay != null) {
+            if (overlay != null || hasTrailingBackground) {
                 lineModifier.drawWithContent {
+                    val result = layout
+                    if (hasTrailingBackground && result != null) {
+                        drawTrailingBackgrounds(result, annotated, trailingStart)
+                    }
                     drawContent()
-                    val result = layout ?: return@drawWithContent
+                    if (overlay == null || result == null) return@drawWithContent
                     if (overlay.start >= result.layoutInput.text.length) return@drawWithContent
                     val cell = result.getBoundingBox(overlay.start)
-                    val stroke = 2.dp.toPx()
+                    val stroke = Spacing.xxs.dp.toPx()
                     val rect =
-                        when (shape) {
-                            TerminalCursor.BLOCK -> cell
-                            TerminalCursor.BAR -> Rect(cell.topLeft, Size(stroke, cell.height))
-                            TerminalCursor.UNDERLINE -> Rect(cell.left, cell.bottom - stroke, cell.right, cell.bottom)
+                        if (shape == TerminalCursor.BAR) {
+                            Rect(cell.topLeft, Size(stroke, cell.height))
+                        } else {
+                            Rect(cell.left, cell.bottom - stroke, cell.right, cell.bottom)
                         }
                     drawRect(colors.terminalForeground, rect.topLeft, rect.size)
                 }
@@ -1180,6 +1189,24 @@ private fun TerminalOutputLine(
                 lineModifier
             },
     )
+}
+
+// Skia measures trailing spaces but omits their span backgrounds. Both the native block cursor
+// and applications such as Claude Code use a reverse-video space at the end of the prompt.
+private fun DrawScope.drawTrailingBackgrounds(
+    layout: TextLayoutResult,
+    text: AnnotatedString,
+    trailingStart: Int,
+) {
+    if (layout.layoutInput.text.length != text.length) return
+    for (span in text.spanStyles) {
+        val start = maxOf(span.start, trailingStart)
+        if (start >= span.end || span.item.background == Color.Unspecified) continue
+        val first = layout.getBoundingBox(start)
+        val last = if (start == span.end - 1) first else layout.getBoundingBox(span.end - 1)
+        val bounds = Rect(minOf(first.left, last.left), first.top, maxOf(first.right, last.right), first.bottom)
+        drawRect(span.item.background, bounds.topLeft, bounds.size)
+    }
 }
 
 @Composable

@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui.panels
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalFocusManager
@@ -31,6 +32,7 @@ import su.kidoz.jetaprog.app.terminal.TerminalEmulator
 import su.kidoz.jetaprog.app.terminal.TerminalScreenSnapshot
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.IntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.IntelliJLightColors
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.TerminalState
@@ -43,6 +45,53 @@ import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
 class TerminalCursorUiTest {
+    @Test
+    fun claudeCodeCursorFollowsInputInDarkTheme() = checkClaudePrompt(darkTheme = true)
+
+    @Test
+    fun claudeCodeCursorFollowsInputInLightTheme() = checkClaudePrompt(darkTheme = false)
+
+    private fun checkClaudePrompt(darkTheme: Boolean) =
+        runComposeUiTest {
+            val foreground = (if (darkTheme) IntelliJColors else IntelliJLightColors).terminalForeground
+            val emulator = TerminalEmulator()
+            // Claude Code hides the terminal cursor and prints a reverse-video space at the caret.
+            val prompt = "❯\u00a0"
+            val frame = mutableStateOf(emulator.accept("\u001b[?25l$prompt\u001b[7m \u001b[27m\u001b[1;3H"))
+            setContent { Terminal(frame.value, appearance = AppearanceSettings(), darkTheme = darkTheme) }
+            assertCursor(prompt, 2, color = foreground)
+            runOnIdle { frame.value = emulator.accept("xyz\u001b[7m \u001b[27m\u001b[1;6H") }
+            assertCursor(prompt, 5, color = foreground)
+            onRoot().saveUiArtifacts(if (darkTheme) "terminal-claude-dark" else "terminal-claude-light")
+            runOnIdle { frame.value = emulator.accept("\u001b[1;5H\u001b[7mz\u001b[27m\u001b[K\u001b[1;5H") }
+            assertCursor(prompt, 4, color = foreground)
+        }
+
+    @Test
+    fun reverseVideoPaintsOnlyTheStyledSpacesWhenTheTextStaysTheSame() =
+        runComposeUiTest {
+            val emulator = TerminalEmulator()
+            val frame = mutableStateOf(emulator.accept("\u001b[?25lrow \u001b[7m  \u001b[27m "))
+            setContent { Terminal(frame.value) }
+            val row = onNodeWithText("row ", substring = true, useUnmergedTree = true)
+
+            fun assertBackgrounds(reversed: IntRange) {
+                val layouts = mutableListOf<TextLayoutResult>()
+                row.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts).let { } }
+                val pixels = row.captureToImage().toPixelMap()
+                for (offset in 3..6) {
+                    val cell = layouts.single().getBoundingBox(offset)
+                    val expected =
+                        if (offset in reversed) IntelliJColors.terminalForeground else IntelliJColors.terminalBackground
+                    assertEquals(expected, pixels[cell.center.x.toInt(), pixels.height / 2], "Cell $offset")
+                }
+            }
+
+            assertBackgrounds(4..5)
+            runOnIdle { frame.value = emulator.accept("\u001b[4G   \u001b[7m \u001b[27m") }
+            assertBackgrounds(6..6)
+        }
+
     @Test
     fun powerShellCursorSurvivesConPtyRepaintAndEditorFont() =
         runComposeUiTest {
@@ -232,6 +281,7 @@ class TerminalCursorUiTest {
         frame: TerminalScreenSnapshot,
         appearance: AppearanceSettings? = null,
         options: TerminalOptions = TerminalOptions(),
+        darkTheme: Boolean = true,
         onShellFocus: () -> Unit = {},
         onIntent: (TerminalIntent) -> Unit = {},
     ) {
@@ -249,7 +299,7 @@ class TerminalCursorUiTest {
                 editorAppearance = appearance,
                 options = options,
             )
-        JetaProgTheme(darkTheme = true) {
+        JetaProgTheme(darkTheme = darkTheme) {
             TerminalPanel(TerminalState(listOf(tab), 0), onIntent, embedded = true, onShellFocus = onShellFocus)
         }
     }
@@ -258,10 +308,11 @@ class TerminalCursorUiTest {
         line: String,
         offset: Int,
         length: Int = 1,
+        color: Color = IntelliJColors.terminalForeground,
     ) {
         val row = onNodeWithText(line, substring = true, useUnmergedTree = true)
         val text = row.fetchSemanticsNode().config[SemanticsProperties.Text].single()
-        val cursor = text.spanStyles.single { it.item.background == IntelliJColors.terminalForeground }
+        val cursor = text.spanStyles.single { it.item.background == color }
         assertEquals(offset until offset + length, cursor.start until cursor.end)
         if (text[offset] == ' ') {
             val layouts = mutableListOf<TextLayoutResult>()
@@ -269,7 +320,7 @@ class TerminalCursorUiTest {
             val cell = layouts.single().getBoundingBox(offset)
             val pixels = row.captureToImage().toPixelMap()
             assertEquals(
-                IntelliJColors.terminalForeground,
+                color,
                 pixels[cell.center.x.toInt(), pixels.height / 2],
                 "Expected a visible block cursor in blank cell $cell",
             )
