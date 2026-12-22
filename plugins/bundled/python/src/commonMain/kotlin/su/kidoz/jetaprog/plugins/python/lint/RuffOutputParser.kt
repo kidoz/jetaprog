@@ -137,88 +137,87 @@ public object RuffOutputParser {
             // flake8-print
             code.startsWith("PYI") -> LintCategory.STYLE
 
-            // flake8-pyi
+            // flake8-pytest-style
             code.startsWith("PT") -> LintCategory.STYLE
 
-            // flake8-pytest-style
+            // flake8-quotes
             code.startsWith("Q") -> LintCategory.STYLE
 
-            // flake8-quotes
+            // flake8-raise
             code.startsWith("RSE") -> LintCategory.STYLE
 
-            // flake8-raise
+            // flake8-return
             code.startsWith("RET") -> LintCategory.STYLE
 
-            // flake8-return
+            // flake8-self (flake8-slf)
             code.startsWith("SLF") -> LintCategory.STYLE
 
-            // flake8-self
+            // flake8-slots
             code.startsWith("SLOT") -> LintCategory.PERFORMANCE
 
-            // flake8-slots
+            // flake8-simplify
             code.startsWith("SIM") -> LintCategory.STYLE
 
-            // flake8-simplify
+            // flake8-tidy-imports
             code.startsWith("TID") -> LintCategory.STYLE
 
-            // flake8-tidy-imports
+            // flake8-type-checking
             code.startsWith("TCH") -> LintCategory.PERFORMANCE
 
-            // flake8-type-checking
+            // flake8-gettext
             code.startsWith("INT") -> LintCategory.CORRECTNESS
 
-            // flake8-gettext
+            // flake8-unused-arguments
             code.startsWith("ARG") -> LintCategory.STYLE
 
-            // flake8-unused-arguments
+            // flake8-use-pathlib
             code.startsWith("PTH") -> LintCategory.MODERNIZE
 
-            // flake8-use-pathlib
+            // flake8-todos
             code.startsWith("TD") -> LintCategory.STYLE
 
-            // flake8-todos
+            // flake8-fixme
             code.startsWith("FIX") -> LintCategory.STYLE
 
-            // flake8-fixme
+            // eradicate
             code.startsWith("ERA") -> LintCategory.STYLE
 
-            // eradicate
+            // pandas-vet
             code.startsWith("PD") -> LintCategory.STYLE
 
-            // pandas-vet
+            // pygrep-hooks
             code.startsWith("PGH") -> LintCategory.STYLE
 
-            // pygrep-hooks
+            // Pylint
             code.startsWith("PL") -> LintCategory.STYLE
 
-            // Pylint
+            // tryceratops
             code.startsWith("TRY") -> LintCategory.CORRECTNESS
 
-            // tryceratops
+            // flynt
             code.startsWith("FLY") -> LintCategory.PERFORMANCE
 
-            // flynt
+            // NumPy-specific
             code.startsWith("NPY") -> LintCategory.CORRECTNESS
 
-            // NumPy-specific
+            // FastAPI
             code.startsWith("FAST") -> LintCategory.CORRECTNESS
 
-            // FastAPI
+            // Airflow
             code.startsWith("AIR") -> LintCategory.CORRECTNESS
 
-            // Airflow
+            // Perflint
             code.startsWith("PERF") -> LintCategory.PERFORMANCE
 
-            // Perflint
+            // refurb
             code.startsWith("FURB") -> LintCategory.MODERNIZE
 
-            // refurb
+            // pydoclint
             code.startsWith("DOC") -> LintCategory.STYLE
 
-            // pydoclint
+            // Ruff-specific
             code.startsWith("RUF") -> LintCategory.STYLE
 
-            // Ruff-specific
             else -> LintCategory.STYLE
         }
 
