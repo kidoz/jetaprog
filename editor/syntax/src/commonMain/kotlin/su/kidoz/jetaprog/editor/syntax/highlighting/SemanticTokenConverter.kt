@@ -50,16 +50,19 @@ public object SemanticTokenConverter {
             val lspType = tokenTypes.getOrNull(tokenTypeIndex)
             val tokenType = mapSemanticType(lspType)
 
-            if (tokenType != null && line < lineOffsets.size) {
+            if (tokenType != null && line in lineOffsets.indices && length > 0) {
                 val absoluteOffset = lineOffsets[line] + char
-                tokens.add(
-                    Token(
-                        type = tokenType,
-                        start = absoluteOffset,
-                        length = length,
-                        line = line,
-                    ),
-                )
+                val lineEnd = lineOffsets.getOrNull(line + 1)?.minus(1) ?: Int.MAX_VALUE
+                if (absoluteOffset >= 0 && absoluteOffset < lineEnd) {
+                    tokens.add(
+                        Token(
+                            type = tokenType,
+                            start = absoluteOffset,
+                            length = length.coerceAtMost(lineEnd - absoluteOffset),
+                            line = line,
+                        ),
+                    )
+                }
             }
 
             i += 5
@@ -125,48 +128,70 @@ public object SemanticTokenConverter {
      */
     public fun mapSemanticType(lspType: String?): TokenType? =
         when (lspType) {
-            // Keywords and modifiers
-            "keyword" -> TokenType.KEYWORD
+            "keyword", "controlKeyword" -> TokenType.KEYWORD
 
             "modifier" -> TokenType.MODIFIER
 
-            // Types
-            "type", "class", "interface", "enum", "struct", "typeParameter" -> TokenType.TYPE
+            "type", "class", "interface", "enum", "struct", "typeParameter", "recordClass", "recordStruct",
+            "delegate",
+            -> TokenType.TYPE
 
-            "namespace" -> TokenType.TYPE
+            "namespace", "module" -> TokenType.TYPE
 
-            // Functions
-            "function", "method", "macro" -> TokenType.FUNCTION
+            "function", "method", "macro", "extensionMethod" -> TokenType.FUNCTION
 
-            // Variables and properties
             "variable" -> TokenType.IDENTIFIER
 
-            "property" -> TokenType.PROPERTY
+            "property", "field", "event" -> TokenType.PROPERTY
 
             "parameter" -> TokenType.PARAMETER
 
-            "enumMember" -> TokenType.CONSTANT
+            "enumMember", "constant" -> TokenType.CONSTANT
 
-            // Literals
-            "string" -> TokenType.STRING
+            "string", "stringVerbatim", "regexp", "regexText" -> TokenType.STRING
+
+            "stringEscapeCharacter", "regexSelfEscapedCharacter" -> TokenType.STRING_ESCAPE
 
             "number" -> TokenType.NUMBER
 
-            "regexp" -> TokenType.STRING
-
-            // Comments
             "comment" -> TokenType.COMMENT_LINE
 
-            // Operators and decorators
-            "operator" -> TokenType.OPERATOR
+            in XML_DOC_TYPES -> TokenType.COMMENT_DOC
+
+            "operator", "operatorOverloaded" -> TokenType.OPERATOR
+
+            "punctuation" -> TokenType.PUNCTUATION
 
             "decorator" -> TokenType.ANNOTATION
 
-            // Event (treat as property)
-            "event" -> TokenType.PROPERTY
+            "jsonPropertyName", "jsonConstructorName" -> TokenType.PROPERTY
+
+            "jsonString" -> TokenType.STRING
+
+            "jsonNumber" -> TokenType.NUMBER
+
+            "jsonKeyword" -> TokenType.KEYWORD
+
+            "jsonComment" -> TokenType.COMMENT_LINE
+
+            "preprocessorText" -> TokenType.KEYWORD
 
             else -> null
         }
+
+    private val XML_DOC_TYPES =
+        setOf(
+            "xmlDocCommentAttributeName",
+            "xmlDocCommentAttributeQuotes",
+            "xmlDocCommentAttributeValue",
+            "xmlDocCommentCDataSection",
+            "xmlDocCommentComment",
+            "xmlDocCommentDelimiter",
+            "xmlDocCommentEntityReference",
+            "xmlDocCommentName",
+            "xmlDocCommentProcessingInstruction",
+            "xmlDocCommentText",
+        )
 }
 
 /**

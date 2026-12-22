@@ -38,6 +38,9 @@ public class LayeredHighlighter(
 
     private var semanticJob: Job? = null
     private var currentLexer: Lexer? = null
+    private var baseTokens: TokenList = TokenList(emptyList())
+    private var lineOffsets: List<Int> = emptyList()
+    private var absoluteSemantic: List<su.kidoz.jetaprog.editor.syntax.Token> = emptyList()
 
     /**
      * Highlight content using the provided lexer.
@@ -85,7 +88,12 @@ public class LayeredHighlighter(
      * merging any semantic tokens on top. Avoids re-lexing the content when
      * the caller already has base tokens.
      */
-    public fun setBaseTokens(tokens: TokenList) {
+    public fun setBaseTokens(
+        tokens: TokenList,
+        lineOffsets: List<Int> = emptyList(),
+    ) {
+        baseTokens = tokens
+        if (lineOffsets.isNotEmpty()) this.lineOffsets = lineOffsets
         _tokens.value = mergeWithSemanticTokens(tokens)
     }
 
@@ -101,9 +109,15 @@ public class LayeredHighlighter(
     ) {
         val decoded = SemanticTokenConverter.decodeSimple(data, tokenTypes)
         _semanticTokens.value = decoded
+        absoluteSemantic =
+            if (lineOffsets.isNotEmpty()) {
+                SemanticTokenConverter.decode(data, tokenTypes, lineOffsets)
+            } else {
+                emptyList()
+            }
 
         // Merge with current base tokens
-        _tokens.value = mergeWithSemanticTokens(_tokens.value)
+        _tokens.value = mergeWithSemanticTokens(baseTokens)
     }
 
     /**
@@ -112,6 +126,8 @@ public class LayeredHighlighter(
     public fun clearSemanticTokens() {
         semanticJob?.cancel()
         _semanticTokens.value = emptyList()
+        absoluteSemantic = emptyList()
+        _tokens.value = baseTokens
     }
 
     private suspend fun requestSemanticTokens(provider: SemanticTokenProvider) {
@@ -123,14 +139,12 @@ public class LayeredHighlighter(
         }
     }
 
-    private fun mergeWithSemanticTokens(base: TokenList): TokenList {
-        val semantic = _semanticTokens.value
-        return if (semantic.isEmpty()) {
+    private fun mergeWithSemanticTokens(base: TokenList): TokenList =
+        if (absoluteSemantic.isEmpty()) {
             base
         } else {
-            TokenMerger.merge(base, semantic)
+            TokenMerger.mergeAbsolute(base, absoluteSemantic)
         }
-    }
 
     /**
      * Cancel any pending async operations.

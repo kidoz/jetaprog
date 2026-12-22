@@ -57,6 +57,61 @@ public object TokenMerger {
     }
 
     /**
+     * Merge base tokens with absolute-offset semantic tokens by exact character ranges.
+     *
+     * Every semantic interval wins over overlapping base tokens. Base portions outside
+     * semantic intervals are kept (splitting base tokens when necessary), and the output is
+     * ordered and non-overlapping so [TokenList.tokenAt] and range lookups stay valid.
+     */
+    public fun mergeAbsolute(
+        base: List<Token>,
+        semantic: List<Token>,
+    ): TokenList {
+        val sortedSemantic =
+            semantic
+                .filter { it.length > 0 }
+                .sortedWith(compareBy({ it.start }, { -(it.length) }))
+                .fold(mutableListOf<Token>()) { kept, candidate ->
+                    val last = kept.lastOrNull()
+                    if (last == null || candidate.start >= last.end) {
+                        kept += candidate
+                    } else if (candidate.end > last.end) {
+                        kept[kept.lastIndex] = last.copy(length = candidate.end - last.start)
+                    }
+                    kept
+                }
+        if (sortedSemantic.isEmpty()) return TokenList(base.sortedBy { it.start })
+
+        val result = mutableListOf<Token>()
+        val usedSemantic = BooleanArray(sortedSemantic.size)
+        var semIndex = 0
+        for (token in base.sortedBy { it.start }) {
+            if (token.length <= 0) continue
+            var position = token.start
+            while (semIndex < sortedSemantic.size && sortedSemantic[semIndex].end <= position) semIndex++
+            var scan = semIndex
+            while (scan < sortedSemantic.size && sortedSemantic[scan].start < token.end) {
+                val sem = sortedSemantic[scan]
+                if (sem.start > position) {
+                    result += token.copy(start = position, length = sem.start - position)
+                }
+                result += sem
+                usedSemantic[scan] = true
+                position = maxOf(position, sem.end)
+                scan++
+            }
+            if (position < token.end) {
+                result += token.copy(start = position, length = token.end - position)
+            }
+        }
+
+        for (index in sortedSemantic.indices) {
+            if (!usedSemantic[index]) result += sortedSemantic[index]
+        }
+        return TokenList(result.sortedBy { it.start })
+    }
+
+    /**
      * Merge base tokens with absolute-offset semantic tokens.
      */
     public fun mergeWithTokens(

@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.app.debug.BreakpointHistory
+import su.kidoz.jetaprog.app.editorconfig.EditorConfigResolver
 import su.kidoz.jetaprog.app.image.isImageFile
 import su.kidoz.jetaprog.app.previewToReview
 import su.kidoz.jetaprog.app.project.gitignorePathAt
@@ -122,6 +123,7 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
+import su.kidoz.jetaprog.plugins.api.services.TextEdit as LanguageTextEdit
 import su.kidoz.jetaprog.plugins.api.services.WorkspaceEdit as LanguageWorkspaceEdit
 
 private val logger = KotlinLogging.logger {}
@@ -204,6 +206,11 @@ public class EditorViewModel(
     /** Use live .NET checks only in projects without an explicit lint configuration. */
     @Volatile internal var defaultDotNetLintOnType: Boolean = false
 
+    /** Enable CSharpier/LSP formatting before saving C# documents. */
+    @Volatile internal var csharpFormatOnSave: Boolean = false
+
+    private val editorConfigResolver by lazy { workspacePath?.let { EditorConfigResolver(it) } }
+
     private val lintJobs = mutableMapOf<DocumentUri, Job>()
     private val autoSaveJobs = mutableMapOf<DocumentUri, Job>()
 
@@ -235,6 +242,7 @@ public class EditorViewModel(
     )
 
     private var pendingWorkspaceQuickFixes = emptyList<WorkspaceFix>()
+    private var semanticTokensJob: kotlinx.coroutines.Job? = null
 
     /**
      * Layered highlighter that combines multiple token sources.
@@ -1642,7 +1650,22 @@ public class EditorViewModel(
             } else {
                 null
             }
-        val contentToSave = prepareContentForSave(session.content, automatic, caret)
+        val sourceForSave =
+            if (languageId == LanguageId.CSHARP && csharpFormatOnSave) {
+                val editorConfig = withContext(Dispatchers.IO) { editorConfigResolver?.resolveForPath(path) }
+                val options =
+                    FormattingOptions(
+                        tabSize = (editorConfig?.indentSize ?: editorConfig?.tabWidth ?: 4).coerceIn(1, 32),
+                        insertSpaces = editorConfig?.indentStyle?.lowercase() != "tab",
+                        trimTrailingWhitespace = editorConfig?.trimTrailingWhitespace ?: true,
+                        insertFinalNewline = editorConfig?.insertFinalNewline ?: true,
+                        documentUri = uri.value,
+                    )
+                formatWithLanguageRegistry(session.content, options) ?: session.content
+            } else {
+                session.content
+            }
+        val contentToSave = prepareContentForSave(sourceForSave, automatic, caret, filePath = path)
         autoSaveJobs.remove(uri)?.cancel()
 
         updateState { copy(isSaving = true, error = null) }
@@ -2186,6 +2209,7 @@ public class EditorViewModel(
 
     /** A new buffer or language invalidates both semantic tokens and pending completion results. */
     private fun resetDocumentContext() {
+        semanticTokensJob?.cancel()
         clearNavigationHighlight()
         dismissCompletion()
         layeredHighlighter.clearSemanticTokens()
@@ -2394,11 +2418,15 @@ public class EditorViewModel(
         content: String,
         automatic: Boolean = false,
         caret: Int? = null,
+        filePath: String? = null,
     ): String {
         val editorSettings = _settings.value.editor
+        val editorConfig = if (filePath != null) editorConfigResolver?.resolveForPath(filePath) else null
+        val trimEnabled = editorConfig?.trimTrailingWhitespace ?: editorSettings.trimTrailingWhitespace
+        val finalNewline = editorConfig?.insertFinalNewline ?: editorSettings.insertFinalNewline
         var prepared = content
         // A pause while typing indentation or a raw string must not remove significant spaces.
-        if (editorSettings.trimTrailingWhitespace && !(automatic && content.contains("\"\"\""))) {
+        if (trimEnabled && !(automatic && content.contains("\"\"\""))) {
             prepared =
                 TRAILING_WHITESPACE.replace(prepared) { match ->
                     val previous = content.getOrNull(match.range.first - 1)
@@ -2407,11 +2435,49 @@ public class EditorViewModel(
                     if (automatic && (indentation || typing)) match.value else ""
                 }
         }
-        if (editorSettings.insertFinalNewline && prepared.isNotEmpty() && !prepared.endsWith('\n')) {
+        if (finalNewline && prepared.isNotEmpty() && !prepared.endsWith('\n')) {
             val lineSeparator = if (prepared.contains("\r\n")) "\r\n" else "\n"
             prepared += lineSeparator
         }
         return prepared
+    }
+
+    private suspend fun formatWithLanguageRegistry(
+        content: String,
+        options: FormattingOptions,
+    ): String? {
+        val registry = languageRegistry ?: return null
+        val document = TextDocumentAdapter(currentState)
+        val edits =
+            runCatching { registry.provideFormatting(document, options) }
+                .getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    return null
+                }
+        if (edits.isEmpty()) return null
+        return applyLanguageTextEdits(content, edits)
+    }
+
+    private fun applyLanguageTextEdits(
+        content: String,
+        edits: List<LanguageTextEdit>,
+    ): String {
+        val sorted =
+            edits
+                .map { edit ->
+                    Triple(
+                        positionToOffset(content, edit.range.start),
+                        positionToOffset(content, edit.range.end),
+                        edit.newText,
+                    )
+                }.sortedByDescending { it.first }
+        var result = content
+        for ((start, end, replacement) in sorted) {
+            if (start in 0..result.length && end in start..result.length) {
+                result = result.replaceRange(start, end, replacement)
+            }
+        }
+        return result
     }
 
     private fun undoManagerFor(uri: String): UndoManager = undoManagers.getOrPut(uri) { UndoManager() }
@@ -3400,8 +3466,36 @@ public class EditorViewModel(
             } else {
                 lexer.tokenize(content)
             }
-        layeredHighlighter.setBaseTokens(tokens)
+        val offsets =
+            buildList {
+                add(0)
+                content.forEachIndexed { index, char -> if (char == '\n') add(index + 1) }
+            }
+        layeredHighlighter.setBaseTokens(tokens, offsets)
+        scheduleSemanticTokens(languageId, documentKey, content)
         return tokens
+    }
+
+    private fun scheduleSemanticTokens(
+        languageId: LanguageId,
+        documentKey: String?,
+        content: String,
+    ) {
+        val registry = languageRegistry ?: return
+        if (documentKey == null || content.length > MAX_HIGHLIGHT_CONTENT_LENGTH) return
+        if (languageId.value !in SEMANTIC_TOKEN_LANGUAGES) return
+        semanticTokensJob?.cancel()
+        semanticTokensJob =
+            viewModelScope.launch {
+                kotlinx.coroutines.delay(SEMANTIC_TOKENS_DEBOUNCE_MS)
+                val result = runCatching { registry.semanticTokens(documentKey, languageId.value) }.getOrNull()
+                if (result != null &&
+                    currentState.activeDocumentUri?.value == documentKey &&
+                    currentState.content == content
+                ) {
+                    layeredHighlighter.applySemanticTokens(result.first, result.second)
+                }
+            }
     }
 
     private fun getLexerForLanguage(languageId: LanguageId): Lexer? =
@@ -4523,12 +4617,21 @@ public class EditorViewModel(
             emitEffect(EditorEffect.FormattingFailed("No formatter available for ${language.displayName}"))
             return
         }
+        val filePath = uri.toPath()
+        val editorConfig =
+            if (filePath !=
+                null
+            ) {
+                withContext(Dispatchers.IO) { editorConfigResolver?.resolveForPath(filePath) }
+            } else {
+                null
+            }
         val options =
             FormattingOptions(
-                tabSize = 4,
-                insertSpaces = true,
-                trimTrailingWhitespace = true,
-                insertFinalNewline = range == null,
+                tabSize = (editorConfig?.indentSize ?: editorConfig?.tabWidth ?: 4).coerceIn(1, 32),
+                insertSpaces = editorConfig?.indentStyle?.lowercase() != "tab",
+                trimTrailingWhitespace = editorConfig?.trimTrailingWhitespace ?: true,
+                insertFinalNewline = (editorConfig?.insertFinalNewline ?: true) && range == null,
                 documentUri = uri.value,
             )
         formattingJob?.cancel()
@@ -4536,10 +4639,16 @@ public class EditorViewModel(
             viewModelScope.launch {
                 val result =
                     withContext(Dispatchers.Default) {
-                        if (range == null) {
-                            formatter.formatDocument(content, options)
-                        } else {
-                            formatter.formatRange(content, range, options)
+                        val viaRegistry =
+                            if (range == null && (language.value == "csharp" || language.value == "razor")) {
+                                formatWithLanguageRegistry(content, options)
+                            } else {
+                                null
+                            }
+                        when {
+                            viaRegistry != null -> FormattingResult.Success(viaRegistry, emptyList())
+                            range == null -> formatter.formatDocument(content, options)
+                            else -> formatter.formatRange(content, range, options)
                         }
                     }
                 withIntentLock {
@@ -4912,6 +5021,22 @@ public class EditorViewModel(
          * highlighted to keep editing responsive.
          */
         const val MAX_HIGHLIGHT_CONTENT_LENGTH = 1_000_000
+        const val SEMANTIC_TOKENS_DEBOUNCE_MS = 150L
+        val SEMANTIC_TOKEN_LANGUAGES =
+            setOf(
+                "csharp",
+                "razor",
+                "vb",
+                "python",
+                "kotlin",
+                "java",
+                "rust",
+                "go",
+                "javascript",
+                "typescript",
+                "c",
+                "cpp",
+            )
 
         private val TRAILING_WHITESPACE = Regex("[\\t ]+(?=\\r?$)", RegexOption.MULTILINE)
     }
