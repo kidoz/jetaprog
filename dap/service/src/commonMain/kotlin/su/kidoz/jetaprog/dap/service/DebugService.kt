@@ -1,10 +1,12 @@
 package su.kidoz.jetaprog.dap.service
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.configuration.ConfigurationId
@@ -87,7 +89,96 @@ public class DebugService(
     public suspend fun startDebugSession(
         configuration: RunConfiguration,
         workspacePath: String,
-    ): Result<DebugSession> = start(configuration, workspacePath, null)
+    ): Result<DebugSession> {
+        val settings = configuration.settings
+        if (settings is ConfigurationSettings.Python && settings.attachPort != null) {
+            return startPythonTcpAttach(configuration, settings)
+        }
+        return start(configuration, workspacePath, null)
+    }
+
+    /**
+     * Connect DAP directly over TCP to a process that called `debugpy.listen((host, port))`.
+     * Bypasses the stdio adapter relay, which only proxies attach when configured externally.
+     */
+    private suspend fun startPythonTcpAttach(
+        configuration: RunConfiguration,
+        settings: ConfigurationSettings.Python,
+    ): Result<DebugSession> {
+        check(!disposed) { "DebugService has been disposed" }
+        val host = settings.attachHost?.takeIf { it.isNotBlank() } ?: "127.0.0.1"
+        val port = settings.attachPort ?: return Result.failure(IllegalArgumentException("Missing debugpy attach port"))
+
+        var socket: java.net.Socket? = null
+
+        fun closeSocketQuietly() {
+            socket?.let { sock ->
+                try {
+                    sock.close()
+                } catch (_: java.io.IOException) {
+                    // Socket already closed.
+                }
+            }
+        }
+        return try {
+            val connected =
+                withContext(Dispatchers.IO) {
+                    java.net.Socket().apply {
+                        tcpNoDelay = true
+                        connect(java.net.InetSocketAddress(host, port), 10_000)
+                    }
+                }
+            socket = connected
+            val input =
+                connected.getInputStream()
+            val output = connected.getOutputStream()
+            val client = DapClient(input, output, scope)
+            client.start()
+            val breakpoints = dotNetBreakpoints()
+            val session =
+                DebugSession(
+                    id = DebugSession.generateId(),
+                    configuration = configuration,
+                    client = client,
+                    scope = scope,
+                    adapterProcess = null,
+                    initialBreakpoints = breakpoints.lines,
+                    stopHost = {
+                        try {
+                            connected.close()
+                        } catch (_: java.io.IOException) {
+                            // Socket already closed.
+                        }
+                    },
+                    initialExceptions = breakpoints.exceptions,
+                )
+            val initParams =
+                InitializeRequestArguments(
+                    clientID = "jetaprog",
+                    clientName = "JetaProg IDE",
+                    adapterID = "debugpy",
+                    supportsRunInTerminalRequest = false,
+                    supportsProgressReporting = true,
+                )
+            client.initialize(initParams).getOrThrow().let { }
+            client
+                .attach(
+                    AttachRequestArguments(port = port, host = host),
+                    onSent = session::startEventListener,
+                ).getOrThrow()
+                .let {
+                }
+            session.setRunning()
+            _sessions.update { it + (session.id to session) }
+            Result.success(session)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            closeSocketQuietly()
+            throw cancelled
+        } catch (failure: Throwable) {
+            closeSocketQuietly()
+            Result.failure(failure)
+        }
+    }
 
     /** Attach to a test host waiting for the debugger, before it executes the selected test. */
     public suspend fun attachDotNetTestHost(

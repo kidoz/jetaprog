@@ -310,6 +310,10 @@ public sealed interface ConfigurationSettings {
         val consoleScript: String? = null,
         /** Optional `.env` file path; defaults to `.env` in working or project directory when present. */
         val envFile: String? = null,
+        /** Host of a running debugpy server for direct attach (when set with attachPort). */
+        val attachHost: String? = null,
+        /** Port of a running debugpy server for direct DAP-over-TCP attach. */
+        val attachPort: Int? = null,
     ) : ConfigurationSettings
 
     /**
