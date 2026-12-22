@@ -13,6 +13,7 @@ internal class PythonServers(
     registry: LanguageRegistry,
     environments: PythonEnvironments,
     idleMillis: StateFlow<Long>,
+    private val analysisSettings: () -> PythonAnalysisSettings = { PythonAnalysisSettings() },
 ) {
     private val servers =
         ProjectLanguageServers<PythonEnvironment>(
@@ -32,7 +33,7 @@ internal class PythonServers(
                         languageId = "python",
                         command = serverCommand(kind, command, env.executable),
                         environment = serverEnvironment(env.executable),
-                        settings = interpreterSettings(kind, env.executable),
+                        settings = interpreterSettings(kind, env.executable, analysisSettings()),
                     )
                 }
             },
@@ -41,6 +42,8 @@ internal class PythonServers(
     fun refresh() = servers.refresh()
 
     fun ruffFor(path: String): String? = servers.owner(path)?.ruffFor(path)
+
+    fun pythonFor(path: String): String? = servers.owner(path)?.executable
 
     fun start(scope: CoroutineScope): Job = servers.start(scope)
 
@@ -83,10 +86,10 @@ internal class PythonServers(
     private fun interpreterSettings(
         kind: String,
         interpreter: String?,
+        config: PythonAnalysisSettings = PythonAnalysisSettings(),
     ): Map<String, Any?> {
         if (kind == "pyright") {
-            val python = interpreter?.let { mapOf("pythonPath" to it) }.orEmpty()
-            return mapOf("python" to python + mapOf("analysis" to mapOf("autoImportCompletions" to true)))
+            return pythonSettingsMap(config, interpreter)
         }
         val jedi = interpreter?.let { mapOf("environment" to it) }.orEmpty()
         return mapOf("pylsp" to mapOf("plugins" to mapOf("jedi" to jedi)))
