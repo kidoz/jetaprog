@@ -36,9 +36,15 @@ class PythonPluginFrameworkLifecycleTest {
             every {
                 languages.registerCodeActionProvider(any(), any())
             } returns Disposable { disposedRegistrations++ }
+            every {
+                languages.registerInlayHintProvider(any(), any())
+            } returns Disposable { disposedRegistrations++ }
+            every {
+                languages.registerDefinitionProvider(any(), any())
+            } returns Disposable { disposedRegistrations++ }
             every { lint.registerProvider(any()) } answers {
                 val provider = firstArg<LintProvider>()
-                assertEquals("python", provider.languages.single())
+                assertTrue(provider.languages.single() in setOf("python", "plaintext"))
                 Disposable { disposedRegistrations++ }
             }
             val context =
@@ -50,13 +56,14 @@ class PythonPluginFrameworkLifecycleTest {
                 }
             every { workspace.rootPath } returns "/tmp"
 
-            val plugin = PythonPlugin(startProjectServers = { Job() })
+            val plugin = PythonPlugin(startProjectServers = { Job() }, pythonForDocument = { null })
             plugin.activate(context)
 
-            // Ruff + Python frameworks lint providers are both active.
-            verify(exactly = 2) { lint.registerProvider(any()) }
-            verify(exactly = 4) { languages.registerCompletionProvider(any(), any(), any()) }
+            // Ruff + mypy + Python frameworks + requirements lint providers are all active.
+            verify(exactly = 4) { lint.registerProvider(any()) }
+            verify(exactly = 10) { languages.registerCompletionProvider(any(), any(), any()) }
             verify(exactly = 1) { languages.registerCodeActionProvider(any(), any()) }
+            verify(exactly = 1) { languages.registerInlayHintProvider(any(), any()) }
             assertEquals(0, disposedRegistrations)
 
             plugin.deactivate()

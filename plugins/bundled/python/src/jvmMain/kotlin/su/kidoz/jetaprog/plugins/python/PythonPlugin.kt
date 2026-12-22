@@ -14,6 +14,8 @@ import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
 import su.kidoz.jetaprog.plugins.python.frameworks.registerPythonFrameworks
+import su.kidoz.jetaprog.plugins.python.lint.MypyLintOptions
+import su.kidoz.jetaprog.plugins.python.lint.MypyLintProvider
 import su.kidoz.jetaprog.plugins.python.lint.RuffLintProvider
 import su.kidoz.jetaprog.plugins.support.formatters.formatters
 
@@ -24,12 +26,15 @@ private val logger = KotlinLogging.logger {}
  *
  * Provides:
  * - Language server integration (Pyright or Pylsp)
- * - Ruff linting and code formatting
+ * - Ruff linting and code formatting, plus optional mypy alongside Pyright
  * - FastAPI, Pydantic, pydantic-settings and structguru assistance
  */
 public class PythonPlugin(
     private val startProjectServers: (() -> Job)? = null,
     private val ruffForDocument: (String) -> String? = { null },
+    private val pythonForDocument: (suspend (String) -> String?)? = null,
+    private val mypyOptionsFor: (String) -> MypyLintOptions = { MypyLintOptions() },
+    private val projectRootForDocument: suspend (String) -> String? = { null },
 ) : BasePlugin(
         manifest = descriptor(),
     ) {
@@ -48,6 +53,15 @@ public class PythonPlugin(
                     id = LanguageId.PYTHON,
                     extensions = listOf(".py", ".pyi", ".pyw"),
                     aliases = listOf("Python", "py"),
+                ),
+            ).also { context.subscriptions.add(it) }
+
+        context.languages
+            .registerLanguage(
+                LanguageConfiguration(
+                    id = LanguageId.PLAIN_TEXT,
+                    extensions = listOf(".txt"),
+                    filenames = listOf("requirements.txt"),
                 ),
             ).also { context.subscriptions.add(it) }
 
@@ -75,9 +89,18 @@ public class PythonPlugin(
         // Register Ruff lint provider
         val ruffProvider = RuffLintProvider(ruffForDocument = ruffForDocument)
         context.lint.registerProvider(ruffProvider).also { context.subscriptions.add(it) }
+        if (pythonForDocument != null) {
+            val mypyProvider =
+                MypyLintProvider(
+                    pythonForDocument = pythonForDocument,
+                    optionsFor = mypyOptionsFor,
+                    projectRootFor = projectRootForDocument,
+                )
+            context.lint.registerProvider(mypyProvider).also { context.subscriptions.add(it) }
+        }
 
         // FastAPI, Pydantic and structguru providers share the Python switch and lifetime.
-        context.registerPythonFrameworks()
+        context.registerPythonFrameworks(ruffForDocument)
 
         projectServers = startProjectServers?.invoke()
         if (projectServers == null) {
@@ -134,7 +157,7 @@ public class PythonPlugin(
                 name = "Python Language Support",
                 version = "1.0.0",
                 description = "Python language support with LSP, Ruff, and FastAPI/Pydantic/structguru tools",
-                activationEvents = listOf("onLanguage:python", "onLanguage:dotenv"),
+                activationEvents = listOf("onLanguage:python", "onLanguage:dotenv", "onFileName:requirements.txt"),
                 contributes =
                     Contributions(
                         languages =
