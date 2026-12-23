@@ -441,14 +441,22 @@ public class DefaultGitService(
         }
 
     override suspend fun lineStatus(path: String): Result<List<GitLineChange>> =
-        run("diff", "--no-color", "-U0", "HEAD", "--", path).mapCatching { result ->
+        run("diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", "HEAD", "--", path).mapCatching { result ->
             if (!result.isSuccess) error(result.stderr.ifBlank { "git diff failed" })
             GitDiffLineParser.parse(result.stdout)
         }
 
     override suspend fun commitDetails(hash: String): Result<GitCommitDetails> =
         gitCatching {
-            val messageResult = run("show", "--no-patch", "--pretty=format:%B", hash).getOrThrow()
+            val messageResult =
+                run(
+                    "show",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--no-patch",
+                    "--pretty=format:%B",
+                    hash,
+                ).getOrThrow()
             if (!messageResult.isSuccess) {
                 error(messageResult.stderr.ifBlank { "git show failed" })
             }
@@ -519,7 +527,7 @@ public class DefaultGitService(
         return processExecutor
             .executeRaw(
                 ProcessConfig(
-                    command = listOf("git") + args,
+                    command = gitCommand(args),
                     workingDirectory = repositoryPath,
                     environment = if (args.first() == "status") STATUS_ENVIRONMENT else GIT_ENVIRONMENT,
                     timeoutMillis = timeoutMillis,
@@ -536,12 +544,29 @@ public class DefaultGitService(
         val timeoutMillis = gitTimeout(args)
         return processExecutor
             .execute(
-                command = listOf("git") + args,
+                command = gitCommand(args),
                 workingDirectory = repositoryPath,
                 environment = environment,
                 timeoutMillis = timeoutMillis,
             ).withGitContext(args, timeoutMillis)
     }
+}
+
+private fun gitCommand(args: List<String>): List<String> {
+    val readOnly =
+        args.firstOrNull() in
+            setOf(
+                "status",
+                "diff",
+                "show",
+                "log",
+                "rev-parse",
+                "show-ref",
+                "ls-files",
+                "diff-tree",
+            ) ||
+            (args.firstOrNull() == "branch" && args.getOrNull(1)?.startsWith("--format") == true)
+    return if (readOnly) listOf("git", "-c", "core.fsmonitor=false") + args else listOf("git") + args
 }
 
 private fun gitTimeout(args: List<String>): Long =

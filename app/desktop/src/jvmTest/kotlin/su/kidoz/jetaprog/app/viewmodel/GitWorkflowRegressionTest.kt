@@ -881,8 +881,18 @@ class GitWorkflowRegressionTest {
 
     private fun fakeExecutor(response: suspend (List<String>) -> ProcessResult): ProcessExecutor {
         val executor = mockk<ProcessExecutor>()
-        coEvery { executor.execute(any(), any(), any(), any()) } coAnswers { Result.success(response(firstArg())) }
-        coEvery { executor.executeRaw(any()) } coAnswers { Result.success(response(firstArg<ProcessConfig>().command)) }
+
+        suspend fun respond(command: List<String>): Result<ProcessResult> {
+            val args =
+                if (command.take(3) == listOf("git", "-c", "core.fsmonitor=false")) {
+                    listOf("git") + command.drop(3)
+                } else {
+                    command
+                }
+            return Result.success(response(args))
+        }
+        coEvery { executor.execute(any(), any(), any(), any()) } coAnswers { respond(firstArg()) }
+        coEvery { executor.executeRaw(any()) } coAnswers { respond(firstArg<ProcessConfig>().command) }
         return executor
     }
 

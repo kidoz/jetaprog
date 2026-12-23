@@ -18,6 +18,17 @@ import kotlin.test.assertTrue
 
 class GitServiceConfigurationTest {
     @Test
+    fun gutterReadsDisableExternalHelpers() =
+        runTest {
+            val executor = RecordingProcessExecutor(Result.success(ProcessResult(0, "", "")))
+            DefaultGitService(executor, "/workspace").lineStatus("file.txt")
+            val config = assertNotNull(executor.lastConfig)
+            assertTrue("--no-textconv" in config.command)
+            assertTrue("--no-ext-diff" in config.command)
+            assertTrue("core.fsmonitor=false" in config.command)
+        }
+
+    @Test
     fun localGitUsesBoundedTimeoutAndNonInteractiveConfiguration() =
         runTest {
             val executor =
@@ -80,7 +91,11 @@ class GitServiceConfigurationTest {
         assertEquals("never", config.environment["SSH_ASKPASS_REQUIRE"])
         assertEquals("never", config.environment["GCM_INTERACTIVE"])
         assertTrue(config.environment["GIT_SSH_COMMAND"].orEmpty().contains("BatchMode=yes"))
-        assertFalse(config.command.contains("-c"))
+        val overrides =
+            config.command.indices
+                .filter { config.command[it] == "-c" }
+                .map { config.command[it + 1] }
+        assertEquals(if ("status" in config.command) listOf("core.fsmonitor=false") else emptyList(), overrides)
         assertFalse(config.command.any { it.startsWith("credential.helper") })
         assertFalse(config.environment.containsKey("GIT_CONFIG_PARAMETERS"))
         assertFalse(config.environment.containsKey("GIT_CONFIG_COUNT"))
