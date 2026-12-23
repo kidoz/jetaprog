@@ -32,6 +32,7 @@ import su.kidoz.jetaprog.lsp.protocol.ApplyWorkspaceEditResult
 import su.kidoz.jetaprog.lsp.protocol.CallHierarchyIncomingCallsParams
 import su.kidoz.jetaprog.lsp.protocol.CallHierarchyOutgoingCallsParams
 import su.kidoz.jetaprog.lsp.protocol.CancelParams
+import su.kidoz.jetaprog.lsp.protocol.ClangdFileStatusParams
 import su.kidoz.jetaprog.lsp.protocol.ClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.CodeActionClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.CodeActionKindSupport
@@ -55,6 +56,8 @@ import su.kidoz.jetaprog.lsp.protocol.DocumentSymbolParams
 import su.kidoz.jetaprog.lsp.protocol.HierarchyClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.HierarchyProvider
 import su.kidoz.jetaprog.lsp.protocol.HoverClientCapabilities
+import su.kidoz.jetaprog.lsp.protocol.InactiveRegionsClientCapabilities
+import su.kidoz.jetaprog.lsp.protocol.InactiveRegionsParams
 import su.kidoz.jetaprog.lsp.protocol.InitializeParams
 import su.kidoz.jetaprog.lsp.protocol.InitializeResult
 import su.kidoz.jetaprog.lsp.protocol.InlayHintClientCapabilities
@@ -139,6 +142,8 @@ public data class LspClientConfig(
     val processId: Int? = null,
     /** Some JSON-RPC implementations reject shutdown and exit without a params object. */
     val requiresShutdownParams: Boolean = false,
+    /** Advertise clangd extension capabilities such as inactive regions and reference containers. */
+    val clangdExtensions: Boolean = false,
 ) {
     public companion object {
         /** Default request timeout; generous enough for a cold index on a large workspace. */
@@ -200,6 +205,25 @@ public class LspClient(
 
     private var diagnosticsCallback: DiagnosticsCallback? = null
     private var workspaceEditCallback: WorkspaceEditCallback? = null
+    private var inactiveRegionsCallback: ((InactiveRegionsParams) -> Unit)? = null
+    private var fileStatusCallback: ((ClangdFileStatusParams) -> Unit)? = null
+
+    public fun onInactiveRegions(callback: (InactiveRegionsParams) -> Unit) {
+        inactiveRegionsCallback = callback
+    }
+
+    public fun onFileStatus(callback: (ClangdFileStatusParams) -> Unit) {
+        fileStatusCallback = callback
+    }
+
+    /** clangd extension: resolve the corresponding header for a source (or vice versa). */
+    public suspend fun switchSourceHeader(uri: String): String? =
+        sendRequest(
+            LspMethod.SWITCH_SOURCE_HEADER,
+            TextDocumentIdentifier(uri),
+            TextDocumentIdentifier.serializer(),
+            String.serializer(),
+        )?.takeIf { it.isNotBlank() }
 
     /**
      * Set callback for diagnostics notifications.
@@ -318,7 +342,15 @@ public class LspClient(
                     inlayHint = InlayHintClientCapabilities(),
                     callHierarchy = HierarchyClientCapabilities(),
                     typeHierarchy = HierarchyClientCapabilities(),
-                    references = ReferenceClientCapabilities(),
+                    references = ReferenceClientCapabilities(container = config.clangdExtensions.takeIf { it }),
+                    inactiveRegionsCapabilities =
+                        if (config.clangdExtensions) {
+                            InactiveRegionsClientCapabilities(
+                                inactiveRegions = true,
+                            )
+                        } else {
+                            null
+                        },
                     rename = RenameClientCapabilities(prepareSupport = true),
                     documentSymbol =
                         DocumentSymbolClientCapabilities(
@@ -507,6 +539,22 @@ public class LspClient(
         when (notification.method) {
             "workspace/projectInitializationComplete" -> {
                 refreshDiagnostics()
+            }
+
+            LspMethod.INACTIVE_REGIONS -> {
+                notification.params?.let { params ->
+                    runCatching { json.decodeFromJsonElement(InactiveRegionsParams.serializer(), params) }
+                        .getOrNull()
+                        ?.let { inactiveRegionsCallback?.invoke(it) }
+                }
+            }
+
+            LspMethod.CLANGD_FILE_STATUS -> {
+                notification.params?.let { params ->
+                    runCatching { json.decodeFromJsonElement(ClangdFileStatusParams.serializer(), params) }
+                        .getOrNull()
+                        ?.let { fileStatusCallback?.invoke(it) }
+                }
             }
 
             LspMethod.PUBLISH_DIAGNOSTICS -> {

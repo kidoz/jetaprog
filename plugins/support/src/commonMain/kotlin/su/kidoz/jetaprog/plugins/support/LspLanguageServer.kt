@@ -81,6 +81,8 @@ public data class LspServerConfig(
     val languageIdOverrides: Map<String, String> = emptyMap(),
     /** Send an empty object to servers that reject missing shutdown and exit parameters. */
     val requiresShutdownParams: Boolean = false,
+    /** Enable clangd-specific capabilities and extension notifications. */
+    val clangdExtensions: Boolean = false,
 )
 
 /**
@@ -160,6 +162,26 @@ public class LspLanguageServer(
     ): List<LspInlayHint> {
         if (!isRunning || !supportsInlayHints) return emptyList()
         return client.inlayHint(InlayHintParams(TextDocumentIdentifier(uri), range)).orEmpty()
+    }
+
+    /** clangd `textDocument/switchSourceHeader`, or null when unavailable or no counterpart exists. */
+    public suspend fun switchSourceHeader(uri: String): String? {
+        if (!isRunning || !config.clangdExtensions) return null
+        return try {
+            client.switchSourceHeader(uri)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    public fun onInactiveRegions(listener: (uri: String, ranges: List<LspRange>) -> Unit) {
+        client.onInactiveRegions { params -> listener(params.textDocument.uri, params.regions) }
+    }
+
+    public fun onFileStatus(listener: (uri: String, state: String) -> Unit) {
+        client.onFileStatus { params -> listener(params.uri, params.state) }
     }
 
     internal fun versionOf(uri: String): Int? = documentVersions[uri]

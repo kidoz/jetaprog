@@ -135,6 +135,8 @@ public data class TextDocumentClientCapabilities(
     val typeHierarchy: HierarchyClientCapabilities? = null,
     val implementation: DefinitionClientCapabilities? = null,
     val inlayHint: InlayHintClientCapabilities? = null,
+    @SerialName("inactiveRegionsCapabilities")
+    val inactiveRegionsCapabilities: InactiveRegionsClientCapabilities? = null,
 )
 
 /** Static hierarchy registration for editor navigation. */
@@ -206,6 +208,7 @@ public data class DefinitionClientCapabilities(
 @Serializable
 public data class ReferenceClientCapabilities(
     val dynamicRegistration: Boolean? = null,
+    val container: Boolean? = null,
 )
 
 @Serializable
@@ -757,6 +760,11 @@ public object LspMethod {
     public const val SEMANTIC_TOKENS_RANGE: String = "textDocument/semanticTokens/range"
     public const val SEMANTIC_TOKENS_DELTA: String = "textDocument/semanticTokens/full/delta"
     public const val INLAY_HINT: String = "textDocument/inlayHint"
+
+    // clangd extensions
+    public const val SWITCH_SOURCE_HEADER: String = "textDocument/switchSourceHeader"
+    public const val INACTIVE_REGIONS: String = "textDocument/inactiveRegions"
+    public const val CLANGD_FILE_STATUS: String = "textDocument/clangd.fileStatus"
 
     // Call Hierarchy
     public const val CALL_HIERARCHY_PREPARE: String = "textDocument/prepareCallHierarchy"

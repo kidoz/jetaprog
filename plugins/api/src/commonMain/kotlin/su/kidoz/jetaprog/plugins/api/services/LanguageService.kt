@@ -110,6 +110,9 @@ public interface LanguageService {
      * @return The language client
      */
     public suspend fun startLanguageServer(config: LanguageServerConfig): LanguageClient
+
+    /** Switch between a C/C++ source file and its header via clangd, when supported. */
+    public suspend fun switchSourceHeader(uri: String): String? = null
 }
 
 /**
@@ -373,6 +376,8 @@ public data class LanguageServerConfig(
     val settings: Map<String, Any?> = emptyMap(),
     /** File extension (without dot) to protocol language ID, for servers like Roslyn serving VB as `visualbasic`. */
     val languageIdOverrides: Map<String, String> = emptyMap(),
+    /** Enable clangd-specific extension capabilities and notifications. */
+    val clangdExtensions: Boolean = false,
 )
 
 /**

@@ -74,6 +74,7 @@ public fun LspLocation.toLocation(): Location =
     Location(
         uri = uri,
         range = range.toTextRange(),
+        containerName = containerName,
     )
 
 /**

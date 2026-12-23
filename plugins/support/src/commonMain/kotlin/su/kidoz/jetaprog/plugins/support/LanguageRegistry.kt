@@ -6,6 +6,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -141,6 +142,18 @@ public class LanguageRegistry(
             if (serverSettings.put(name, json) != json) lspServers[name]?.updateSettings(json)
         }
     }
+
+    private val _inactiveRegions =
+        MutableStateFlow<Map<String, List<su.kidoz.jetaprog.lsp.protocol.LspRange>>>(emptyMap())
+
+    /** Preprocessor-inactive ranges reported by running language servers, keyed by file URI. */
+    public val inactiveRegions: StateFlow<Map<String, List<su.kidoz.jetaprog.lsp.protocol.LspRange>>> =
+        _inactiveRegions.asStateFlow()
+
+    private val _fileStatuses = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** Non-idle per-file language-server activity reported by clangd, keyed by file URI. */
+    public val fileStatuses: StateFlow<Map<String, String>> = _fileStatuses.asStateFlow()
 
     private val diagnosticsListeners = CopyOnWriteArrayList<SourcedDiagnosticsListener>()
     private val workspaceEditListeners = CopyOnWriteArrayList<WorkspaceEditListener>()
@@ -315,6 +328,7 @@ public class LanguageRegistry(
                         )
                     },
                 initializationOptions = config.initializationOptions?.takeIf { it.isNotEmpty() }?.toJsonObject(),
+                clangdExtensions = config.clangdExtensions,
             )
 
         val server = serverManager.startServer(config, clientConfig)
@@ -389,6 +403,22 @@ public class LanguageRegistry(
                 diagnosticsListeners.forEach { it.invoke(config.name, uri, diagnostics) }
             }
         }
+        val extensionUris = ConcurrentHashMap.newKeySet<String>()
+        server.onInactiveRegions { uri, ranges ->
+            if (lspServers[config.name] === server && config.accepts(uri)) {
+                extensionUris.add(uri)
+                _inactiveRegions.update { current ->
+                    if (ranges.isEmpty()) current - uri else current + (uri to ranges)
+                }
+            }
+        }
+        server.onFileStatus { uri, state ->
+            if (lspServers[config.name] === server && config.accepts(uri)) {
+                extensionUris.add(uri)
+                val idle = state.isBlank() || state.equals("idle", ignoreCase = true)
+                _fileStatuses.update { current -> if (idle) current - uri else current + (uri to state) }
+            }
+        }
         server.onWorkspaceEdit { label, edit ->
             workspaceEditListeners.anyApplied { listener -> listener(label, edit) }
         }
@@ -398,6 +428,8 @@ public class LanguageRegistry(
                 lspServers.remove(config.name, server)
                 disposables.forEach { it.dispose() }
                 reported.forEach { uri -> diagnosticsListeners.forEach { it(config.name, uri, emptyList()) } }
+                _inactiveRegions.update { current -> current - extensionUris }
+                _fileStatuses.update { current -> current - extensionUris }
             }
         try {
             // Serialize attachment with open/change/close. Edits made while the server
@@ -611,6 +643,27 @@ public class LanguageRegistry(
     public fun onDiagnostics(listener: SourcedDiagnosticsListener): Disposable {
         diagnosticsListeners.add(listener)
         return Disposable { diagnosticsListeners.remove(listener) }
+    }
+
+    /** Publish build or external-tool diagnostics through the same per-source channels as LSP servers. */
+    public fun publishExternalDiagnostics(
+        source: String,
+        uri: String,
+        diagnostics: List<LanguageDiagnostic>,
+    ) {
+        diagnosticsListeners.forEach { it(source, uri, diagnostics) }
+    }
+
+    /** Ask a running clangd server for the matching source or header URI. */
+    public suspend fun switchSourceHeader(uri: String): String? {
+        val servers = lspServers.values.filter { it.isRunning && it.config.clangdExtensions }
+        val ordered =
+            servers.filter { it.config.accepts(uri) } + servers.filterNot { it.config.accepts(uri) }
+        for (server in ordered) {
+            val result = server.switchSourceHeader(uri)
+            if (!result.isNullOrBlank()) return result
+        }
+        return null
     }
 
     /** Adds a listener that can apply multi-document edits requested by LSP servers. */

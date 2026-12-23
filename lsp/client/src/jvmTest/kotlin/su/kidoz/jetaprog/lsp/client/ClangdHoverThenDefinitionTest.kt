@@ -54,8 +54,12 @@ class ClangdHoverThenDefinitionTest {
                     File(project, "main.cpp").apply {
                         writeText("#include \"${utilHeader.name}\"\n\n$mainLine\n")
                     }
-                val utilUri = "file://${utilSource.absolutePath}"
-                val mainUri = "file://${main.absolutePath}"
+                val utilUri =
+                    su.kidoz.jetaprog.common
+                        .fileUri(utilSource.absolutePath)
+                val mainUri =
+                    su.kidoz.jetaprog.common
+                        .fileUri(main.absolutePath)
 
                 val transport =
                     StdioTransport(
@@ -64,7 +68,16 @@ class ClangdHoverThenDefinitionTest {
                             workingDirectory = project.absolutePath,
                         ),
                     )
-                val client = LspClient(transport, LspClientConfig(serverName = "clangd", rootUri = "file://$project"))
+                val client =
+                    LspClient(
+                        transport,
+                        LspClientConfig(
+                            serverName = "clangd",
+                            rootUri =
+                                su.kidoz.jetaprog.common
+                                    .fileUri(project.absolutePath),
+                        ),
+                    )
 
                 try {
                     transport.start()
@@ -72,7 +85,8 @@ class ClangdHoverThenDefinitionTest {
 
                     val opened = { file: File ->
                         TextDocumentItem(
-                            "file://${file.absolutePath}",
+                            su.kidoz.jetaprog.common
+                                .fileUri(file.absolutePath),
                             "cpp",
                             1,
                             file.readText(),

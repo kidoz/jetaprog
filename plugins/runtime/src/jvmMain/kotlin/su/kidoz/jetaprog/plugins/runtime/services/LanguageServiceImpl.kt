@@ -205,6 +205,8 @@ public class LanguageServiceImpl(
         return collection
     }
 
+    override suspend fun switchSourceHeader(uri: String): String? = languageRegistry.switchSourceHeader(uri)
+
     override suspend fun startLanguageServer(config: LanguageServerConfig): LanguageClient {
         val languageIds = config.documentSelector.getLanguageIds().ifEmpty { listOf("unknown") }
         val lspConfig =
@@ -220,6 +222,7 @@ public class LanguageServiceImpl(
                 languageIds = languageIds,
                 documentScope = config.documentScope,
                 languageIdOverrides = config.languageIdOverrides,
+                clangdExtensions = config.clangdExtensions,
             )
 
         val rootUri = fileUri(workspacePath)

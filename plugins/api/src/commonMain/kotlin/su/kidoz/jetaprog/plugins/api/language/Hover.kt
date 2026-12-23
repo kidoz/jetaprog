@@ -40,4 +40,6 @@ public data class Location(
     val range: TextRange,
     /** Server-owned document when this definition has no local file. */
     val library: LibraryDocument? = null,
+    /** Enclosing function or class reported by clangd's `references.container`, when present. */
+    val containerName: String? = null,
 )

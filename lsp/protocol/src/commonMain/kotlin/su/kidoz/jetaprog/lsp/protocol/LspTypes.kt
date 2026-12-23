@@ -29,6 +29,7 @@ public data class LspRange(
 public data class LspLocation(
     val uri: String,
     val range: LspRange,
+    val containerName: String? = null,
 )
 
 /**
