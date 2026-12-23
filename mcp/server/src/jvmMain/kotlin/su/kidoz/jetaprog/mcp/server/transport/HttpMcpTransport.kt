@@ -287,7 +287,8 @@ public class HttpMcpTransport(
                     )
                 }?.removePrefix("Bearer ")
                 ?.trim()
-        return presented == expected
+        return presented != null &&
+            java.security.MessageDigest.isEqual(expected.encodeToByteArray(), presented.encodeToByteArray())
     }
 
     private fun tryAcquire(): Boolean {
