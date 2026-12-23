@@ -85,4 +85,13 @@ public interface MesonRunner {
      * @return The project with discovered information.
      */
     public suspend fun introspect(project: MesonProject): Result<MesonProject>
+
+    /** Set the install prefix via `meson configure` and run `meson install`. */
+    public suspend fun installWithPrefix(
+        project: MesonProject,
+        prefix: String?,
+    ): Result<Flow<MesonOutput>> = install(project, destDir = null)
+
+    /** Discover unit tests via `meson introspect --tests`. */
+    public suspend fun discoverTests(project: MesonProject): Result<List<MesonTest>> = Result.success(emptyList())
 }

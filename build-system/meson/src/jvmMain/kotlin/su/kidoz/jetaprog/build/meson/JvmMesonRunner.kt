@@ -19,6 +19,7 @@ import java.io.File
  */
 public class JvmMesonRunner(
     private val processExecutor: ProcessExecutor,
+    private val mesonPath: String = "meson",
 ) : MesonRunner {
     private var runningProcess: RunningProcess? = null
 
@@ -35,11 +36,25 @@ public class JvmMesonRunner(
         runCatching {
             val command =
                 buildList {
-                    add("meson")
+                    add(mesonPath)
                     add("setup")
                     add(project.buildDir)
                     if (reconfigure) add("--reconfigure")
                     add("--buildtype=${project.buildType.name.lowercase()}")
+                    if (!reconfigure) {
+                        project.backend?.let {
+                            add("--backend")
+                            add(it)
+                        }
+                        project.nativeFile?.let {
+                            add("--native-file")
+                            add(it)
+                        }
+                        project.crossFile?.let {
+                            add("--cross-file")
+                            add(it)
+                        }
+                    }
                     project.options.forEach { (key, value) -> add("-D$key=$value") }
                     addAll(args)
                 }
@@ -55,7 +70,7 @@ public class JvmMesonRunner(
         runCatching {
             val command =
                 buildList {
-                    add("meson")
+                    add(mesonPath)
                     add("compile")
                     add("-C")
                     add(project.buildDir)
@@ -74,7 +89,7 @@ public class JvmMesonRunner(
         runCatching {
             val command =
                 buildList {
-                    add("meson")
+                    add(mesonPath)
                     add("test")
                     add("-C")
                     add(project.buildDir)
@@ -92,7 +107,7 @@ public class JvmMesonRunner(
         runCatching {
             val command =
                 listOf(
-                    "meson",
+                    mesonPath,
                     "compile",
                     "-C",
                     project.buildDir,
@@ -109,7 +124,7 @@ public class JvmMesonRunner(
         runCatching {
             val command =
                 buildList {
-                    add("meson")
+                    add(mesonPath)
                     add("install")
                     add("-C")
                     add(project.buildDir)
@@ -122,6 +137,24 @@ public class JvmMesonRunner(
             runCommand(project, command)
         }
 
+    override suspend fun installWithPrefix(
+        project: MesonProject,
+        prefix: String?,
+    ): Result<Flow<MesonOutput>> {
+        if (prefix.isNullOrBlank()) return install(project, destDir = null)
+        val result =
+            processExecutor
+                .execute(
+                    command = listOf(mesonPath, "configure", "-Dprefix=$prefix", project.buildDir),
+                    workingDirectory = project.rootPath,
+                    timeoutMillis = 60_000,
+                ).getOrElse { return Result.failure(it) }
+        if (result.exitCode != 0) {
+            return Result.failure(IllegalStateException(result.stderr.ifBlank { result.stdout }))
+        }
+        return install(project, destDir = null)
+    }
+
     override fun cancel() {
         runningProcess?.kill()
         runningProcess = null
@@ -130,17 +163,14 @@ public class JvmMesonRunner(
     override suspend fun introspect(project: MesonProject): Result<MesonProject> =
         runCatching {
             val buildDirPath = File(project.rootPath, project.buildDir)
-
-            // Check if build directory exists
             if (!buildDirPath.exists()) {
                 return@runCatching project
             }
 
-            // Get project info
             val projectInfoResult =
                 processExecutor
                     .execute(
-                        command = listOf("meson", "introspect", "--projectinfo", project.buildDir),
+                        command = listOf(mesonPath, "introspect", "--projectinfo", project.buildDir),
                         workingDirectory = project.rootPath,
                         timeoutMillis = 30_000,
                     ).getOrThrow()
@@ -149,11 +179,10 @@ public class JvmMesonRunner(
             val projectName = projectInfo["descriptive_name"]?.jsonPrimitive?.contentOrNull ?: ""
             val projectVersion = projectInfo["version"]?.jsonPrimitive?.contentOrNull ?: ""
 
-            // Get targets
             val targetsResult =
                 processExecutor
                     .execute(
-                        command = listOf("meson", "introspect", "--targets", project.buildDir),
+                        command = listOf(mesonPath, "introspect", "--targets", project.buildDir),
                         workingDirectory = project.rootPath,
                         timeoutMillis = 30_000,
                     ).getOrThrow()
@@ -168,6 +197,31 @@ public class JvmMesonRunner(
             )
         }
 
+    override suspend fun discoverTests(project: MesonProject): Result<List<MesonTest>> {
+        val result =
+            processExecutor
+                .execute(
+                    command = listOf(mesonPath, "introspect", "--tests", project.buildDir),
+                    workingDirectory = project.rootPath,
+                    timeoutMillis = 30_000,
+                ).getOrElse { return Result.failure(it) }
+        if (result.exitCode != 0) return Result.failure(IllegalStateException(result.stderr.ifBlank { result.stdout }))
+        return runCatching {
+            json.parseToJsonElement(result.stdout).jsonArray.mapNotNull { element ->
+                val obj = element.jsonObject
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val suite =
+                    when (val raw = obj["suite"]) {
+                        is JsonArray -> raw.firstOrNull()?.jsonPrimitive?.contentOrNull
+                        else -> (raw as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
+                    }
+                val command =
+                    (obj["cmd"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
+                MesonTest(name = name, suite = suite, command = command)
+            }
+        }
+    }
+
     private suspend fun runCommand(
         project: MesonProject,
         command: List<String>,
@@ -176,6 +230,7 @@ public class JvmMesonRunner(
             ProcessConfig(
                 command = command,
                 workingDirectory = project.rootPath,
+                environment = project.environment,
             )
 
         val process = processExecutor.start(config).getOrThrow()
@@ -208,7 +263,6 @@ public class JvmMesonRunner(
     }
 
     private fun parseOutputLine(line: String): MesonOutput {
-        // Parse compilation progress: [123/456] Compiling C object foo.c.o
         val progressPattern = Regex("""^\[(\d+)/(\d+)\]\s+(.+)$""")
         progressPattern.matchEntire(line.trim())?.let { match ->
             val current = match.groupValues[1].toInt()
@@ -217,7 +271,6 @@ public class JvmMesonRunner(
             return MesonOutput.CompileProgress(current, total, target)
         }
 
-        // Parse test output
         val testPattern = Regex("""^(\d+)/(\d+)\s+(\S+)\s+(OK|FAIL|SKIP|TIMEOUT|ERROR)\s*(.*)$""")
         testPattern.matchEntire(line.trim())?.let { match ->
             val testName = match.groupValues[3]

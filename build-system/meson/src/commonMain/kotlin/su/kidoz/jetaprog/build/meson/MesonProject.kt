@@ -21,6 +21,21 @@ public data class MesonProject(
      * `cpp_std` or `warning_level`.
      */
     val options: Map<String, String> = emptyMap(),
+    /** Meson backend override on initial setup, e.g. `ninja` or `vs`. */
+    val backend: String? = null,
+    /** Meson native file path. */
+    val nativeFile: String? = null,
+    /** Meson cross file path. */
+    val crossFile: String? = null,
+    /** Extra environment variables for Meson commands. */
+    val environment: Map<String, String> = emptyMap(),
+)
+
+/** One test entry from `meson introspect --tests`. */
+public data class MesonTest(
+    val name: String,
+    val suite: String? = null,
+    val command: List<String> = emptyList(),
 )
 
 /**
