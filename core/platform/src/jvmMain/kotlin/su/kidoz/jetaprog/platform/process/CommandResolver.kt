@@ -77,6 +77,46 @@ public object CommandResolver {
     }
 
     /**
+     * Locates [command] on the executable search path, or returns its path when it exists.
+     * Returns null when no executable can be found.
+     */
+    public fun find(
+        command: String,
+        environment: Map<String, String> = System.getenv(),
+        isWindows: Boolean = isWindows(),
+    ): String? {
+        if (command.isBlank()) return null
+        val extensions =
+            if (isWindows) {
+                environment
+                    .valueIgnoreCase(PATHEXT_ENV)
+                    ?.split(';')
+                    ?.filter { it.isNotBlank() }
+                    ?: DEFAULT_PATHEXT
+            } else {
+                listOf("")
+            }
+        if (command.hasPathComponent()) {
+            val direct = File(command)
+            if (direct.isFile) return direct.absolutePath
+            for (extension in extensions) {
+                val candidate = File(command + extension)
+                if (candidate.isFile) return candidate.absolutePath
+            }
+            return null
+        }
+        val path = environment.valueIgnoreCase(PATH_ENV) ?: System.getenv(PATH_ENV).orEmpty()
+        val directories =
+            path
+                .split(if (isWindows) ';' else ':')
+                .map { it.trim().trim('"') }
+                .filter { it.isNotEmpty() }
+        return findExecutable(command, directories, extensions, { File(it).isFile })
+            ?.takeIf { File(it).isFile }
+            ?.let { File(it).absolutePath }
+    }
+
+    /**
      * Builds the names to probe for [command]. PATHEXT wrappers come first so a Windows
      * install that ships both a POSIX script and `npm.cmd` launches the executable one.
      */
