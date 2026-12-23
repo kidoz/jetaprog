@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import su.kidoz.jetaprog.acp.adapters.common.string
 import su.kidoz.jetaprog.acp.agent.AcpAgentSession
 import su.kidoz.jetaprog.acp.protocol.AcpError
+import su.kidoz.jetaprog.acp.protocol.AcpPatch
 import su.kidoz.jetaprog.acp.protocol.AcpRequestException
 import su.kidoz.jetaprog.acp.protocol.ContentBlock
 import su.kidoz.jetaprog.acp.protocol.SessionUpdate
@@ -41,6 +42,7 @@ internal class ZCodeTurn(
     @Volatile
     private var lastSeq = Long.MAX_VALUE
     private var streamed = false
+    private var initialTitle: Pair<String, String>? = null
     private val tools = mutableSetOf<String>()
     private val finished = mutableSetOf<String>()
     private val inputs = mutableMapOf<String, JsonObject>()
@@ -74,13 +76,26 @@ internal class ZCodeTurn(
         val payload = event.obj("payload") ?: return
         val seq = event.string("seq")?.toLongOrNull() ?: return
         if (seq <= lastSeq || id.isBlank()) return
+        if (type == "session.titleUpdated" && turnId == null) {
+            initialTitle = payload.string("title")?.let { id to it }
+            return
+        }
         if (type == "turn.started" && turnId == null) {
             turnId = id
+            initialTitle?.takeIf { it.first == id }?.let { title(it.second) }
             started.complete(Unit)
         }
         if (id != turnId) return
         lastSeq = seq
         when (type) {
+            "session.titleUpdated" -> {
+                payload.string("title")?.let { title(it) }
+            }
+
+            "session.updated" -> {
+                session.progress(payload)
+            }
+
             "model.streaming" -> {
                 if (!cancelling) stream(payload)
             }
@@ -102,6 +117,10 @@ internal class ZCodeTurn(
                 finish(type, payload)
             }
         }
+    }
+
+    private suspend fun title(value: String) {
+        if (value.isNotBlank()) session.update(SessionUpdate.SessionInfoUpdate(AcpPatch.Value(value)))
     }
 
     private suspend fun stream(payload: JsonObject) {
@@ -183,5 +202,18 @@ internal class ZCodeTurn(
                     payload["result"] ?: payload["error"],
             ),
         )
+    }
+}
+
+private suspend fun AcpAgentSession.progress(payload: JsonObject) {
+    val size = payload.string("contextWindow")?.toLongOrNull()
+    val used = payload.obj("usage")?.string("totalTokens")?.toLongOrNull()
+    if (size != null && used != null && size > 0 && used >= 0) {
+        update(SessionUpdate.UsageUpdate(size, used))
+    }
+    val operation = payload.string("operationId")
+    val status = payload.string("status")
+    if (operation != null && status != null && "compactReason" in payload) {
+        update(SessionUpdate.CompactionUpdate(operation, if (status == "started") "in_progress" else status))
     }
 }

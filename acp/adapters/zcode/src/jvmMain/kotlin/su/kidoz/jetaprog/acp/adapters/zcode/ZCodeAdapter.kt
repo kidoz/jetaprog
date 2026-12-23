@@ -2,6 +2,8 @@ package su.kidoz.jetaprog.acp.adapters.zcode
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -10,7 +12,6 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import su.kidoz.jetaprog.acp.adapters.common.ProviderAdapter
-import su.kidoz.jetaprog.acp.adapters.common.asPromptText
 import su.kidoz.jetaprog.acp.adapters.common.inProcessAdapter
 import su.kidoz.jetaprog.acp.adapters.common.launchProvider
 import su.kidoz.jetaprog.acp.adapters.common.runStandaloneAdapter
@@ -36,9 +37,12 @@ import su.kidoz.jetaprog.acp.protocol.McpCapabilities
 import su.kidoz.jetaprog.acp.protocol.McpServer
 import su.kidoz.jetaprog.acp.protocol.NewSessionRequest
 import su.kidoz.jetaprog.acp.protocol.NewSessionResponse
+import su.kidoz.jetaprog.acp.protocol.PromptCapabilities
 import su.kidoz.jetaprog.acp.protocol.PromptRequest
 import su.kidoz.jetaprog.acp.protocol.PromptResponse
 import su.kidoz.jetaprog.acp.protocol.SessionFeatureCapability
+import su.kidoz.jetaprog.acp.protocol.SetSessionConfigRequest
+import su.kidoz.jetaprog.acp.protocol.SetSessionConfigResponse
 import su.kidoz.jetaprog.acp.protocol.SetSessionModeRequest
 import su.kidoz.jetaprog.acp.protocol.SetSessionModelRequest
 import su.kidoz.jetaprog.acp.protocol.StopReason
@@ -85,7 +89,8 @@ internal class ZCodeAdapter(
     private val workspace: File,
     disconnect: () -> Unit,
 ) : ProviderAdapter {
-    private val sessions = ConcurrentHashMap.newKeySet<String>()
+    private val sessions = ConcurrentHashMap<String, ZCodeSettings>()
+    private val controls = Mutex()
     private val active = ConcurrentHashMap<String, ZCodeTurn>()
     private val rpc =
         AcpConnection(
@@ -119,6 +124,7 @@ internal class ZCodeAdapter(
             agentCapabilities =
                 AgentCapabilities(
                     loadSession = true,
+                    promptCapabilities = PromptCapabilities(image = true, embeddedContext = true),
                     mcpCapabilities = McpCapabilities(http = true),
                     sessionCapabilities = AgentSessionCapabilities(list = SessionFeatureCapability),
                 ),
@@ -177,16 +183,19 @@ internal class ZCodeAdapter(
                 },
             )
         check(subscription.string("sessionId") == sessionId) { "Unexpected ZCode subscription" }
-        sessions.add(sessionId)
+        sessions[sessionId] = ZCodeSettings(response)
         return response
     }
 
     override suspend fun newSession(request: NewSessionRequest): NewSessionResponse {
         val response = open(request.cwd, request.mcpServers)
-        return NewSessionResponse(
-            requireNotNull(response.getValue("session").jsonObject.string("sessionId")),
-            modes = buildMode,
-        )
+        val id = requireNotNull(response.obj("session")?.string("sessionId"))
+        val settings = sessions.getValue(id)
+        return NewSessionResponse(id, settings.models, buildMode, settings.options)
+    }
+
+    override suspend fun sessionCreated(session: AcpAgentSession) {
+        sessions.getValue(session.sessionId).publish(session)
     }
 
     override suspend fun loadSession(
@@ -199,40 +208,77 @@ internal class ZCodeAdapter(
         require(list.sessions.any { it.sessionId == id }) { "ZCode session unavailable in this checkout" }
         val response = open(request.cwd, request.mcpServers, id)
         response.replay(session)
-        return LoadSessionResponse(modes = buildMode)
+        val settings = sessions.getValue(id)
+        settings.publish(session)
+        return LoadSessionResponse(settings.models, buildMode, settings.options)
     }
 
     override suspend fun setMode(request: SetSessionModeRequest) {
-        require(request.sessionId in sessions && request.modeId == "build") { "ZCode requires Build mode" }
+        require(sessions.containsKey(request.sessionId) && request.modeId == "build") { "ZCode requires Build mode" }
     }
 
     override suspend fun setModel(request: SetSessionModelRequest) {
-        error("Select a model in ZCode before starting a chat.")
+        change(request.sessionId, "model", request.modelId)
     }
+
+    override suspend fun setConfigOption(request: SetSessionConfigRequest): SetSessionConfigResponse =
+        SetSessionConfigResponse(change(request.sessionId, request.configId, request.value).options.orEmpty())
+
+    private suspend fun change(
+        id: String,
+        key: String,
+        value: String,
+    ): ZCodeSettings =
+        controls.withLock {
+            check(!active.containsKey(id)) { "Wait for ZCode to finish before changing settings" }
+            val previous = requireNotNull(sessions[id]) { "Unknown ZCode session" }
+            if (key == "mode" && value == "build") return@withLock previous
+            val state = call("session/read", sessionParams(id))
+            state.verifySession(workspace, id)
+            val settings = ZCodeSettings(state, previous)
+            val method = if (key == "model") "session/setModel" else "session/setThoughtLevel"
+            val result = call(method, settings.mutation(key, value, state.revision()))
+            result.verifySession(workspace, id)
+            val updated = ZCodeSettings(result, settings)
+            updated.verifySelection(key, value)
+            sessions[id] = updated
+            updated
+        }
 
     override suspend fun prompt(
         request: PromptRequest,
         session: AcpAgentSession,
     ): PromptResponse {
         val id = request.sessionId
-        require(id in sessions) { "Unknown ZCode session" }
-        val text = request.prompt.joinToString("\n") { it.asPromptText() }
         val turn = ZCodeTurn(session)
-        check(active.putIfAbsent(id, turn) == null) { "ZCode turn already active" }
+        controls.withLock {
+            require(sessions.containsKey(id)) { "Unknown ZCode session" }
+            check(active.putIfAbsent(id, turn) == null) { "ZCode turn already active" }
+        }
         try {
             val state = call("session/read", sessionParams(id))
             state.verifySession(workspace, id)
             turn.prepare(state)
             if (turn.cancelling) return PromptResponse(StopReason.CANCELLED)
-            val sent =
-                call(
-                    "session/send",
-                    buildJsonObject {
-                        put("sessionId", id)
-                        put("content", text)
-                    },
-                )
-            check(sent.string("accepted") == "true" && sent.string("sessionId") == id) { "ZCode rejected the prompt" }
+            val settings = ZCodeSettings(state, sessions.getValue(id))
+            sessions[id] = settings
+            val params = request.sendParams(settings, state.revision())
+            val compact = params.compactParams()
+            if (compact != null) {
+                val result = call("session/compact", compact)
+                requireNotNull(result.obj("snapshot")).verifySession(workspace, id)
+                if (result.obj("compact")?.string("state") != "accepted" && !turn.started.isCompleted) {
+                    session.sendMessageChunk(
+                        result.string("response").orEmpty().ifBlank { "Compaction already running" },
+                    )
+                    return PromptResponse(StopReason.END_TURN)
+                }
+            } else {
+                val sent = call("session/send", params)
+                check(
+                    sent.string("accepted") == "true" && sent.string("sessionId") == id,
+                ) { "ZCode rejected the prompt" }
+            }
             turn.accepted.complete(true)
             if (withTimeoutOrNull(30_000) { turn.started.await() } == null) {
                 close()

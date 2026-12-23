@@ -36,6 +36,21 @@ internal suspend fun zcodeCallback(
             }
         }
 
+        "interaction/requestProviderRuntimeHeaders" -> {
+            buildJsonObject {
+                put("headersApplied", false)
+                put("errorMessage", "Select a CLI-compatible provider in ZCode Desktop.")
+            }
+        }
+
+        "interaction/requestOfficialMcpAuthHeaders" -> {
+            // Account headers belong to ZCode Desktop's authenticated host, never to the IDE.
+            buildJsonObject {
+                put("ok", false)
+                put("reason", "official_auth_unavailable")
+            }
+        }
+
         "session/readReplyLanguage" -> {
             buildJsonObject { put("language", "auto") }
         }

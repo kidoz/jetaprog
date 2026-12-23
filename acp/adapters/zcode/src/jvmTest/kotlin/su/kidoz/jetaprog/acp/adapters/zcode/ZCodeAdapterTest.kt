@@ -15,6 +15,7 @@ import su.kidoz.jetaprog.acp.client.AcpClientHandler
 import su.kidoz.jetaprog.acp.client.StdioAgentConfig
 import su.kidoz.jetaprog.acp.protocol.AcpRequestException
 import su.kidoz.jetaprog.acp.protocol.ClientCapabilities
+import su.kidoz.jetaprog.acp.protocol.ClientSessionCapabilities
 import su.kidoz.jetaprog.acp.protocol.ContentBlock
 import su.kidoz.jetaprog.acp.protocol.CreateElicitationRequest
 import su.kidoz.jetaprog.acp.protocol.CreateElicitationResponse
@@ -58,6 +59,41 @@ class ZCodeAdapterTest {
             assertEquals(StopReason.END_TURN, client.promptText(id, "question").stopReason)
             assertEquals(listOf("first", "Red", "deny"), handler.text())
             assertTrue(handler.requests.isEmpty())
+        }
+
+    @Test
+    fun preservesModelCatalogAcrossChangesAndChecksImagesBeforeSending() =
+        exercise { client, root, handler ->
+            File(root, "models").createNewFile()
+            val created = client.newSession(root.path)
+            val id = created.sessionId
+            assertEquals("team/text", created.models?.currentModelId)
+            val image = ContentBlock.Image("aW1hZ2U=", "image/png", "file:///ignored.png")
+            assertFailsWith<AcpRequestException> { client.prompt(id, listOf(image)) }
+            assertFailsWith<AcpRequestException> { client.setConfigOption(id, "effort", "other") }
+            assertFalse(File(root, "sent").exists())
+            client.setModel(id, "team/vision")
+            val options = client.setConfigOption(id, "effort", "low").configOptions
+            assertEquals(JsonPrimitive("low"), options.single { it.id == "effort" }.currentValue)
+            assertFailsWith<AcpRequestException> { client.prompt(id, listOf(image.copy(data = "!!"))) }
+            client.prompt(id, listOf(ContentBlock.Text("picture"), image))
+            assertTrue(handler.updates.contains(SessionUpdate.UsageUpdate(1000, 27)))
+            assertTrue(handler.updates.any { it is SessionUpdate.SessionInfoUpdate })
+            client.setModel(id, "team/text")
+        }
+
+    @Test
+    fun routesCompactToNativeMethodAndPublishesProgress() =
+        exercise { client, root, handler ->
+            File(root, "models").createNewFile()
+            val id = client.newSession(root.path).sessionId
+            assertEquals(StopReason.END_TURN, client.promptText(id, "/compact retain notes").stopReason)
+            assertFalse(File(root, "sent").exists())
+            val commands = handler.updates.filterIsInstance<SessionUpdate.AvailableCommandsUpdate>().single()
+            assertEquals(listOf("compact"), commands.availableCommands.map { it.name })
+            val compact = handler.updates.filterIsInstance<SessionUpdate.CompactionUpdate>().single()
+            assertEquals("completed", compact.status)
+            assertEquals("Compacted", handler.text().single())
         }
 
     @Test
@@ -120,12 +156,13 @@ class ZCodeAdapterTest {
                 val transport = openZCodeAdapter(StdioAgentConfig(command, root.path))
                 val handler = Decisions()
                 val form = ElicitationCapabilities(form = SessionFeatureCapability)
-                val client =
-                    AcpClient(transport, this, capabilities = ClientCapabilities(elicitation = form), handler = handler)
+                val session = ClientSessionCapabilities(compaction = SessionFeatureCapability)
+                val capabilities = ClientCapabilities(elicitation = form, session = session)
+                val client = AcpClient(transport, this, capabilities = capabilities, handler = handler)
                 try {
                     val caps = client.initialize().agentCapabilities
                     assertTrue(caps.loadSession && caps.mcpCapabilities.http)
-                    assertFalse(caps.promptCapabilities.image)
+                    assertTrue(caps.promptCapabilities.image)
                     block(client, root, handler)
                 } finally {
                     client.close()
@@ -169,6 +206,32 @@ private object ZCodeFixture {
     private val info = """{"sessionId":"s","workspace":{"workspacePath":$cwd}}"""
     private const val PROTOCOL = """{"name":"ZCode Protocol","version":1}"""
     private var subscribed = false
+    private var model = "text"
+    private var effort = "high"
+
+    private fun settings(full: Boolean): String {
+        val mode = if (File("drift").exists()) "guarded" else "build"
+        val permissions = """"permission":{"mode":"$mode"},"mode":{"current":"build"}"""
+        if (!File("models").exists()) return """{$permissions}"""
+
+        fun ref(name: String) = """{"providerId":"team","modelId":"$name"}"""
+        val entries =
+            (if (full) listOf("text", "vision") else listOf(model)).joinToString(",") { name ->
+                val formats = """{"inputFormat":{"supportsImage":${name == "vision"}}}"""
+                val reasoning = """{"levels":[{"value":"high"}],"defaultLevel":"high"}"""
+                """{"ref":${ref(name)},"properties":$formats,"reasoning":$reasoning}"""
+            }
+        val models = """"model":{"current":${ref(model)},"available":[$entries]}"""
+        val thought = """{"available":[{"value":"high"},{"value":"low"}],"current":"$effort"}"""
+        return """{$permissions,$models,"thoughtLevel":$thought}"""
+    }
+
+    private fun state(full: Boolean = false): String {
+        val snapshot = """"session":$info,"protocol":$PROTOCOL,"settings":${settings(full)}"""
+        val runtime = """"runtime":{"eventSeq":0,"stateRevision":7}"""
+        val commands = if (File("models").exists()) """[{"name":"compact"},{"name":"goal"}]""" else "[]"
+        return """$snapshot,$runtime,"slashCommands":$commands"""
+    }
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -192,16 +255,37 @@ private object ZCodeFixture {
                         println("""{"id":"prefs","method":"session/requestRuntimePreferences","params":{}}""")
                         check(read()?.obj("result")?.string("askUserQuestionAutoResolutionEnabled") == "false")
                     }
-                    val mode = if (File("drift").exists()) "guarded" else "build"
-                    val settings = """{"permission":{"mode":"$mode"},"mode":{"current":"build"}}"""
                     val messages =
                         listOf("hidden", "visible").joinToString(",") { visibility ->
                             val semantics = """{"transcriptVisibility":"$visibility"}"""
                             val parts = """[{"type":"text","text":"$visibility"}]"""
                             """{"info":{"role":"assistant","semantics":$semantics},"parts":$parts}"""
                         }
-                    val state = """"session":$info,"protocol":$PROTOCOL,"settings":$settings"""
-                    reply("""{$state,"runtime":{"eventSeq":0},"messages":[$messages]}""")
+                    val state = state(request.string("method") != "session/read")
+                    reply("""{$state,"messages":[$messages]}""")
+                }
+
+                "session/setModel", "session/setThoughtLevel" -> {
+                    check(params.string("persistAsWorkspaceLastUsed") == "false")
+                    check(params.string("expectedRevision") == "7")
+                    val ref = params.obj("model")
+                    if (ref != null) {
+                        check(ref.string("providerId") == "team")
+                        model = requireNotNull(ref.string("modelId"))
+                        effort = requireNotNull(ref.obj("options")?.string("reasoningLevel"))
+                    } else {
+                        effort = requireNotNull(params.string("thoughtLevel"))
+                    }
+                    reply("""{${state()}}""")
+                }
+
+                "session/compact" -> {
+                    check(params.string("instructions") == "retain notes")
+                    event("turn.started", 1, "{}")
+                    val payload = """"operationId":"one","compactReason":"user_requested","status":"completed""""
+                    event("session.updated", 2, """{$payload}""")
+                    event("turn.completed", 3, """{"response":"Compacted"}""")
+                    reply("""{"compact":{"state":"accepted"},"snapshot":{${state()}}}""")
                 }
 
                 "session/subscribe" -> {
@@ -217,6 +301,17 @@ private object ZCodeFixture {
                     reply("""{"sessionId":"s","accepted":true}""")
                     val text = params.string("content")
                     if (text == "exit") return
+                    if (text == "picture") {
+                        val image = params.objects("attachments").single()
+                        check(image.string("dataBase64") == "aW1hZ2U=" && "localPath" !in image)
+                        check(image.string("mimeType") == "image/png" && image.string("kind") == "image")
+                        check(params.string("expectedRevision") == "7")
+                        event("session.titleUpdated", 1, """{"title":"Picture"}""")
+                        event("turn.started", 2, "{}")
+                        event("session.updated", 3, """{"contextWindow":1000,"usage":{"totalTokens":27}}""")
+                        event("turn.completed", 4, """{"response":"Received"}""")
+                        continue
+                    }
                     event("turn.started", 0, "{}", "stale")
                     event("turn.started", 1, "{}")
                     delta(2, "first")
