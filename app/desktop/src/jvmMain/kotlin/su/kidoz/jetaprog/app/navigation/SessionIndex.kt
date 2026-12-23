@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.navigation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -62,6 +63,34 @@ internal class SessionIndex(
                     }.also { initial = it }
             }
         walk.await()
+    }
+
+    /** Rebuild only resident data after the watcher lost individual paths, including deletions. */
+    suspend fun rescan() {
+        while (true) {
+            val cleared =
+                lock.withLock {
+                    if (!resident && !started) return
+                    if (started && initial?.isCompleted == false) return@withLock false
+                    if (!started && externalFiles?.value != true) {
+                        local.forEach { update(it) }
+                        return
+                    }
+                    if (clearIfIdle()) {
+                        initial = null
+                        local.clear()
+                        lastUse = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+            if (cleared) {
+                prepare(null)
+                return
+            }
+            delay(50)
+        }
     }
 
     /** Ignore changes to unseen files until a query actually needs the whole project. */

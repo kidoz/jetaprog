@@ -11,6 +11,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.StandardWatchEventKinds
+import java.nio.file.WatchEvent
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -27,6 +29,55 @@ class ProjectWatchTest {
     fun cleanup() {
         root.deleteRecursively()
     }
+
+    @Test
+    fun overflowRequiresRescanEvenWithoutAPath() {
+        val overflow =
+            object : WatchEvent<Any> {
+                override fun kind() = StandardWatchEventKinds.OVERFLOW
+
+                override fun context(): Any? = null
+
+                override fun count() = 2
+            }
+        assertTrue(requiresRescan(listOf(overflow, overflow)))
+        assertFalse(requiresRescan(emptyList()))
+    }
+
+    @Test
+    fun slowConsumerCanReconstructLargeDirectoryAfterBurst() =
+        runBlocking {
+            val ready = CompletableDeferred<Unit>()
+            val names =
+                java.util.concurrent.ConcurrentHashMap
+                    .newKeySet<String>()
+            val job =
+                launch(Dispatchers.IO) {
+                    val tabs =
+                        flow {
+                            emit(emptySet<String>())
+                            ready.complete(Unit)
+                        }
+                    JvmFileSystem().watchProject(root.path, tabs).collect { event ->
+                        delay(2)
+                        if (event.type == FileSystemEventType.RESCAN && event.path == root.path) {
+                            names.addAll(root.list().orEmpty())
+                        } else {
+                            names.add(File(event.path).name)
+                        }
+                    }
+                }
+            try {
+                withTimeout(5000) { ready.await() }
+                repeat(5000) { root.resolve("file-$it").createNewFile() }
+                withTimeout(12000) {
+                    while (names.size != 5000) delay(50)
+                }
+                assertTrue(names == root.list().orEmpty().toSet())
+            } finally {
+                job.cancelAndJoin()
+            }
+        }
 
     @Test
     fun existingEnvironmentReportsOnlyInterpreterInputsAndExplicitFiles() {

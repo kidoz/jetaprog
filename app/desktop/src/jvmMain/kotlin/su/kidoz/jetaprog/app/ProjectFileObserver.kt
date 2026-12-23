@@ -25,13 +25,22 @@ internal suspend fun observeProjectFiles(
 ): Unit =
     coroutineScope {
         var gitRefresh: Job? = null
+        var rescan: Job? = null
         val openFiles =
             editor.state
                 .map { state -> state.tabs.map { it.uri } }
                 .distinctUntilChanged()
                 .map { tabs -> tabs.mapTo(mutableSetOf()) { it.value.filePath() } }
         fileSystem.watchProject(projectPath, openFiles).collect { event ->
-            if (event.type == FileSystemEventType.DELETED ||
+            if (event.type == FileSystemEventType.RESCAN) {
+                rescan?.cancel()
+                rescan =
+                    launch {
+                        delay(debounceMillis)
+                        editor.dispatch(EditorIntent.RecheckPath(projectPath))
+                        onFileEvent(event)
+                    }
+            } else if (event.type == FileSystemEventType.DELETED ||
                 (event.isDirectory && event.type == FileSystemEventType.CREATED)
             ) {
                 // A deleted directory may already be gone when the watcher queries its type.
@@ -39,7 +48,7 @@ internal suspend fun observeProjectFiles(
             } else if (!event.isDirectory) {
                 editor.dispatch(EditorIntent.ReloadFile(event.path))
             }
-            onFileEvent(event)
+            if (event.type != FileSystemEventType.RESCAN) onFileEvent(event)
             gitRefresh?.cancel()
             gitRefresh =
                 launch {

@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.platform.filesystem
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -16,6 +17,8 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
 import java.nio.file.StandardWatchEventKinds.ENTRY_DELETE
 import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
+import java.nio.file.StandardWatchEventKinds.OVERFLOW
+import java.nio.file.WatchEvent
 import java.nio.file.WatchKey
 import java.nio.file.WatchService
 import java.nio.file.attribute.BasicFileAttributes
@@ -52,7 +55,16 @@ internal fun watchDirectories(
             Thread {
                 try {
                     while (!Thread.currentThread().isInterrupted) {
-                        watcher.process(service.take()) { trySend(it) }
+                        var rescan = false
+                        watcher.process(service.take()) { event ->
+                            if (!rescan && (event.type == FileSystemEventType.RESCAN || trySend(event).isFailure)) {
+                                rescan = true
+                            }
+                        }
+                        if (rescan) {
+                            val event = FileSystemEvent(FileSystemEventType.RESCAN, root.toString(), true)
+                            if (trySendBlocking(event).isFailure) break
+                        }
                     }
                 } catch (_: InterruptedException) {
                     // The collector interrupted the watcher during shutdown.
@@ -67,6 +79,8 @@ internal fun watchDirectories(
             service.close()
         }
     }
+
+internal fun requiresRescan(events: List<WatchEvent<*>>): Boolean = events.any { it.kind() == OVERFLOW }
 
 private const val ENVIRONMENT_MARKER = "pyvenv.cfg"
 
@@ -172,7 +186,15 @@ private class DirectoryWatcher(
         emit: (FileSystemEvent) -> Unit,
     ) {
         val parent = directories[key] ?: return
-        for (event in key.pollEvents()) {
+        val events = key.pollEvents()
+        if (requiresRescan(events)) {
+            // Recover registrations too. A missing create may have introduced a whole subtree.
+            forgetTree(root)
+            registerTree(root)
+            emit(FileSystemEvent(FileSystemEventType.RESCAN, root.toString(), true))
+            return
+        }
+        for (event in events) {
             val name = event.context() as? Path ?: continue
             val type =
                 when (event.kind()) {

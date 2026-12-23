@@ -47,6 +47,9 @@ public enum class FileSystemEventType {
     CREATED,
     MODIFIED,
     DELETED,
+
+    /** Individual changes were lost. Refresh from the watched root. */
+    RESCAN,
 }
 
 /**

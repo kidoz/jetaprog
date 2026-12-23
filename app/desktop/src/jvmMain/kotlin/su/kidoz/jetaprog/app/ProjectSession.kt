@@ -1911,6 +1911,11 @@ public class ProjectSession(
             refreshGit = gitViewModel::refreshIfIdle,
             debounceMillis = PROJECT_WATCH_REFRESH_DEBOUNCE_MS,
         ) { event ->
+            if (event.type == FileSystemEventType.RESCAN) {
+                kotlinIndex.rescan()
+                workspaceIndex.rescan()
+                agentSessionViewModel.invalidateCheckEvidence()
+            }
             if (!event.isDirectory) dotNet.fileChanged(event.path, event.type == FileSystemEventType.MODIFIED)
             if (!event.isDirectory && isCheckInput(projectPath, event.path)) {
                 agentSessionViewModel.invalidateCheckEvidence()
