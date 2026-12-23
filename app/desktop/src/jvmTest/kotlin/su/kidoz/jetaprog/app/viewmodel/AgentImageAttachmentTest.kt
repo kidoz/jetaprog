@@ -1,6 +1,9 @@
 package su.kidoz.jetaprog.app.viewmodel
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.clearSkikoComposeImplementation
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -108,7 +111,7 @@ private class ImagePromptTransport(
 }
 
 /** Covers image encoding/validation helpers and ACP `ContentBlock.Image` ViewModel dispatch. */
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, InternalComposeUiApi::class)
 class AgentImageAttachmentTest {
     private val fileSystem = mockk<FileSystem>()
     private val files = mutableMapOf<String, String>()
@@ -118,6 +121,8 @@ class AgentImageAttachmentTest {
 
     @BeforeTest
     fun setUp() {
+        // Headless agent tests can decode attachments before a Compose window exists.
+        registerSkikoComposeImplementation()
         Dispatchers.setMain(StandardTestDispatcher())
         coEvery { fileSystem.exists(any()) } answers
             { files.containsKey(firstArg()) || firstArg<String>().endsWith("agent-history") }
@@ -144,6 +149,7 @@ class AgentImageAttachmentTest {
         // Main dispatcher, so wait for it before the next line swaps the dispatcher out.
         transports.forEach { it.awaitClosed() }
         Dispatchers.resetMain()
+        clearSkikoComposeImplementation()
         tempDir.deleteRecursively()
     }
 
