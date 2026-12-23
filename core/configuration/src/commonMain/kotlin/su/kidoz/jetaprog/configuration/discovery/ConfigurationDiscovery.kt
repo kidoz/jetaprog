@@ -17,6 +17,7 @@ import su.kidoz.jetaprog.configuration.UvCommand
  */
 public class ConfigurationDiscovery(
     private val projectDetector: ProjectDetector,
+    private val nativeTargets: NativeTargetCatalog? = null,
 ) {
     /**
      * Discover and create configurations for a project.
@@ -36,6 +37,13 @@ public class ConfigurationDiscovery(
         for (project in detectedProjects) {
             val projectConfigs = createConfigurationsForProject(project, existingNames)
             configurations.addAll(projectConfigs)
+        }
+
+        if (nativeTargets != null &&
+            detectedProjects.any { it.type == ProjectType.CMAKE || it.type == ProjectType.MESON }
+        ) {
+            val names = (existingNames + configurations.map { it.name }).toMutableSet()
+            configurations += nativeTargets.discover(projectPath, names)
         }
 
         return configurations
