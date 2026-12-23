@@ -59,7 +59,10 @@ internal class ProjectLanguageServers<T : Any>(
     ): Map<String, String> = open.filterValues { it in enabled }
 
     /** The plugin cancels and joins this job before removing its providers. */
-    fun start(scope: CoroutineScope): Job =
+    fun start(
+        scope: CoroutineScope,
+        beforeResolve: suspend () -> Unit = {},
+    ): Job =
         scope.launch {
             val files = registry.openDocuments.combine(enabledLanguages, ::relevant).distinctUntilChanged()
             var lastRevision = revision.value
@@ -67,6 +70,7 @@ internal class ProjectLanguageServers<T : Any>(
                 coroutineScope {
                     val pool = Pool(this)
                     combine(files, revision, idleMillis, ::Triple).collect { (open, version, timeout) ->
+                        if (open.isNotEmpty()) beforeResolve()
                         val resolved = resolve(open.keys, version != lastRevision)
                         // A file may have closed during project discovery.
                         if (open != relevant(registry.openDocuments.value, enabledLanguages.value) ||

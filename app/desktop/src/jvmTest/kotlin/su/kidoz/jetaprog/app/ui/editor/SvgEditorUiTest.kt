@@ -61,6 +61,9 @@ class SvgEditorUiTest {
                 setContent { JetaProgTheme(darkTheme = dark.value) { MainScreen(window) } }
                 waitUntilExactlyOneExists(hasText(file.name), 10_000)
                 onNodeWithText(file.name).performClick()
+                waitUntilExactlyOneExists(hasText("Stay restricted"), 10_000)
+                onNodeWithText("Stay restricted").performClick()
+                waitUntilDoesNotExist(hasText("Stay restricted"), 5_000)
                 val code = onNode(hasText("Code") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
                 val dimensions = hasText("SVG  ·  240 × 160")
                 val workspace = onNode(isRoot() and hasAnyDescendant(hasText("Image")), useUnmergedTree = true)

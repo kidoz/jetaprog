@@ -8,6 +8,8 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.lint.provider.AbstractLintProvider
+import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.plugins.api.PluginContext
 import su.kidoz.jetaprog.plugins.api.language.DocumentSelector
 import su.kidoz.jetaprog.plugins.api.language.Hover
@@ -45,9 +47,12 @@ private class PythonFrameworkLintProvider :
  * Registers FastAPI, Pydantic and structguru editor contributions on the Python
  * plugin's context so their lifetime and enable switch match Python itself.
  */
-internal fun PluginContext.registerPythonFrameworks(ruffForDocument: (String) -> String? = { null }) {
+internal fun PluginContext.registerPythonFrameworks(
+    ruffForDocument: (String) -> String? = { null },
+    executor: ProcessExecutor = JvmProcessExecutor(),
+) {
     val pythonSelector = DocumentSelector(languages = listOf(LanguageId.PYTHON))
-    val ruffBatch = RuffBatchRunner(ruffForDocument = ruffForDocument)
+    val ruffBatch = RuffBatchRunner(executor = executor, ruffForDocument = ruffForDocument)
     subscriptions.add(
         commands.registerTextEditorCommand("python.ruff.organizeImports") { editor, _, _ ->
             val doc = editor.document

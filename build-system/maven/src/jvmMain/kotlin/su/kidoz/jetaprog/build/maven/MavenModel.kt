@@ -70,7 +70,7 @@ public data class MavenProject(
     val problems: List<String> = emptyList(),
 ) {
     public fun owner(file: File): MavenModule? =
-        modules.filter { it.owns(file.absoluteFile.normalize()) }.maxByOrNull { it.directory.path.length }
+        file.canonicalFile.let { path -> modules.filter { it.owns(path) }.maxByOrNull { it.directory.path.length } }
 }
 
 internal fun Element.elements(name: String): List<Element> =

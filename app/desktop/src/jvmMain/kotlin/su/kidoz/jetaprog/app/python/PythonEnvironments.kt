@@ -65,6 +65,7 @@ internal class PythonEnvironments(
     files: FileSystem,
     private val executor: ProcessExecutor,
     private val variables: Map<String, String> = System.getenv(),
+    private val trusted: () -> Boolean = { true },
 ) {
     private val preferences by lazy { Preferences.userRoot().node("su/kidoz/jetaprog/python") }
 
@@ -116,6 +117,7 @@ internal class PythonEnvironments(
 
     suspend fun resolve(manifest: PythonManifest): PythonEnvironment =
         withContext(Dispatchers.IO) {
+            if (!trusted()) return@withContext PythonEnvironment(manifest, null, "Restricted", null, null, null, null)
             val root = manifest.workspaceRoot
             val tool = manifest.project.buildTool
             val override = preferences.get(key(root), null)

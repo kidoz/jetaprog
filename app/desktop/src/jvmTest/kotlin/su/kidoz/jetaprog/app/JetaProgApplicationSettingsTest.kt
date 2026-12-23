@@ -152,6 +152,9 @@ class JetaProgApplicationSettingsTest {
                     )
                 val run = session.configurationViewModel
                 run.perform(ConfigurationIntent.EditorTarget(config))
+                val trust = withTimeout(5_000) { app.gradleApprovals.requests.first { it != null } }
+                assertEquals("Trust this project?", assertNotNull(trust).title)
+                trust.allow()
                 val result = withTimeout(15_000) { run.state.first { it.lastExecutionExitCode != null } }
                 assertEquals(0, result.lastExecutionExitCode, result.executionOutput.toString())
                 assertEquals("--version\n", arguments.readText())

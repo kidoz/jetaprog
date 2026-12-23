@@ -17,6 +17,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 public class McpApprovalRequest internal constructor(
     public val title: String,
     public val message: String,
+    /** Positive action shown in the confirmation. */
+    public val allowLabel: String,
+    /** Negative action shown in the confirmation. */
+    public val denyLabel: String,
     private val onDecision: (Boolean) -> Unit,
 ) {
     private val decided = AtomicBoolean(false)
@@ -48,10 +52,12 @@ public class McpApprovalRequests {
     public suspend fun confirm(
         title: String,
         message: String,
+        allowLabel: String = "Allow",
+        denyLabel: String = "Deny",
     ): Boolean =
         queue.withLock {
             val result = CompletableDeferred<Boolean>()
-            current.value = McpApprovalRequest(title, message) { result.complete(it) }
+            current.value = McpApprovalRequest(title, message, allowLabel, denyLabel) { result.complete(it) }
             try {
                 result.await()
             } finally {

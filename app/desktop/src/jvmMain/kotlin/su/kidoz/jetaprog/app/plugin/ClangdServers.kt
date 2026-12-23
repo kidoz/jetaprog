@@ -20,6 +20,7 @@ internal class ClangdServers(
     workspace: String,
     private val registry: LanguageRegistry,
     idleMillis: StateFlow<Long>,
+    private val beforeResolve: suspend () -> Unit = {},
 ) : ClangdHost {
     private val lock = Mutex()
     private val users = MutableStateFlow(emptySet<String>())
@@ -38,7 +39,7 @@ internal class ClangdServers(
     override suspend fun attach(language: LanguageId) {
         lock.withLock {
             users.value += language.value
-            if (observer == null) observer = servers.start(scope)
+            if (observer == null) observer = servers.start(scope, beforeResolve)
         }
     }
 

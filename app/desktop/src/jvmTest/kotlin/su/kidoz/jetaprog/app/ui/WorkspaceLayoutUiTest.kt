@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -45,6 +46,9 @@ class WorkspaceLayoutUiTest {
                     window.requestOpen(root.path)
                 }
                 setContent { JetaProgTheme { MainScreen(window) } }
+                waitUntil(timeoutMillis = 10000) { onAllNodesWithText("Trust").fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithText("Trust").performClick()
+                waitUntil(timeoutMillis = 10000) { window.app.gradleApprovals.requests.value == null }
                 onNodeWithContentDescription("Version Control").performClick()
                 val search = onNodeWithContentDescription("Message, author, ref or hash")
                 waitUntil(timeoutMillis = 10000) { runCatching { search.assertIsDisplayed() }.isSuccess }
@@ -86,6 +90,9 @@ class WorkspaceLayoutUiTest {
                     }
                 }
                 runBlocking { editor.perform(EditorIntent.OpenFile(file.path)) }
+                waitUntil(timeoutMillis = 10000) { onAllNodesWithText("Trust").fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithText("Trust").performClick()
+                waitUntil(timeoutMillis = 10000) { window.app.gradleApprovals.requests.value == null }
                 waitUntil(timeoutMillis = 10000) { onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
 
                 fun positions() =

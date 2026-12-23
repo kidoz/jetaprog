@@ -5,6 +5,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.plugins.api.BasePlugin
 import su.kidoz.jetaprog.plugins.api.Contributions
 import su.kidoz.jetaprog.plugins.api.LanguageContribution
@@ -30,6 +32,7 @@ private val logger = KotlinLogging.logger {}
  * - FastAPI, Pydantic, pydantic-settings and structguru assistance
  */
 public class PythonPlugin(
+    private val executor: ProcessExecutor = JvmProcessExecutor(),
     private val startProjectServers: (() -> Job)? = null,
     private val ruffForDocument: (String) -> String? = { null },
     private val pythonForDocument: (suspend (String) -> String?)? = null,
@@ -67,7 +70,7 @@ public class PythonPlugin(
 
         // Register formatting provider using PythonFormatter
         val selector = DocumentSelector(languages = listOf(LanguageId.PYTHON))
-        val formatter = PythonFormatter(ruffForDocument = ruffForDocument)
+        val formatter = PythonFormatter(executor = executor, ruffForDocument = ruffForDocument)
         context.subscriptions.add(context.formatters.register(formatter))
 
         context.languages
@@ -87,11 +90,12 @@ public class PythonPlugin(
             ).also { context.subscriptions.add(it) }
 
         // Register Ruff lint provider
-        val ruffProvider = RuffLintProvider(ruffForDocument = ruffForDocument)
+        val ruffProvider = RuffLintProvider(processExecutor = executor, ruffForDocument = ruffForDocument)
         context.lint.registerProvider(ruffProvider).also { context.subscriptions.add(it) }
         if (pythonForDocument != null) {
             val mypyProvider =
                 MypyLintProvider(
+                    executor = executor,
                     pythonForDocument = pythonForDocument,
                     optionsFor = mypyOptionsFor,
                     projectRootFor = projectRootForDocument,
@@ -100,7 +104,7 @@ public class PythonPlugin(
         }
 
         // FastAPI, Pydantic and structguru providers share the Python switch and lifetime.
-        context.registerPythonFrameworks(ruffForDocument)
+        context.registerPythonFrameworks(ruffForDocument, executor)
 
         projectServers = startProjectServers?.invoke()
         if (projectServers == null) {

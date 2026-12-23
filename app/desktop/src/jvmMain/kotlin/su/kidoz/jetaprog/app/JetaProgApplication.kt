@@ -519,6 +519,16 @@ public class JetaProgApplication(
                 server.endpoint?.let { IdeMcpEndpoint(url = it, authToken = server.authToken) }
             },
             isCurrent = { _session.value === it && pendingProjectTransition.value == null },
+            approveWorkspace = {
+                gradleApprovals.confirm(
+                    title = "Trust this project?",
+                    message =
+                        "Git, language tools and builds can run code from $projectPath. " +
+                            "Stay restricted to edit without running those tools. Your choice is saved on this computer.",
+                    allowLabel = "Trust",
+                    denyLabel = "Stay restricted",
+                )
+            },
             approveDotNet = {
                 gradleApprovals.confirm(
                     title = "Trust this .NET workspace?",

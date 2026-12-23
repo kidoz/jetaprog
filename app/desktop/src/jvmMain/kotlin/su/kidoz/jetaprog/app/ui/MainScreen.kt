@@ -2965,6 +2965,13 @@ private fun MainScreenContent(
                 }
             }
 
+            val trust by session.workspaceTrust.state.collectAsState()
+            if (trust == su.kidoz.jetaprog.app.TrustDecision.RESTRICTED) {
+                IntelliJButton(
+                    "Restricted mode · Review project trust",
+                    { wizardScope.launch { session.reviewTrust() } },
+                )
+            }
             WorkspaceStatusBar(
                 editor = editor,
                 javaLabel = javaScope?.effective(editorSettings.languages.javaLevels)?.javaLabel,
@@ -3228,7 +3235,7 @@ private fun MainScreenContent(
             ConfirmationDialog(
                 title = request.title,
                 message = request.message,
-                confirmLabel = "Save and Continue",
+                confirmLabel = request.allowLabel,
                 onConfirm = request::allow,
                 onDismiss = request::deny,
             )

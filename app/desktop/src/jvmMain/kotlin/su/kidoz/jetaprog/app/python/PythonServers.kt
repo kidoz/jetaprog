@@ -45,7 +45,10 @@ internal class PythonServers(
 
     fun pythonFor(path: String): String? = servers.owner(path)?.executable
 
-    fun start(scope: CoroutineScope): Job = servers.start(scope)
+    fun start(
+        scope: CoroutineScope,
+        beforeResolve: suspend () -> Unit = {},
+    ): Job = servers.start(scope, beforeResolve)
 
     private fun serverCommand(
         kind: String,

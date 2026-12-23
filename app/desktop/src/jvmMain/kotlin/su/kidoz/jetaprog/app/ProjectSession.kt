@@ -310,20 +310,25 @@ public class ProjectSession(
     private val keymapManager: KeymapManager,
     private val ideMcpEndpoint: () -> IdeMcpEndpoint? = { null },
     private val isCurrent: (ProjectSession) -> Boolean = { true },
+    approveWorkspace: suspend () -> Boolean = { false },
     approveDotNet: suspend () -> Boolean = { false },
     approveGradle: suspend () -> Boolean = { false },
     approveMaven: suspend () -> Boolean = { false },
 ) : Disposable {
     private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val workspaceTrust = WorkspaceTrust(projectPath, approveWorkspace)
+    private val processes = ProjectProcesses(processExecutor, workspaceTrust)
     internal val launchConfirmation = McpApprovalRequests()
 
     private suspend fun saveBeforeLaunch(): Boolean =
-        editorViewModel.saveBeforeLaunch {
-            launchConfirmation.confirm(
-                title = "Save modified files?",
-                message = "Auto-Save is off. Save all modified project files before continuing?",
-            )
-        }
+        workspaceTrust.allow() &&
+            editorViewModel.saveBeforeLaunch {
+                launchConfirmation.confirm(
+                    title = "Save modified files?",
+                    allowLabel = "Save and Continue",
+                    message = "Auto-Save is off. Save all modified project files before continuing?",
+                )
+            }
 
     private val libraryDelegate =
         lazy {
@@ -348,16 +353,27 @@ public class ProjectSession(
         return false
     }
 
+    internal suspend fun reviewTrust() {
+        if (workspaceTrust.allow(reconsider = true)) {
+            gitViewModel.refresh()
+            configurationViewModel.dispatch(ConfigurationIntent.RefreshPython)
+            tools.value?.dispatch(PythonIntent.Refresh)
+            editorViewModel.relintActiveDocument()
+        }
+    }
+
     internal val gradle =
-        ProjectGradle(sessionScope, projectPath, fileSystem, approveGradle, ::saveBeforeLaunch) {
-            JvmGradleExecutionService(processExecutor)
+        ProjectGradle(sessionScope, projectPath, fileSystem, {
+            workspaceTrust.allow() && approveGradle()
+        }, ::saveBeforeLaunch) {
+            JvmGradleExecutionService(processes)
         }
     internal val maven =
         ProjectMaven(
             sessionScope,
             projectPath,
-            processExecutor,
-            approveMaven,
+            processes,
+            { workspaceTrust.allow() && approveMaven() },
             ::refreshMaven,
             saveBeforeBuild = ::saveBeforeLaunch,
             edited = { editorViewModel.dispatch(EditorIntent.ReloadFile(it)) },
@@ -369,7 +385,7 @@ public class ProjectSession(
         )
     private val dotNetLocator = DotNetTools()
     private val dotNetTools = { dotNetLocator.resolve(settingsService.getCurrentSettings().languages.dotNet) }
-    private val executionOrchestrator = ExecutionOrchestrator(processExecutor, sessionScope, dotNetTools)
+    private val executionOrchestrator = ExecutionOrchestrator(processes, sessionScope, dotNetTools)
     private val databaseExecutionService = JvmDatabaseExecutionService()
 
     /**
@@ -799,7 +815,7 @@ public class ProjectSession(
             languages = LanguageServiceImpl(languageRegistry, projectPath),
             commands = commandService,
             notifications = NotificationServiceImpl(NotificationCenterBridge(notificationCenter, pluginDialogRequests)),
-            terminal = TerminalServiceImpl(processExecutor, projectPath),
+            terminal = TerminalServiceImpl(processes, projectPath),
             lint = lintService,
             storageFactory = { pluginId -> StorageServiceImpl(pluginId, projectPath) },
             activationEvents = activationEventService,
@@ -828,8 +844,10 @@ public class ProjectSession(
                 )
             },
             BundledPlugin(KotlinMultiplatformPlugin.descriptor()) { KotlinMultiplatformPlugin() },
-            BundledPlugin(CPlugin.descriptor()) { CPlugin(clangdHost = clangdServers) },
-            BundledPlugin(CppPlugin.descriptor()) { CppPlugin(clangdHost = clangdServers) },
+            BundledPlugin(CPlugin.descriptor()) { CPlugin(clangdHost = clangdServers, processExecutor = processes) },
+            BundledPlugin(
+                CppPlugin.descriptor(),
+            ) { CppPlugin(clangdHost = clangdServers, processExecutor = processes) },
             BundledPlugin(DotNetPlugin.descriptor()) {
                 DotNetPlugin(dotNet.state, dotNetTools, dotNet::buildFinished) { plugin ->
                     sessionScope.observeRoslynDocuments(
@@ -845,18 +863,21 @@ public class ProjectSession(
             },
             BundledPlugin(DotPrologPlugin.descriptor()) { DotPrologPlugin(dotNet.state, dotNetTools) },
             BundledPlugin(GoPlugin.descriptor()) {
-                GoPlugin(startProjectServers = { goServers.start(sessionScope) })
+                GoPlugin(startProjectServers = { goServers.start(sessionScope, workspaceTrust::awaitTrusted) })
             },
             BundledPlugin(JavaPlugin.descriptor()) {
-                JavaPlugin(startProjectServers = { javaServers.start(sessionScope) })
+                JavaPlugin(startProjectServers = { javaServers.start(sessionScope, workspaceTrust::awaitTrusted) })
             },
             BundledPlugin(SpringPlugin.descriptor()) { SpringPlugin() },
             BundledPlugin(JavaScriptTypeScriptPlugin.descriptor()) {
-                JavaScriptTypeScriptPlugin(startProjectServers = { frontendServers.start(sessionScope) })
+                JavaScriptTypeScriptPlugin(
+                    startProjectServers = { frontendServers.start(sessionScope, workspaceTrust::awaitTrusted) },
+                )
             },
             BundledPlugin(PythonPlugin.descriptor()) {
                 PythonPlugin(
-                    startProjectServers = { pythonServers.start(sessionScope) },
+                    executor = processes,
+                    startProjectServers = { pythonServers.start(sessionScope, workspaceTrust::awaitTrusted) },
                     ruffForDocument = { path -> pythonServers.ruffFor(path) },
                     pythonForDocument = { path ->
                         pythonServers.pythonFor(path)
@@ -877,10 +898,10 @@ public class ProjectSession(
             },
             BundledPlugin(PyprojectPlugin.descriptor()) { PyprojectPlugin() },
             BundledPlugin(RustPlugin.descriptor()) {
-                RustPlugin(startProjectServers = { rustServers.start(sessionScope) })
+                RustPlugin(startProjectServers = { rustServers.start(sessionScope, workspaceTrust::awaitTrusted) })
             },
             BundledPlugin(ValaPlugin.descriptor()) {
-                ValaPlugin(startProjectServers = { valaServers.start(sessionScope) })
+                ValaPlugin(startProjectServers = { valaServers.start(sessionScope, workspaceTrust::awaitTrusted) })
             },
             BundledPlugin(MesonPlugin.descriptor()) {
                 MesonPlugin {
@@ -1066,9 +1087,9 @@ public class ProjectSession(
         DotNetSession(
             projectPath,
             fileSystem,
-            processExecutor,
+            processes,
             sessionScope,
-            approveDotNet,
+            { workspaceTrust.allow() && approveDotNet() },
             dotNetTools,
             saveBeforeTests = ::saveBeforeLaunch,
             testDebugger =
@@ -1114,7 +1135,7 @@ public class ProjectSession(
     private val agentChoice: AgentChoice = AgentChoice(legacyClaudeLaunch())
 
     /** Creates each linked worktree, and looks after it once its session ends. */
-    private val worktreeLauncher: GitAgentWorktreeLauncher = GitAgentWorktreeLauncher(processExecutor, fileSystem)
+    private val worktreeLauncher: GitAgentWorktreeLauncher = GitAgentWorktreeLauncher(processes, fileSystem)
 
     /**
      * MCP approvals are held only while this project is open.
@@ -1126,8 +1147,8 @@ public class ProjectSession(
         AgentSessionViewModel(
             projectPath = projectPath,
             fileSystem = fileSystem,
-            historyProcesses = processExecutor,
-            workspaceReviewSource = GitAgentWorkspaceReviewSource(processExecutor, projectPath),
+            historyProcesses = processes,
+            workspaceReviewSource = GitAgentWorkspaceReviewSource(processes, projectPath),
             ideMcpEndpoint = ideMcpEndpoint,
             mcpConnections = mcpConnections,
             editorContext = { editorSnippet(projectPath, editorViewModel.state.value) },
@@ -1150,7 +1171,7 @@ public class ProjectSession(
             agentChoice = agentChoice,
         ).also { it.observeEditorAvailability(editorViewModel.state) }
 
-    private val agentCheckoutStore = AgentCheckoutStore(fileSystem, processExecutor, projectPath)
+    private val agentCheckoutStore = AgentCheckoutStore(fileSystem, processes, projectPath)
     private val worktreeWatchers = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
     /** The main agent session and any created or restored linked checkout sessions. */
@@ -1201,19 +1222,19 @@ public class ProjectSession(
      */
     public val gitViewModel: GitViewModel = gitModel(projectPath)
 
-    internal val repositorySetup = RepositorySetupViewModel(RepositoryInitializer(processExecutor))
+    internal val repositorySetup = RepositorySetupViewModel(RepositoryInitializer(processes))
 
     internal val versionControl =
         VcsWorkspace(projectPath, gitViewModel) { root ->
             when (root.system) {
                 VcsSystem.GIT -> gitModel(root.path)
-                VcsSystem.MERCURIAL -> MercurialViewModel(MercurialService(processExecutor, root.path))
+                VcsSystem.MERCURIAL -> MercurialViewModel(MercurialService(processes, root.path))
             }
         }
 
     private fun gitModel(path: String) =
         GitViewModel(
-            processExecutor = processExecutor,
+            processExecutor = processes,
             projectPath = path,
             onError = { message -> notificationCenter.error(title = "Git", message = message) },
             moveToTrash = ::moveFileToTrash,
@@ -1249,7 +1270,7 @@ public class ProjectSession(
                         EmbeddedServerDocumentSync(embeddedServerRegistry),
                     )
                 try {
-                    kotlinServers.start(this)
+                    kotlinServers.start(this, workspaceTrust::awaitTrusted)
                     awaitCancellation()
                 } finally {
                     sync.dispose()
@@ -1264,7 +1285,13 @@ public class ProjectSession(
         }
 
     private val clangdServers: ClangdServers by lazy {
-        ClangdServers(sessionScope, projectPath, languageRegistry, projectPlugins.idleMillis)
+        ClangdServers(
+            sessionScope,
+            projectPath,
+            languageRegistry,
+            projectPlugins.idleMillis,
+            workspaceTrust::awaitTrusted,
+        )
     }
 
     private val goServers: ProjectLanguageServers<GoRoots> by lazy {
@@ -1272,7 +1299,7 @@ public class ProjectSession(
     }
 
     private val rustServers: ProjectLanguageServers<RustRoot> by lazy {
-        rustServers(projectPath, languageRegistry, projectPlugins.idleMillis, processExecutor)
+        rustServers(projectPath, languageRegistry, projectPlugins.idleMillis, processes)
     }
 
     private val valaServers: ProjectLanguageServers<String> by lazy {
@@ -1283,7 +1310,9 @@ public class ProjectSession(
         javaScriptServers(projectPath, languageRegistry, projectPlugins.idleMillis)
     }
 
-    private val pythonEnvironments by lazy { PythonEnvironments(projectPath, fileSystem, processExecutor) }
+    private val pythonEnvironments by lazy {
+        PythonEnvironments(projectPath, fileSystem, processes, trusted = { workspaceTrust.trusted })
+    }
     internal val pythonAnalysisSettings =
         MutableStateFlow(PythonAnalysisSettingsStore(projectPath).load())
     private val pythonServers: PythonServers by lazy {
@@ -1333,7 +1362,7 @@ public class ProjectSession(
     private fun createPythonTools(): PythonTools =
         PythonTools(
             pythonEnvironments,
-            processExecutor,
+            processes,
             refreshServers = { pythonServers.refresh() },
             dispatchConfiguration = configurationViewModel::dispatch,
             openFileAt = { path, line ->
@@ -1347,7 +1376,7 @@ public class ProjectSession(
         return PythonWorkbench(
             root = projectPath,
             pythonFor = { path -> pythonEnvironments.resolve(pythonEnvironments.locate(path)).executable },
-            processExecutor = processExecutor,
+            processExecutor = processes,
             launchConfiguration = { config, debug ->
                 configurationViewModel.dispatch(ConfigurationIntent.EditorTarget(config, debug))
             },
@@ -1411,6 +1440,7 @@ public class ProjectSession(
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             su.kidoz.jetaprog.plugins.python
                                 .RuffBatchRunner(
+                                    executor = processes,
                                     ruffForDocument = { pythonServers.ruffFor(path) },
                                 ).apply(source, path, mode)
                         }
@@ -1476,7 +1506,7 @@ public class ProjectSession(
         debuggerFeature(sessionScope, projectPath, fileSystem) {
             DebugService(
                 dotNetTools = dotNetTools,
-                processExecutor = processExecutor,
+                processExecutor = processes,
                 scope = sessionScope,
                 dotNetBreakpoints = { debugViewModel.dotNetBreakpoints() },
             )
@@ -1496,7 +1526,7 @@ public class ProjectSession(
     public val configurationViewModel: ConfigurationViewModel =
         ConfigurationViewModel(
             configurationManager = configurationManager,
-            processExecutor = processExecutor,
+            processExecutor = processes,
             gradleExecutionService = gradle,
             configurationDiscovery = configurationDiscovery,
             dotNet = { dotNet.state.value },
@@ -2125,8 +2155,8 @@ public class ProjectSession(
         return AgentSessionViewModel(
             projectPath = tree.path,
             fileSystem = fileSystem,
-            historyProcesses = processExecutor,
-            workspaceReviewSource = GitAgentWorkspaceReviewSource(processExecutor, tree.path),
+            historyProcesses = processes,
+            workspaceReviewSource = GitAgentWorkspaceReviewSource(processes, tree.path),
             ideMcpEndpoint = { null },
             editorContext = { editorSnippet(tree.path, editorViewModel.state.value) },
             javaContext = { files ->
@@ -2295,7 +2325,7 @@ public class ProjectSession(
     private val dotNetWatchRunnerDelegate =
         lazy {
             su.kidoz.jetaprog.app.dotnet
-                .DotNetWorkbenchTools(dotNetTools, processExecutor, sessionScope)
+                .DotNetWorkbenchTools(dotNetTools, processes, sessionScope)
         }
     internal val dotNetWatchRunner by dotNetWatchRunnerDelegate
 

@@ -1,6 +1,8 @@
 package su.kidoz.jetaprog.plugins.cfamily
 
 import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.plugins.api.CommandContribution
 import su.kidoz.jetaprog.plugins.api.Contributions
 import su.kidoz.jetaprog.plugins.api.LanguageContribution
@@ -16,13 +18,16 @@ import su.kidoz.jetaprog.plugins.api.PluginManifest
  * - C23 syntax highlighting via [su.kidoz.jetaprog.editor.syntax.c.CLexer]
  *
  * @param cStandard The C standard to configure builds and generated clangd config with.
+ * @param processExecutor Launcher shared with workspace build tools.
  * @param clangdHost Optional session manager for project-specific clangd processes.
  */
 public class CPlugin(
     cStandard: CStandard = CStandard.LATEST,
     clangdHost: ClangdHost? = null,
+    processExecutor: ProcessExecutor = JvmProcessExecutor(),
 ) : CFamilyPlugin(
         clangdHost = clangdHost,
+        processExecutor = processExecutor,
         manifest = descriptor(),
         languageId = LanguageId.C,
         commandPrefix = "c",

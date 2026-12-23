@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.plugins.api.BasePlugin
 import su.kidoz.jetaprog.plugins.api.PluginManifest
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
@@ -28,6 +29,7 @@ private val logger = KotlinLogging.logger {}
  * @property cStandard C standard applied to CMake configuration and generated clangd config.
  * @property cppStandard C++ standard applied to CMake configuration and generated clangd config.
  * @property clangdExecutable Path or name of the clangd binary.
+ * @property processExecutor Launcher shared with workspace build tools.
  * @property clangdHost Optional session manager for separate project servers.
  * @property clangFormatExecutable Path or name of the clang-format binary.
  */
@@ -41,10 +43,9 @@ public abstract class CFamilyPlugin(
     protected val cppStandard: CppStandard = CppStandard.LATEST,
     protected val clangdExecutable: String = ClangdOptions.DEFAULT_EXECUTABLE,
     protected val clangFormatExecutable: String = "clang-format",
+    private val processExecutor: ProcessExecutor = JvmProcessExecutor(),
     private val clangdHost: ClangdHost? = null,
 ) : BasePlugin(manifest) {
-    private val processExecutor = JvmProcessExecutor()
-
     private var standaloneRunning = false
 
     /**
@@ -79,6 +80,7 @@ public abstract class CFamilyPlugin(
                 ClangFormatFormatter(
                     languageId = languageId,
                     workspacePath = root,
+                    executor = processExecutor,
                     clangFormatPath = clangFormatExecutable,
                 ),
             ),

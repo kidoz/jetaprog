@@ -64,8 +64,12 @@ public fun McpApprovalHost(requests: McpApprovalRequests) {
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End),
                 ) {
-                    IntelliJButton(text = "Deny", onClick = { current.deny() })
-                    IntelliJButton(text = "Allow", onClick = { current.allow() }, style = ButtonStyle.PRIMARY)
+                    IntelliJButton(text = current.denyLabel, onClick = { current.deny() })
+                    IntelliJButton(
+                        text = current.allowLabel,
+                        onClick = { current.allow() },
+                        style = ButtonStyle.PRIMARY,
+                    )
                 }
             }
         }
