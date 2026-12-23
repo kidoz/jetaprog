@@ -32,6 +32,31 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class TerminalGraphicsUiTest {
     @Test
+    fun claudeUpdateKeepsDiffBorderAligned() =
+        runComposeUiTest {
+            val label = "Update installed · Restart to update"
+            val output = "reference\u001b[41G│\r\n\u001b[32m✔ $label\u001b[0m\u001b[41G│"
+            setContent {
+                CompositionLocalProvider(LocalDensity provides Density(2f)) {
+                    Terminal(output, AppearanceSettings())
+                }
+            }
+
+            fun border(text: String): TextLayoutResult {
+                val row = onNodeWithText(text, substring = true, useUnmergedTree = true)
+                val layouts = mutableListOf<TextLayoutResult>()
+                row.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts).let { } }
+                return layouts.single()
+            }
+
+            val reference = border("reference")
+            val update = border(label)
+            onNodeWithText(label, substring = true, useUnmergedTree = true).saveUiArtifacts("terminal-claude-update")
+            assertEquals(reference.getBoundingBox(40).left, update.getBoundingBox(40).left, 0.05f)
+            assertEquals(reference.firstBaseline, update.firstBaseline, 0.05f)
+        }
+
+    @Test
     fun spinnerKeepsStatusTextOnTheSameCell() =
         runComposeUiTest {
             val spinner = mutableStateOf('·')

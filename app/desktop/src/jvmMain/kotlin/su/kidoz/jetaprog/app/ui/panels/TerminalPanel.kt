@@ -1232,9 +1232,9 @@ private fun TerminalStyledLine.uniformBackground(cursorColumn: Int): Color? {
     return if (segments.all { it.style.background == color && !it.style.isInverse }) color.toComposeColor() else null
 }
 
-// Fallback fonts can draw inactive Braille dots or move an entire row as a spinner changes glyph.
+// Fallback fonts can draw inactive Braille dots or shift columns after spinners and check marks.
 // Leave explicit emoji presentation (e.g. ✳️) to the platform.
-private val terminalSymbolRun = Regex("[\u2800-\u28ff]+|[·✢✳✶✻✽](?!\ufe0f)")
+private val terminalSymbolRun = Regex("[\u2800-\u28ff]+|[·✔✢✳✶✻✽](?!\ufe0f)")
 private val terminalSymbols by lazy { FontFamily(Font(resource = "fonts/JetaProgBraille-Regular.ttf")) }
 
 private fun TerminalStyledLine.toAnnotatedString(

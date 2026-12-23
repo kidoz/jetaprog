@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the terminal's dot and asterisk glyphs with JetBrains Mono's cell metrics.
+"""Build the terminal's symbol glyphs with JetBrains Mono's cell metrics.
 
 Regenerate with: uv run --with fonttools==4.69.1 tools/export_terminal_braille.py
 """
@@ -14,6 +14,7 @@ FONTS = Path(__file__).resolve().parents[1] / "app/desktop/src/jvmMain/resources
 DOTS = ((0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3))
 ADVANCE = 600
 MIDDLE_DOT = 0x00B7
+HEAVY_CHECK_MARK = 0x2714
 CENTER_Y = 340
 # Spoke count and tip half-width. A zero width gives a pointed star.
 ASTERISKS = {0x2722: (4, 58), 0x2733: (8, 24), 0x2736: (6, 0), 0x273B: (6, 50), 0x273D: (8, 56)}
@@ -55,7 +56,7 @@ def main() -> None:
     font = FontBuilder(1000, isTTF=True)
     font.font.recalcTimestamp = False
     font.setupHead(created=3800000000, modified=3800000000)
-    mapping = {cp: f"uni{cp:04X}" for cp in (*range(0x2800, 0x2900), MIDDLE_DOT, *ASTERISKS)}
+    mapping = {cp: f"uni{cp:04X}" for cp in (*range(0x2800, 0x2900), MIDDLE_DOT, HEAVY_CHECK_MARK, *ASTERISKS)}
     font.setupGlyphOrder([".notdef", *mapping.values()])
     font.setupCharacterMap(mapping)
     glyphs = {".notdef": TTGlyphPen(None).glyph()}
@@ -64,6 +65,14 @@ def main() -> None:
         pen = TTGlyphPen(None)
         if cp == MIDDLE_DOT:
             draw_dot(pen, ADVANCE // 2, CENTER_Y, 80)
+        elif cp == HEAVY_CHECK_MARK:
+            pen.moveTo((44, 325))
+            pen.lineTo((126, 407))
+            pen.lineTo((238, 295))
+            pen.lineTo((470, 556))
+            pen.lineTo((556, 480))
+            pen.lineTo((243, 126))
+            pen.closePath()
         elif cp in ASTERISKS:
             draw_asterisk(pen, *ASTERISKS[cp])
         else:
