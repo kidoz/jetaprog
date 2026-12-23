@@ -6,6 +6,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -21,10 +22,13 @@ import su.kidoz.jetaprog.configuration.ConfigurationState
 import su.kidoz.jetaprog.configuration.ConfigurationStorage
 import su.kidoz.jetaprog.configuration.ConfigurationType
 import su.kidoz.jetaprog.configuration.DockerBuildSettings
+import su.kidoz.jetaprog.configuration.GoCommand
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.configuration.RunOutputType
 import su.kidoz.jetaprog.configuration.discovery.ConfigurationDiscovery
+import su.kidoz.jetaprog.configuration.execution.ExecutionOrchestrator
 import su.kidoz.jetaprog.dap.service.DebugService
+import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.platform.process.ProcessOutput
 import su.kidoz.jetaprog.platform.process.RunningProcess
@@ -36,6 +40,123 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConfigurationAvailabilityTest {
+    @Test
+    fun runPanelKeepsCompleteOutputAndCommandsForExternalTools() =
+        runTest {
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+
+            suspend fun checkRun(
+                type: ConfigurationType,
+                settings: ConfigurationSettings,
+                command: String,
+            ) {
+                val config =
+                    RunConfiguration(
+                        id = ConfigurationId(type.name),
+                        name = type.name,
+                        type = type,
+                        settings = settings,
+                    )
+                val state = ConfigurationState(configurations = listOf(config), activeConfigurationId = config.id)
+                val manager = mockk<ConfigurationManager>()
+                every { manager.refreshPython(emptyList()) } returns state
+                coEvery { manager.initialize(any()) } returns Result.success(state)
+                coEvery { manager.selectConfiguration(config.id) } returns Result.success(state)
+                val executor = mockk<ProcessExecutor>()
+                val process = mockk<RunningProcess>()
+                val commands = mutableListOf<ProcessConfig>()
+                coEvery { executor.start(capture(commands)) } returns Result.success(process)
+                coEvery { process.waitFor() } returns 7
+                every { process.output } returns
+                    flow {
+                        repeat(500) { emit(ProcessOutput.Stdout(it.toString())) }
+                        emit(ProcessOutput.Stderr("last error"))
+                        emit(ProcessOutput.Exited(7))
+                    }
+                val vm =
+                    ConfigurationViewModel(
+                        manager,
+                        executor,
+                        mockk(),
+                        mockk(),
+                        ExecutionOrchestrator(
+                            executor,
+                            this@runTest,
+                        ),
+                        mockk(),
+                        discoverPython = {
+                            false
+                        },
+                    )
+                try {
+                    vm.perform(ConfigurationIntent.Initialize("/project"))
+                    vm.perform(ConfigurationIntent.RunActive)
+                    advanceUntilIdle()
+                    val result = vm.state.value
+                    assertEquals(7, result.lastExecutionExitCode, "$type ${result.executionOutput.takeLast(2)}")
+                    assertEquals(command.split(" "), commands.single().command)
+                    assertEquals(
+                        List(500) { it.toString() },
+                        result.executionOutput
+                            .filter {
+                                it.type ==
+                                    RunOutputType.STDOUT
+                            }.map { it.text },
+                    )
+                    assertEquals("last error", result.executionOutput.single { it.type == RunOutputType.STDERR }.text)
+                    assertTrue(
+                        result.executionOutput
+                            .last()
+                            .text
+                            .contains("7"),
+                    )
+                } finally {
+                    vm.dispose()
+                }
+            }
+            try {
+                checkRun(ConfigurationType.GO_RUN, ConfigurationSettings.Go(GoCommand.RUN), "go run .")
+                checkRun(ConfigurationType.GO_BUILD, ConfigurationSettings.Go(GoCommand.BUILD), "go build .")
+                checkRun(
+                    ConfigurationType.MESON_BUILD,
+                    ConfigurationSettings.MesonBuild(target = "demo"),
+                    "meson compile -C builddir demo",
+                )
+                checkRun(
+                    ConfigurationType.MESON_RUN,
+                    ConfigurationSettings.MesonRun(executable = "demo"),
+                    "/project/builddir/demo",
+                )
+                checkRun(
+                    ConfigurationType.SHELL_SCRIPT,
+                    ConfigurationSettings.ShellScript("demo.sh"),
+                    "/bin/sh demo.sh",
+                )
+                checkRun(
+                    ConfigurationType.CARGO_BUILD,
+                    ConfigurationSettings.CargoBuild(allFeatures = true),
+                    "cargo build --all-features",
+                )
+                checkRun(
+                    ConfigurationType.CARGO_RUN,
+                    ConfigurationSettings.CargoRun(bin = "demo"),
+                    "cargo run --bin=demo",
+                )
+                checkRun(
+                    ConfigurationType.CARGO_TEST,
+                    ConfigurationSettings.CargoTest(nocapture = true),
+                    "cargo test -- --nocapture",
+                )
+                checkRun(
+                    ConfigurationType.CARGO_CLIPPY,
+                    ConfigurationSettings.CargoClippy(),
+                    "cargo clippy --all-targets",
+                )
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
     @Test
     fun failedSaveCanBeRetriedWithoutDuplicatingOrLosingTheDraft() =
         runTest {

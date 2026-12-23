@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.configuration.execution
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -29,6 +30,7 @@ import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.platform.process.ProcessOutput
 import su.kidoz.jetaprog.platform.process.RunningProcess
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Orchestrates the execution of run configurations.
@@ -42,9 +44,9 @@ public class ExecutionOrchestrator(
     private val dotNetTools: () -> DotNetToolchain = { DotNetToolchain() },
 ) : Disposable {
     private val taskExecutor = TaskExecutor(processExecutor)
-    private val activeSessions = mutableMapOf<String, ExecutionSession>()
-    private val activeJobs = mutableMapOf<String, Job>()
-    private val activeProcesses = mutableMapOf<String, RunningProcess>()
+    private val activeSessions = ConcurrentHashMap<String, ExecutionSession>()
+    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val activeProcesses = ConcurrentHashMap<String, RunningProcess>()
 
     @Volatile
     private var disposed = false
@@ -54,11 +56,13 @@ public class ExecutionOrchestrator(
      *
      * @param configuration The configuration to execute.
      * @param workspacePath The workspace root path.
+     * @param onOutput Receives every event in order on the execution coroutine before the result is published.
      * @return The execution session.
      */
     public fun execute(
         configuration: RunConfiguration,
         workspacePath: String,
+        onOutput: ((ExecutionOutput) -> Unit)? = null,
     ): ExecutionSession {
         check(!disposed) { "ExecutionOrchestrator has been disposed" }
 
@@ -68,14 +72,34 @@ public class ExecutionOrchestrator(
                 configuration = configuration,
             )
 
+        session.onOutput = onOutput
         activeSessions[session.id] = session
-
         val job =
-            scope.launch {
-                executeInternal(session, workspacePath)
+            scope.launch(start = CoroutineStart.LAZY) {
+                val result =
+                    try {
+                        executeInternal(session, workspacePath)
+                    } catch (_: CancellationException) {
+                        ExecutionResult.Cancelled
+                    } catch (error: Exception) {
+                        ExecutionResult.Failure(error.message ?: "Unknown error", phase = ExecutionPhase.MAIN)
+                    }
+                try {
+                    withContext(NonCancellable) {
+                        session.emitOutput(ExecutionOutput.ExecutionFinished(result))
+                    }
+                } finally {
+                    session.setResult(result)
+                }
             }
-
         activeJobs[session.id] = job
+        job.invokeOnCompletion {
+            // A stop can race dispatch of the very first instruction.
+            if (!session.isCompleted) session.setResult(ExecutionResult.Cancelled)
+            session.onOutput = null
+            cleanup(session.id)
+        }
+        job.start()
 
         return session
     }
@@ -104,91 +128,54 @@ public class ExecutionOrchestrator(
     private suspend fun executeInternal(
         session: ExecutionSession,
         workspacePath: String,
-    ) {
-        try {
-            session.configuration.settings.pythonProblem?.let {
-                session.setResult(ExecutionResult.Failure(it))
-                return
-            }
-            // Execute before-launch tasks
-            val beforeLaunchTasks = session.configuration.beforeLaunch
-            if (beforeLaunchTasks.isNotEmpty()) {
-                session.updateState(ExecutionState.RUNNING_TASKS)
-
-                for ((index, task) in beforeLaunchTasks.withIndex()) {
-                    if (session.isStopRequested) {
-                        session.setResult(ExecutionResult.Cancelled)
-                        return
-                    }
-
-                    val description = taskExecutor.getTaskDescription(task)
-
-                    session.emitOutput(
-                        ExecutionOutput.TaskStarted(
-                            taskIndex = index,
-                            taskDescription = description,
-                        ),
+    ): ExecutionResult {
+        session.configuration.settings.pythonProblem?.let {
+            return ExecutionResult.Failure(it)
+        }
+        // Execute before-launch tasks
+        val beforeLaunchTasks = session.configuration.beforeLaunch
+        if (beforeLaunchTasks.isNotEmpty()) {
+            session.updateState(ExecutionState.RUNNING_TASKS)
+            for ((index, task) in beforeLaunchTasks.withIndex()) {
+                if (session.isStopRequested) {
+                    return ExecutionResult.Cancelled
+                }
+                val description = taskExecutor.getTaskDescription(task)
+                session.emitOutput(
+                    ExecutionOutput.TaskStarted(
+                        taskIndex = index,
+                        taskDescription = description,
+                    ),
+                )
+                val result = taskExecutor.execute(task, workspacePath)
+                val success = result is TaskResult.Success
+                session.emitOutput(
+                    ExecutionOutput.TaskCompleted(
+                        taskIndex = index,
+                        taskDescription = description,
+                        success = success,
+                    ),
+                )
+                if (!success) {
+                    val failure = result as TaskResult.Failure
+                    return ExecutionResult.Failure(
+                        message = "Before-launch task failed: ${failure.message}",
+                        exitCode = failure.exitCode,
+                        phase = ExecutionPhase.BEFORE_LAUNCH,
                     )
-
-                    val result = taskExecutor.execute(task, workspacePath)
-
-                    val success = result is TaskResult.Success
-
-                    session.emitOutput(
-                        ExecutionOutput.TaskCompleted(
-                            taskIndex = index,
-                            taskDescription = description,
-                            success = success,
-                        ),
-                    )
-
-                    if (!success) {
-                        val failure = result as TaskResult.Failure
-                        session.setResult(
-                            ExecutionResult.Failure(
-                                message = "Before-launch task failed: ${failure.message}",
-                                exitCode = failure.exitCode,
-                                phase = ExecutionPhase.BEFORE_LAUNCH,
-                            ),
-                        )
-                        return
-                    }
                 }
             }
-
-            // Check for stop request before main execution
-            if (session.isStopRequested) {
-                session.setResult(ExecutionResult.Cancelled)
-                return
-            }
-
-            // Execute main configuration
-            session.updateState(ExecutionState.RUNNING)
-            session.emitOutput(
-                ExecutionOutput.MainExecutionStarted(session.configuration.name),
-            )
-
-            val result = executeMainConfiguration(session, workspacePath)
-
-            session.emitOutput(ExecutionOutput.ExecutionFinished(result))
-            session.setResult(result)
-        } catch (_: CancellationException) {
-            val result = ExecutionResult.Cancelled
-            session.setResult(result)
-            withContext(NonCancellable) {
-                session.emitOutput(ExecutionOutput.ExecutionFinished(result))
-            }
-        } catch (e: Exception) {
-            val result =
-                ExecutionResult.Failure(
-                    message = e.message ?: "Unknown error",
-                    phase = ExecutionPhase.MAIN,
-                )
-            session.emitOutput(ExecutionOutput.ExecutionFinished(result))
-            session.setResult(result)
-        } finally {
-            cleanup(session.id)
         }
+        // Check for stop request before main execution
+        if (session.isStopRequested) {
+            return ExecutionResult.Cancelled
+        }
+        // Execute main configuration
+        session.updateState(ExecutionState.RUNNING)
+        session.emitOutput(
+            ExecutionOutput.MainExecutionStarted(session.configuration.name),
+        )
+        return executeMainConfiguration(session, workspacePath)
     }
 
     private suspend fun executeMainConfiguration(

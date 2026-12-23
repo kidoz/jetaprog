@@ -31,7 +31,6 @@ import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionService
 import su.kidoz.jetaprog.build.server.TomcatRunner
 import su.kidoz.jetaprog.common.mvi.MviViewModel
 import su.kidoz.jetaprog.configuration.BeforeLaunchTask
-import su.kidoz.jetaprog.configuration.CargoProfileType
 import su.kidoz.jetaprog.configuration.ConfigurationEffect
 import su.kidoz.jetaprog.configuration.ConfigurationId
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
@@ -483,7 +482,7 @@ public class ConfigurationViewModel internal constructor(
             }
 
             is ConfigurationSettings.MesonBuild -> {
-                executeMesonBuild(settings)
+                executeViaOrchestrator(config)
             }
 
             is ConfigurationSettings.CMakeBuild -> {
@@ -491,7 +490,7 @@ public class ConfigurationViewModel internal constructor(
             }
 
             is ConfigurationSettings.MesonRun -> {
-                executeMesonRun(settings)
+                executeViaOrchestrator(config)
             }
 
             is ConfigurationSettings.Python,
@@ -502,19 +501,19 @@ public class ConfigurationViewModel internal constructor(
             }
 
             is ConfigurationSettings.CargoBuild -> {
-                executeCargoBuild(settings)
+                executeViaOrchestrator(config)
             }
 
             is ConfigurationSettings.CargoRun -> {
-                executeCargoRun(settings)
+                executeViaOrchestrator(config)
             }
 
             is ConfigurationSettings.CargoTest -> {
-                executeCargoTest(settings)
+                executeViaOrchestrator(config)
             }
 
             is ConfigurationSettings.CargoClippy -> {
-                executeCargoClippy(settings)
+                executeViaOrchestrator(config)
             }
 
             is ConfigurationSettings.Go -> {
@@ -526,7 +525,7 @@ public class ConfigurationViewModel internal constructor(
             }
 
             is ConfigurationSettings.Node -> {
-                executeNode(config)
+                executeViaOrchestrator(config)
             }
 
             is ConfigurationSettings.Java -> {
@@ -555,7 +554,7 @@ public class ConfigurationViewModel internal constructor(
             }
 
             is ConfigurationSettings.ShellScript -> {
-                executeShellScript(settings)
+                executeViaOrchestrator(config)
             }
 
             is ConfigurationSettings.Compound -> {
@@ -619,145 +618,67 @@ public class ConfigurationViewModel internal constructor(
         }
     }
 
-    /**
-     * Runs a configuration through the execution orchestrator, which knows how to build
-     * its process (used for Spring Boot, whose launch logic lives in core/configuration),
-     * streaming its output to the run panel.
-     */
-    private suspend fun executeViaOrchestrator(config: RunConfiguration): Result<Int> =
-        coroutineScope {
-            prepareExecutionOutput(config.id)
-            val session = executionOrchestrator.execute(config, projectPath)
-            executionSessionId = session.id
-            val outputJob =
-                launch {
-                    session.output.collect { output ->
-                        appendExecutionOutput(output.toRunOutputLine())
-                    }
-                }
-            try {
-                when (val executionResult = session.result.filterNotNull().first()) {
-                    is ExecutionResult.Success -> {
-                        Result.success(executionResult.exitCode)
-                    }
-
-                    is ExecutionResult.Failure -> {
-                        if (executionResult.exitCode >= 0) {
-                            Result.success(executionResult.exitCode)
-                        } else {
-                            Result.failure(IllegalStateException(executionResult.message))
-                        }
-                    }
-
-                    is ExecutionResult.Cancelled -> {
-                        throw CancellationException("Execution cancelled")
-                    }
-                }
-            } finally {
-                outputJob.cancelAndJoin()
-                if (executionSessionId == session.id) executionSessionId = null
+    private suspend fun executeViaOrchestrator(
+        config: RunConfiguration,
+        observe: (ExecutionOutput) -> Unit = {},
+    ): Result<Int> {
+        prepareExecutionOutput(config.id)
+        val session =
+            executionOrchestrator.execute(config, projectPath) { output ->
+                observe(output)
+                appendExecutionOutput(output.toRunOutputLine())
             }
+        executionSessionId = session.id
+        return try {
+            when (val result = session.result.filterNotNull().first()) {
+                is ExecutionResult.Success -> {
+                    Result.success(result.exitCode)
+                }
+
+                is ExecutionResult.Failure -> {
+                    if (result.exitCode >= 0) {
+                        Result.success(result.exitCode)
+                    } else {
+                        Result.failure(IllegalStateException(result.message))
+                    }
+                }
+
+                is ExecutionResult.Cancelled -> {
+                    throw CancellationException("Execution cancelled")
+                }
+            }
+        } finally {
+            if (!session.isCompleted) executionOrchestrator.stop(session.id)
+            if (executionSessionId == session.id) executionSessionId = null
         }
+    }
 
-    private suspend fun executeGo(config: RunConfiguration): Result<Int> =
-        coroutineScope {
-            val settings = config.settings as ConfigurationSettings.Go
-            val accumulator = if (settings.command == GoCommand.TEST) GoTestJsonAccumulator() else null
-            val session = executionOrchestrator.execute(config, projectPath)
-            executionSessionId = session.id
-            val outputJob =
-                accumulator?.let { summaryAccumulator ->
-                    launch {
-                        session.output.collect { output ->
-                            if (output is ExecutionOutput.Stdout) summaryAccumulator.accept(output.line)
-                        }
-                    }
-                }
-
-            val result =
-                try {
-                    when (val executionResult = session.result.filterNotNull().first()) {
-                        is ExecutionResult.Success -> {
-                            Result.success(executionResult.exitCode)
-                        }
-
-                        is ExecutionResult.Failure -> {
-                            if (executionResult.exitCode >= 0) {
-                                Result.success(executionResult.exitCode)
-                            } else {
-                                Result.failure(IllegalStateException(executionResult.message))
-                            }
-                        }
-
-                        is ExecutionResult.Cancelled -> {
-                            throw CancellationException("Go execution cancelled")
-                        }
-                    }
-                } finally {
-                    outputJob?.cancelAndJoin()
-                    if (executionSessionId == session.id) executionSessionId = null
-                }
-
-            accumulator?.summary()?.let { summary ->
-                emitEffect(
-                    ConfigurationEffect.GoTestsFinished(
-                        passed = summary.passed,
-                        failed = summary.failed,
-                        skipped = summary.skipped,
-                        failedPackages = summary.failedPackages,
-                    ),
-                )
+    private suspend fun executeGo(config: RunConfiguration): Result<Int> {
+        val settings = config.settings as ConfigurationSettings.Go
+        val accumulator = if (settings.command == GoCommand.TEST) GoTestJsonAccumulator() else null
+        val result =
+            executeViaOrchestrator(config) { output ->
+                if (output is ExecutionOutput.Stdout) accumulator?.accept(output.line)
             }
-            result
+        accumulator?.summary()?.let { summary ->
+            emitEffect(
+                ConfigurationEffect.GoTestsFinished(
+                    passed = summary.passed,
+                    failed = summary.failed,
+                    skipped = summary.skipped,
+                    failedPackages = summary.failedPackages,
+                ),
+            )
         }
-
-    private suspend fun executeNode(config: RunConfiguration): Result<Int> =
-        coroutineScope {
-            updateState {
-                copy(
-                    outputConfigurationId = config.id,
-                    executionOutput = emptyList(),
-                    lastExecutionExitCode = null,
-                )
-            }
-            val session = executionOrchestrator.execute(config, projectPath)
-            executionSessionId = session.id
-            val outputJob =
-                launch {
-                    session.output.collect { output ->
-                        appendExecutionOutput(output.toRunOutputLine())
-                    }
-                }
-            try {
-                when (val executionResult = session.result.filterNotNull().first()) {
-                    is ExecutionResult.Success -> {
-                        Result.success(executionResult.exitCode)
-                    }
-
-                    is ExecutionResult.Failure -> {
-                        if (executionResult.exitCode >= 0) {
-                            Result.success(executionResult.exitCode)
-                        } else {
-                            Result.failure(IllegalStateException(executionResult.message))
-                        }
-                    }
-
-                    is ExecutionResult.Cancelled -> {
-                        throw CancellationException("Node.js execution cancelled")
-                    }
-                }
-            } finally {
-                outputJob.cancelAndJoin()
-                if (executionSessionId == session.id) executionSessionId = null
-            }
-        }
+        return result
+    }
 
     private suspend fun executeJava(config: RunConfiguration): Result<Int> {
         val settings = config.settings as ConfigurationSettings.Java
         return if (settings.buildTool == JavaBuildTool.GRADLE) {
             executeJavaGradle(config, settings)
         } else {
-            executeJavaProcess(config)
+            executeViaOrchestrator(config)
         }
     }
 
@@ -820,76 +741,6 @@ public class ConfigurationViewModel internal constructor(
         }
     }
 
-    private suspend fun executeJavaProcess(config: RunConfiguration): Result<Int> =
-        coroutineScope {
-            prepareExecutionOutput(config.id)
-            val session = executionOrchestrator.execute(config, projectPath)
-            executionSessionId = session.id
-            val outputJob =
-                launch {
-                    session.output.collect { output ->
-                        appendExecutionOutput(output.toRunOutputLine())
-                    }
-                }
-            try {
-                when (val executionResult = session.result.filterNotNull().first()) {
-                    is ExecutionResult.Success -> {
-                        Result.success(executionResult.exitCode)
-                    }
-
-                    is ExecutionResult.Failure -> {
-                        if (executionResult.exitCode >= 0) {
-                            Result.success(executionResult.exitCode)
-                        } else {
-                            Result.failure(IllegalStateException(executionResult.message))
-                        }
-                    }
-
-                    is ExecutionResult.Cancelled -> {
-                        throw CancellationException("Java execution cancelled")
-                    }
-                }
-            } finally {
-                outputJob.cancelAndJoin()
-                if (executionSessionId == session.id) executionSessionId = null
-            }
-        }
-
-    private suspend fun executeMesonBuild(settings: ConfigurationSettings.MesonBuild): Result<Int> {
-        val command =
-            buildList {
-                add("meson")
-                add("compile")
-                add("-C")
-                add(settings.buildDirectory)
-                settings.target?.let { add(it) }
-                addAll(settings.arguments)
-            }
-
-        return processExecutor
-            .execute(
-                command = command,
-                workingDirectory = projectPath,
-            ).map { it.exitCode }
-    }
-
-    private suspend fun executeMesonRun(settings: ConfigurationSettings.MesonRun): Result<Int> {
-        val executablePath = "$projectPath/${settings.buildDirectory}/${settings.executable}"
-
-        val command =
-            buildList {
-                add(executablePath)
-                addAll(settings.programArguments)
-            }
-
-        return processExecutor
-            .execute(
-                command = command,
-                workingDirectory = settings.workingDirectory ?: projectPath,
-                environment = settings.environment,
-            ).map { it.exitCode }
-    }
-
     private suspend fun executeApplication(settings: ConfigurationSettings.Application): Result<Int> {
         val config =
             ProcessConfig(
@@ -927,30 +778,6 @@ public class ConfigurationViewModel internal constructor(
         }
     }
 
-    private suspend fun executeShellScript(settings: ConfigurationSettings.ShellScript): Result<Int> {
-        val command =
-            if (settings.isFile) {
-                buildList {
-                    settings.interpreter?.let { add(it) } ?: add("/bin/sh")
-                    add(settings.script)
-                    addAll(settings.arguments)
-                }
-            } else {
-                buildList {
-                    settings.interpreter?.let { add(it) } ?: add("/bin/sh")
-                    add("-c")
-                    add(settings.script)
-                }
-            }
-
-        return processExecutor
-            .execute(
-                command = command,
-                workingDirectory = settings.workingDirectory ?: projectPath,
-                environment = settings.environment,
-            ).map { it.exitCode }
-    }
-
     private suspend fun executeCompound(settings: ConfigurationSettings.Compound): Result<Int> =
         coroutineScope {
             require(settings.configurationIds.isNotEmpty()) { "Choose at least one configuration." }
@@ -985,145 +812,26 @@ public class ConfigurationViewModel internal constructor(
             Result.success(0)
         }
 
-    private suspend fun executeCargoBuild(settings: ConfigurationSettings.CargoBuild): Result<Int> {
-        val command =
-            buildList {
-                add("cargo")
-                add("build")
-                if (settings.profile == CargoProfileType.RELEASE) add("--release")
-                settings.target?.let { add("--target=$it") }
-                if (settings.features.isNotEmpty()) add("--features=${settings.features.joinToString(",")}")
-                if (settings.allFeatures) add("--all-features")
-                if (settings.noDefaultFeatures) add("--no-default-features")
-                settings.packageName?.let { add("--package=$it") }
-            }
-
-        return processExecutor
-            .execute(
-                command = command,
-                workingDirectory = settings.workingDirectory ?: projectPath,
-                environment = settings.environment,
-            ).map { it.exitCode }
-    }
-
-    private suspend fun executeCargoRun(settings: ConfigurationSettings.CargoRun): Result<Int> {
-        val command =
-            buildList {
-                add("cargo")
-                add("run")
-                if (settings.profile == CargoProfileType.RELEASE) add("--release")
-                settings.bin?.let { add("--bin=$it") }
-                settings.example?.let { add("--example=$it") }
-                if (settings.features.isNotEmpty()) add("--features=${settings.features.joinToString(",")}")
-                if (settings.programArguments.isNotEmpty()) {
-                    add("--")
-                    addAll(settings.programArguments)
-                }
-            }
-
-        return processExecutor
-            .execute(
-                command = command,
-                workingDirectory = settings.workingDirectory ?: projectPath,
-                environment = settings.environment,
-            ).map { it.exitCode }
-    }
-
-    private suspend fun executeCargoTest(settings: ConfigurationSettings.CargoTest): Result<Int> {
-        val command =
-            buildList {
-                add("cargo")
-                add("test")
-                if (settings.profile == CargoProfileType.RELEASE) add("--release")
-                settings.packageName?.let { add("--package=$it") }
-                if (settings.lib) add("--lib")
-                if (settings.doc) add("--doc")
-                settings.testName?.let { add(it) }
-                if (settings.nocapture || settings.testArguments.isNotEmpty()) {
-                    add("--")
-                    if (settings.nocapture) add("--nocapture")
-                    addAll(settings.testArguments)
-                }
-            }
-
-        return processExecutor
-            .execute(
-                command = command,
-                workingDirectory = settings.workingDirectory ?: projectPath,
-                environment = settings.environment,
-            ).map { it.exitCode }
-    }
-
-    private suspend fun executeCargoClippy(settings: ConfigurationSettings.CargoClippy): Result<Int> {
-        val command =
-            buildList {
-                add("cargo")
-                add("clippy")
-                if (settings.fix) add("--fix")
-                settings.packageName?.let { add("--package=$it") }
-                if (settings.allTargets) add("--all-targets")
-                if (settings.denyWarnings) {
-                    add("--")
-                    add("-D")
-                    add("warnings")
-                }
-            }
-
-        return processExecutor
-            .execute(
-                command = command,
-                workingDirectory = settings.workingDirectory ?: projectPath,
-                environment = settings.environment,
-            ).map { it.exitCode }
-    }
-
-    private suspend fun executeDotNet(config: RunConfiguration): Result<Int> =
-        coroutineScope {
-            prepareExecutionOutput(config.id)
-            val session = executionOrchestrator.execute(config, projectPath)
-            executionSessionId = session.id
-            val build = config.settings as? ConfigurationSettings.DotNetBuild
-            val diagnostics = mutableSetOf<MsBuildDiagnostic>()
-            val directory = build?.workingDirectory ?: projectPath
-            val outputJob =
-                launch {
-                    session.output.collect { output ->
-                        if (build != null && diagnostics.size < 500) {
-                            val line =
-                                when (output) {
-                                    is ExecutionOutput.Stdout -> output.line
-                                    is ExecutionOutput.Stderr -> output.line
-                                    else -> ""
-                                }
-                            MsBuildDiagnostics.parse(line, directory)?.let { diagnostics.add(it) }
+    private suspend fun executeDotNet(config: RunConfiguration): Result<Int> {
+        val build = config.settings as? ConfigurationSettings.DotNetBuild
+        val diagnostics = mutableSetOf<MsBuildDiagnostic>()
+        val directory = build?.workingDirectory ?: projectPath
+        return try {
+            executeViaOrchestrator(config) { output ->
+                if (build != null && diagnostics.size < 500) {
+                    val line =
+                        when (output) {
+                            is ExecutionOutput.Stdout -> output.line
+                            is ExecutionOutput.Stderr -> output.line
+                            else -> ""
                         }
-                        appendExecutionOutput(output.toRunOutputLine())
-                    }
+                    MsBuildDiagnostics.parse(line, directory)?.let { diagnostics.add(it) }
                 }
-            try {
-                when (val executionResult = session.result.filterNotNull().first()) {
-                    is ExecutionResult.Success -> {
-                        Result.success(executionResult.exitCode)
-                    }
-
-                    is ExecutionResult.Failure -> {
-                        if (executionResult.exitCode >= 0) {
-                            Result.success(executionResult.exitCode)
-                        } else {
-                            Result.failure(IllegalStateException(executionResult.message))
-                        }
-                    }
-
-                    is ExecutionResult.Cancelled -> {
-                        throw CancellationException(".NET execution cancelled")
-                    }
-                }
-            } finally {
-                outputJob.cancelAndJoin()
-                if (build != null) dotNetBuildFinished(diagnostics.toList())
-                if (executionSessionId == session.id) executionSessionId = null
             }
+        } finally {
+            if (build != null) dotNetBuildFinished(diagnostics.toList())
         }
+    }
 
     private fun startServer(
         config: RunConfiguration,
@@ -1232,8 +940,10 @@ public class ConfigurationViewModel internal constructor(
         log: (String) -> Unit,
     ) = coroutineScope {
         // Prerequisites were already executed above, including nested configuration references.
-        val session = executionOrchestrator.execute(target.copy(beforeLaunch = emptyList()), projectPath)
-        val output = launch { session.output.collect { log(it.toRunOutputLine().text) } }
+        val session =
+            executionOrchestrator.execute(target.copy(beforeLaunch = emptyList()), projectPath) {
+                log(it.toRunOutputLine().text)
+            }
         try {
             when (val result = session.result.filterNotNull().first()) {
                 is ExecutionResult.Success -> {
@@ -1252,7 +962,6 @@ public class ConfigurationViewModel internal constructor(
             }
         } finally {
             if (!session.isCompleted) executionOrchestrator.stop(session.id)
-            output.cancelAndJoin()
         }
     }
 

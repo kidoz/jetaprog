@@ -44,6 +44,9 @@ public class ExecutionSession(
     /** The configuration being executed. */
     public val configuration: RunConfiguration,
 ) : Disposable {
+    // Installed before launch. The replay cache is only for late observers.
+    internal var onOutput: ((ExecutionOutput) -> Unit)? = null
+
     private val _state = MutableStateFlow(ExecutionState.PENDING)
     private val _output = MutableSharedFlow<ExecutionOutput>(replay = 100)
     private val _result = MutableStateFlow<ExecutionResult?>(null)
@@ -99,6 +102,7 @@ public class ExecutionSession(
      */
     internal suspend fun emitOutput(executionOutput: ExecutionOutput) {
         if (!disposed) {
+            onOutput?.invoke(executionOutput)
             _output.emit(executionOutput)
         }
     }
@@ -119,17 +123,18 @@ public class ExecutionSession(
      */
     internal fun setResult(executionResult: ExecutionResult) {
         if (!disposed) {
-            _result.value = executionResult
             _state.value =
                 when (executionResult) {
                     is ExecutionResult.Success -> ExecutionState.COMPLETED
                     is ExecutionResult.Failure -> ExecutionState.FAILED
                     is ExecutionResult.Cancelled -> ExecutionState.STOPPED
                 }
+            _result.value = executionResult
         }
     }
 
     override fun dispose() {
+        onOutput = null
         disposed = true
         stopRequested = true
     }
