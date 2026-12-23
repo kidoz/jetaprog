@@ -4,6 +4,10 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import su.kidoz.jetaprog.lint.config.LintConfiguration
 import su.kidoz.jetaprog.lint.engine.DefaultLintContext
+import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessConfig
+import su.kidoz.jetaprog.platform.process.ProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessResult
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -11,6 +15,38 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class MypyOutputParserTest {
+    @Test
+    fun largeBufferUsesAPrivateShadowFile() =
+        runBlocking {
+            val source = "x: int = 'a'\n#" + "x".repeat(200 * 1024)
+            var shadow: File? = null
+            val executor =
+                object : ProcessExecutor by JvmProcessExecutor() {
+                    override suspend fun executeRaw(config: ProcessConfig): Result<ProcessResult> {
+                        if ("--version" in config.command) return Result.success(ProcessResult(0, "mypy", ""))
+                        assertTrue(config.command.none { it.length > 4096 })
+                        assertTrue("-I" in config.command)
+                        val index = config.command.indexOf("--shadow-file")
+                        assertTrue(index >= 0)
+                        shadow = File(config.command[index + 2])
+                        assertEquals(source, shadow.readText())
+                        return Result.success(ProcessResult(1, "sample.py:1:1: error: Incompatible types", ""))
+                    }
+                }
+            val provider = MypyLintProvider({ "python" }, { MypyLintOptions(enabled = true) }, executor = executor)
+            val context =
+                DefaultLintContext(File("sample.py").toURI().toString(), "python", source, LintConfiguration.DEFAULT)
+            assertEquals(
+                1,
+                provider
+                    .getRules()
+                    .single()
+                    .check(context)
+                    .size,
+            )
+            assertTrue(shadow?.exists() == false)
+        }
+
     @Test
     fun parsesErrorsWarningsCodesAndIgnoresNotes() {
         val out =
@@ -38,7 +74,8 @@ class MypyLintProviderLiveTest {
         try {
             val file = File(dir, "sample.py")
             val code = "def add(a: int) -> int:\n    return a\n\nx: str = add(1)\n"
-            file.writeText(code)
+            file.writeText("x = 0")
+            val buffer = code + "#" + "x".repeat(200 * 1024)
             val provider =
                 MypyLintProvider(
                     pythonForDocument = { python },
@@ -49,7 +86,7 @@ class MypyLintProviderLiveTest {
             runBlocking {
                 val results =
                     rule.check(
-                        DefaultLintContext(file.toURI().toString(), "python", code, LintConfiguration.DEFAULT),
+                        DefaultLintContext(file.toURI().toString(), "python", buffer, LintConfiguration.DEFAULT),
                     )
                 assertTrue(
                     results.any { "Incompatible types" in it.message },
@@ -70,7 +107,7 @@ class MypyLintProviderLiveTest {
                 assertTrue(
                     disabled
                         .check(
-                            DefaultLintContext(file.toURI().toString(), "python", code, LintConfiguration.DEFAULT),
+                            DefaultLintContext(file.toURI().toString(), "python", buffer, LintConfiguration.DEFAULT),
                         ).isEmpty(),
                 )
             }

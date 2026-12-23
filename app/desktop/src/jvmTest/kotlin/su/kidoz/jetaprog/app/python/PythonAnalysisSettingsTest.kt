@@ -26,6 +26,22 @@ import kotlin.test.assertTrue
 
 class PythonAnalysisSettingsTest {
     @Test
+    fun projectSettingsCannotEnableMypy() {
+        val root = Files.createTempDirectory("python-options").toFile()
+        try {
+            val file = root.resolve(".jetaprog/python-analysis.json")
+            file.parentFile.mkdirs()
+            file.writeText("""{"mypyEnabled":true,"mypyExtraArgs":"--strict","pyrightTypeCheckingMode":"basic"}""")
+            assertEquals(
+                PythonAnalysisSettings(pyrightTypeCheckingMode = "basic"),
+                PythonAnalysisSettingsStore(root.path).load(),
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun buildsPyrightSettingsAndMergesExtraPaths() {
         val cfg =
             PythonAnalysisSettings(

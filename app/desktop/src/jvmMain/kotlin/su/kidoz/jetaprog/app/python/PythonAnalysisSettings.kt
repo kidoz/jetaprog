@@ -2,7 +2,10 @@ package su.kidoz.jetaprog.app.python
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import su.kidoz.jetaprog.app.agent.projectUserData
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 @Serializable
 internal data class PythonAnalysisSettings(
@@ -53,21 +56,47 @@ internal class PythonAnalysisSettingsStore(
 
     private val file: File get() = File(File(projectRoot, ".jetaprog"), "python-analysis.json")
 
-    fun load(): PythonAnalysisSettings =
+    private val personal =
+        projectUserData(projectRoot)
+            .resolve("mypy.json")
+            .canonicalFile
+            .takeUnless { it.startsWith(File(projectRoot).canonicalFile) }
+
+    fun load(ignored: () -> Unit = {}): PythonAnalysisSettings {
+        val project = read(file)
+        if (project.mypyEnabled || project.mypyExtraArgs.isNotEmpty()) ignored()
+        val user = personal?.let(::read) ?: PythonAnalysisSettings()
+        return project.copy(mypyEnabled = user.mypyEnabled, mypyExtraArgs = user.mypyExtraArgs)
+    }
+
+    private fun read(source: File): PythonAnalysisSettings =
         runCatching {
-            if (!file.isFile) return PythonAnalysisSettings()
-            json.decodeFromString(PythonAnalysisSettings.serializer(), file.readText())
+            if (!source.isFile) return PythonAnalysisSettings()
+            json.decodeFromString(PythonAnalysisSettings.serializer(), source.readText())
         }.getOrDefault(PythonAnalysisSettings())
 
     fun save(settings: PythonAnalysisSettings): Boolean =
         runCatching {
-            file.parentFile?.mkdirs()
-            val temp = File(file.parentFile, "python-analysis.json.tmp")
-            temp.writeText(json.encodeToString(PythonAnalysisSettings.serializer(), settings))
-            if (!temp.renameTo(file)) {
-                temp.copyTo(file, overwrite = true)
-                temp.delete()
-            }
+            val user = requireNotNull(personal)
+            write(
+                user,
+                PythonAnalysisSettings(mypyEnabled = settings.mypyEnabled, mypyExtraArgs = settings.mypyExtraArgs),
+            )
+            write(file, settings.copy(mypyEnabled = false, mypyExtraArgs = ""))
             true
         }.getOrDefault(false)
+
+    private fun write(
+        target: File,
+        settings: PythonAnalysisSettings,
+    ) {
+        Files.createDirectories(target.parentFile.toPath())
+        val temp = Files.createTempFile(target.parentFile.toPath(), "python-analysis-", ".tmp")
+        try {
+            Files.writeString(temp, json.encodeToString(PythonAnalysisSettings.serializer(), settings))
+            Files.move(temp, target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temp)
+        }
+    }
 }

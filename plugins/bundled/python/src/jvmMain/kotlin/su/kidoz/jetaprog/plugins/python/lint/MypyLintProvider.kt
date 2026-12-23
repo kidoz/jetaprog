@@ -1,5 +1,8 @@
 package su.kidoz.jetaprog.plugins.python.lint
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
@@ -14,6 +17,7 @@ import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 
 /** Options for running mypy alongside Pyright. */
@@ -57,31 +61,43 @@ private class MypyTypeRule(
                 srcDir.path.takeIf { srcDir.isDirectory },
             ).distinct()
 
-        val args =
-            options.extraArgs +
-                listOf(
-                    "--show-column-numbers",
-                    "--no-error-summary",
-                    "--no-color-output",
-                    "--follow-imports=silent",
-                    "--cache-dir",
-                    File(root, ".mypy_cache").path,
-                    "-c",
-                    context.content,
-                )
         val result =
-            executor
-                .executeRaw(
-                    ProcessConfig(
-                        command = listOf(python, "-m", "mypy") + args,
-                        workingDirectory = root,
-                        environment = mapOf("MYPYPATH" to searchPaths.joinToString(File.pathSeparator)),
-                        timeoutMillis = 45_000L,
-                        standardInput = "",
-                        redirectErrorStream = true,
-                    ),
-                ).getOrNull() ?: return emptyList()
-        if (result.exitCode !in 0..1) return emptyList()
+            withContext(Dispatchers.IO) {
+                val shadow = Files.createTempFile("jetaprog-mypy-", ".py")
+                try {
+                    Files.writeString(shadow, context.content)
+                    val args =
+                        options.extraArgs +
+                            listOf(
+                                "--show-column-numbers",
+                                "--no-error-summary",
+                                "--no-color-output",
+                                "--follow-imports=silent",
+                                "--cache-dir",
+                                File(root, ".mypy_cache").path,
+                                "--shadow-file",
+                                path,
+                                shadow.toString(),
+                                path,
+                            )
+                    executor.executeRaw(
+                        ProcessConfig(
+                            command = listOf(python, "-I", "-m", "mypy") + args,
+                            workingDirectory = root,
+                            environment = mapOf("MYPYPATH" to searchPaths.joinToString(File.pathSeparator)),
+                            timeoutMillis = 45_000L,
+                            standardInput = "",
+                            redirectErrorStream = true,
+                        ),
+                    )
+                } finally {
+                    Files.deleteIfExists(shadow)
+                }
+            }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                return failure(error.message ?: "Process failed")
+            }
+        if (result.exitCode !in 0..1) return failure(result.stdout.take(300).ifBlank { "Exit code ${result.exitCode}" })
 
         val lines = context.content.lines()
         return MypyOutputParser.parse(result.stdout).mapNotNull { diag ->
@@ -99,6 +115,15 @@ private class MypyTypeRule(
         }
     }
 
+    private fun failure(reason: String) =
+        listOf(
+            createResult(
+                message = "mypy could not complete its checks. $reason",
+                range = TextRange(TextPosition(0, 0), TextPosition(0, 0)),
+                severity = LintSeverity.WARNING,
+            ),
+        )
+
     private suspend fun mypyAvailable(python: String): Boolean {
         val now = System.currentTimeMillis()
         availability[python]?.let { (at, ok) ->
@@ -108,7 +133,7 @@ private class MypyTypeRule(
             executor
                 .executeRaw(
                     ProcessConfig(
-                        listOf(python, "-m", "mypy", "--version"),
+                        listOf(python, "-I", "-m", "mypy", "--version"),
                         timeoutMillis = 10_000L,
                         standardInput = "",
                     ),

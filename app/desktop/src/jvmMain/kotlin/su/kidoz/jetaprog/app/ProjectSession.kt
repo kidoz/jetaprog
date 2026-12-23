@@ -886,7 +886,7 @@ public class ProjectSession(
                     mypyOptionsFor = {
                         val config = pythonAnalysisSettings.value
                         su.kidoz.jetaprog.plugins.python.lint.MypyLintOptions(
-                            config.mypyEnabled,
+                            config.mypyEnabled && workspaceTrust.trusted,
                             su.kidoz.jetaprog.app.python
                                 .mypyExtraArgsList(config.mypyExtraArgs),
                         )
@@ -1314,7 +1314,14 @@ public class ProjectSession(
         PythonEnvironments(projectPath, fileSystem, processes, trusted = { workspaceTrust.trusted })
     }
     internal val pythonAnalysisSettings =
-        MutableStateFlow(PythonAnalysisSettingsStore(projectPath).load())
+        MutableStateFlow(
+            PythonAnalysisSettingsStore(projectPath).load {
+                notificationCenter.warning(
+                    title = "Python analysis",
+                    message = "Project mypy options were ignored. Enable mypy in the Python panel.",
+                )
+            },
+        )
     private val pythonServers: PythonServers by lazy {
         PythonServers(languageRegistry, pythonEnvironments, projectPlugins.idleMillis) { pythonAnalysisSettings.value }
     }
@@ -1480,7 +1487,10 @@ public class ProjectSession(
     }
 
     internal fun updatePythonAnalysisSettings(next: PythonAnalysisSettings) {
-        PythonAnalysisSettingsStore(projectPath).save(next)
+        if (!PythonAnalysisSettingsStore(projectPath).save(next)) {
+            notificationCenter.error(title = "Python analysis", message = "Could not save Python analysis settings.")
+            return
+        }
         pythonAnalysisSettings.value = next
         pythonServers.refresh()
         tools.value?.dispatch(PythonIntent.Refresh)
