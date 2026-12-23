@@ -708,6 +708,18 @@ public class AgentSessionViewModel(
                 organizeTask(intent.recordId) { it.copy(archived = intent.archived) }
             }
 
+            is AgentIntent.SetTranscriptContext -> {
+                sendMutex.withLock {
+                    _state.update { state ->
+                        val saved = state.restoration as? SessionRestoration.TranscriptOnly ?: return@update state
+                        if (state.activeRecordId != intent.recordId || saved.agentId != activeLaunch.id) {
+                            return@update state
+                        }
+                        state.copy(restoration = saved.copy(includeTranscript = intent.include))
+                    }
+                }
+            }
+
             is AgentIntent.RestoreSession -> {
                 val recordId = intent.recordId
                 leaveRunningChat(AgentSwitchPrompt(recordId, canOpenWorktree())) { restoreSession(recordId) }
@@ -1730,7 +1742,7 @@ public class AgentSessionViewModel(
                 ?: return false
         try {
             val body = promptWithContext(wirePrompt ?: text, attachments, javaLevels)
-            val wireText = promptWithInstructions(instructions, body)
+            val wireText = promptWithInstructions(instructions, claim.transcript + body)
             val result =
                 if (images.isEmpty()) {
                     claim.client.promptText(claim.sessionId, wireText)
@@ -1854,6 +1866,7 @@ public class AgentSessionViewModel(
             if (!ensureConnected()) return null
             val acpClient = client ?: return null
             val draftOwner = recordId
+            val transcript = _state.value.transcriptContext(activeLaunch.id)
             val activeSession = ensureSession(acpClient) ?: return null
             if (!canDeliverQueued(queuedId, expectedQueueVersion)) return null
             if (!captureWorkspaceBaseline() || !canDeliverQueued(queuedId, expectedQueueVersion)) return null
@@ -1871,6 +1884,7 @@ public class AgentSessionViewModel(
                 attachments.map(::chipLabel) +
                     images.map { it.label } +
                     listOfNotNull(
+                        "Transcript".takeIf { transcript.isNotEmpty() },
                         instructionChip(attachments, includeInstructions),
                         "Java levels".takeIf { includeJavaLevels },
                     )
@@ -1901,7 +1915,7 @@ public class AgentSessionViewModel(
             }
             rememberDraft()
             persistConversation()
-            return TurnClaim(acpClient, activeSession, generation)
+            return TurnClaim(acpClient, activeSession, generation, transcript)
         } finally {
             sendMutex.unlock()
         }
@@ -3690,7 +3704,7 @@ public class AgentSessionViewModel(
         rememberDraft()
         saveNavigation()
         if (!prepareRestoredAgent(record)) {
-            transcriptOnly(agentUnavailableNotice(agentLabel(record.agentId)))
+            transcriptOnly(agentUnavailableNotice(agentLabel(record.agentId)), agentId = null)
             return
         }
         if (record.agentSessionId == null) {
@@ -3828,10 +3842,13 @@ public class AgentSessionViewModel(
         }
     }
 
-    private fun transcriptOnly(reason: String) {
+    private fun transcriptOnly(
+        reason: String,
+        agentId: String? = activeLaunch.id,
+    ) {
         sessionId = null
         clearSessionSurface()
-        _state.update { it.copy(restoration = SessionRestoration.TranscriptOnly(reason)) }
+        _state.update { it.copy(restoration = SessionRestoration.TranscriptOnly(reason, agentId = agentId)) }
     }
 
     // ------------------------------------------------------------------------
@@ -6086,6 +6103,7 @@ public class AgentSessionViewModel(
         val client: AcpClient,
         val sessionId: String,
         val generation: Int,
+        val transcript: String,
     )
 
     /**

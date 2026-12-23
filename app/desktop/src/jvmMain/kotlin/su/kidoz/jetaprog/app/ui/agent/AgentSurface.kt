@@ -349,9 +349,17 @@ internal fun AgentSurfaceContent(
             )
             AgentWorkspaceContext(state.workspacePath)
             state.restoration?.let { restoration ->
-                AgentRestorationNotice(restoration) {
-                    state.activeRecordId?.let { dispatch(AgentIntent.RestoreSession(it)) }
-                }
+                val id = state.activeRecordId
+                AgentRestorationNotice(
+                    restoration,
+                    onResume = { id?.let { dispatch(AgentIntent.RestoreSession(it)) } },
+                    onTranscript =
+                        if (id == null) {
+                            null
+                        } else {
+                            { include -> dispatch(AgentIntent.SetTranscriptContext(id, include)) }
+                        },
+                )
             }
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -548,6 +556,7 @@ private fun AgentStatusMessage(
 internal fun AgentRestorationNotice(
     restoration: SessionRestoration,
     onResume: () -> Unit = {},
+    onTranscript: ((Boolean) -> Unit)? = null,
 ) {
     val colors = LocalIntelliJColors.current
     val (message, dotColor) =
@@ -565,7 +574,11 @@ internal fun AgentRestorationNotice(
             }
 
             is SessionRestoration.TranscriptOnly -> {
-                "Transcript only. ${restoration.reason} Your next message starts a new chat." to colors.warning
+                if (restoration.includeTranscript) {
+                    "Your next message starts a new chat with recent transcript text." to colors.accent
+                } else {
+                    "Transcript only. ${restoration.reason} Your next message starts a new chat." to colors.warning
+                }
             }
         }
     Column(modifier = Modifier.fillMaxWidth().background(colors.surface)) {
@@ -584,6 +597,15 @@ internal fun AgentRestorationNotice(
                     text = message,
                     color = colors.textSecondary,
                     fontSize = 11.5.sp,
+                )
+            }
+            if (restoration is SessionRestoration.TranscriptOnly &&
+                restoration.agentId != null && onTranscript != null
+            ) {
+                IntelliJButton(
+                    if (restoration.includeTranscript) "Exclude transcript" else "Include transcript",
+                    onClick = { onTranscript(!restoration.includeTranscript) },
+                    modifier = Modifier.agentFocusRing(RoundedCornerShape(Dimensions.cornerRadius.dp)),
                 )
             }
             if (restoration == SessionRestoration.Pending) {

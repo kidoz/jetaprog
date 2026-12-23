@@ -152,7 +152,11 @@ internal fun AgentContextInspectorContent(
                     ContextText(
                         when (state.restoration) {
                             is SessionRestoration.TranscriptOnly -> {
-                                "Saved transcript only. Sending starts a fresh agent conversation."
+                                if (state.restoration.includeTranscript) {
+                                    "New chat with up to 32,000 characters of recent transcript text."
+                                } else {
+                                    "Saved transcript only. Sending starts a fresh agent conversation."
+                                }
                             }
 
                             SessionRestoration.Pending -> {

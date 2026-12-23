@@ -52,6 +52,7 @@ class AgentSessionRestorationUiTest {
     @Test
     fun transcriptOnlyExplainsThatTheNextMessageStartsANewChat() {
         for (dark in listOf(true, false)) {
+            val intents = mutableListOf<AgentIntent>()
             runComposeUiTest {
                 setContent {
                     JetaProgTheme(darkTheme = dark) {
@@ -61,14 +62,22 @@ class AgentSessionRestorationUiTest {
                                     restoredState(
                                         SessionRestoration.TranscriptOnly(
                                             "This agent does not support resuming saved conversations.",
+                                            agentId = "claude",
                                         ),
-                                    ),
-                                dispatch = {},
+                                    ).copy(activeRecordId = "saved"),
+                                dispatch = { intents += it },
                                 showRail = false,
                             )
                         }
                     }
                 }
+                onNodeWithText(
+                    "Include transcript",
+                ).assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+                assertEquals(
+                    listOf(AgentIntent.SetTranscriptContext("saved", true)),
+                    intents.filterIsInstance<AgentIntent.SetTranscriptContext>(),
+                )
                 onNodeWithText(
                     "Transcript only. This agent does not support resuming saved conversations. Your next message starts a new chat.",
                 ).assertIsDisplayed()

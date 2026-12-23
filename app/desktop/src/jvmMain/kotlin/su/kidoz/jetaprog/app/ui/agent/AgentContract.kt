@@ -37,6 +37,10 @@ public sealed interface SessionRestoration {
     public data class TranscriptOnly(
         /** Why the agent context could not be restored. */
         val reason: String,
+        /** Include recent visible text once when sending to a fresh session. */
+        val includeTranscript: Boolean = false,
+        /** Agent eligible to receive this transcript, or null if unavailable. */
+        val agentId: String? = null,
     ) : SessionRestoration
 }
 
@@ -1110,6 +1114,12 @@ public sealed interface AgentIntent {
      */
     public data class RestoreSession(
         val recordId: String,
+    ) : AgentIntent
+
+    /** Choose whether to include recent text from this record in the next new chat. */
+    public data class SetTranscriptContext(
+        val recordId: String,
+        val include: Boolean,
     ) : AgentIntent
 
     /** Stop the running agent and continue the switch described by [AgentUiState.switchPrompt]. */

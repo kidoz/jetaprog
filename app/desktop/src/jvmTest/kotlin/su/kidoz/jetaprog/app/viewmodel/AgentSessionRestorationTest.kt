@@ -39,6 +39,7 @@ import su.kidoz.jetaprog.app.agent.AgentTaskNavigation
 import su.kidoz.jetaprog.app.mcp.McpConnections
 import su.kidoz.jetaprog.app.ui.agent.AgentConnection
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
+import su.kidoz.jetaprog.app.ui.agent.AgentUiState
 import su.kidoz.jetaprog.app.ui.agent.Block
 import su.kidoz.jetaprog.app.ui.agent.EditorSnippet
 import su.kidoz.jetaprog.app.ui.agent.SessionRestoration
@@ -686,6 +687,60 @@ class AgentSessionRestorationTest {
             assertEquals(2, records.size)
             assertEquals(record, records.single { it.id == record.id })
             assertEquals("new-1", records.single { it.id != record.id }.agentSessionId)
+        }
+
+    @Test
+    fun transcriptContextOmitsOlderTextAndPrivateBlocks() {
+        val saved = SessionRestoration.TranscriptOnly("Unavailable", includeTranscript = true, agentId = "claude")
+        val state =
+            AgentUiState(
+                restoration = saved,
+                turns =
+                    listOf(
+                        Turn.User("u", "Oldest" + "a".repeat(32_000), ""),
+                        Turn.Agent(
+                            "a",
+                            "",
+                            listOf(Block.Text("1", "Hidden", thought = true), Block.Text("2", "Recent")),
+                        ),
+                    ),
+            )
+        val context = state.transcriptContext("claude")
+        assertTrue("Recent" in context)
+        assertFalse("Oldest" in context)
+        assertFalse("Hidden" in context)
+        assertEquals("", state.copy(restoration = saved.copy(includeTranscript = false)).transcriptContext("claude"))
+        assertEquals("", state.transcriptContext("codex"))
+    }
+
+    @Test
+    fun failedResumeCanIncludeTranscriptOnceWithoutReplacingTheOriginal() =
+        runTest {
+            val record = savedRecord()
+            history.save(record)
+            val agent = RestoringAgentTransport(rejectLoad = true)
+            val vm = viewModel(agent)
+            vm.dispatch(AgentIntent.RestoreSession(record.id))
+            runCurrent()
+            vm.dispatch(AgentIntent.SetTranscriptContext("another", true))
+            runCurrent()
+            assertFalse(assertIs<SessionRestoration.TranscriptOnly>(vm.state.value.restoration).includeTranscript)
+            vm.dispatch(AgentIntent.SetTranscriptContext(record.id, true))
+            runCurrent()
+            assertEquals(listOf("initialize", "session/load"), agent.methods)
+            vm.dispatch(AgentIntent.Send("Follow up"))
+            runCurrent()
+            vm.dispatch(AgentIntent.Send("Next turn"))
+            runCurrent()
+            val prompts = agent.requests.filter { it["method"]?.jsonPrimitive?.content == "session/prompt" }
+            assertEquals(2, prompts.size)
+            val first = prompts.first().toString()
+            assertTrue(first.indexOf("Old question") >= 0)
+            assertTrue(first.indexOf("Old answer") > first.indexOf("Old question"))
+            assertTrue(first.indexOf("Follow up") > first.indexOf("Old answer"))
+            assertFalse(prompts.last().toString().contains("Old answer"))
+            assertEquals(listOf("Follow up", "New answer", "Next turn", "New answer"), transcript(vm))
+            assertEquals(record, history.list().single { it.id == record.id })
         }
 
     @Test
