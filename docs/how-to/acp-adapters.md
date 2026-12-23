@@ -12,7 +12,7 @@ an adapter with npm or resends a submitted prompt on a different backend.
 | Codex | Built-in adapter for `codex app-server` | Install and sign in to the Codex CLI. |
 | Kimi | `kimi acp` | Run `kimi login` if asked to authenticate. |
 | Grok | `grok agent stdio` | Sign in through the Grok CLI. |
-| ZCode preview | Built-in adapter for `zcode app-server --stdio` | Set up a working model in ZCode. See the bundle requirements below. |
+| ZCode | ZCode Desktop’s bundled runtime or `zcode app-server --stdio` | Configure a compatible model in ZCode. See [ZCode Desktop](#zcode-desktop). |
 
 Claude Code and Codex stream replies and tool progress, accept images, forward
 stdio and HTTP MCP settings, and support cancellation. They use the CLI's login.
@@ -35,30 +35,58 @@ JetaProg checks the capabilities reported by each CLI at connection time.
 Kimi History also checks the selected CLI for terminal conversations in this
 checkout. Grok 2.0.25 supports loading sessions and omits provider deletion.
 
-## ZCode preview
+## ZCode Desktop
 
-Use the ZCode CLI on `PATH` or set `ZCODE_BIN` to an absolute CLI or
-`zcode.cjs` path. Avoid pointing it to the graphical launcher. JetaProg
-also checks the standard macOS desktop bundle, `/opt/ZCode` on Linux and
-the Programs or Program Files installation on Windows. The desktop bundle
-needs Node.js on `PATH` and the matching bundled provider configuration.
-The tested setup used macOS arm64, ZCode Desktop 4.2.1, CLI 0.18.4 and
-Node.js 26.15.1.
+1. Install ZCode Desktop and set up a provider and default model there.
+2. Open the agent menu in JetaProg. Select **ZCode**. The detail line shows
+   **ZCode Desktop** with the executable path or **ZCode CLI** for a separate CLI.
+3. Start a chat or choose **History → ZCode** to resume a saved conversation
+   for the current checkout. Change **Model** or **Reasoning effort** between
+   turns. The available choices come from ZCode.
 
-Select a model in ZCode. The adapter verifies **Build** permissions at
-creation, resume and before each prompt. ZCode executes tools under its own
-policy and forwards requests for approval to the IDE. An IDE approval grants
-one use. Existing ZCode rules can affect which actions prompt. If a chat uses
-another mode, switch it to Build in ZCode or start a new chat. The adapter
-never requests unrestricted execution.
+On macOS, JetaProg checks `/Applications` and your personal `Applications`
+folder. With ZCode Desktop 4.2.1 on Apple silicon, the app provides its own
+runtime, CLI 0.18.4 and provider configuration. You can leave the ZCode window
+closed. You do not need to install Node.js or an ACP bridge separately.
 
-The preview supports text, file links, streaming, Stop, tool progress, MCP
-and replay of visible messages from persisted sessions in this checkout.
-ZCode can discard empty sessions on exit. Images, provider deletion and
-account-specific runtime header requests are unavailable. If your account
-requires additional authorization through the desktop host, use a CLI-compatible
-provider configuration. Check your MCP settings after connecting as ZCode can
-use the supplied servers in place of its own list.
+JetaProg starts a separate background process for the checkout. It can resume
+persisted sessions visible to the bundled CLI under the same user profile.
+Finish work in the other client before resuming here. A live Desktop tab,
+unsaved messages and desktop-only tools stay in ZCode. Empty sessions can
+disappear on exit. Remove the local copy in JetaProg or manage the provider
+copy in ZCode. The tested CLI has no session deletion method.
+
+### Choose an installation
+
+JetaProg prefers a detected Desktop runtime. It also checks `/opt/ZCode`
+and `/opt/zcode` on Linux and the Programs and Program Files folders on
+Windows. These locations depend on the installer.
+
+| Setting | Effect |
+|---|---|
+| `ZCODE_BIN=/Applications/ZCode.app` | Use a particular app bundle. An absolute path to its executable, the CLI or `zcode.cjs` also works. |
+| `JETAPROG_ZCODE_ADAPTER=desktop` | Require the Desktop runtime. |
+| `JETAPROG_ZCODE_ADAPTER=native` | Prefer the `zcode` command on `PATH` when `ZCODE_BIN` is unset. |
+
+Restart JetaProg after changing environment variables. A standalone JS entry
+needs Node.js and its matching provider configuration. If a provider requires
+an authorization header from the ZCode window, choose a provider supported by
+the CLI. JetaProg does not copy account credentials from Desktop.
+
+### Using a ZCode chat
+
+The adapter streams replies, shows progress and questions, and supports
+**Stop**. Attach images with a vision-capable model. JetaProg rejects images
+before submission when ZCode reports a text-only model. Type `/compact`
+with optional instructions to compact the conversation. Titles and context
+usage appear when reported. JetaProg handles `/goal` itself.
+
+The adapter requires **Build** permissions at creation, resume and before each
+prompt. A chat in another mode must be switched to Build in ZCode first.
+ZCode applies its own rules and forwards approval requests to JetaProg.
+An approval grants one use. Existing rules can let some tools run without
+prompting. Check MCP settings after connecting as a supplied server list
+can replace the CLI defaults.
 
 ## Continue from a saved transcript
 

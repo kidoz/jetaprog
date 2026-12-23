@@ -543,9 +543,10 @@ To check breakpoints, local variables and stepping with both SDKs, set
   then `~/.local/bin` (including native Claude Code installations) and common
   package manager directories. Claude Code, Codex and ZCode use Kotlin adapters
   packaged with JetaProg. Kimi and Grok speak ACP directly. Install and sign in
-  to your provider separately. The ZCode preview also needs Node.js for the
-  desktop JavaScript bundle. See [Connect coding agents](docs/how-to/acp-adapters.md)
-  for setup, permissions and how to open older conversations.
+  to your provider separately. JetaProg can launch ZCode Desktop's bundled
+  runtime directly, including on macOS without a separate Node.js installation.
+  See [Connect coding agents](docs/how-to/acp-adapters.md) for setup,
+  permissions and how to open older conversations.
 - Select **Claude**, **Codex**, **Kimi**, **Grok** or **ZCode**, open **History**, then
   choose the tab with the agent's name. It lists conversations the agent exposes
   for this checkout. Kimi also checks its terminal history. Search filters the

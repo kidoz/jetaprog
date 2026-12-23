@@ -252,6 +252,53 @@ class AgentDiscoveryTest {
     }
 
     @Test
+    fun desktopBundleWorksWithoutNodeAndCanBeSelectedExplicitly() {
+        val app = File("Example Apps/ZCode.app").absoluteFile
+        val bin = app.resolve("Contents/MacOS/ZCode").path
+        val script = app.resolve("Contents/Resources/glm/zcode.cjs").path
+        val config = app.resolve("Contents/Resources/config/provider/zcode-builtin.json").path
+        val meta = app.resolve("Contents/Resources/glm/.node-bundle-meta.json").path
+        val files = mutableSetOf(bin, script, config, meta)
+
+        fun scan(path: String) = zcodeCatalogEntry(path, "desktop", { null }, files::contains)
+        val launch = requireNotNull(scan(app.path).launch)
+        assertEquals(AgentBackend.ZCODE_APP_SERVER, launch.backend)
+        assertEquals(listOf(bin, script), launch.command)
+        assertEquals("1", launch.environment["ELECTRON_RUN_AS_NODE"])
+        assertEquals(config, launch.environment["ZCODE_BUILTIN_PROVIDER_CONFIG_FILE"])
+        assertEquals(launch, scan(bin).launch)
+        assertEquals(launch, scan(script).launch)
+        files.remove(config)
+        assertNull(scan(app.path).launch)
+        files.add(config)
+        files.remove(meta)
+        assertNull(scan(app.path).launch)
+        files.remove(script)
+        assertNull(scan(bin).launch)
+    }
+
+    @Test
+    fun standardDesktopTakesPriorityAndNativeCanSelectThePathCli() {
+        val root = File("/Applications/ZCode.app/Contents")
+        val cli = file("/tools", "zcode")
+        val files =
+            setOf(
+                cli,
+                "/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs",
+                root.resolve("Resources/glm/.node-bundle-meta.json").path,
+                root.resolve("Resources/config/provider/zcode-builtin.json").absolutePath,
+                root.resolve("MacOS/ZCode").path,
+            )
+
+        fun scan(mode: String?) =
+            discoverAgentCatalog("/tools", ":", emptyList(), files::contains, null, zcodeAdapter = mode).last()
+        assertTrue(scan(null).detail.startsWith("ZCode Desktop"))
+        assertEquals("1", scan(null).launch?.environment?.get("ELECTRON_RUN_AS_NODE"))
+        assertEquals(listOf(cli), scan("native").launch?.command)
+        assertEquals(scan(null).launch, scan("desktop").launch)
+    }
+
+    @Test
     fun aBlankSavedIdLaunchesClaudeAndAMissingIdDoesNotChangeAgent() {
         val claude = AgentLaunch("claude", "Claude", listOf("/bin/claude"))
         val grok = AgentLaunch(id = "grok", label = "Grok", command = listOf("/bin/grok", "agent", "stdio"))

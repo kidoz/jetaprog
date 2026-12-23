@@ -33,8 +33,8 @@ internal const val CLAUDE_MISSING_DETAIL = "claude was not found."
 internal const val CODEX_MISSING_DETAIL = "codex was not found."
 internal const val GROK_MISSING_DETAIL = "grok was not found."
 internal const val KIMI_MISSING_DETAIL = "kimi was not found."
-internal const val ZCODE_APP_MISSING_DETAIL = "Install ZCode or set ZCODE_BIN to its CLI."
-internal const val ZCODE_NODE_MISSING_DETAIL = "The ZCode bundle requires Node.js on PATH."
+internal const val ZCODE_APP_MISSING_DETAIL = "Install ZCode Desktop or set ZCODE_BIN to its CLI."
+internal const val ZCODE_NODE_MISSING_DETAIL = "Install ZCode Desktop or add Node.js to PATH for this script."
 
 private val EXTRA_AGENT_DIRECTORIES =
     extraAgentDirectories(currentPlatform().type, System.getProperty("user.home"), System.getenv("APPDATA"))
@@ -272,72 +272,6 @@ private fun commandCatalogEntry(
         countsAsInstalled = true,
     )
 }
-
-private fun zcodeCatalogEntry(
-    explicitCli: String?,
-    preference: String?,
-    find: (String) -> String?,
-    exists: (String) -> Boolean,
-): AgentCatalogEntry {
-    fun missing(detail: String) = AgentCatalogEntry(ZCODE_AGENT_ID, "ZCode", detail)
-    val cli =
-        if (!explicitCli.isNullOrBlank()) {
-            if (!File(explicitCli).isAbsolute || !exists(explicitCli)) {
-                return missing("Set ZCODE_BIN to an absolute path to the installed CLI.")
-            }
-            explicitCli
-        } else {
-            val executable = find("zcode")
-            val bundle =
-                executable
-                    ?.takeIf {
-                        it.endsWith(".exe", true)
-                    }?.let { File(File(it).parentFile, "resources/glm/zcode.cjs").path }
-            bundle?.takeIf(exists) ?: executable ?: zcodeBundles().firstOrNull(exists)
-                ?: return missing(ZCODE_APP_MISSING_DETAIL)
-        }
-    if (preference == "bridge") {
-        val bridge = find("zcode-acp-server") ?: return missing("Unset JETAPROG_ZCODE_ADAPTER to use built-in ZCode.")
-        val launch = AgentLaunch(ZCODE_AGENT_ID, "ZCode", listOf(bridge), mapOf("ZCODE_BIN" to cli))
-        return AgentCatalogEntry(launch.id, launch.label, bridge, launch, countsAsInstalled = true)
-    }
-    if (!preference.isNullOrBlank() && preference != "native") return missing("Unknown JETAPROG_ZCODE_ADAPTER.")
-    val entry = File(cli)
-    val command =
-        if (entry.extension.lowercase() in setOf("js", "cjs", "mjs")) {
-            listOf(find("node") ?: return missing(ZCODE_NODE_MISSING_DETAIL), cli)
-        } else {
-            listOf(cli)
-        }
-    val environment = mutableMapOf<String, String>()
-    if (command.size == 2) {
-        val directory = entry.absoluteFile.parentFile
-        val config =
-            listOf(
-                directory.resolve("provider/zcode-builtin.json"),
-                directory.parentFile?.resolve("config/provider/zcode-builtin.json"),
-            ).filterNotNull().firstOrNull { exists(it.path) }
-                ?: return missing("ZCode provider configuration was not found beside the CLI.")
-        environment["ZCODE_BUILTIN_PROVIDER_CONFIG_FILE"] = config.path
-    }
-    val launch = AgentLaunch(ZCODE_AGENT_ID, "ZCode", command, environment, AgentBackend.ZCODE_APP_SERVER)
-    return AgentCatalogEntry(
-        launch.id,
-        launch.label,
-        "Built-in preview · $cli",
-        launch,
-        countsAsInstalled = true,
-        warning = true,
-    )
-}
-
-private fun zcodeBundles(): List<String> =
-    buildList {
-        add("/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs")
-        add("/opt/ZCode/resources/glm/zcode.cjs")
-        System.getenv("LOCALAPPDATA")?.let { add(File(it, "Programs/ZCode/resources/glm/zcode.cjs").path) }
-        System.getenv("ProgramFiles")?.let { add(File(it, "ZCode/resources/glm/zcode.cjs").path) }
-    }
 
 /**
  * The launch for a new chat.

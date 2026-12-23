@@ -489,9 +489,8 @@ class AgentSessionSurfaceUiTest {
                                             AgentMenuRow(
                                                 id = "zcode",
                                                 name = "ZCode",
-                                                detail = "Built-in preview · zcode",
+                                                detail = "ZCode Desktop · /Applications/ZCode.app",
                                                 selectable = true,
-                                                warning = true,
                                             ),
                                         ),
                                 ),
