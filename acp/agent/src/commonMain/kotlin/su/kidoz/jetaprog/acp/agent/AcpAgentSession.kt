@@ -47,6 +47,15 @@ public class AcpAgentSession internal constructor(
      * Boolean configuration options are omitted unless the client advertised support.
      */
     public suspend fun update(update: SessionUpdate) {
+        when (update) {
+            is SessionUpdate.CompactionUpdate,
+            is SessionUpdate.CompactionSummaryChunk,
+            -> if (clientCapabilities.session?.compaction == null) return
+
+            is SessionUpdate.Notice -> if (clientCapabilities.session?.notices == null) return
+
+            else -> Unit
+        }
         val supportedUpdate =
             if (update is SessionUpdate.ConfigOptionUpdate) {
                 update.copy(configOptions = update.configOptions.forClient(clientCapabilities))
