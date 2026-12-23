@@ -104,6 +104,7 @@ public data class AttachRequestArguments(
     @SerialName("__restart")
     val restart: JsonElement? = null,
     /** Process ID to attach to. */
+    @SerialName("pid")
     val processId: Int? = null,
     /** Port to connect to. */
     val port: Int? = null,
