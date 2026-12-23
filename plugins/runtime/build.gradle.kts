@@ -12,7 +12,6 @@ kotlin {
                 api(projects.core.common)
                 implementation(libs.coroutines.core)
                 implementation(libs.serialization.json)
-                implementation(libs.koin.core)
             }
         }
         jvmMain {

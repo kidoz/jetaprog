@@ -16,18 +16,19 @@ val windowsVersion =
         if (parts.size == 3) "${parts[0].takeLast(2)}.${parts[1]}.${parts[2]}" else appVersion
     }
 
-val generateAppVersion by tasks.registering {
-    description = "Writes the project version to a resource used by the app UI."
-    val version = appVersion
-    val outputDir = layout.buildDirectory.dir("generated/appVersion")
-    inputs.property("version", version)
-    outputs.dir(outputDir)
-    doLast {
-        val file = outputDir.get().file("jetaprog-version.txt").asFile
-        file.parentFile.mkdirs()
-        file.writeText("$version\n")
+val generateAppVersion =
+    tasks.register("generateAppVersion") {
+        description = "Writes the project version to a resource used by the app UI."
+        val version = appVersion
+        val outputDir = layout.buildDirectory.dir("generated/appVersion")
+        inputs.property("version", version)
+        outputs.dir(outputDir)
+        doLast {
+            val file = outputDir.get().file("jetaprog-version.txt").asFile
+            file.parentFile.mkdirs()
+            file.writeText("$version\n")
+        }
     }
-}
 
 tasks.named<ProcessResources>("jvmProcessResources") {
     from(generateAppVersion)
@@ -83,8 +84,6 @@ kotlin {
 
                 implementation(libs.coroutines.core)
                 implementation(libs.coroutines.swing)
-                implementation(libs.koin.core)
-                implementation(libs.koin.compose)
                 implementation(libs.serialization.json)
                 implementation(libs.kotlin.logging)
                 implementation(libs.logback)
