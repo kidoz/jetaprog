@@ -247,6 +247,8 @@ public sealed interface ConfigurationSettings {
         val buildType: MesonBuildType = MesonBuildType.DEBUG,
         /** Additional meson compile arguments. */
         val arguments: List<String> = emptyList(),
+        /** Meson executable override; empty uses the configured default. */
+        val mesonExecutable: String = "",
     ) : ConfigurationSettings
 
     /**
@@ -264,6 +266,12 @@ public sealed interface ConfigurationSettings {
         val buildDirectory: String = "build",
         /** Environment variables for the build. */
         val environment: Map<String, String> = emptyMap(),
+        /** CMake executable override; empty uses the configured default. */
+        val cmakeExecutable: String = "",
+        /** Configure preset name; when set, builds use [buildPreset] or this name. */
+        val preset: String? = null,
+        /** Build preset name used with `cmake --build --preset`. */
+        val buildPreset: String? = null,
     ) : ConfigurationSettings
 
     /**
@@ -282,6 +290,10 @@ public sealed interface ConfigurationSettings {
         val environment: Map<String, String> = emptyMap(),
         /** Working directory override. */
         val workingDirectory: String? = null,
+        /** Exact executable path discovered from Meson introspection. */
+        val executablePath: String? = null,
+        /** Meson executable override; empty uses the configured default. */
+        val mesonExecutable: String = "",
     ) : ConfigurationSettings
 
     /**
@@ -662,6 +674,20 @@ public sealed interface ConfigurationSettings {
         val environment: Map<String, String> = emptyMap(),
         /** Working directory. */
         val workingDirectory: String? = null,
+        /** Optional build system owning this target: `cmake` or `meson`. */
+        val nativeBuildKind: String? = null,
+        /** Target name in the owning build system. */
+        val nativeTarget: String? = null,
+        /** Build directory of the owning build. */
+        val nativeBuildDirectory: String? = null,
+        /** Source directory of the owning CMake/Meson project. */
+        val nativeProjectDir: String? = null,
+        /** Build configuration name, e.g. Debug. */
+        val nativeBuildType: String? = null,
+        /** CMake configure preset used to resolve the target. */
+        val nativePreset: String? = null,
+        /** Attach debugger to an already running process instead of launching. */
+        val attachProcessId: Int? = null,
     ) : ConfigurationSettings
 
     /**
@@ -1016,6 +1042,19 @@ public sealed interface BeforeLaunchTask {
     @Serializable
     @SerialName("cargo_clippy")
     public data object CargoClippy : BeforeLaunchTask
+
+    /** Configure (when needed) and build a native CMake or Meson target. */
+    @Serializable
+    @SerialName("native_build")
+    public data class NativeBuild(
+        val buildSystem: String,
+        val sourceDirectory: String? = null,
+        val buildDirectory: String = "build",
+        val configuration: String = "Debug",
+        val target: String? = null,
+        val preset: String? = null,
+        val buildPreset: String? = null,
+    ) : BeforeLaunchTask
 }
 
 /**

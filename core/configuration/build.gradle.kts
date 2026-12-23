@@ -12,6 +12,8 @@ kotlin {
                 api(projects.buildSystem.python)
                 api(projects.buildSystem.maven)
                 api(projects.buildSystem.dotnet)
+                implementation(projects.buildSystem.cmake)
+                implementation(projects.buildSystem.meson)
                 implementation(libs.coroutines.core)
                 implementation(libs.serialization.json)
             }

@@ -38,9 +38,17 @@ import java.util.concurrent.ConcurrentHashMap
  * Coordinates before-launch tasks and main execution, providing output streaming
  * and lifecycle management for execution sessions.
  */
+public data class NativeBuildToolPaths(
+    val cmake: String = "cmake",
+    val meson: String = "meson",
+)
+
 public class ExecutionOrchestrator(
     private val processExecutor: ProcessExecutor,
     private val scope: CoroutineScope,
+    private val buildTools: () -> NativeBuildToolPaths = { NativeBuildToolPaths() },
+    private val onBuildDiagnostic: (CompilerDiagnostic) -> Unit = {},
+    private val onBuildStart: (String) -> Unit = {},
     private val dotNetTools: () -> DotNetToolchain = { DotNetToolchain() },
 ) : Disposable {
     private val taskExecutor = TaskExecutor(processExecutor)
@@ -184,15 +192,116 @@ public class ExecutionOrchestrator(
     ): ExecutionResult {
         val settings = session.configuration.settings
 
-        val processConfig =
-            buildProcessConfig(settings, workspacePath)
-                ?: return ExecutionResult.Failure("Unsupported configuration type")
+        return when (settings) {
+            is ConfigurationSettings.CMakeBuild -> {
+                executeCMakeBuild(session, settings, workspacePath)
+            }
 
-        return processExecutor.start(processConfig).fold(
+            is ConfigurationSettings.MesonBuild -> {
+                executeMesonBuild(session, settings, workspacePath)
+            }
+
+            else -> {
+                val processConfig =
+                    buildProcessConfig(settings, workspacePath)
+                        ?: return ExecutionResult.Failure("Unsupported configuration type")
+                executeProcessConfig(session, processConfig)
+            }
+        }
+    }
+
+    private suspend fun executeCMakeBuild(
+        session: ExecutionSession,
+        settings: ConfigurationSettings.CMakeBuild,
+        workspacePath: String,
+    ): ExecutionResult {
+        onBuildStart("cmake")
+        val cmake = settings.cmakeExecutable.ifBlank { buildTools().cmake }
+        val cache =
+            if (settings.preset != null) {
+                null
+            } else {
+                java.io.File(settings.buildDirectory).let { dir ->
+                    val abs = if (dir.isAbsolute) dir else java.io.File(workspacePath, settings.buildDirectory)
+                    abs.resolve("CMakeCache.txt")
+                }
+            }
+        if (settings.preset != null || cache?.isFile != true) {
+            val configureCommand =
+                buildList {
+                    add(cmake)
+                    if (settings.preset != null) {
+                        add("--preset")
+                        add(settings.preset)
+                    } else {
+                        add("-S")
+                        add(workspacePath)
+                        add("-B")
+                        add(settings.buildDirectory)
+                        if (NativeExecutablePaths.isNinjaAvailable()) {
+                            add("-G")
+                            add("Ninja")
+                        }
+                        add("-DCMAKE_BUILD_TYPE=${settings.buildType}")
+                    }
+                    add("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON")
+                }
+            val configured =
+                executeProcessConfig(
+                    session,
+                    ProcessConfig(
+                        command = configureCommand,
+                        workingDirectory = workspacePath,
+                        environment = settings.environment,
+                    ),
+                )
+            if (configured !is ExecutionResult.Success) return configured
+            if (session.isStopRequested) return ExecutionResult.Cancelled
+        }
+        val buildConfig = buildCMakeBuildConfig(settings, workspacePath)
+        return executeProcessConfig(session, buildConfig)
+    }
+
+    private suspend fun executeMesonBuild(
+        session: ExecutionSession,
+        settings: ConfigurationSettings.MesonBuild,
+        workspacePath: String,
+    ): ExecutionResult {
+        onBuildStart("meson")
+        val meson = settings.mesonExecutable.ifBlank { buildTools().meson }
+        val buildDir =
+            java.io.File(settings.buildDirectory).let { dir ->
+                if (dir.isAbsolute) dir else java.io.File(workspacePath, settings.buildDirectory)
+            }
+        if (!java.io.File(buildDir, "meson-private/coredata.dat").isFile) {
+            val configured =
+                executeProcessConfig(
+                    session,
+                    ProcessConfig(
+                        command =
+                            listOf(
+                                meson,
+                                "setup",
+                                settings.buildDirectory,
+                                "--buildtype=${settings.buildType.value}",
+                            ),
+                        workingDirectory = workspacePath,
+                    ),
+                )
+            if (configured !is ExecutionResult.Success) return configured
+            if (session.isStopRequested) return ExecutionResult.Cancelled
+        }
+        return executeProcessConfig(session, buildMesonBuildConfig(settings, workspacePath))
+    }
+
+    private suspend fun executeProcessConfig(
+        session: ExecutionSession,
+        processConfig: ProcessConfig,
+    ): ExecutionResult =
+        processExecutor.start(processConfig).fold(
             onSuccess = { process ->
                 activeProcesses[session.id] = process
-
-                // Collect output
+                val baseDir = processConfig.workingDirectory ?: ""
                 process.output.collect { output ->
                     if (session.isStopRequested) {
                         process.kill()
@@ -201,10 +310,12 @@ public class ExecutionOrchestrator(
 
                     when (output) {
                         is ProcessOutput.Stdout -> {
+                            CompilerDiagnosticParser.parse(output.line, baseDir)?.let(onBuildDiagnostic)
                             session.emitOutput(ExecutionOutput.Stdout(output.line))
                         }
 
                         is ProcessOutput.Stderr -> {
+                            CompilerDiagnosticParser.parse(output.line, baseDir)?.let(onBuildDiagnostic)
                             session.emitOutput(ExecutionOutput.Stderr(output.line))
                         }
 
@@ -232,7 +343,6 @@ public class ExecutionOrchestrator(
                 ExecutionResult.Failure(error.message ?: "Failed to start process")
             },
         )
-    }
 
     private fun buildProcessConfig(
         settings: ConfigurationSettings,
@@ -328,7 +438,7 @@ public class ExecutionOrchestrator(
     ): ProcessConfig {
         val command =
             buildList {
-                add("meson")
+                add(settings.mesonExecutable.ifBlank { buildTools().meson })
                 add("compile")
                 add("-C")
                 add(settings.buildDirectory)
@@ -342,20 +452,21 @@ public class ExecutionOrchestrator(
         )
     }
 
-    /**
-     * Builds via `cmake --build`; the build directory is configured first
-     * (`cmake -S -B -DCMAKE_BUILD_TYPE=...`) when it has no cache yet, folded
-     * into the same command chain so output streams in one process run.
-     */
     private fun buildCMakeBuildConfig(
         settings: ConfigurationSettings.CMakeBuild,
         workspacePath: String,
     ): ProcessConfig {
         val command =
             buildList {
-                add("cmake")
+                add(settings.cmakeExecutable.ifBlank { buildTools().cmake })
                 add("--build")
-                add(settings.buildDirectory)
+                val preset = settings.buildPreset ?: settings.preset
+                if (preset != null) {
+                    add("--preset")
+                    add(preset)
+                } else {
+                    add(settings.buildDirectory)
+                }
                 add("--config")
                 add(settings.buildType)
                 for (target in settings.targets) {
@@ -375,7 +486,13 @@ public class ExecutionOrchestrator(
         settings: ConfigurationSettings.MesonRun,
         workspacePath: String,
     ): ProcessConfig {
-        val executablePath = "$workspacePath/${settings.buildDirectory}/${settings.executable}"
+        val executablePath =
+            NativeExecutablePaths.resolveMesonExecutable(
+                workspacePath = workspacePath,
+                buildDirectory = settings.buildDirectory,
+                executable = settings.executable,
+                executablePath = settings.executablePath,
+            )
 
         val command =
             buildList {

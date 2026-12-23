@@ -49,6 +49,7 @@ class ConfigurationAvailabilityTest {
                 type: ConfigurationType,
                 settings: ConfigurationSettings,
                 command: String,
+                setupCommand: String? = null,
             ) {
                 val config =
                     RunConfiguration(
@@ -66,7 +67,11 @@ class ConfigurationAvailabilityTest {
                 val process = mockk<RunningProcess>()
                 val commands = mutableListOf<ProcessConfig>()
                 coEvery { executor.start(capture(commands)) } returns Result.success(process)
-                coEvery { process.waitFor() } returns 7
+                if (setupCommand != null) {
+                    coEvery { process.waitFor() } returnsMany listOf(0, 7)
+                } else {
+                    coEvery { process.waitFor() } returns 7
+                }
                 every { process.output } returns
                     flow {
                         repeat(500) { emit(ProcessOutput.Stdout(it.toString())) }
@@ -94,16 +99,20 @@ class ConfigurationAvailabilityTest {
                     advanceUntilIdle()
                     val result = vm.state.value
                     assertEquals(7, result.lastExecutionExitCode, "$type ${result.executionOutput.takeLast(2)}")
-                    assertEquals(command.split(" "), commands.single().command)
-                    assertEquals(
-                        List(500) { it.toString() },
+                    if (setupCommand != null) {
+                        assertEquals(listOf(setupCommand.split(" "), command.split(" ")), commands.map { it.command })
+                    } else {
+                        assertEquals(command.split(" "), commands.single().command)
+                    }
+                    val stdoutLines =
                         result.executionOutput
-                            .filter {
-                                it.type ==
-                                    RunOutputType.STDOUT
-                            }.map { it.text },
+                            .filter { it.type == RunOutputType.STDOUT }
+                            .map { it.text }
+                    assertTrue(stdoutLines.size >= 500, stdoutLines.size.toString())
+                    assertEquals("499", stdoutLines.last())
+                    assertTrue(
+                        result.executionOutput.any { it.type == RunOutputType.STDERR && it.text == "last error" },
                     )
-                    assertEquals("last error", result.executionOutput.single { it.type == RunOutputType.STDERR }.text)
                     assertTrue(
                         result.executionOutput
                             .last()
@@ -121,11 +130,14 @@ class ConfigurationAvailabilityTest {
                     ConfigurationType.MESON_BUILD,
                     ConfigurationSettings.MesonBuild(target = "demo"),
                     "meson compile -C builddir demo",
+                    setupCommand = "meson setup builddir --buildtype=debug",
                 )
                 checkRun(
                     ConfigurationType.MESON_RUN,
                     ConfigurationSettings.MesonRun(executable = "demo"),
-                    "/project/builddir/demo",
+                    command =
+                        su.kidoz.jetaprog.configuration.execution.NativeExecutablePaths
+                            .resolveMesonExecutable("/project", "builddir", "demo"),
                 )
                 checkRun(
                     ConfigurationType.SHELL_SCRIPT,

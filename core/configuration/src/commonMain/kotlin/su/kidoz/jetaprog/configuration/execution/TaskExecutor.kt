@@ -29,6 +29,10 @@ public class TaskExecutor(
                 executeBuild(workspacePath)
             }
 
+            is BeforeLaunchTask.NativeBuild -> {
+                executeNativeBuild(task, workspacePath)
+            }
+
             is BeforeLaunchTask.GradleTask -> {
                 executeGradleTask(task, workspacePath)
             }
@@ -68,6 +72,7 @@ public class TaskExecutor(
     public fun getTaskDescription(task: BeforeLaunchTask): String =
         when (task) {
             is BeforeLaunchTask.Build -> "Build project"
+            is BeforeLaunchTask.NativeBuild -> "Build ${task.buildSystem} ${task.target ?: "project"}"
             is BeforeLaunchTask.GradleTask -> "Run Gradle task: ${task.taskPath}"
             is BeforeLaunchTask.ShellCommand -> "Run command: ${task.command}"
             is BeforeLaunchTask.CargoBuild -> "Cargo build (${task.profile.displayName})"
@@ -85,21 +90,138 @@ public class TaskExecutor(
                 "build.gradle",
                 "pom.xml",
                 "Cargo.toml",
+                "CMakeLists.txt",
                 "meson.build",
                 "pyproject.toml",
             ).firstOrNull { java.io.File(workspacePath, it).exists() }
 
+        if (buildFile == "CMakeLists.txt") return executeCMakeBuild(workspacePath)
+
         val command =
             when (buildFile) {
-                "build.gradle.kts", "build.gradle" -> listOf(gradleCommand(workspacePath), "build")
-                "pom.xml" -> listOf(mavenCommand(workspacePath), "package")
-                "Cargo.toml" -> listOf("cargo", "build")
-                "meson.build" -> listOf("meson", "compile", "-C", "builddir")
-                "pyproject.toml" -> listOf("python", "-m", "build")
-                else -> return TaskResult.Failure("No supported build system found")
+                "build.gradle.kts", "build.gradle" -> {
+                    listOf(gradleCommand(workspacePath), "build")
+                }
+
+                "pom.xml" -> {
+                    listOf(mavenCommand(workspacePath), "package")
+                }
+
+                "Cargo.toml" -> {
+                    listOf("cargo", "build")
+                }
+
+                "meson.build" -> {
+                    if (!java.io.File(workspacePath, "builddir/meson-private/coredata.dat").isFile) {
+                        val setup = executeCommand(listOf("meson", "setup", "builddir"), workspacePath)
+                        if (setup is TaskResult.Failure) return setup
+                    }
+                    listOf("meson", "compile", "-C", "builddir")
+                }
+
+                "pyproject.toml" -> {
+                    listOf("python", "-m", "build")
+                }
+
+                else -> {
+                    return TaskResult.Failure("No supported build system found")
+                }
             }
 
         return executeCommand(command, workspacePath)
+    }
+
+    private suspend fun executeNativeBuild(
+        task: BeforeLaunchTask.NativeBuild,
+        workspacePath: String,
+    ): TaskResult {
+        val sourceDir = task.sourceDirectory ?: workspacePath
+        if (task.buildSystem.equals("meson", ignoreCase = true)) {
+            val buildDir =
+                java.io.File(sourceDir, task.buildDirectory).let {
+                    if (it.isAbsolute) it else java.io.File(sourceDir, task.buildDirectory)
+                }
+            if (!java.io.File(buildDir, "meson-private/coredata.dat").isFile) {
+                val setup =
+                    executeCommand(
+                        listOf("meson", "setup", task.buildDirectory, "--buildtype=${task.configuration.lowercase()}"),
+                        sourceDir,
+                    )
+                if (setup is TaskResult.Failure) return setup
+            }
+            val compile =
+                buildList {
+                    add("meson")
+                    add("compile")
+                    add("-C")
+                    add(task.buildDirectory)
+                    task.target?.let { add(it) }
+                }
+            return executeCommand(compile, sourceDir)
+        }
+        if (task.preset != null) {
+            val configure =
+                executeCommand(
+                    listOf("cmake", "--preset", task.preset, "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"),
+                    sourceDir,
+                )
+            if (configure is TaskResult.Failure) return configure
+        } else {
+            val dir =
+                java.io.File(task.buildDirectory).let {
+                    if (it.isAbsolute) it else java.io.File(sourceDir, task.buildDirectory)
+                }
+            if (!java.io.File(dir, "CMakeCache.txt").isFile) {
+                val configureCmd =
+                    buildList {
+                        addAll(listOf("cmake", "-S", sourceDir, "-B", dir.absolutePath))
+                        if (NativeExecutablePaths.isNinjaAvailable()) {
+                            add("-G")
+                            add("Ninja")
+                        }
+                        add("-DCMAKE_BUILD_TYPE=${task.configuration}")
+                        add("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON")
+                    }
+                val configure = executeCommand(configureCmd, sourceDir)
+                if (configure is TaskResult.Failure) return configure
+            }
+        }
+        val build =
+            buildList {
+                add("cmake")
+                add("--build")
+                val buildPreset = task.buildPreset ?: task.preset
+                if (buildPreset != null) {
+                    add("--preset")
+                    add(buildPreset)
+                } else {
+                    add(
+                        java.io.File(task.buildDirectory).let {
+                            if (it.isAbsolute) it.path else java.io.File(sourceDir, task.buildDirectory).absolutePath
+                        },
+                    )
+                }
+                add("--config")
+                add(task.configuration)
+                task.target?.let {
+                    add("--target")
+                    add(it)
+                }
+            }
+        return executeCommand(build, sourceDir)
+    }
+
+    private suspend fun executeCMakeBuild(workspacePath: String): TaskResult {
+        val cache = java.io.File(workspacePath, "build/CMakeCache.txt")
+        if (!cache.isFile) {
+            val configure =
+                executeCommand(
+                    listOf("cmake", "-S", workspacePath, "-B", "build", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"),
+                    workspacePath,
+                )
+            if (configure is TaskResult.Failure) return configure
+        }
+        return executeCommand(listOf("cmake", "--build", "build", "--config", "Debug"), workspacePath)
     }
 
     private suspend fun executeGradleTask(
