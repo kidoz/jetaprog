@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+app=${ZCODE_APP:-/Applications/ZCode.app}
+if [ -z "${ZCODE_APP:-}" ] && [ ! -d "$app" ]; then
+    app="$HOME/Applications/ZCode.app"
+fi
+contents="$app/Contents"
+script="$contents/Resources/glm/zcode.cjs"
+config="$contents/Resources/config/provider/zcode-builtin.json"
+runtime="$contents/MacOS/ZCode"
+if [ ! -x "$runtime" ] || [ ! -r "$script" ] || [ ! -r "$config" ] || [ ! -r "$contents/Resources/glm/.node-bundle-meta.json" ]; then
+    echo "Install a compatible ZCode Desktop app or set ZCODE_APP to its absolute .app path." >&2
+    exit 1
+fi
+java=/usr/bin/java
+if [ -n "${JAVA_HOME:-}" ]; then java="$JAVA_HOME/bin/java"; fi
+export ELECTRON_RUN_AS_NODE=1
+export ZCODE_BUILTIN_PROVIDER_CONFIG_FILE="$config"
+exec "$java" -cp "$base/lib/*" su.kidoz.jetaprog.acp.adapters.zcode.ZCodeAdapterKt "$runtime" "$script"

@@ -159,3 +159,23 @@ java -cp '/path/to/jetaprog/acp/adapters/zcode/build/adapter/lib/*' \
 
 The desktop uses the same servers in memory. Only the provider CLI runs in a
 child process. All standalone commands reserve stdout for ACP JSON messages.
+
+### Standalone ZCode Desktop launcher for macOS
+
+Run `./gradlew :acp:adapters:zcode:packageMacOSAdapter` to build
+`acp/adapters/zcode/build/distributions/ZCode-ACP-macOS.zip`. Extract the
+whole archive and set another ACP client's command to the absolute path
+of `ZCode ACP/zcode-acp`. Leave arguments empty. The working directory must
+be the project root. Set `ZCODE_APP` to a custom app bundle path if needed.
+
+The equivalent command for ZCode Desktop 4.2.1 follows. Set these variables
+for the adapter process only. JetaProg supplies them automatically.
+
+```sh
+app=/Applications/ZCode.app/Contents
+ELECTRON_RUN_AS_NODE=1 \
+ZCODE_BUILTIN_PROVIDER_CONFIG_FILE="$app/Resources/config/provider/zcode-builtin.json" \
+java -cp '/path/to/jetaprog/acp/adapters/zcode/build/adapter/lib/*' \
+  su.kidoz.jetaprog.acp.adapters.zcode.ZCodeAdapterKt \
+  "$app/MacOS/ZCode" "$app/Resources/glm/zcode.cjs"
+```

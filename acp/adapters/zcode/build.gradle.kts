@@ -25,3 +25,20 @@ tasks.register<Sync>("installAdapter") {
 tasks.named<Test>("jvmTest") {
     doFirst { systemProperty("jetaprog.acp.test.classpath", classpath.asPath) }
 }
+
+// For other ACP clients. JetaProg uses the in-process adapter and needs no separate launcher.
+tasks.register<Zip>("packageMacOSAdapter") {
+    group = "distribution"
+    description = "Package a standalone ACP launcher for ZCode Desktop on macOS."
+    archiveFileName.set("ZCode-ACP-macOS.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("distributions"))
+    into("ZCode ACP") {
+        from(rootProject.file("LICENSE"), "packaging/macos/README.md")
+        from("packaging/macos/zcode-acp") {
+            filePermissions { unix("755") }
+        }
+        into("lib") {
+            from(tasks.named("installAdapter"))
+        }
+    }
+}
