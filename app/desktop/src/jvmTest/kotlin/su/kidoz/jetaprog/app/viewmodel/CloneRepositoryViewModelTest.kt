@@ -61,6 +61,16 @@ public class CloneRepositoryViewModelTest {
     }
 
     @Test
+    fun optionLikeUrlIsRejected() =
+        runTest {
+            val model = shownViewModel()
+            model.dispatch(CloneRepositoryIntent.SetRepositoryUrl("-sample"))
+            model.dispatch(CloneRepositoryIntent.Clone)
+            assertNotNull(model.state.value.error)
+            assertFalse(model.state.value.isCloning)
+        }
+
+    @Test
     fun projectNameIsDerivedFromUrl() {
         val viewModel = CloneRepositoryViewModel(executor, defaultDestination = "/tmp")
         assertEquals(

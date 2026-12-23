@@ -90,6 +90,10 @@ public class CloneRepositoryViewModel(
                     "Repository URL is required."
                 }
 
+                url.startsWith("-") -> {
+                    "Repository URL cannot start with a dash."
+                }
+
                 destinationDirectory.isBlank() -> {
                     "Destination directory is required."
                 }
@@ -153,7 +157,7 @@ public class CloneRepositoryViewModel(
                     .start(
                         config =
                             ProcessConfig(
-                                command = listOf("git", "clone", "--progress", url, targetPath),
+                                command = listOf("git", "clone", "--progress", "--", url, targetPath),
                                 workingDirectory = null,
                                 environment =
                                     mapOf(
