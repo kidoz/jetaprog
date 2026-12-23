@@ -25,3 +25,9 @@ kotlin {
         }
     }
 }
+
+// Isolate the user scope even when a test uses the default storage directly.
+tasks.withType<Test>().configureEach {
+    systemProperty("user.home", temporaryDir.resolve("home").absolutePath)
+    systemProperty("jetaprog.home", temporaryDir.resolve("ide-home").absolutePath)
+}

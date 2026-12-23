@@ -102,6 +102,9 @@ kotlin {
 
 // Isolate project grants, histories and generated client configs from the developer's IDE profile.
 tasks.withType<Test>().configureEach {
+    if (name == "jvmTest" || name == "uiTest") {
+        systemProperty("user.home", temporaryDir.resolve("home").absolutePath)
+    }
     systemProperty(
         "jetaprog.home",
         layout.buildDirectory

@@ -824,9 +824,12 @@ public class SettingsViewModel(
 
         updateState { copy(isLoading = true) }
 
+        val baseline = currentState.savedSettings
         settingsService
-            .updateSettings(currentState.activeScope) { pending }
-            .onSuccess {
+            .updateSettings(currentState.activeScope) {
+                check(this == baseline) { "Settings changed on disk. Reopen Settings before applying your changes." }
+                pending
+            }.onSuccess {
                 currentState.tools.mcpServers.forEach { (id, config) ->
                     if (pending.tools.mcpServers[id] != config) connections()?.approve(id, config, false)
                 }

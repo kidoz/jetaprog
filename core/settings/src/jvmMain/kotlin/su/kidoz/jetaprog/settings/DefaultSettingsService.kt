@@ -1,10 +1,13 @@
 package su.kidoz.jetaprog.settings
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
 import su.kidoz.jetaprog.settings.model.BuildSystemsConfig
@@ -18,6 +21,8 @@ import su.kidoz.jetaprog.settings.model.SettingField
 import su.kidoz.jetaprog.settings.model.ToolsSettings
 import su.kidoz.jetaprog.settings.storage.SettingsStorage
 
+// Separate windows own separate services but write the same user and IDE files.
+private val settingsLock = Mutex()
 private val logger = KotlinLogging.logger {}
 
 /**
@@ -50,8 +55,10 @@ public class DefaultSettingsService(
     override val plugins: Flow<PluginsSettings> = resolvedSettingsState.map { it.plugins }
 
     override suspend fun initialize(projectPath: String?) {
-        _projectPath = projectPath
-        reload()
+        settingsLock.withLock {
+            _projectPath = projectPath
+            reloadLocked()
+        }
     }
 
     override fun getCurrentSettings(): AllSettings = resolvedSettingsState.value
@@ -60,16 +67,35 @@ public class DefaultSettingsService(
         scope: SettingsScope,
         update: AllSettings.() -> AllSettings,
     ): Result<Unit> {
-        val currentScopeSettings = getScopeSettings(scope) ?: AllSettings.DEFAULT
-        val newSettings = currentScopeSettings.update()
+        return settingsLock.withLock {
+            val current =
+                storage.load(scope, _projectPath).getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    val path = storage.getPath(scope, _projectPath)
+                    return@withLock Result.failure(
+                        IllegalStateException(
+                            "Cannot read $path. Repair the file or use Reset to Defaults to back it up and reset it.",
+                            error,
+                        ),
+                    )
+                }
+            val newSettings =
+                try {
+                    (current ?: AllSettings.DEFAULT).update()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: IllegalStateException) {
+                    return@withLock Result.failure(error)
+                }
 
-        return storage.save(scope, newSettings, _projectPath).onSuccess {
-            when (scope) {
-                SettingsScope.IDE -> ideSettings = newSettings
-                SettingsScope.USER -> userSettingsState.value = newSettings
-                SettingsScope.WORKSPACE -> workspaceSettingsState.value = newSettings
+            storage.save(scope, newSettings, _projectPath).onSuccess {
+                when (scope) {
+                    SettingsScope.IDE -> ideSettings = newSettings
+                    SettingsScope.USER -> userSettingsState.value = newSettings
+                    SettingsScope.WORKSPACE -> workspaceSettingsState.value = newSettings
+                }
+                resolveSettings()
             }
-            resolveSettings()
         }
     }
 
@@ -119,13 +145,15 @@ public class DefaultSettingsService(
     ): Result<Unit> =
         if (category == null) {
             // Reset all categories
-            storage.delete(scope, _projectPath).onSuccess {
-                when (scope) {
-                    SettingsScope.IDE -> ideSettings = null
-                    SettingsScope.USER -> userSettingsState.value = null
-                    SettingsScope.WORKSPACE -> workspaceSettingsState.value = null
+            settingsLock.withLock {
+                storage.delete(scope, _projectPath).onSuccess {
+                    when (scope) {
+                        SettingsScope.IDE -> ideSettings = null
+                        SettingsScope.USER -> userSettingsState.value = null
+                        SettingsScope.WORKSPACE -> workspaceSettingsState.value = null
+                    }
+                    resolveSettings()
                 }
-                resolveSettings()
             }
         } else {
             // Reset specific category
@@ -179,53 +207,42 @@ public class DefaultSettingsService(
             }
         }
 
-    override suspend fun reload(): Result<Unit> =
-        runCatching {
-            ideSettings =
-                storage
-                    .load(SettingsScope.IDE, null)
-                    .onFailure {
-                        logger.warn(it) { "Failed to load IDE settings, using defaults" }
-                    }.getOrNull()
-            // Load user settings
-            storage
-                .load(SettingsScope.USER, null)
-                .onSuccess { settings ->
-                    userSettingsState.value = settings
-                    logger.debug { "Loaded user settings" }
-                }.onFailure { error ->
-                    userSettingsState.value = null
-                    logger.warn(error) { "Failed to load user settings, using defaults" }
+    override suspend fun reload(): Result<Unit> = settingsLock.withLock { reloadLocked() }
+
+    private suspend fun reloadLocked(): Result<Unit> {
+        var failure: Throwable? = null
+
+        suspend fun read(
+            scope: SettingsScope,
+            project: String? = null,
+        ): AllSettings? =
+            storage.load(scope, project).getOrElse { error ->
+                if (error is CancellationException) throw error
+                logger.warn(error) { "Failed to load $scope settings, using defaults" }
+                val path = storage.getPath(scope, project)
+                if (failure == null) {
+                    failure =
+                        IllegalStateException(
+                            "Cannot read $path. Repair it or reset the affected scope to defaults.",
+                            error,
+                        )
                 }
-
-            // Without an open project there is no workspace layer; drop the one of the project that was closed
-            if (_projectPath == null) {
-                workspaceSettingsState.value = null
+                null
             }
+        ideSettings = read(SettingsScope.IDE)
+        userSettingsState.value = read(SettingsScope.USER)
+        workspaceSettingsState.value = _projectPath?.let { read(SettingsScope.WORKSPACE, it) }
+        resolveSettings()
+        return failure?.let { Result.failure(it) } ?: Result.success(Unit)
+    }
 
-            // Load workspace settings if project path is set
-            _projectPath?.let { path ->
-                storage
-                    .load(SettingsScope.WORKSPACE, path)
-                    .onSuccess { settings ->
-                        workspaceSettingsState.value = settings
-                        logger.debug { "Loaded workspace settings from $path" }
-                    }.onFailure { error ->
-                        workspaceSettingsState.value = null
-                        logger.warn(error) { "Failed to load workspace settings from $path, using defaults" }
-                    }
+    override suspend fun getRawSettings(scope: SettingsScope): AllSettings? =
+        settingsLock.withLock {
+            if (scope == SettingsScope.WORKSPACE && _projectPath == null) return@withLock null
+            storage.load(scope, _projectPath).getOrElse {
+                if (it is CancellationException) throw it
+                null
             }
-
-            resolveSettings()
-        }
-
-    override suspend fun getRawSettings(scope: SettingsScope): AllSettings? = getScopeSettings(scope)
-
-    private fun getScopeSettings(scope: SettingsScope): AllSettings? =
-        when (scope) {
-            SettingsScope.IDE -> ideSettings
-            SettingsScope.USER -> userSettingsState.value
-            SettingsScope.WORKSPACE -> workspaceSettingsState.value
         }
 
     private fun resolveSettings() {
