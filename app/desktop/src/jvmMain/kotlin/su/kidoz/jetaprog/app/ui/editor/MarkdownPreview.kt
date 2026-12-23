@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.app.ui.editor
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -18,9 +20,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -33,6 +37,8 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.ProjectUriHandler
+import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -48,18 +54,22 @@ public fun MarkdownPreview(
     val elements = remember(content) { parseMarkdown(content) }
     val scrollState = rememberScrollState()
 
-    SelectionContainer {
-        Column(
-            modifier =
-                modifier
-                    .fillMaxSize()
-                    .background(LocalIntelliJColors.current.background)
-                    .verticalScroll(scrollState)
-                    .padding(Spacing.lg.dp),
-        ) {
-            for (element in elements) {
-                MarkdownElement(element = element)
-                Spacer(modifier = Modifier.height(Spacing.sm.dp))
+    val handler = LocalUriHandler.current
+    val safe = remember(handler) { if (handler is ProjectUriHandler) handler else ProjectUriHandler(handler) }
+    CompositionLocalProvider(LocalUriHandler provides safe) {
+        SelectionContainer {
+            Column(
+                modifier =
+                    modifier
+                        .fillMaxSize()
+                        .background(LocalIntelliJColors.current.background)
+                        .verticalScroll(scrollState)
+                        .padding(Spacing.lg.dp),
+            ) {
+                for (element in elements) {
+                    MarkdownElement(element = element)
+                    Spacer(modifier = Modifier.height(Spacing.sm.dp))
+                }
             }
         }
     }
@@ -111,25 +121,29 @@ private fun HeaderElement(header: MarkdownNode.Header) {
 
     val annotatedText = buildInlineAnnotatedString(header.content)
 
-    Text(
-        text = annotatedText,
-        fontSize = fontSize,
-        fontWeight = fontWeight,
-        color = LocalIntelliJColors.current.textPrimary,
-        modifier = Modifier.padding(bottom = Spacing.sm.dp),
-    )
+    LinkTargets(annotatedText) {
+        Text(
+            text = annotatedText,
+            fontSize = fontSize,
+            fontWeight = fontWeight,
+            color = LocalIntelliJColors.current.textPrimary,
+            modifier = Modifier.padding(bottom = Spacing.sm.dp),
+        )
+    }
 }
 
 @Composable
 private fun ParagraphElement(paragraph: MarkdownNode.Paragraph) {
     val annotatedText = buildInlineAnnotatedString(paragraph.content)
 
-    Text(
-        text = annotatedText,
-        fontSize = 14.sp,
-        color = LocalIntelliJColors.current.textPrimary,
-        lineHeight = 22.sp,
-    )
+    LinkTargets(annotatedText) {
+        Text(
+            text = annotatedText,
+            fontSize = 14.sp,
+            color = LocalIntelliJColors.current.textPrimary,
+            lineHeight = 22.sp,
+        )
+    }
 }
 
 @Composable
@@ -203,18 +217,44 @@ private fun ListItemElement(listItem: MarkdownNode.ListItem) {
                 .fillMaxWidth()
                 .padding(start = (listItem.indent * 16).dp, bottom = Spacing.xs.dp),
     ) {
-        Text(
-            text = if (listItem.ordered) "${listItem.number}." else "\u2022",
-            fontSize = 14.sp,
-            color = LocalIntelliJColors.current.textSecondary,
-            modifier = Modifier.width(24.dp),
-        )
+        LinkTargets(annotatedText, Modifier.weight(1f)) {
+            Text(
+                text = if (listItem.ordered) "${listItem.number}." else "\u2022",
+                fontSize = 14.sp,
+                color = LocalIntelliJColors.current.textSecondary,
+                modifier = Modifier.width(24.dp),
+            )
+        }
         Text(
             text = annotatedText,
             fontSize = 14.sp,
             color = LocalIntelliJColors.current.textPrimary,
             modifier = Modifier.weight(1f),
         )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LinkTargets(
+    text: AnnotatedString,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val targets = text.getLinkAnnotations(0, text.length).mapNotNull { (it.item as? LinkAnnotation.Url)?.url }
+    if (targets.isEmpty()) {
+        Box(modifier) { content() }
+    } else {
+        TooltipArea(
+            modifier = modifier,
+            tooltip = {
+                Text(
+                    targets.joinToString("\n"),
+                    color = LocalIntelliJColors.current.textPrimary,
+                    modifier = Modifier.popupChrome().padding(Spacing.sm.dp),
+                )
+            },
+        ) { content() }
     }
 }
 

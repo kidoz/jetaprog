@@ -55,6 +55,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -490,26 +491,50 @@ internal fun MainScreen(window: ProjectWindow) {
         val selected = if (narrow) compactItem else selectedActivityItem
         val sidebarLimit =
             if (narrow) Dimensions.toolWindowDefaultWidth.dp else minOf(panelBudget, Dimensions.toolWindowMaxWidth.dp)
-        WorkspaceViewportHost(currentSession) {
-            MainScreenContent(
-                window = window,
-                narrowWorkspace = narrow,
-                sidebarLimit = sidebarLimit,
-                shortWorkspace = needsPanelWorkspace(maxHeight),
-                session = currentSession,
-                settingsState = settingsState,
-                selectedActivityItem = selected,
-                changeActivity = { item ->
-                    if (narrow) {
-                        compactItem = item
-                    } else {
-                        selectedActivityItem = item
-                        currentSession.panelLayout.update { it.withSidebar(item) }
-                    }
-                },
-                browseLocation = browseLocation,
-                coroutineScope = coroutineScope,
-            )
+        val platformUris = LocalUriHandler.current
+        val projectUris =
+            remember(currentSession, platformUris) {
+                val editor = currentSession.editorViewModel
+                ProjectUriHandler(
+                    platformUris,
+                    File(currentSession.projectPath),
+                    document = {
+                        editor.state.value.activeDocumentUri
+                            ?.value
+                            ?.filePath()
+                            ?.let(::File)
+                    },
+                    open = { editor.dispatch(EditorIntent.OpenFile(it.path)) },
+                    blocked = {
+                        app.notificationCenter.warning(
+                            title = "Link blocked",
+                            message = "Unsupported link or file outside this project.",
+                        )
+                    },
+                )
+            }
+        CompositionLocalProvider(LocalUriHandler provides projectUris) {
+            WorkspaceViewportHost(currentSession) {
+                MainScreenContent(
+                    window = window,
+                    narrowWorkspace = narrow,
+                    sidebarLimit = sidebarLimit,
+                    shortWorkspace = needsPanelWorkspace(maxHeight),
+                    session = currentSession,
+                    settingsState = settingsState,
+                    selectedActivityItem = selected,
+                    changeActivity = { item ->
+                        if (narrow) {
+                            compactItem = item
+                        } else {
+                            selectedActivityItem = item
+                            currentSession.panelLayout.update { it.withSidebar(item) }
+                        }
+                    },
+                    browseLocation = browseLocation,
+                    coroutineScope = coroutineScope,
+                )
+            }
         }
     }
 }
