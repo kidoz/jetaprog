@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.build.gradle
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.platform.process.ProcessConfig
@@ -13,6 +14,21 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class JvmGradleTaskRunnerTest {
+    @Test
+    fun wrapperCommandsDefaultToSingleUseDaemonsAndRespectExplicitChoice() =
+        runBlocking {
+            val executor = FakeProcessExecutor(stdout = "")
+            val runner = JvmGradleTaskRunner(executor)
+            val project = GradleProject(rootPath = "/tmp/fake-project")
+            assertEquals(project.rootPath, runner.discoverTasks(project).getOrThrow().rootPath)
+            assertTrue("--no-daemon" in executor.command)
+            runner.runTask(project, "build").getOrThrow().collect()
+            assertTrue("--no-daemon" in executor.command)
+            runner.runTask(project, "build", listOf("--daemon")).getOrThrow().collect()
+            assertTrue("--no-daemon" !in executor.command)
+            assertTrue("--daemon" in executor.command)
+        }
+
     @Test
     fun `task discovery skips section underlines and prose lines`() {
         val tasksOutput =
@@ -64,6 +80,7 @@ class JvmGradleTaskRunnerTest {
         private val stdout: String,
     ) : ProcessExecutor {
         var startCount: Int = 0
+        var command: List<String> = emptyList()
 
         override suspend fun execute(
             command: List<String>,
@@ -80,6 +97,7 @@ class JvmGradleTaskRunnerTest {
         ): Result<ProcessResult> = Result.success(ProcessResult(exitCode = 0, stdout = stdout, stderr = ""))
 
         override suspend fun start(config: ProcessConfig): Result<RunningProcess> {
+            command = config.command
             assertTrue(!config.killDescendants, "Shared Gradle daemons must survive cancellation")
             startCount += 1
             return Result.success(

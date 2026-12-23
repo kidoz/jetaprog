@@ -41,6 +41,7 @@ public class JvmGradleTaskRunner(
             val command =
                 buildList {
                     add(gradlewPath)
+                    if ("--daemon" !in args && "--no-daemon" !in args) add("--no-daemon")
                     add(taskPath)
                     add("--console=plain") // Easier to parse output
                     addAll(args)
@@ -101,7 +102,7 @@ public class JvmGradleTaskRunner(
             val process =
                 startProcess(
                     ProcessConfig(
-                        command = listOf(gradlewPath, "tasks", "--all", "--console=plain"),
+                        command = listOf(gradlewPath, "--no-daemon", "tasks", "--all", "--console=plain"),
                         workingDirectory = project.rootPath,
                         killDescendants = false,
                     ),
