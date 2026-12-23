@@ -22,7 +22,10 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 private val sessionId = Regex("[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
 private const val PAGE_SIZE = 30
@@ -37,6 +40,19 @@ internal class ClaudeHistory(
     private val root = home?.let(::File) ?: File(System.getProperty("user.home"), ".claude")
     private val projects = root.resolve("projects")
     private val directory = projects.resolve(checkout.path.replace(Regex("[^a-zA-Z0-9]"), "-"))
+
+    private data class Snapshot(
+        val key: Any?,
+        val modified: FileTime,
+        val size: Long,
+    )
+
+    private val listed = ConcurrentHashMap<String, Snapshot>()
+
+    private fun snapshot(file: File): Snapshot {
+        val attributes = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        return Snapshot(attributes.fileKey(), attributes.lastModifiedTime(), attributes.size())
+    }
 
     fun checkWorkspace(cwd: String) {
         val path = File(cwd)
@@ -69,7 +85,11 @@ internal class ClaudeHistory(
                 files.drop(offset).take(PAGE_SIZE).mapNotNull { file ->
                     val title =
                         try {
-                            firstMessage(file)?.let { firstTitle(it) ?: "Claude session" }
+                            val before = snapshot(file)
+                            firstMessage(file)?.let {
+                                listed[file.nameWithoutExtension] = before
+                                firstTitle(it) ?: "Claude session"
+                            }
                         } catch (_: IOException) {
                             null
                         } ?: return@mapNotNull null
@@ -81,6 +101,27 @@ internal class ClaudeHistory(
                     )
                 }
             ListSessionsResponse(rows, (offset + PAGE_SIZE).takeIf { it < files.size }?.toString())
+        }
+
+    /** Only the unchanged transcript returned by this connection's listing may be removed. */
+    suspend fun delete(id: String) =
+        withContext(Dispatchers.IO) {
+            val expected = requireNotNull(listed[id]) { "Refresh Claude history before deleting a session" }
+            val file = directory.resolve("$id.jsonl")
+            require(valid(file) && snapshot(file) == expected) { "Claude session changed" }
+            Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).bufferedReader().use { reader ->
+                var found = false
+                while (true) {
+                    val row = visibleMessage(reader.readAcpFrame() ?: break) ?: continue
+                    require(belongs(row, id)) { "Claude session workspace changed" }
+                    found = true
+                }
+                require(found) { "Empty Claude session" }
+            }
+            require(valid(file) && snapshot(file) == expected) { "Claude session changed" }
+            Files.delete(file.toPath())
+            listed.remove(id, expected)
+            Unit
         }
 
     private fun firstTitle(message: JsonObject): String? {
@@ -126,7 +167,8 @@ internal class ClaudeHistory(
     ) = withContext(Dispatchers.IO) {
         require(sessionId.matches(id)) { "Invalid Claude session ID" }
         val file = directory.resolve("$id.jsonl")
-        require(valid(file) && firstMessage(file) != null) { "No Claude history for this checkout" }
+        require(valid(file)) { "Claude Code’s session file is unavailable for this conversation" }
+        require(firstMessage(file) != null) { "The Claude session has no matching messages for this checkout" }
         val tools = ClaudeTools(session)
         Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).bufferedReader().use { reader ->
             while (true) {

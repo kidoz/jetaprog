@@ -29,6 +29,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ClaudeNativeTest {
@@ -48,10 +49,49 @@ class ClaudeNativeTest {
                 assertEquals(StopReason.END_TURN, result.stopReason)
             }
             assertEquals(2, handler.updates.filterIsInstance<SessionUpdate.ToolCallStart>().size)
-            assertEquals(2, handler.updates.filterIsInstance<SessionUpdate.ToolCallProgress>().size)
+            val results = handler.updates.filterIsInstance<SessionUpdate.ToolCallProgress>()
+            assertEquals(2, results.size)
+            assertNull(results.first().content)
+            val diff = results.last().content!!.single()
+            assertEquals("diff", diff.type)
+            assertEquals("test.txt", diff.path)
+            assertNull(diff.oldText)
+            assertEquals("safe", diff.newText)
             assertEquals(listOf("deny", "allow"), handler.text())
             val rejected = client.newSession(root.path, listOf(McpServer.Stdio("reject", "unavailable")))
             assertFailsWith<AcpRequestException> { client.promptText(rejected.sessionId, "fail closed") }
+        }
+
+    @Test
+    fun editReviewsUseTheFullFileAndRespectReplacementScope() {
+        val source = """"filePath":"file.txt","originalFile":"one one","oldString":"one","newString":"two""""
+        val single = Json.parseToJsonElement("{$source}").jsonObject
+        val all = Json.parseToJsonElement("""{$source,"replaceAll":true}""").jsonObject
+        assertEquals("one one", single.editDiff("Edit")?.oldText)
+        assertEquals("two one", single.editDiff("Edit")?.newText)
+        assertEquals("two two", all.editDiff("Edit")?.newText)
+        assertNull(single.editDiff("Read"))
+        assertNull(Json.parseToJsonElement("{$source}".replace("one one", "other")).jsonObject.editDiff("Edit"))
+    }
+
+    @Test
+    fun commandsAndEffortFollowTheSelectedModel() =
+        exercise { client, root, handler ->
+            val id = client.newSession(root.path).sessionId
+            val commands = handler.updates.filterIsInstance<SessionUpdate.AvailableCommandsUpdate>().single()
+            assertEquals(listOf("review"), commands.availableCommands.map { it.name })
+            client.setModel(id, "sonnet")
+            assertFailsWith<AcpRequestException> { client.setConfigOption(id, "effort", "max") }
+            client.setConfigOption(id, "effort", "high")
+            assertEquals(StopReason.END_TURN, client.promptText(id, "effort").stopReason)
+            val usage = handler.updates.filterIsInstance<SessionUpdate.UsageUpdate>().single()
+            assertEquals(1024L, usage.size)
+            assertEquals(48L, usage.used)
+            assertEquals(0.01, usage.cost?.amount)
+            val plan = handler.updates.filterIsInstance<SessionUpdate.Plan>().single()
+            assertEquals("Implement", plan.entries.single().content)
+            val reset = client.setConfigOption(id, "model", "default")
+            assertTrue(reset.configOptions.none { it.id == "effort" })
         }
 
     @Test
@@ -89,6 +129,11 @@ class ClaudeNativeTest {
             }
             val id = record(root)
             val other = record(root.resolve("other"))
+            val missing =
+                assertFailsWith<AcpRequestException> {
+                    client.loadSession(UUID.randomUUID().toString(), root.path)
+                }
+            assertTrue(missing.message.orEmpty().contains("session file is unavailable"))
             assertEquals(
                 id,
                 client
@@ -101,10 +146,23 @@ class ClaudeNativeTest {
             assertFailsWith<AcpRequestException> { client.loadSession("../$id", root.path) }
             assertTrue(handler.updates.isEmpty())
             client.loadSession(id, root.path)
-            assertEquals(2, handler.updates.size)
+            assertEquals(1, handler.updates.filterIsInstance<SessionUpdate.UserMessageChunk>().size)
             assertEquals(listOf("previous answer"), handler.text())
             assertEquals(StopReason.END_TURN, client.promptText(id, "resume").stopReason)
             assertEquals("resumed", handler.text().last())
+
+            assertFailsWith<AcpRequestException> { client.deleteSession(other) }
+            assertFailsWith<AcpRequestException> { client.deleteSession("../$id") }
+            val changed = record(root)
+            client.listSessions(root.path)
+            project.resolve("$changed.jsonl").appendText("\n")
+            assertFailsWith<AcpRequestException> { client.deleteSession(changed) }
+            client.deleteSession(id)
+            assertTrue(project.resolve("$other.jsonl").isFile)
+            assertTrue(project.resolve("$changed.jsonl").isFile)
+            assertTrue(!project.resolve("$id.jsonl").exists())
+            assertFailsWith<AcpRequestException> { client.promptText(id, "resume") }
+            assertEquals(listOf(changed), client.listSessions(root.path).sessions.map { it.sessionId })
         }
 
     private fun exercise(block: suspend CoroutineScope.(AcpClient, File, Decisions) -> Unit) =
@@ -163,12 +221,24 @@ object ClaudeFixture {
         check(args.none { "fixture-value" in it })
         val init = readln()
         val accepted = !init.contains("reject")
-        val payload = """"models":[{"value":"sonnet"}],"mcp_servers_applied":$accepted"""
+        val model = """{"value":"sonnet","supportsEffort":true,"supportedEffortLevels":["low","high"]}"""
+        val commands = """[{"name":"review","description":"Review code"}]"""
+        val payload = """"commands":$commands,"models":[$model],"mcp_servers_applied":$accepted"""
         println(
             """{"type":"control_response","response":{"request_id":"init","subtype":"success","response":{$payload}}}""",
         )
         if ("--no-session-persistence" in args) return
         val prompt = readlnOrNull() ?: return
+        if ("effort" in prompt) {
+            check(args.toList().windowed(2).contains(listOf("--effort", "high")))
+            val todo = """{"todos":[{"content":"Implement","status":"in_progress"}]}"""
+            val tool = """{"type":"tool_use","id":"p","name":"TodoWrite","input":$todo}"""
+            val usage = """{"input_tokens":5,"cache_read_input_tokens":40,"output_tokens":3}"""
+            println("""{"type":"assistant","message":{"model":"m","usage":$usage,"content":[$tool]}}""")
+            val stats = """"modelUsage":{"m":{"contextWindow":1024}},"total_cost_usd":0.01"""
+            println("""{"type":"result","subtype":"success","result":"ok",$stats}""")
+            return
+        }
         if ("resume" in prompt) {
             check("--resume" in args)
             println("""{"type":"result","subtype":"success","result":"resumed"}""")
@@ -192,7 +262,9 @@ object ClaudeFixture {
                 .jsonObject
         val behavior = response.string("behavior")
         if (behavior == "allow") check(response["updatedInput"].toString() == input)
-        println("""{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"w","content":"done"}]}}""")
+        val result = """{"filePath":"test.txt","originalFile":null,"content":"safe"}"""
+        val block = """{"type":"tool_result","tool_use_id":"w","content":"done","is_error":${behavior != "allow"}}"""
+        println("""{"type":"user","message":{"content":[$block]},"tool_use_result":$result}""")
         println("""{"type":"result","subtype":"success","result":"$behavior"}""")
     }
 }

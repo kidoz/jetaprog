@@ -12,11 +12,14 @@ import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.acp.adapters.common.string
 import su.kidoz.jetaprog.acp.agent.AcpAgentSession
 import su.kidoz.jetaprog.acp.protocol.CreateElicitationRequest
+import su.kidoz.jetaprog.acp.protocol.MAX_ACP_FRAME_CHARS
 import su.kidoz.jetaprog.acp.protocol.PermissionOption
 import su.kidoz.jetaprog.acp.protocol.PermissionOptionKind
 import su.kidoz.jetaprog.acp.protocol.PermissionOutcome
 import su.kidoz.jetaprog.acp.protocol.PermissionToolCall
+import su.kidoz.jetaprog.acp.protocol.PlanEntry
 import su.kidoz.jetaprog.acp.protocol.SessionUpdate
+import su.kidoz.jetaprog.acp.protocol.ToolCallContent
 import su.kidoz.jetaprog.acp.protocol.ToolCallLocation
 import su.kidoz.jetaprog.acp.protocol.ToolCallStatus
 import su.kidoz.jetaprog.acp.protocol.ToolKind
@@ -26,6 +29,11 @@ private val options =
         PermissionOption("accept", "Allow once", PermissionOptionKind.ALLOW_ONCE),
         PermissionOption("decline", "Reject", PermissionOptionKind.REJECT_ONCE),
     )
+
+private fun planEntry(value: JsonElement): PlanEntry? {
+    val todo = value as? JsonObject ?: return null
+    return PlanEntry(todo.string("content") ?: return null, todo.string("priority"), todo.string("status"))
+}
 
 private fun toolKind(name: String): ToolKind =
     when (name) {
@@ -37,10 +45,44 @@ private fun toolKind(name: String): ToolKind =
         else -> ToolKind.OTHER
     }
 
+// Leave space for both file versions, JSON escaping and the rest of the ACP notification.
+private const val MAX_REVIEW_CHARS = MAX_ACP_FRAME_CHARS / 16
+
+private fun JsonObject.applyEdit(original: String): String? {
+    val old = string("oldString")?.takeIf { it.isNotEmpty() } ?: return null
+    val new = string("newString") ?: return null
+    if (old !in original) return null
+    if (this["replaceAll"] != JsonPrimitive(true)) return original.replaceFirst(old, new)
+    if (new.length > old.length) {
+        var size = original.length.toLong()
+        var index = original.indexOf(old)
+        while (index >= 0) {
+            size += new.length - old.length
+            if (size > MAX_REVIEW_CHARS) return null
+            index = original.indexOf(old, index + old.length)
+        }
+    }
+    return original.replace(old, new)
+}
+
+internal fun JsonObject.editDiff(tool: String?): ToolCallContent? {
+    val path = string("filePath")?.takeIf { it.isNotBlank() } ?: return null
+    val original = string("originalFile")
+    if (original != null && original.length > MAX_REVIEW_CHARS) return null
+    val updated =
+        when (tool) {
+            "Write" -> string("content")
+            "Edit" -> original?.let { applyEdit(it) }
+            else -> null
+        } ?: return null
+    if (updated.length > MAX_REVIEW_CHARS) return null
+    return ToolCallContent("diff", path = path, oldText = original, newText = updated)
+}
+
 internal class ClaudeTools(
     private val session: AcpAgentSession,
 ) {
-    private val started = mutableSetOf<String>()
+    private val started = mutableMapOf<String, String>()
 
     suspend fun startBlock(block: JsonObject) {
         start(
@@ -59,7 +101,11 @@ internal class ClaudeTools(
         val locations = path?.let { listOf(ToolCallLocation(it)) }.orEmpty()
         val title = listOfNotNull(name, input.string("command") ?: path).joinToString(" ")
         val kind = toolKind(name)
-        if (started.add(id)) {
+        if (started.putIfAbsent(id, name) == null) {
+            if (name == "TodoWrite") {
+                val todos = input["todos"] as? JsonArray
+                if (todos != null) session.update(SessionUpdate.Plan(todos.mapNotNull(::planEntry)))
+            }
             session.update(
                 SessionUpdate.ToolCallStart(
                     id,
@@ -76,10 +122,16 @@ internal class ClaudeTools(
         return PermissionToolCall(id, title, kind, raw, locations)
     }
 
-    suspend fun finish(block: JsonObject) {
+    suspend fun finish(
+        block: JsonObject,
+        result: JsonObject? = null,
+    ) {
         val id = block.string("tool_use_id") ?: return
         val status = if (block["is_error"] == JsonPrimitive(true)) ToolCallStatus.FAILED else ToolCallStatus.COMPLETED
-        session.update(SessionUpdate.ToolCallProgress(id, status, rawOutput = block["content"]))
+        // Only live tool results can propose reviews. History replay must not reopen old decisions.
+        val diff = if (status == ToolCallStatus.COMPLETED) result?.editDiff(started[id]) else null
+        val content = diff?.let { listOf(it) }
+        session.update(SessionUpdate.ToolCallProgress(id, status, content = content, rawOutput = block["content"]))
     }
 
     suspend fun respond(message: JsonObject): String {

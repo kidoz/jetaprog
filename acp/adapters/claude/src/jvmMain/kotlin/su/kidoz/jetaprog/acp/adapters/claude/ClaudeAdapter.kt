@@ -8,6 +8,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.job
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -29,6 +31,7 @@ import su.kidoz.jetaprog.acp.protocol.AcpTransport
 import su.kidoz.jetaprog.acp.protocol.AgentCapabilities
 import su.kidoz.jetaprog.acp.protocol.AgentSessionCapabilities
 import su.kidoz.jetaprog.acp.protocol.CancelNotification
+import su.kidoz.jetaprog.acp.protocol.DeleteSessionRequest
 import su.kidoz.jetaprog.acp.protocol.Implementation
 import su.kidoz.jetaprog.acp.protocol.InitializeRequest
 import su.kidoz.jetaprog.acp.protocol.InitializeResponse
@@ -43,8 +46,9 @@ import su.kidoz.jetaprog.acp.protocol.NewSessionResponse
 import su.kidoz.jetaprog.acp.protocol.PromptCapabilities
 import su.kidoz.jetaprog.acp.protocol.PromptRequest
 import su.kidoz.jetaprog.acp.protocol.PromptResponse
+import su.kidoz.jetaprog.acp.protocol.SessionCost
 import su.kidoz.jetaprog.acp.protocol.SessionFeatureCapability
-import su.kidoz.jetaprog.acp.protocol.SessionModelState
+import su.kidoz.jetaprog.acp.protocol.SessionUpdate
 import su.kidoz.jetaprog.acp.protocol.SetSessionConfigRequest
 import su.kidoz.jetaprog.acp.protocol.SetSessionConfigResponse
 import su.kidoz.jetaprog.acp.protocol.SetSessionModeRequest
@@ -75,7 +79,8 @@ internal class ClaudeAdapter(
 ) : ProviderAdapter {
     private val sessions = ConcurrentHashMap<String, ClaudeSession>()
     private val history = ClaudeHistory(config)
-    private var catalog: SessionModelState? = null
+    private val sessionLock = Mutex()
+    private var catalog: ClaudeSettings? = null
 
     override suspend fun initialize(request: InitializeRequest): InitializeResponse {
         if (textOnly) return InitializeResponse(agentInfo = Implementation("jetaprog-claude-text"))
@@ -84,20 +89,22 @@ internal class ClaudeAdapter(
             agentCapabilities =
                 AgentCapabilities(
                     loadSession = true,
-                    promptCapabilities = PromptCapabilities(image = true),
+                    promptCapabilities = PromptCapabilities(image = true, embeddedContext = true),
                     mcpCapabilities = McpCapabilities(http = true),
-                    sessionCapabilities = AgentSessionCapabilities(list = SessionFeatureCapability),
+                    sessionCapabilities =
+                        AgentSessionCapabilities(
+                            list = SessionFeatureCapability,
+                            delete = SessionFeatureCapability,
+                        ),
                 ),
         )
     }
 
     private suspend fun settings(): ClaudeSettings {
-        catalog?.let { return ClaudeSettings(it) }
+        catalog?.let { return it }
         val probe = launch(config.copy(command = config.command + interactiveFlags + "--no-session-persistence"))
         try {
-            val models = probe.initializeClaude(emptyList()).modelChoices()
-            catalog = models
-            return ClaudeSettings(models)
+            return probe.initializeClaude(emptyList()).claudeSettings().also { catalog = it }
         } finally {
             withContext(NonCancellable) { probe.close() }
         }
@@ -112,8 +119,23 @@ internal class ClaudeAdapter(
         return NewSessionResponse(id, settings?.models, settings?.permissions, settings?.options)
     }
 
+    override suspend fun sessionCreated(session: AcpAgentSession) {
+        val commands = sessions[session.sessionId]?.settings?.commands ?: return
+        session.update(SessionUpdate.AvailableCommandsUpdate(commands))
+    }
+
     override suspend fun listSessions(request: ListSessionsRequest): ListSessionsResponse =
         if (textOnly) super.listSessions(request) else history.list(request)
+
+    override suspend fun deleteSession(request: DeleteSessionRequest) {
+        if (textOnly) return super.deleteSession(request)
+        sessionLock.withLock {
+            val id = request.sessionId
+            check(sessions[id]?.active?.get() == null) { "Finish the current turn first" }
+            history.delete(id)
+            sessions.remove(id)
+        }
+    }
 
     override suspend fun loadSession(
         request: LoadSessionRequest,
@@ -122,10 +144,13 @@ internal class ClaudeAdapter(
         if (textOnly) return super.loadSession(request, session)
         history.checkWorkspace(request.cwd)
         val id = request.sessionId
-        check(sessions[id]?.active?.get() == null) { "Finish the current turn first" }
         val settings = settings()
-        history.replay(id, session)
-        sessions[id] = ClaudeSession(id, request.mcpServers, settings, started = true)
+        sessionLock.withLock {
+            check(sessions[id]?.active?.get() == null) { "Finish the current turn first" }
+            history.replay(id, session)
+            sessions[id] = ClaudeSession(id, request.mcpServers, settings, started = true)
+        }
+        sessionCreated(session)
         return LoadSessionResponse(settings.models, settings.permissions, settings.options)
     }
 
@@ -170,7 +195,10 @@ internal class ClaudeAdapter(
                 }
             }
         val turn = ClaudeTurn()
-        check(state.active.compareAndSet(null, turn)) { "Claude turn already active" }
+        sessionLock.withLock {
+            check(sessions[request.sessionId] === state) { "Claude session changed" }
+            check(state.active.compareAndSet(null, turn)) { "Claude turn already active" }
+        }
         try {
             val selector = if (state.started) "--resume" else "--session-id"
             val command = config.command + (state.settings?.flags() ?: FLAGS) + listOf(selector, state.cliId)
@@ -180,7 +208,7 @@ internal class ClaudeAdapter(
             if (!textOnly) process.initializeClaude(state.servers)
             if (turn.cancelled) return PromptResponse(StopReason.CANCELLED)
             process.send(message.toString())
-            val stream = ClaudeStream(session, process, textOnly)
+            val stream = ClaudeStream(session, process, textOnly, state)
             coroutineScope {
                 turn.reader = currentCoroutineContext().job
                 if (!turn.cancelled) {
@@ -252,6 +280,7 @@ private class ClaudeSession(
     var started: Boolean = false,
 ) {
     val active = AtomicReference<ClaudeTurn?>()
+    var costUsd = 0.0
 }
 
 private class ClaudeTurn {
@@ -277,9 +306,11 @@ private class ClaudeStream(
     private val session: AcpAgentSession,
     private val process: AcpTransport,
     private val textOnly: Boolean,
+    private val state: ClaudeSession,
 ) {
     private val tools = ClaudeTools(session)
     private val sent = StringBuilder()
+    private var lastMessage: JsonObject? = null
     var done = false
         private set
 
@@ -290,10 +321,20 @@ private class ClaudeStream(
                 process.send(tools.respond(message))
             }
 
+            "system" -> {
+                if (message.string("subtype") == "compact_boundary") {
+                    val id = message.string("uuid") ?: UUID.randomUUID().toString()
+                    session.update(SessionUpdate.CompactionUpdate(id, "completed"))
+                }
+            }
+
             "user" -> {
                 val blocks = message["message"]?.jsonObject?.get("content") as? JsonArray
                 for (entry in blocks.orEmpty()) {
-                    if (entry.jsonObject.string("type") == "tool_result") tools.finish(entry.jsonObject)
+                    if (entry.jsonObject.string("type") == "tool_result") {
+                        val result = if (blocks?.size == 1) message["tool_use_result"] as? JsonObject else null
+                        tools.finish(entry.jsonObject, result)
+                    }
                 }
             }
 
@@ -305,12 +346,9 @@ private class ClaudeStream(
             }
 
             "assistant" -> {
-                val blocks =
-                    message
-                        .getValue("message")
-                        .jsonObject
-                        .getValue("content")
-                        .jsonArray
+                val assistant = message.getValue("message").jsonObject
+                if (message.string("parent_tool_use_id") == null) lastMessage = assistant
+                val blocks = assistant.getValue("content").jsonArray
                 for (block in blocks) {
                     if (block.jsonObject.string("type") == "tool_use") tools.startBlock(block.jsonObject)
                 }
@@ -322,10 +360,26 @@ private class ClaudeStream(
                     "Claude request failed. Check CLI version, API credentials and model access."
                 }
                 remainder(message.string("result").orEmpty())
+                reportUsage(message)
                 done = true
             }
         }
         return done
+    }
+
+    private suspend fun reportUsage(result: JsonObject) {
+        val cost = result.string("total_cost_usd")?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
+        if (cost != null) state.costUsd += cost
+        val last = lastMessage ?: return
+        val usage = last["usage"] as? JsonObject ?: return
+        val models = result["modelUsage"] as? JsonObject ?: return
+        val model = models[last.string("model")] as? JsonObject ?: models.values.singleOrNull() as? JsonObject ?: return
+        val size = model.string("contextWindow")?.toLongOrNull()?.takeIf { it > 0 } ?: return
+        val input = usage.string("input_tokens")?.toLongOrNull() ?: return
+        val extra = listOf("cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
+        val used = input + extra.sumOf { usage.string(it)?.toLongOrNull() ?: 0L }
+        if (used < 0) return
+        session.update(SessionUpdate.UsageUpdate(size, used, cost?.let { SessionCost(state.costUsd, "USD") }))
     }
 
     private suspend fun remainder(text: String) {

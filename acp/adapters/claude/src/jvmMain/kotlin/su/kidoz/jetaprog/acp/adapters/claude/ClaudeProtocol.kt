@@ -15,6 +15,7 @@ import su.kidoz.jetaprog.acp.adapters.common.sessionControls
 import su.kidoz.jetaprog.acp.adapters.common.string
 import su.kidoz.jetaprog.acp.adapters.common.validateChoice
 import su.kidoz.jetaprog.acp.protocol.AcpTransport
+import su.kidoz.jetaprog.acp.protocol.AvailableCommand
 import su.kidoz.jetaprog.acp.protocol.ContentBlock
 import su.kidoz.jetaprog.acp.protocol.McpServer
 import su.kidoz.jetaprog.acp.protocol.ModelInfo
@@ -47,32 +48,75 @@ private val modes =
 
 internal data class ClaudeSettings(
     val models: SessionModelState,
+    val commands: List<AvailableCommand>,
+    val effortLevels: Map<String, List<String>>,
     val mode: String = "manual",
+    val effort: String = "default",
 ) {
     val permissions = SessionModeState(mode, modes)
-    val options = sessionControls(models, permissions)
+    private val levels = effortLevels[models.currentModelId].orEmpty()
+    val options =
+        sessionControls(
+            models,
+            permissions,
+            mapOf("default" to "Default") + levels.associateWith { it.replaceFirstChar(Char::uppercase) },
+            effort.takeIf { levels.isNotEmpty() },
+        )
 
     fun changed(
         key: String,
         value: String,
     ): ClaudeSettings {
         options.validateChoice(key, value)
-        return if (key == "mode") copy(mode = value) else copy(models = models.copy(currentModelId = value))
+        return when (key) {
+            "mode" -> {
+                copy(mode = value)
+            }
+
+            "effort" -> {
+                copy(effort = value)
+            }
+
+            else -> {
+                copy(
+                    models = models.copy(currentModelId = value),
+                    effort = effort.takeIf { it in effortLevels[value].orEmpty() } ?: "default",
+                )
+            }
+        }
     }
 
     fun flags(): List<String> =
         buildList {
             addAll(interactiveFlags)
+            if (effort != "default") addAll(listOf("--effort", effort))
             addAll(listOf("--permission-mode", mode))
             if (models.currentModelId != "default") addAll(listOf("--model", models.currentModelId))
         }
 }
 
-internal fun JsonObject.modelChoices(): SessionModelState {
+internal fun JsonObject.claudeSettings(): ClaudeSettings {
+    val commands =
+        (get("commands") as? JsonArray)
+            .orEmpty()
+            .mapNotNull { item ->
+                val command = item as? JsonObject ?: return@mapNotNull null
+                val name =
+                    command.string("name")?.removePrefix("/")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                AvailableCommand(name, command.string("description"))
+            }.distinctBy { it.name }
+    val levels = mutableMapOf<String, List<String>>()
     val choices =
         (get("models") as? JsonArray).orEmpty().mapNotNull {
             val model = it.jsonObject
             val id = model.string("value")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            if (model["supportsEffort"] != JsonPrimitive(false)) {
+                levels[id] =
+                    (model["supportedEffortLevels"] as? JsonArray)
+                        .orEmpty()
+                        .mapNotNull { (it as? JsonPrimitive)?.content }
+                        .filter { it in setOf("low", "medium", "high", "xhigh", "max") }
+            }
             ModelInfo(id, model.string("displayName") ?: id, model.string("description"))
         }
     val all =
@@ -82,7 +126,7 @@ internal fun JsonObject.modelChoices(): SessionModelState {
             listOf(ModelInfo("default", "Default")) +
                 choices
         }
-    return SessionModelState(all, "default")
+    return ClaudeSettings(SessionModelState(all, "default"), commands, levels)
 }
 
 /** Send headers and environment values through stdin, never through an argument or temporary file. */
