@@ -337,6 +337,19 @@ public class ConfigurationViewModel internal constructor(
                 emitEffect(ConfigurationEffect.ShowError(error.message ?: "Cannot resolve debug target"))
                 return
             }
+        val builtBeforeDebug =
+            try {
+                beforeLaunch(debugTarget, { line ->
+                    appendExecutionOutput(RunOutputLine("[${debugTarget.name}] $line", RunOutputType.STDOUT))
+                })
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                emitEffect(ConfigurationEffect.ShowError("Build before debug failed: ${error.message}"))
+                false
+            }
+        if (!builtBeforeDebug) return
         if (target == null) selectConfiguration(config.id)
 
         updateState {
@@ -424,7 +437,11 @@ public class ConfigurationViewModel internal constructor(
 
             val result =
                 try {
-                    executeConfiguration(prepareTarget(config, false))
+                    val prepared = prepareTarget(config, false)
+                    beforeLaunch(prepared, { line ->
+                        appendExecutionOutput(RunOutputLine("[${prepared.name}] $line", RunOutputType.STDOUT))
+                    })
+                    executeConfiguration(prepared.copy(beforeLaunch = emptyList()))
                 } catch (failure: Exception) {
                     Result.failure(failure)
                 }
