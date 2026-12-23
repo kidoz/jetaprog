@@ -28,6 +28,92 @@ class JvmProcessExecutorTest {
     }
 
     @Test
+    fun stopTimeoutAndCancellationTerminateTheWholeTree() =
+        runBlocking {
+            for (mode in listOf("stop", "timeout", "cancel")) {
+                val child = File(tempDir, "$mode-child")
+                val leaf = File(tempDir, "$mode-leaf")
+                val script = "sh -c 'sleep 15 & echo \$! > \"\$1\"; wait' sh \"\$2\" & echo \$! > \"\$1\"; wait"
+                val config = ProcessConfig(listOf("sh", "-c", script, "sh", child.path, leaf.path))
+                try {
+                    when (mode) {
+                        "stop" -> {
+                            val running = executor.start(config).getOrThrow()
+                            awaitPidFile(leaf)
+                            running.kill()
+                        }
+
+                        "timeout" -> {
+                            assertIs<TimeoutException>(
+                                executor.executeRaw(config.copy(timeoutMillis = 500)).exceptionOrNull(),
+                            )
+                        }
+
+                        else -> {
+                            val running = async { executor.executeRaw(config) }
+                            awaitPidFile(leaf)
+                            running.cancelAndJoin()
+                        }
+                    }
+                    withTimeout(2_000) {
+                        assertProcessExits(child)
+                        assertProcessExits(leaf)
+                    }
+                } finally {
+                    listOf(leaf, child).filter { it.isFile }.forEach { pid ->
+                        ProcessHandle.of(pid.readText().trim().toLong()).ifPresent { it.destroyForcibly() }
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun cancellingOutputWhileBackpressuredClosesReadersAndProcess() =
+        runBlocking {
+            val pid = File(tempDir, "producer.pid")
+            val script = "echo \$\$ > \"$1\"; while :; do echo output; done"
+            val running = executor.start(ProcessConfig(listOf("sh", "-c", script, "sh", pid.path))).getOrThrow()
+            val read = async { running.output.collect { delay(30_000) } }
+            awaitPidFile(pid)
+            delay(100)
+            withTimeout(2_000) {
+                read.cancelAndJoin()
+                assertProcessExits(pid)
+            }
+        }
+
+    @Test
+    fun slowConsumerReceivesEveryLineBeforeExit() =
+        runBlocking {
+            val command = listOf("sh", "-c", "i=0; while [ \$i -lt 100000 ]; do echo \$i; i=$((i+1)); done")
+            val process = executor.start(ProcessConfig(command = command)).getOrThrow()
+            var lines = 0
+            var exits = 0
+            withTimeout(30_000) {
+                process.output.collect { event ->
+                    when (event) {
+                        is ProcessOutput.Stdout -> {
+                            if (lines == 0) delay(150)
+                            assertEquals(0, exits)
+                            assertEquals(lines++.toString(), event.line)
+                        }
+
+                        is ProcessOutput.Stderr -> {
+                            error(event.line)
+                        }
+
+                        is ProcessOutput.Exited -> {
+                            assertEquals(0, event.exitCode)
+                            exits++
+                        }
+                    }
+                }
+            }
+            assertEquals(100_000, lines)
+            assertEquals(1, exits)
+        }
+
+    @Test
     fun rawExecutionPreservesOutputExactly() =
         runBlocking {
             val result =

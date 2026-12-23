@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.platform.process
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -76,7 +77,7 @@ public class JvmProcessExecutor : ProcessExecutor {
             } catch (error: Throwable) {
                 Result.failure(error)
             } finally {
-                process?.let { cleanupProcess(it) }
+                process?.let { cleanupProcess(it, config.killDescendants) }
                 capturedOutput?.join()
             }
         }
@@ -163,7 +164,7 @@ private class CapturedOutput(
     ): Thread =
         Thread {
             try {
-                BufferedReader(InputStreamReader(stream)).use { reader ->
+                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
                     if (raw) {
                         destination.append(reader.readText())
                     } else {
@@ -191,9 +192,6 @@ private suspend fun awaitProcessExit(
 
 private suspend fun Process.awaitExit(): Int =
     suspendCancellableCoroutine { continuation ->
-        continuation.invokeOnCancellation {
-            destroyForcibly()
-        }
         onExit().whenComplete { _, failure ->
             if (failure != null) {
                 continuation.resumeWithException(failure)
@@ -203,10 +201,31 @@ private suspend fun Process.awaitExit(): Int =
         }
     }
 
-private fun cleanupProcess(process: Process) {
-    if (process.isAlive) {
-        process.destroyForcibly()
+private const val GRACE_MILLIS = 200L
+
+private fun terminate(
+    process: Process,
+    killDescendants: Boolean,
+) {
+    if (!process.isAlive) return
+    val children = if (killDescendants) process.descendants().use { it.toList().asReversed() } else emptyList()
+    val handles = children + process.toHandle()
+    handles.forEach { it.destroy() }
+    try {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(GRACE_MILLIS)
+        while (handles.any { it.isAlive } && System.nanoTime() < deadline) Thread.sleep(10)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+    } finally {
+        handles.filter { it.isAlive }.forEach { it.destroyForcibly() }
     }
+}
+
+private fun cleanupProcess(
+    process: Process,
+    killDescendants: Boolean,
+) {
+    terminate(process, killDescendants)
     closeProcessStreams(process)
     try {
         process.waitFor(PROCESS_STOP_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
@@ -270,25 +289,24 @@ private class JvmRunningProcess(
         }
     }
 
-    override fun kill() {
-        if (killDescendants) {
-            process.descendants().use { children ->
-                children.toList().asReversed().forEach { it.destroyForcibly() }
-            }
-        }
-        process.destroyForcibly()
-    }
+    override fun kill() = terminate(process, killDescendants)
 
-    override suspend fun waitFor(): Int = awaitProcessExit(process, timeoutMillis = 0)
+    override suspend fun waitFor(): Int =
+        try {
+            awaitProcessExit(process, timeoutMillis = 0)
+        } catch (cancelled: CancellationException) {
+            kill()
+            throw cancelled
+        }
 
     override val isAlive: Boolean get() = process.isAlive
 
     override val output: Flow<ProcessOutput> =
         callbackFlow {
             val stdoutThread =
-                outputThread(process.inputStream, { ProcessOutput.Stdout(it) }) { trySend(it) }
+                outputThread(process.inputStream, { ProcessOutput.Stdout(it) }) { trySendBlocking(it).isSuccess }
             val stderrThread =
-                outputThread(process.errorStream, { ProcessOutput.Stderr(it) }) { trySend(it) }
+                outputThread(process.errorStream, { ProcessOutput.Stderr(it) }) { trySendBlocking(it).isSuccess }
 
             stdoutThread.isDaemon = true
             stderrThread.isDaemon = true
@@ -299,12 +317,10 @@ private class JvmRunningProcess(
                 Thread {
                     try {
                         val exitCode = process.waitFor()
-                        if (!stdoutThread.joinBounded() || !stderrThread.joinBounded()) {
-                            closeProcessStreams(process)
-                            stdoutThread.joinBounded()
-                            stderrThread.joinBounded()
-                        }
-                        trySend(ProcessOutput.Exited(exitCode))
+                        // Readers may still be delivering buffered lines to a slow consumer.
+                        stdoutThread.join()
+                        stderrThread.join()
+                        trySendBlocking(ProcessOutput.Exited(exitCode))
                         close()
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
@@ -315,6 +331,10 @@ private class JvmRunningProcess(
             waitThread.start()
 
             awaitClose {
+                // A blocking send can outlive the collector until the channel finishes cancellation.
+                waitThread.interrupt()
+                stdoutThread.interrupt()
+                stderrThread.interrupt()
                 kill()
                 closeProcessStreams(process)
                 stdoutThread.joinBounded()
@@ -326,15 +346,17 @@ private class JvmRunningProcess(
     private fun outputThread(
         stream: InputStream,
         event: (String) -> ProcessOutput,
-        send: (ProcessOutput) -> Unit,
+        send: (ProcessOutput) -> Boolean,
     ): Thread =
         Thread {
             try {
-                BufferedReader(InputStreamReader(stream)).use { reader ->
+                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
                     reader.lineSequence().forEach { line ->
-                        send(event(line))
+                        if (!send(event(line))) return@Thread
                     }
                 }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             } catch (_: IOException) {
                 // Stream closed while the process was stopping.
             }

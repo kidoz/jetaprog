@@ -328,6 +328,7 @@ public class ExecutionOrchestrator(
             }
 
         return ProcessConfig(
+            killDescendants = false, // A Gradle daemon can serve multiple projects.
             command = command,
             workingDirectory = workingDirectory,
             environment = settings.environment,

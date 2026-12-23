@@ -80,6 +80,7 @@ class JvmGradleTaskRunnerTest {
         ): Result<ProcessResult> = Result.success(ProcessResult(exitCode = 0, stdout = stdout, stderr = ""))
 
         override suspend fun start(config: ProcessConfig): Result<RunningProcess> {
+            assertTrue(!config.killDescendants, "Shared Gradle daemons must survive cancellation")
             startCount += 1
             return Result.success(
                 object : RunningProcess {

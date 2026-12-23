@@ -50,6 +50,7 @@ public class JvmGradleTaskRunner(
                 ProcessConfig(
                     command = command,
                     workingDirectory = project.rootPath,
+                    killDescendants = false,
                     environment = environment,
                 )
 
@@ -102,6 +103,7 @@ public class JvmGradleTaskRunner(
                     ProcessConfig(
                         command = listOf(gradlewPath, "tasks", "--all", "--console=plain"),
                         workingDirectory = project.rootPath,
+                        killDescendants = false,
                     ),
                 )
 

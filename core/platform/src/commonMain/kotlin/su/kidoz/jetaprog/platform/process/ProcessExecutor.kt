@@ -81,8 +81,8 @@ public data class ProcessConfig(
     val standardInput: String? = null,
     /** Inherited variables to remove before applying explicit environment entries. */
     val unsetEnvironment: Set<String> = emptySet(),
-    /** Also terminate child processes when cancelling a streaming command, such as a paused test host. */
-    val killDescendants: Boolean = false,
+    /** Terminate descendants on stop, cancellation or timeout. Opt out for shared daemon launchers. */
+    val killDescendants: Boolean = true,
 )
 
 /**
