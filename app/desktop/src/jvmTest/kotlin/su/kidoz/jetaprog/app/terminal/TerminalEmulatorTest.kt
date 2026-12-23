@@ -137,6 +137,20 @@ class TerminalEmulatorTest {
     }
 
     @Test
+    fun alternateScreenHidesShellHistoryUntilExit() {
+        val emulator = TerminalEmulator(columns = 20, rows = 3, maxScrollbackLines = 2)
+        val shell = emulator.accept("history\r\n".repeat(8) + "prompt")
+
+        val fullScreen = emulator.accept("\u001b[?1049hheader\u001b[3;1Hfooter")
+        assertEquals(listOf("header", "", "footer"), fullScreen.lines)
+        assertEquals(2, fullScreen.cursorLineIndex)
+
+        val restored = emulator.accept("\u001b[?1049l")
+        assertEquals(shell.lines, restored.lines)
+        assertEquals(shell.cursorLineIndex, restored.cursorLineIndex)
+    }
+
+    @Test
     fun alternateScreenDoesNotAppendToScrollback() {
         val emulator = TerminalEmulator(columns = 20, rows = 2)
 

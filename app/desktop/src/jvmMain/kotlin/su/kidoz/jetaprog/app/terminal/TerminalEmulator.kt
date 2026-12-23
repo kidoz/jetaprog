@@ -173,15 +173,17 @@ internal class TerminalEmulator(
      */
     internal fun snapshot(): TerminalScreenSnapshot {
         val visible = visibleScreenLines()
-        val allLines = TerminalLines(scrollback, visible)
+        // Full-screen applications own the viewport. Keep shell history for the return to the primary screen.
+        val history = if (isAlternateScreenActive()) EMPTY_HISTORY else scrollback
+        val allLines = TerminalLines(history, visible)
         return TerminalScreenSnapshot(
             lines = allLines.plainText,
             styledLines = allLines,
-            images = graphics.snapshot(scrollback.firstLine + scrollback.size),
+            images = graphics.snapshot(history.firstLine + history.size),
             cursorRow = cursorRow,
             // The one-past-end position signals a pending wrap, never a drawable cell.
             cursorColumn = cursorColumn.coerceAtMost(columns - 1),
-            cursorLineIndex = scrollback.size + cursorRow,
+            cursorLineIndex = history.size + cursorRow,
             inputMode =
                 TerminalInputMode(
                     applicationCursorKeys = applicationCursorKeys,
@@ -1013,6 +1015,7 @@ internal class TerminalEmulator(
         private const val DEFAULT_COLUMNS = 120
         private const val DEFAULT_ROWS = 30
         private const val DEFAULT_SCROLLBACK_LINES = 10_000
+        private val EMPTY_HISTORY = OutputHistory<TerminalStyledLine>(0)
         private const val MIN_COLUMNS = 1
         private const val MIN_ROWS = 1
         private const val TAB_WIDTH = 8
