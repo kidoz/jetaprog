@@ -19,6 +19,7 @@ public enum class ProjectLanguage(
     KOTLIN("Kotlin"),
     JAVA("Java"),
     RUST("Rust"),
+    C("C"),
     CPP("C++"),
     VALA("Vala"),
     GO("Go"),
@@ -33,6 +34,7 @@ public enum class BuildTool(
     GRADLE("Gradle"),
     MAVEN("Maven"),
     CARGO("Cargo"),
+    CMAKE("CMake"),
     MESON("Meson"),
     GO("Go"),
 }
@@ -45,7 +47,7 @@ public fun ProjectLanguage.availableBuildTools(): List<BuildTool> =
         ProjectLanguage.KOTLIN -> listOf(BuildTool.GRADLE, BuildTool.MAVEN)
         ProjectLanguage.JAVA -> listOf(BuildTool.GRADLE, BuildTool.MAVEN)
         ProjectLanguage.RUST -> listOf(BuildTool.CARGO)
-        ProjectLanguage.CPP -> listOf(BuildTool.MESON)
+        ProjectLanguage.C, ProjectLanguage.CPP -> listOf(BuildTool.CMAKE, BuildTool.MESON)
         ProjectLanguage.VALA -> listOf(BuildTool.MESON)
         ProjectLanguage.GO -> listOf(BuildTool.GO)
     }
@@ -63,9 +65,6 @@ public enum class License(
     GPL_3_0("GNU GPL v3.0", "GPL-3.0"),
 }
 
-/**
- * Kotlin project with Gradle build system.
- */
 public data object KotlinGradleTemplate : ProjectTemplate {
     override val name: String = "Kotlin/Gradle"
     override val description: String = "Kotlin project with Gradle build system"
@@ -73,9 +72,6 @@ public data object KotlinGradleTemplate : ProjectTemplate {
     override val buildTool: BuildTool = BuildTool.GRADLE
 }
 
-/**
- * Kotlin project with Maven build system.
- */
 public data object KotlinMavenTemplate : ProjectTemplate {
     override val name: String = "Kotlin/Maven"
     override val description: String = "Kotlin project with Maven build system"
@@ -83,9 +79,6 @@ public data object KotlinMavenTemplate : ProjectTemplate {
     override val buildTool: BuildTool = BuildTool.MAVEN
 }
 
-/**
- * Java project with Gradle build system.
- */
 public data object JavaGradleTemplate : ProjectTemplate {
     override val name: String = "Java/Gradle"
     override val description: String = "Java project with Gradle build system"
@@ -93,9 +86,6 @@ public data object JavaGradleTemplate : ProjectTemplate {
     override val buildTool: BuildTool = BuildTool.GRADLE
 }
 
-/**
- * Java project with Maven build system.
- */
 public data object JavaMavenTemplate : ProjectTemplate {
     override val name: String = "Java/Maven"
     override val description: String = "Java project with Maven build system"
@@ -103,9 +93,6 @@ public data object JavaMavenTemplate : ProjectTemplate {
     override val buildTool: BuildTool = BuildTool.MAVEN
 }
 
-/**
- * Rust project with Cargo build system.
- */
 public data object RustCargoTemplate : ProjectTemplate {
     override val name: String = "Rust/Cargo"
     override val description: String = "Rust project with Cargo build system"
@@ -113,9 +100,13 @@ public data object RustCargoTemplate : ProjectTemplate {
     override val buildTool: BuildTool = BuildTool.CARGO
 }
 
-/**
- * C++ project with Meson build system.
- */
+public data object CppCMakeTemplate : ProjectTemplate {
+    override val name: String = "C++/CMake"
+    override val description: String = "C++ project with CMake build system"
+    override val language: ProjectLanguage = ProjectLanguage.CPP
+    override val buildTool: BuildTool = BuildTool.CMAKE
+}
+
 public data object CppMesonTemplate : ProjectTemplate {
     override val name: String = "C++/Meson"
     override val description: String = "C++ project with Meson build system"
@@ -123,9 +114,20 @@ public data object CppMesonTemplate : ProjectTemplate {
     override val buildTool: BuildTool = BuildTool.MESON
 }
 
-/**
- * Go module with the standard Go toolchain.
- */
+public data object CCMakeTemplate : ProjectTemplate {
+    override val name: String = "C/CMake"
+    override val description: String = "C project with CMake build system"
+    override val language: ProjectLanguage = ProjectLanguage.C
+    override val buildTool: BuildTool = BuildTool.CMAKE
+}
+
+public data object CMesonTemplate : ProjectTemplate {
+    override val name: String = "C/Meson"
+    override val description: String = "C project with Meson build system"
+    override val language: ProjectLanguage = ProjectLanguage.C
+    override val buildTool: BuildTool = BuildTool.MESON
+}
+
 public data object GoModuleTemplate : ProjectTemplate {
     override val name: String = "Go Module"
     override val description: String = "Go module with go.mod, a main package, and the Go toolchain"
@@ -133,9 +135,6 @@ public data object GoModuleTemplate : ProjectTemplate {
     override val buildTool: BuildTool = BuildTool.GO
 }
 
-/**
- * Vala project with Meson build system.
- */
 public data object ValaMesonTemplate : ProjectTemplate {
     override val name: String = "Vala/Meson"
     override val description: String = "Vala project with Meson build system"
@@ -153,7 +152,6 @@ public fun getTemplate(
     when (language) {
         ProjectLanguage.KOTLIN -> {
             when (buildTool) {
-                BuildTool.GRADLE -> KotlinGradleTemplate
                 BuildTool.MAVEN -> KotlinMavenTemplate
                 else -> KotlinGradleTemplate
             }
@@ -161,7 +159,6 @@ public fun getTemplate(
 
         ProjectLanguage.JAVA -> {
             when (buildTool) {
-                BuildTool.GRADLE -> JavaGradleTemplate
                 BuildTool.MAVEN -> JavaMavenTemplate
                 else -> JavaGradleTemplate
             }
@@ -172,7 +169,11 @@ public fun getTemplate(
         }
 
         ProjectLanguage.CPP -> {
-            CppMesonTemplate
+            if (buildTool == BuildTool.MESON) CppMesonTemplate else CppCMakeTemplate
+        }
+
+        ProjectLanguage.C -> {
+            if (buildTool == BuildTool.MESON) CMesonTemplate else CCMakeTemplate
         }
 
         ProjectLanguage.VALA -> {
@@ -197,9 +198,6 @@ public data class ProjectConfig(
     val license: License = License.MIT,
     val sdkVersion: String = "",
 ) {
-    /**
-     * Full path to the project directory.
-     */
     val projectPath: String
         get() = "$location/$name"
 }

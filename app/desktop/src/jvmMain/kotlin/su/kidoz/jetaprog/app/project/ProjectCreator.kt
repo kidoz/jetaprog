@@ -43,6 +43,8 @@ public class ProjectCreator(
                 is JavaMavenTemplate -> createJavaMavenProject(config)
                 is RustCargoTemplate -> createRustCargoProject(config)
                 is CppMesonTemplate -> createCppMesonProject(config)
+                is CppCMakeTemplate -> createCppCMakeProject(config)
+                is CCMakeTemplate, is CMesonTemplate -> createCProject(config)
                 is ValaMesonTemplate -> createValaMesonProject(config)
                 is GoModuleTemplate -> createGoModuleProject(config)
             }
@@ -483,7 +485,6 @@ public class ProjectCreator(
         createDirectory("$projectPath/src")
         createDirectory("$projectPath/include")
 
-        // Determine C++ standard from sdkVersion
         val cppStandard =
             when (config.sdkVersion) {
                 "C++26" -> "c++26"
@@ -491,7 +492,7 @@ public class ProjectCreator(
                 "C++20" -> "c++20"
                 "C++17" -> "c++17"
                 "C++14" -> "c++14"
-                else -> "c++20"
+                else -> "c++23"
             }
 
         // meson.build
@@ -500,7 +501,7 @@ public class ProjectCreator(
             """
             project('${config.name}', 'cpp',
                 version: '1.0.0',
-                meson_version: '>= 0.58.0',
+                meson_version: '>= 1.0.0',
                 default_options: [
                     'warning_level=3',
                     'cpp_std=$cppStandard'
@@ -526,6 +527,91 @@ public class ProjectCreator(
 
             int main() {
                 std::cout << "Hello, ${config.name}!" << std::endl;
+                return 0;
+            }
+            """.trimIndent(),
+        )
+    }
+
+    private suspend fun createCppCMakeProject(config: ProjectConfig) {
+        val projectPath = config.projectPath
+        createDirectory("$projectPath/src")
+        createDirectory("$projectPath/include")
+        val standardNumber = config.sdkVersion.removePrefix("C++").ifEmpty { "23" }
+
+        writeFile(
+            "$projectPath/CMakeLists.txt",
+            """
+            cmake_minimum_required(VERSION 3.25)
+            project(${config.name} LANGUAGES CXX)
+
+            add_executable(${config.name} src/main.cpp)
+            target_compile_features(${config.name} PRIVATE cxx_std_$standardNumber)
+
+            include(CTest)
+            if(BUILD_TESTING)
+                add_test(NAME ${config.name}_smoke COMMAND ${config.name})
+            endif()
+            """.trimIndent(),
+        )
+        writeFile(
+            "$projectPath/src/main.cpp",
+            """
+            #include <iostream>
+
+            int main() {
+                std::cout << "Hello, ${config.name}!\n";
+                return 0;
+            }
+            """.trimIndent(),
+        )
+    }
+
+    private suspend fun createCProject(config: ProjectConfig) {
+        val projectPath = config.projectPath
+        createDirectory("$projectPath/src")
+        createDirectory("$projectPath/include")
+        val standardNumber = config.sdkVersion.removePrefix("C").ifEmpty { "17" }
+        val mesonStd = "c" + standardNumber
+
+        if (config.template.buildTool == BuildTool.MESON) {
+            writeFile(
+                "$projectPath/meson.build",
+                """
+                project('${config.name}', 'c',
+                    version: '1.0.0',
+                    meson_version: '>= 1.0.0',
+                    default_options: ['warning_level=3', 'c_std=$mesonStd'],
+                )
+
+                app_exe = executable('${config.name}', 'src/main.c', install: true)
+                test('${config.name}_smoke', app_exe)
+                """.trimIndent(),
+            )
+        } else {
+            writeFile(
+                "$projectPath/CMakeLists.txt",
+                """
+                cmake_minimum_required(VERSION 3.25)
+                project(${config.name} LANGUAGES C)
+
+                add_executable(${config.name} src/main.c)
+                set_target_properties(${config.name} PROPERTIES C_STANDARD $standardNumber C_STANDARD_REQUIRED ON)
+
+                include(CTest)
+                if(BUILD_TESTING)
+                    add_test(NAME ${config.name}_smoke COMMAND ${config.name})
+                endif()
+                """.trimIndent(),
+            )
+        }
+        writeFile(
+            "$projectPath/src/main.c",
+            """
+            #include <stdio.h>
+
+            int main(void) {
+                printf("Hello, ${config.name}!\n");
                 return 0;
             }
             """.trimIndent(),
@@ -682,19 +768,56 @@ public class ProjectCreator(
                     """.trimIndent()
                 }
 
-                is CppMesonTemplate, is ValaMesonTemplate -> {
+                is CppMesonTemplate, is CMesonTemplate, is ValaMesonTemplate -> {
+                    val exeName =
+                        if (System
+                                .getProperty(
+                                    "os.name",
+                                ).startsWith("win", true)
+                        ) {
+                            "${config.name}.exe"
+                        } else {
+                            config.name
+                        }
                     """
                     ## Build
 
                     ```bash
-                    meson setup build
-                    meson compile -C build
+                    meson setup builddir
+                    meson compile -C builddir
                     ```
 
                     ## Run
 
                     ```bash
-                    ./build/${config.name}
+                    ./builddir/$exeName
+                    ```
+                    """.trimIndent()
+                }
+
+                is CppCMakeTemplate, is CCMakeTemplate -> {
+                    val exeName =
+                        if (System
+                                .getProperty(
+                                    "os.name",
+                                ).startsWith("win", true)
+                        ) {
+                            "${config.name}.exe"
+                        } else {
+                            config.name
+                        }
+                    """
+                    ## Build
+
+                    ```bash
+                    cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+                    cmake --build build
+                    ```
+
+                    ## Run
+
+                    ```bash
+                    ./build/$exeName
                     ```
                     """.trimIndent()
                 }
@@ -806,9 +929,32 @@ public class ProjectCreator(
                     """.trimIndent()
                 }
 
-                is CppMesonTemplate, is ValaMesonTemplate -> {
+                is CppCMakeTemplate, is CCMakeTemplate -> {
+                    """
+                    # CMake
+                    /build/
+                    out/
+                    CMakeUserPresets.json
+
+                    # IDE
+                    .idea/
+                    .vscode/
+
+                    # Compiled
+                    *.o
+                    *.obj
+                    *.exe
+                    *.dll
+                    *.so
+                    *.dylib
+                    *.a
+                    """.trimIndent()
+                }
+
+                is CppMesonTemplate, is CMesonTemplate, is ValaMesonTemplate -> {
                     """
                     # Meson
+                    builddir/
                     build/
                     subprojects/
 

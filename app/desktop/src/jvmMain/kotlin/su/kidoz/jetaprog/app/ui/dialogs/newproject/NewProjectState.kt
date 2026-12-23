@@ -53,14 +53,15 @@ public data class NewProjectState(
                 ProjectLanguage.KOTLIN -> ProjectTemplateVersions.supportedKotlinVersions
                 ProjectLanguage.JAVA -> ProjectTemplateVersions.supportedJavaVersions
                 ProjectLanguage.RUST -> listOf("1.83", "1.82", "1.81", "1.80")
-                ProjectLanguage.CPP -> listOf("C++26", "C++23", "C++20", "C++17")
+                ProjectLanguage.C -> listOf("C23", "C17", "C11", "C99")
+                ProjectLanguage.CPP -> listOf("C++23", "C++20", "C++17", "C++26")
                 ProjectLanguage.VALA -> listOf("0.56", "0.54", "0.52", "0.48")
                 ProjectLanguage.GO -> listOf("1.25", "1.24", "1.23", "1.22")
             }
 
-    /** Rust and C++ templates use the project name directly. */
+    /** Rust, C, and C++ templates use the project name directly. */
     internal val needsPackage: Boolean
-        get() = language != ProjectLanguage.RUST && language != ProjectLanguage.CPP
+        get() = language != ProjectLanguage.RUST && language != ProjectLanguage.C && language != ProjectLanguage.CPP
 
     /** Total number of steps for the selected template. */
     val totalSteps: Int get() = if (needsPackage) 3 else 2
@@ -96,7 +97,7 @@ public data class NewProjectState(
 
     internal val packageError: String? get() =
         when (language) {
-            ProjectLanguage.RUST, ProjectLanguage.CPP -> {
+            ProjectLanguage.RUST, ProjectLanguage.C, ProjectLanguage.CPP -> {
                 null
             }
 

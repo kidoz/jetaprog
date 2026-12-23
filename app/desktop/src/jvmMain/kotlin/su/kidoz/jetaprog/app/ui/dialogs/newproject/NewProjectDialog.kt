@@ -406,7 +406,7 @@ private fun Step2Content(
             when (state.language) {
                 ProjectLanguage.KOTLIN, ProjectLanguage.JAVA -> "Package Name"
                 ProjectLanguage.RUST -> "Crate Name"
-                ProjectLanguage.CPP -> "Project Name"
+                ProjectLanguage.C, ProjectLanguage.CPP -> "Project Name"
                 ProjectLanguage.VALA -> "Namespace"
                 ProjectLanguage.GO -> "Module Path"
             }
@@ -415,7 +415,7 @@ private fun Step2Content(
             when (state.language) {
                 ProjectLanguage.KOTLIN, ProjectLanguage.JAVA -> "com.example.myproject"
                 ProjectLanguage.RUST -> "my_crate"
-                ProjectLanguage.CPP -> "myproject"
+                ProjectLanguage.C, ProjectLanguage.CPP -> "myproject"
                 ProjectLanguage.VALA -> "MyApp"
                 ProjectLanguage.GO -> "example.com/myapp"
             }
@@ -454,6 +454,7 @@ private fun Step3Content(
                 ProjectLanguage.KOTLIN -> "Kotlin Version"
                 ProjectLanguage.JAVA -> "Java Version"
                 ProjectLanguage.RUST -> "Rust Version"
+                ProjectLanguage.C -> "C Standard"
                 ProjectLanguage.CPP -> "C++ Standard"
                 ProjectLanguage.VALA -> "Vala Version"
                 ProjectLanguage.GO -> "Go Version"
