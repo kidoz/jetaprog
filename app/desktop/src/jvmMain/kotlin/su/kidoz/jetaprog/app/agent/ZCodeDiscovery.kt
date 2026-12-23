@@ -94,8 +94,11 @@ private fun desktopRuntime(
     if (directory.name != "glm" || !exists(directory.resolve(".node-bundle-meta.json").path)) return null
     val names =
         when (resources.name) {
-            "Resources" -> listOf("MacOS/ZCode")
+            // The main executable registers the CLI and every MCP child as a foreground app.
+            "Resources" -> listOf("Frameworks/ZCode Helper.app/Contents/MacOS/ZCode Helper", "MacOS/ZCode")
+
             "resources" -> listOf("ZCode.exe", "zcode.exe", "zcode", "ZCode")
+
             else -> return null
         }
     return names.map { root.resolve(it).path }.firstOrNull(exists)

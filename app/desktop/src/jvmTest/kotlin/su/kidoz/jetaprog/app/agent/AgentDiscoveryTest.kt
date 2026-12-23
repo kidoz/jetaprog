@@ -268,6 +268,11 @@ class AgentDiscoveryTest {
         assertEquals(config, launch.environment["ZCODE_BUILTIN_PROVIDER_CONFIG_FILE"])
         assertEquals(launch, scan(bin).launch)
         assertEquals(launch, scan(script).launch)
+        val helper = app.resolve("Contents/Frameworks/ZCode Helper.app/Contents/MacOS/ZCode Helper").path
+        files.add(helper)
+        listOf(app.path, bin, script).forEach { path ->
+            assertEquals(launch.copy(command = listOf(helper, script)), scan(path).launch)
+        }
         files.remove(config)
         assertNull(scan(app.path).launch)
         files.add(config)

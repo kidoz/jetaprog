@@ -49,6 +49,10 @@ folder. With ZCode Desktop 4.2.1 on Apple silicon, the app provides its own
 runtime, CLI 0.18.4 and provider configuration. You can leave the ZCode window
 closed. You do not need to install Node.js or an ACP bridge separately.
 
+JetaProg uses the bundled ZCode Helper on macOS when available. It keeps
+the CLI and its MCP tools out of the Dock. Older bundles fall back to the
+main executable in Node mode.
+
 JetaProg starts a separate background process for the checkout. It can resume
 persisted sessions visible to the bundled CLI under the same user profile.
 Finish work in the other client before resuming here. A live Desktop tab,
@@ -205,5 +209,5 @@ ELECTRON_RUN_AS_NODE=1 \
 ZCODE_BUILTIN_PROVIDER_CONFIG_FILE="$app/Resources/config/provider/zcode-builtin.json" \
 java -cp '/path/to/jetaprog/acp/adapters/zcode/build/adapter/lib/*' \
   su.kidoz.jetaprog.acp.adapters.zcode.ZCodeAdapterKt \
-  "$app/MacOS/ZCode" "$app/Resources/glm/zcode.cjs"
+  "$app/Frameworks/ZCode Helper.app/Contents/MacOS/ZCode Helper" "$app/Resources/glm/zcode.cjs"
 ```

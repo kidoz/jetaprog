@@ -8,7 +8,8 @@ fi
 contents="$app/Contents"
 script="$contents/Resources/glm/zcode.cjs"
 config="$contents/Resources/config/provider/zcode-builtin.json"
-runtime="$contents/MacOS/ZCode"
+runtime="$contents/Frameworks/ZCode Helper.app/Contents/MacOS/ZCode Helper"
+if [ ! -x "$runtime" ]; then runtime="$contents/MacOS/ZCode"; fi
 if [ ! -x "$runtime" ] || [ ! -r "$script" ] || [ ! -r "$config" ] || [ ! -r "$contents/Resources/glm/.node-bundle-meta.json" ]; then
     echo "Install a compatible ZCode Desktop app or set ZCODE_APP to its absolute .app path." >&2
     exit 1

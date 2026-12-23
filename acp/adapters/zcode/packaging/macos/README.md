@@ -12,7 +12,9 @@ JetaProg already includes this adapter.
 
 The launcher looks in /Applications and ~/Applications. Set ZCODE_APP to the
 absolute path of a custom ZCode.app installation. ZCode Desktop 4.2.1 on
-macOS arm64 was tested. The bundled Electron runtime starts in the background.
+macOS arm64 was tested. The launcher prefers ZCode Helper so the CLI and
+its MCP tools stay out of the Dock. It falls back to the main executable
+in Node mode if the helper is unavailable.
 
 The adapter requires Build mode and forwards approval prompts to your client.
 ZCode's own rules can already authorize actions. Use trusted checkouts.
