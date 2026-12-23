@@ -10,6 +10,7 @@ editing a small Kotlin file and checking the saved result.
 - [Initialize repositories, browse history, merge and rebase Git branches](how-to/git-history.md)
 - [Change the editor font, spacing or ligatures](how-to/change-editor-font.md)
 - [Choose when the editor saves files](how-to/autosave.md)
+- [Open Java library and framework declarations](how-to/java-library-navigation.md)
 - [Change keyboard shortcuts and presets](how-to/change-keymap.md)
 - [Run SQL and compare results](how-to/database-console.md)
 - [View images in editor tabs](how-to/view-images.md)

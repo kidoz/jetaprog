@@ -5,6 +5,7 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 
 /**
  * Intents (actions) that can be dispatched to the editor.
@@ -614,6 +615,8 @@ public sealed interface EditorIntent : Intent {
         val fromHistory: Boolean = false,
         /** Optional source emphasis independent of the caret and selection. */
         val highlight: NavigationHighlight? = null,
+        /** Read-only destination owned by a language server. */
+        val library: LibraryDocument? = null,
     ) : EditorIntent
 
     /** Clear the current navigation hint without moving the caret. */

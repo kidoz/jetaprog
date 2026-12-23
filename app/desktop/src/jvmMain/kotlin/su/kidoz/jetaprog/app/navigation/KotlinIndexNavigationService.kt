@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.navigation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.editor.navigation.BreadcrumbItem
 import su.kidoz.jetaprog.editor.navigation.FindUsagesResult
 import su.kidoz.jetaprog.editor.navigation.HierarchyNode
@@ -152,6 +153,18 @@ public class KotlinIndexNavigationService internal constructor(
         )
     }
 
+    override suspend fun libraryDefinitions(
+        document: LibraryDocument,
+        position: TextPosition,
+    ): List<NavigationTarget> = delegate.libraryDefinitions(document, position)
+
+    override suspend fun recordLibraryNavigation(
+        document: LibraryDocument,
+        position: TextPosition,
+    ) {
+        delegate.recordLibraryNavigation(document, position)
+    }
+
     override suspend fun getTypeDefinition(
         filePath: String,
         position: TextPosition,
@@ -180,12 +193,11 @@ public class KotlinIndexNavigationService internal constructor(
 
         val target = getDefinition(filePath, position) ?: return null
         val definitionLine =
-            fileSystem
-                .readText(target.filePath)
-                .getOrNull()
-                ?.lines()
-                ?.getOrNull(target.position.line)
-                ?.trim()
+            if (target.library == null) {
+                contentOf(target.filePath)?.lines()?.getOrNull(target.position.line)?.trim()
+            } else {
+                null
+            }
         return QuickInfo(
             symbol = target,
             documentation = null,

@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.TextContextMenu
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -86,6 +87,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -216,6 +218,7 @@ public fun CodeEditor(
     val effectiveSyntaxTheme = syntaxTheme ?: if (palette.isDark) DarkSyntaxTheme else LightSyntaxTheme
     val viewports = rememberWorkspaceViewports()
     val uri = state.activeDocumentUri
+    val library = state.activeTab?.library
     val saved =
         remember(viewports, uri) {
             viewports.editors[uri]?.takeIf { viewports.lastCaretSync == state.caretSyncVersion }
@@ -428,6 +431,7 @@ public fun CodeEditor(
         typedInput: Boolean = false,
     ): Boolean {
         val current = textFieldValue
+        if (library != null && value.text != current.text) return true
         val selection = current.selection
         var draft = preview
         if (draft == null) {
@@ -456,7 +460,8 @@ public fun CodeEditor(
         return true
     }
 
-    val publishResult: (EditResult, (String) -> Unit) -> Unit = { result, send ->
+    val publishResult: (EditResult, (String) -> Unit) -> Unit = publish@{ result, send ->
+        if (library != null && result.text != textFieldValue.text) return@publish
         val previousSelection = textFieldValue.selection
         val changed = result.text != textFieldValue.text
         textFieldValue =
@@ -515,7 +520,8 @@ public fun CodeEditor(
     }
 
     val clipboard = LocalClipboard.current
-    val clipboardCommand: (Key) -> Unit = { key ->
+    val clipboardCommand: (Key) -> Unit = command@{ key ->
+        if (library != null && key != Key.C) return@command
         keys.enqueue(paste = key == Key.V) {
             // Resolve Cut after queued navigation, before writing even a single clipboard entry.
             if (key == Key.X && revealBeforeDeletion(key)) return@enqueue
@@ -978,6 +984,22 @@ public fun CodeEditor(
     val scrollbarThicknessPx = with(density) { LocalScrollbarStyle.current.thickness.roundToPx() }
 
     Column(modifier = modifier.background(effectiveSyntaxTheme.background.toComposeColor())) {
+        if (library != null) {
+            val kind =
+                if (state.content.startsWith("// Source code is decompiled")) "Decompiled Java" else "Java library"
+            Text(
+                text = "$kind · Read-only · ${library.displayPath}",
+                color = palette.textSecondary,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .background(palette.surface)
+                        .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+            )
+        }
         if (preview == null && state.findReplaceState.isVisible) {
             FindReplaceBar(
                 state = state.findReplaceState,
@@ -1445,7 +1467,7 @@ public fun CodeEditor(
                         deleteLine,
                         duplicateLine,
                         commentPrefix?.let { toggleLineComment },
-                        enabled = preview == null && textFieldValue.composition == null,
+                        enabled = library == null && preview == null && textFieldValue.composition == null,
                         toggleBreakpoint = controls?.let { { it.toggle(caretLine()) } },
                         runToCursor = controls?.takeIf { it.canRunToCursor }?.let { { it.runToCursor(caretLine()) } },
                     )
@@ -1465,7 +1487,7 @@ public fun CodeEditor(
                                         }
                                     }
                                 },
-                            insertSnippet = onInsertSnippet,
+                            insertSnippet = onInsertSnippet.takeIf { library == null },
                             caretPosition = { offsetToPosition(textFieldValue.text, textFieldValue.selection.end) },
                             lineAt = { point ->
                                 val offset = textLayout.value?.getOffsetForPosition(point)
@@ -1509,12 +1531,12 @@ public fun CodeEditor(
                             },
                             goToDeclaration = onGoToDefinition,
                             goToDeclarationShortcut = goToDeclarationShortcut,
-                            findUsages = onFindUsages,
+                            findUsages = onFindUsages.takeIf { library == null },
                             findUsagesShortcut = findUsagesShortcut,
-                            formatDocument = onFormatDocument,
-                            toggleLineComment = commentPrefix?.let { toggleLineComment },
-                            duplicateLine = duplicateLine,
-                            deleteLine = deleteLine,
+                            formatDocument = onFormatDocument.takeIf { library == null },
+                            toggleLineComment = commentPrefix?.takeIf { library == null }?.let { toggleLineComment },
+                            duplicateLine = duplicateLine.takeIf { library == null },
+                            deleteLine = deleteLine.takeIf { library == null },
                         ),
                     )
                     val textContextMenu =
@@ -1643,6 +1665,7 @@ public fun CodeEditor(
                         @Suppress("DEPRECATION")
                         BasicTextField(
                             value = textFieldValue,
+                            readOnly = library != null,
                             onValueChange = change@{ value ->
                                 val previous = processorValue
                                 processorValue = value
@@ -2237,8 +2260,8 @@ private class EditorMenuActions(
     private val findUsagesShortcut: String?,
     private val formatDocument: (() -> Unit)?,
     private val toggleLineComment: (() -> Unit)?,
-    private val duplicateLine: () -> Unit,
-    private val deleteLine: () -> Unit,
+    private val duplicateLine: (() -> Unit)?,
+    private val deleteLine: (() -> Unit)?,
 ) {
     /** The menu rows: the text field's own actions, then the editor's. */
     fun items(
@@ -2311,8 +2334,8 @@ private class EditorMenuActions(
             toggleLineComment?.let { action ->
                 actionItem("Toggle Line Comment", bindings.label(EditorActions.COMMENT), action)
             },
-            actionItem("Duplicate Line", bindings.label(EditorActions.DUPLICATE), duplicateLine),
-            actionItem("Delete Line", bindings.label(EditorActions.DELETE), deleteLine),
+            duplicateLine?.let { actionItem("Duplicate Line", bindings.label(EditorActions.DUPLICATE), it) },
+            deleteLine?.let { actionItem("Delete Line", bindings.label(EditorActions.DELETE), it) },
         )
     }
 

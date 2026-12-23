@@ -6,6 +6,7 @@ import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.CamelHumpMatcher
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.editor.language.LanguageDefinitionRegistry
 import su.kidoz.jetaprog.editor.navigation.BreadcrumbItem
 import su.kidoz.jetaprog.editor.navigation.FindUsagesResult
@@ -214,11 +215,9 @@ public class DefaultNavigationService(
         // Ask the language registry next: it aggregates native providers and external
         // LSP servers behind the hybrid per-language routing rules.
         val registryTargets =
-            adapter.toNavigationTargets(
-                registryLocations(filePath, position) { document, pos ->
-                    provideDefinition(document, pos)
-                },
-            )
+            registryLocations(filePath, position) { document, pos ->
+                provideDefinition(document, pos)
+            }.toDefinitionTargets()
         if (registryTargets.isNotEmpty()) return registryTargets
 
         if (csharpDecompileFallback != null && filePath.endsWith(".cs", ignoreCase = true)) {
@@ -229,6 +228,19 @@ public class DefaultNavigationService(
         // Fall back to external LSP client
         val client = lspClient ?: return emptyList()
         return adapter.toNavigationTargets(client.definition(params) ?: return emptyList())
+    }
+
+    override suspend fun libraryDefinitions(
+        document: LibraryDocument,
+        position: TextPosition,
+    ): List<NavigationTarget> =
+        languageRegistryProvider()?.libraryDefinitions(document, position).orEmpty().toDefinitionTargets()
+
+    override suspend fun recordLibraryNavigation(
+        document: LibraryDocument,
+        position: TextPosition,
+    ) {
+        history.record(document.displayPath, position, library = document)
     }
 
     override suspend fun getTypeDefinition(
@@ -374,7 +386,7 @@ public class DefaultNavigationService(
         val registryReferences =
             registryLocations(filePath, position) { document, pos ->
                 provideReferences(document, pos)
-            }
+            }.map { it.toLspLocation() }
         if (registryReferences.isNotEmpty()) {
             val symbol =
                 NavigationTarget(
@@ -717,13 +729,28 @@ public class DefaultNavigationService(
         filePath: String,
         position: TextPosition,
         query: suspend LanguageRegistry.(ProviderTextDocument, TextPosition) -> List<ProviderLocation>,
-    ): List<LspLocation> {
+    ): List<ProviderLocation> {
         val registry = languageRegistryProvider() ?: return emptyList()
         val content = liveContent(filePath) ?: fileSystem.readText(filePath).getOrNull() ?: return emptyList()
         val languageId = LanguageId(detectLanguageId(filePath))
         val document = SnapshotTextDocument.of(filePath, languageId, content)
-        return registry.query(document, position).map { it.toLspLocation() }
+        return registry.query(document, position)
     }
+
+    private fun List<ProviderLocation>.toDefinitionTargets(): List<NavigationTarget> =
+        mapNotNull { location ->
+            val document = location.library ?: return@mapNotNull adapter.toNavigationTarget(location.toLspLocation())
+            NavigationTarget(
+                name = document.displayPath.substringAfterLast('/'),
+                qualifiedName = document.displayPath,
+                kind = NavigationSymbolKind.UNKNOWN,
+                filePath = document.displayPath,
+                position = location.range.start,
+                endPosition = location.range.end,
+                languageId = "java",
+                library = document,
+            )
+        }
 
     private fun ProviderLocation.toLspLocation(): LspLocation =
         LspLocation(

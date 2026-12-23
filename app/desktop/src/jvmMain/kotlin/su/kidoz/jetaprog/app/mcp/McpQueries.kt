@@ -85,7 +85,7 @@ internal fun navigationTool(
             target: NavigationTarget,
             relation: String = "",
         ) {
-            if (target.filePath.isBlank() || !guard.isInsideWorkspace(target.filePath)) {
+            if (target.library != null || target.filePath.isBlank() || !guard.isInsideWorkspace(target.filePath)) {
                 skipped++
                 return
             }

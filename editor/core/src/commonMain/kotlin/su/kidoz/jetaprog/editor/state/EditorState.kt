@@ -12,6 +12,7 @@ import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.editor.quickfix.QuickFix
 import su.kidoz.jetaprog.editor.search.FindMatch
 import su.kidoz.jetaprog.editor.search.FindOptions
@@ -54,6 +55,9 @@ public data class EditorTab(
     /** Local SVG files retain a text session in both modes. */
     @Transient
     val svgMode: SvgViewMode? = null,
+    /** Server-owned snapshot with no local file or editing operations. */
+    @Transient
+    val library: LibraryDocument? = null,
 )
 
 /** Presentation of an editable SVG document for the lifetime of its tab. */

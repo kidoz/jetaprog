@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.editor.navigation.FindUsagesResult
 import su.kidoz.jetaprog.editor.navigation.MatchRange
 import su.kidoz.jetaprog.editor.navigation.NavigationHistoryEntry
@@ -121,7 +122,7 @@ public class NavigationViewModel(
             }
 
             is NavigationIntent.GoToDeclaration -> {
-                goToDeclaration(intent.filePath, intent.line, intent.column)
+                goToDeclaration(intent)
             }
 
             is NavigationIntent.GoToSuper -> {
@@ -397,6 +398,7 @@ public class NavigationViewModel(
                 info.symbol.filePath,
                 info.symbol.position.line,
                 info.symbol.position.column,
+                library = info.symbol.library,
             )
         }
     }
@@ -449,6 +451,7 @@ public class NavigationViewModel(
             usage.target.filePath,
             usage.target.position.line,
             usage.target.position.column,
+            library = usage.target.library,
         )
     }
 
@@ -495,28 +498,53 @@ public class NavigationViewModel(
     private suspend fun selectRecentFile(entry: NavigationHistoryEntry) {
         val fileOnly = !_state.value.showingRecentLocations
         hideRecentFiles()
-        navigateTo(entry.filePath, entry.position.line, entry.position.column, fileOnly = fileOnly)
+        navigateTo(
+            entry.filePath,
+            entry.position.line,
+            entry.position.column,
+            fileOnly = fileOnly,
+            library = entry.library,
+        )
     }
 
     // Go to declaration
-    private suspend fun goToDeclaration(
-        filePath: String,
-        line: Int,
-        column: Int,
-    ) {
+    private suspend fun goToDeclaration(intent: NavigationIntent.GoToDeclaration) {
         val generation = lookupGeneration.incrementAndGet()
         val targets =
-            withContext(Dispatchers.Default) {
-                navigationService?.getDefinitions(filePath, TextPosition(line, column)).orEmpty()
+            try {
+                withContext(Dispatchers.Default) {
+                    val position = TextPosition(intent.line, intent.column)
+                    val library = intent.library
+                    if (library == null) {
+                        navigationService?.getDefinitions(intent.filePath, position).orEmpty()
+                    } else {
+                        navigationService?.libraryDefinitions(library, position).orEmpty()
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (generation == lookupGeneration.get()) {
+                    _effects.send(NavigationEffect.ShowError(error.message ?: "Could not load declaration"))
+                }
+                return
             }
         if (generation != lookupGeneration.get()) return
         when (targets.size) {
-            0 -> _effects.send(NavigationEffect.ShowNotification("No declaration found"))
+            0 -> {
+                _effects.send(NavigationEffect.ShowNotification("No declaration found"))
+            }
 
-            1 -> targets.single().let { navigateTo(it.filePath, it.position.line, it.position.column) }
+            1 -> {
+                targets.single().let {
+                    navigateTo(it.filePath, it.position.line, it.position.column, library = it.library)
+                }
+            }
 
             // Several candidates: let the user pick from the usages popup.
-            else -> showUsagesResult(targets.toUsagesResult(), UsagesPopupMode.DECLARATION_CHOOSER)
+            else -> {
+                showUsagesResult(targets.toUsagesResult(), UsagesPopupMode.DECLARATION_CHOOSER)
+            }
         }
     }
 
@@ -768,7 +796,13 @@ public class NavigationViewModel(
     private suspend fun goBack() {
         val entry = navigationService?.goBack()
         if (entry != null) {
-            navigateTo(entry.filePath, entry.position.line, entry.position.column, fromHistory = true)
+            navigateTo(
+                entry.filePath,
+                entry.position.line,
+                entry.position.column,
+                fromHistory = true,
+                library = entry.library,
+            )
         }
         refreshHistoryState()
     }
@@ -776,7 +810,13 @@ public class NavigationViewModel(
     private suspend fun goForward() {
         val entry = navigationService?.goForward()
         if (entry != null) {
-            navigateTo(entry.filePath, entry.position.line, entry.position.column, fromHistory = true)
+            navigateTo(
+                entry.filePath,
+                entry.position.line,
+                entry.position.column,
+                fromHistory = true,
+                library = entry.library,
+            )
         }
         refreshHistoryState()
     }
@@ -805,8 +845,9 @@ public class NavigationViewModel(
         scroll: CaretScroll = CaretScroll.Center,
         fromHistory: Boolean = false,
         fileOnly: Boolean = false,
+        library: LibraryDocument? = null,
     ) {
-        _effects.send(NavigationEffect.NavigateTo(filePath, line, column, scroll, fromHistory, fileOnly))
+        _effects.send(NavigationEffect.NavigateTo(filePath, line, column, scroll, fromHistory, fileOnly, library))
     }
 
     private companion object {

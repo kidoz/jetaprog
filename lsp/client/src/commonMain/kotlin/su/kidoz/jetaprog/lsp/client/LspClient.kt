@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -58,6 +59,7 @@ import su.kidoz.jetaprog.lsp.protocol.InitializeParams
 import su.kidoz.jetaprog.lsp.protocol.InitializeResult
 import su.kidoz.jetaprog.lsp.protocol.InlayHintClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.InlayHintParams
+import su.kidoz.jetaprog.lsp.protocol.JsonRpcError
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcMessage
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcNotification
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcRequest
@@ -102,6 +104,9 @@ import su.kidoz.jetaprog.lsp.protocol.SemanticTokensRequests
 import su.kidoz.jetaprog.lsp.protocol.ServerCapabilities
 import su.kidoz.jetaprog.lsp.protocol.SignatureHelpParams
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentClientCapabilities
+import su.kidoz.jetaprog.lsp.protocol.TextDocumentContentClientCapabilities
+import su.kidoz.jetaprog.lsp.protocol.TextDocumentContentResult
+import su.kidoz.jetaprog.lsp.protocol.TextDocumentIdentifier
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentPositionParams
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentSyncClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.TypeHierarchySubtypesParams
@@ -366,6 +371,7 @@ public class LspClient(
                             documentChanges = true,
                         ),
                     workspaceFolders = true,
+                    textDocumentContent = TextDocumentContentClientCapabilities(dynamicRegistration = false),
                     diagnostics = if (config.pullDiagnostics) WorkspaceDiagnosticsCapabilities(true) else null,
                 ),
         )
@@ -738,6 +744,30 @@ public class LspClient(
             SignatureHelpParams.serializer(),
             LspSignatureHelp.serializer(),
         )
+
+    /** Fetch a JDT document from this server, preserving its complete opaque identifier. */
+    public suspend fun javaLibraryContent(uri: String): String? {
+        require(uri.startsWith("jdt://contents/"))
+        val document = TextDocumentIdentifier(uri)
+        if (serverCapabilities
+                ?.workspace
+                ?.textDocumentContent
+                ?.schemes
+                ?.contains("jdt") == true
+        ) {
+            try {
+                return sendRequest(
+                    "workspace/textDocumentContent",
+                    document,
+                    TextDocumentIdentifier.serializer(),
+                    TextDocumentContentResult.serializer(),
+                )?.text
+            } catch (error: LspException) {
+                if (error.code != JsonRpcError.METHOD_NOT_FOUND) throw error
+            }
+        }
+        return sendRequest("java/classFileContents", document, TextDocumentIdentifier.serializer(), String.serializer())
+    }
 
     /**
      * Request definition locations for a symbol.

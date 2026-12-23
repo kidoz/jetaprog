@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.editor.navigation
 
 import kotlinx.serialization.Serializable
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 
 /**
  * A range of indices for match highlighting.
@@ -75,6 +76,8 @@ public data class NavigationTarget(
      * Language ID.
      */
     val languageId: String = "unknown",
+    /** When present, the path is for display only. The server owns the text. */
+    val library: LibraryDocument? = null,
 )
 
 /**
@@ -387,4 +390,6 @@ public data class NavigationHistoryEntry(
      * Preview of the code at this location.
      */
     val preview: String? = null,
+    /** When present, the path is for display only. The server owns the text. */
+    val library: LibraryDocument? = null,
 )

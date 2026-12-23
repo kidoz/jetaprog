@@ -689,10 +689,9 @@ private fun MainScreenContent(
     val javaLevels by session.javaLevels.collectAsState()
     val javaScope =
         remember(javaLevels, workspace.activeDocumentUri, workspace.languageId) {
-            if (workspace.languageId ==
-                LanguageId.JAVA
-            ) {
-                javaLevels.forFile(workspace.activeDocumentUri?.value?.filePath())
+            val uri = workspace.activeDocumentUri?.value
+            if (workspace.languageId == LanguageId.JAVA && uri != null && uri.startsWith("file:")) {
+                javaLevels.forFile(uri.filePath())
             } else {
                 null
             }
@@ -706,8 +705,14 @@ private fun MainScreenContent(
     // Ctrl/Cmd+Click in the editor: same path as the Go to Declaration shortcut.
     val goToDeclaration: (String, TextPosition) -> Unit = { uri, position ->
         coroutineScope.launch {
+            val tab = editor.value.activeTab?.takeIf { it.uri.value == uri } ?: return@launch
             session.navigationViewModel.processIntent(
-                NavigationIntent.GoToDeclaration(uri.filePath(), position.line, position.column),
+                NavigationIntent.GoToDeclaration(
+                    tab.library?.displayPath ?: uri.filePath(),
+                    position.line,
+                    position.column,
+                    tab.library,
+                ),
             )
         }
     }
@@ -1183,7 +1188,11 @@ private fun MainScreenContent(
 
                 is EditorEffect.NavigateTo -> {
                     session.editorViewModel.dispatch(
-                        EditorIntent.NavigateTo(path = effect.path, position = effect.position),
+                        EditorIntent.NavigateTo(
+                            path = effect.path,
+                            position = effect.position,
+                            library = effect.library,
+                        ),
                     )
                 }
 
@@ -2181,7 +2190,7 @@ private fun MainScreenContent(
                                 activeUri?.value?.startsWith(DatabaseViewModel.SQL_CONSOLE_URI_PREFIX) == true
                             val isSqlTab =
                                 activeUri != null && isSqlDocument(activeUri, workspace.languageId)
-                            if (activeUri != null && !isVirtualSqlConsole) {
+                            if (activeUri != null && !isVirtualSqlConsole && !activeUri.value.startsWith("library:")) {
                                 val projectName = currentProjectPath.substringAfterLast('/')
                                 val filePath = activeUri.value.filePath()
                                 val pathBreadcrumbs =
@@ -3230,6 +3239,7 @@ private fun MainScreenContent(
                             position = TextPosition(jump.line, jump.column),
                             scroll = jump.scroll,
                             fromHistory = jump.fromHistory,
+                            library = jump.library,
                         )
                     },
                 )

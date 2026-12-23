@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.ui.navigation
 
 import androidx.compose.runtime.Immutable
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.editor.navigation.BreadcrumbItem
 import su.kidoz.jetaprog.editor.navigation.FindUsagesResult
 import su.kidoz.jetaprog.editor.navigation.HierarchyNode
@@ -174,6 +175,7 @@ public sealed interface NavigationIntent {
         val filePath: String,
         val line: Int,
         val column: Int,
+        val library: LibraryDocument? = null,
     ) : NavigationIntent
 
     /** Resolve a parent type or overridden method at the caret. */
@@ -307,6 +309,8 @@ public sealed interface NavigationEffect {
         val fromHistory: Boolean = false,
         /** A file choice has no explicit source target, even when it carries a saved caret. */
         val fileOnly: Boolean = false,
+        /** Read-only destination owned by a language server. */
+        val library: LibraryDocument? = null,
     ) : NavigationEffect
 
     /**

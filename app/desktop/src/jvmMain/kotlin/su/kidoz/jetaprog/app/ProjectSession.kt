@@ -497,6 +497,7 @@ public class ProjectSession(
             },
             activeFileProvider = {
                 editorViewModel.state.value.activeTab
+                    ?.takeIf { it.library == null }
                     ?.uri
                     ?.value
                     ?.filePath()
@@ -1881,8 +1882,10 @@ public class ProjectSession(
         return handleNavigationKeyEvent(
             event = event,
             viewModel = navigationViewModel,
+            library = editorState.activeTab?.library,
             currentFilePath =
                 editorState.activeTab
+                    ?.takeIf { it.library == null }
                     ?.uri
                     ?.value
                     ?.filePath() ?: "",
@@ -2121,7 +2124,11 @@ public class ProjectSession(
         projectDirectoryService.saveWorkspaceState(
             existing.copy(
                 openTabs = openTabs,
-                activeTabIndex = editorState.activeTabIndex,
+                activeTabIndex =
+                    editorState.tabs
+                        .take(editorState.activeTabIndex.coerceAtLeast(0))
+                        .count { it.uri.value.startsWith("file://") }
+                        .coerceAtMost(openTabs.lastIndex.coerceAtLeast(0)),
                 expandedPaths = treeExpansion.value,
                 panelLayout = panelLayout.value,
                 recentFiles = navigationService.getRecentFiles(WorkspaceState.MAX_RECENT_FILES).map { it.filePath },

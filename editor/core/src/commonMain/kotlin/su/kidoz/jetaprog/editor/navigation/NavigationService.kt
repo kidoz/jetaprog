@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.editor.navigation
 
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 
 /**
  * Service for code navigation operations.
@@ -103,6 +104,18 @@ public interface NavigationService {
         filePath: String,
         position: TextPosition,
     ): List<NavigationTarget> = listOfNotNull(getDefinition(filePath, position))
+
+    /** Resolve a declaration in a server-owned document, without workspace index fallback. */
+    public suspend fun libraryDefinitions(
+        document: LibraryDocument,
+        position: TextPosition,
+    ): List<NavigationTarget> = emptyList()
+
+    /** Record a session-only library visit for Back and Forward. */
+    public suspend fun recordLibraryNavigation(
+        document: LibraryDocument,
+        position: TextPosition,
+    ) {}
 
     /**
      * Get the type declaration of a symbol at the given position.

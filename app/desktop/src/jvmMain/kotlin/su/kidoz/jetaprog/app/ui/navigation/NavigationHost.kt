@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.keymap.NavigationActions
 import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 
 /**
  * Host composable that renders all navigation popups.
@@ -201,6 +202,7 @@ public fun handleNavigationKeyEvent(
     currentColumn: Int,
     scope: kotlinx.coroutines.CoroutineScope,
     keymapManager: su.kidoz.jetaprog.app.keymap.KeymapManager,
+    library: LibraryDocument? = null,
 ): Boolean {
     // Only handle key down events
     if (event.type != KeyEventType.KeyDown) return false
@@ -272,7 +274,7 @@ public fun handleNavigationKeyEvent(
         NavigationActions.GOTO_DECLARATION -> {
             scope.launch {
                 viewModel.processIntent(
-                    NavigationIntent.GoToDeclaration(currentFilePath, currentLine, currentColumn),
+                    NavigationIntent.GoToDeclaration(currentFilePath, currentLine, currentColumn, library),
                 )
             }
             return true

@@ -18,6 +18,7 @@ import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.lsp.client.LspClientConfig
 import su.kidoz.jetaprog.lsp.protocol.HierarchyProvider
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
@@ -101,6 +102,26 @@ public class LanguageRegistry(
                 }
             }
         }
+    }
+
+    private fun libraryOwner(document: LibraryDocument): LspLanguageServer? =
+        lspServers.values.firstOrNull {
+            it.instanceId == document.owner && it.config.languageId == "java" && it.isRunning
+        }
+
+    /** Fetch a library snapshot only from the server that resolved its definition. */
+    public suspend fun libraryContent(document: LibraryDocument): String? {
+        val owner = libraryOwner(document) ?: return null
+        return owner.libraryContent(document)?.takeIf { libraryOwner(document) === owner }
+    }
+
+    /** Resolve inside a library without routing the virtual URI as a workspace file. */
+    public suspend fun libraryDefinitions(
+        document: LibraryDocument,
+        position: TextPosition,
+    ): List<Location> {
+        val owner = libraryOwner(document) ?: return emptyList()
+        return owner.definitions(document.uri, position).takeIf { libraryOwner(document) === owner }.orEmpty()
     }
 
     private val serverSettings = ConcurrentHashMap<String, JsonObject>()

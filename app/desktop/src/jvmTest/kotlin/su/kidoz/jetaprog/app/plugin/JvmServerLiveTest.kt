@@ -4,10 +4,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import su.kidoz.jetaprog.app.JetaProgApplication
 import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.WorkspaceTrust
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.common.fileUri
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.plugins.java.JavaPlugin
 import su.kidoz.jetaprog.plugins.kotlin.KotlinPlugin
@@ -17,6 +21,7 @@ import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.settings.storage.JvmSettingsStorage
 import java.io.File
 import java.nio.file.Files
+import java.util.zip.ZipFile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -90,6 +95,122 @@ class JvmServerLiveTest {
                 root.deleteRecursively()
             }
         }
+
+    @Test
+    fun openJdkDefinitionAndFollowItsSuperinterface() =
+        runBlocking {
+            val root = Files.createTempDirectory("java library").toRealPath().toFile()
+            val app = JetaProgApplication(mcpPort = 0)
+            try {
+                WorkspaceTrust(root.path, { true }).allow()
+                val source = root.resolve("Example.java")
+                source.writeText("import java.util.List;\nclass Example { List<String> names; }")
+                app.openProject(root.path)
+                val session = assertNotNull(app.session.value)
+                session.openSource(root, source.name)
+                val service = session.navigationService
+                val list = assertNotNull(service.getDefinition(source.path, TextPosition(1, 17)))
+                session.openLibrary(list, "List")
+                val state = session.editorViewModel.state.value
+                val line = state.content.lines()[state.cursor.position.line]
+                val parent = "SequencedCollection"
+                val column = line.indexOf(parent)
+                assertTrue(column >= 0)
+                val position = TextPosition(state.cursor.position.line, column)
+                val next = service.libraryDefinitions(assertNotNull(list.library), position).single()
+                session.openLibrary(next, parent)
+                assertEquals(3, session.editorViewModel.state.value.tabs.size)
+                assertEquals(list.library, service.goBack()?.library)
+                assertEquals(next.library, service.goForward()?.library)
+                assertEquals(listOf(source.path), service.getRecentFiles().map { it.filePath })
+                assertEquals(setOf(fileUri(source.path)), session.languageRegistry.openDocuments.value.keys)
+            } finally {
+                app.shutdown()
+                root.deleteRecursively()
+            }
+        }
+
+    /** Optional local Spring Web binary and sources, with no build or network lookup. */
+    @Test
+    fun openSpringAnnotationWithAndWithoutSources() =
+        runBlocking {
+            val jar = System.getenv("JETAPROG_TEST_SPRING_WEB")?.let(::File)
+            val sources = System.getenv("JETAPROG_TEST_SPRING_SOURCES")?.let(::File)
+            assumeTrue(jar != null && sources != null, "Supply the Spring Web and source JAR paths.")
+            val entry = "org/springframework/web/bind/annotation/RestController.java"
+            val original =
+                ZipFile(requireNotNull(sources)).use { zip ->
+                    zip.getInputStream(zip.getEntry(entry)).bufferedReader().use { it.readText() }
+                }
+            for (attached in listOf(true, false)) {
+                val root = Files.createTempDirectory("spring library").toRealPath().toFile()
+                val app = JetaProgApplication(mcpPort = 0)
+                try {
+                    WorkspaceTrust(root.path, { true }).allow()
+                    requireNotNull(jar).copyTo(root.resolve("web.jar"))
+                    if (attached) requireNotNull(sources).copyTo(root.resolve("source.jar"))
+                    val attachment = if (attached) "sourcepath=\"source.jar\"" else ""
+                    root.resolve(".project").writeText(
+                        """<projectDescription><name>TestLib</name><projects/><buildSpec>
+                            <buildCommand><name>org.eclipse.jdt.core.javabuilder</name><arguments/></buildCommand>
+                            </buildSpec><natures><nature>org.eclipse.jdt.core.javanature</nature></natures>
+                            </projectDescription>""",
+                    )
+                    root.resolve(".classpath").writeText(
+                        """<classpath><classpathentry kind="src" path="src"/>
+                            <classpathentry kind="con" path="org.eclipse.jdt.launching.JRE_CONTAINER"/>
+                            <classpathentry kind="lib" path="web.jar" $attachment/>
+                            <classpathentry kind="output" path="bin"/></classpath>""",
+                    )
+                    val source = root.resolve("src/Example.java")
+                    source.parentFile.mkdirs()
+                    source.writeText(
+                        "import org.springframework.web.bind.annotation.RestController;\n@RestController class Example {}",
+                    )
+                    app.openProject(root.path)
+                    val session = assertNotNull(app.session.value)
+                    session.openSource(root, "src/Example.java")
+                    val target =
+                        withTimeout(20_000) {
+                            var declaration: NavigationTarget? = null
+                            while (declaration == null) {
+                                declaration = session.navigationService.getDefinition(source.path, TextPosition(1, 2))
+                                if (declaration == null) delay(150)
+                            }
+                            declaration
+                        }
+                    session.openLibrary(target, "RestController")
+                    val content = session.editorViewModel.state.value.content
+                    assertTrue("@interface RestController" in content)
+                    assertEquals(attached, content.lines() == original.lines())
+                } finally {
+                    app.shutdown()
+                    root.deleteRecursively()
+                }
+            }
+        }
+
+    private suspend fun ProjectSession.openLibrary(
+        target: NavigationTarget,
+        name: String,
+    ) {
+        val document = assertNotNull(target.library)
+        editorViewModel.perform(EditorIntent.NavigateTo(target.filePath, target.position, library = document))
+        val state =
+            withTimeout(15_000) {
+                editorViewModel.state.first { state ->
+                    val caret = state.cursor.position
+                    state.activeTab?.library == document &&
+                        state.content
+                            .lines()[caret.line]
+                            .drop(caret.column)
+                            .startsWith(name)
+                }
+            }
+        val position = state.cursor.position
+        if (target.position != TextPosition.Zero) assertEquals(target.position, position)
+        println("JVM_LIBRARY ${document.displayPath} $position")
+    }
 
     private fun build(
         root: File,

@@ -288,6 +288,32 @@ public data class WorkspaceClientCapabilities(
     val workspaceEdit: WorkspaceEditClientCapabilities? = null,
     val workspaceFolders: Boolean? = null,
     val diagnostics: WorkspaceDiagnosticsCapabilities? = null,
+    /** Static registration for read-only server documents. */
+    val textDocumentContent: TextDocumentContentClientCapabilities? = null,
+)
+
+/** Support for fetching virtual text documents without dynamic registration. */
+@Serializable
+public data class TextDocumentContentClientCapabilities(
+    val dynamicRegistration: Boolean,
+)
+
+/** Workspace services advertised by the server. */
+@Serializable
+public data class WorkspaceServerCapabilities(
+    val textDocumentContent: TextDocumentContentOptions? = null,
+)
+
+/** URI schemes for which the server can supply text. */
+@Serializable
+public data class TextDocumentContentOptions(
+    val schemes: List<String>,
+)
+
+/** Read-only text returned by workspace/textDocumentContent. */
+@Serializable
+public data class TextDocumentContentResult(
+    val text: String,
 )
 
 /** Allow the server to invalidate reports after project or dependency changes. */
@@ -356,6 +382,8 @@ public data class ServerCapabilities(
     val semanticTokensProvider: SemanticTokensOptions? = null,
     @Serializable(with = LspCapabilitySerializer::class)
     val inlayHintProvider: Boolean? = null,
+    /** Workspace capabilities negotiated at initialization. */
+    val workspace: WorkspaceServerCapabilities? = null,
 )
 
 /**

@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.editor.navigation.index
 
 import su.kidoz.jetaprog.common.text.CamelHumpMatcher
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.editor.navigation.BreadcrumbItem
 import su.kidoz.jetaprog.editor.navigation.FindUsagesResult
 import su.kidoz.jetaprog.editor.navigation.HierarchyNode
@@ -158,6 +159,18 @@ public class IndexedNavigationService(
         val word = content?.wordAt(offset) ?: return emptyList()
         val candidates = symbolIndex.findByName(word).filter { it.name == word }
         return listOfNotNull(closestDeclaration(candidates, filePath)?.toNavigationTarget())
+    }
+
+    override suspend fun libraryDefinitions(
+        document: LibraryDocument,
+        position: TextPosition,
+    ): List<NavigationTarget> = lspDelegate?.libraryDefinitions(document, position).orEmpty()
+
+    override suspend fun recordLibraryNavigation(
+        document: LibraryDocument,
+        position: TextPosition,
+    ) {
+        history.record(document.displayPath, position, library = document)
     }
 
     override suspend fun getTypeDefinition(

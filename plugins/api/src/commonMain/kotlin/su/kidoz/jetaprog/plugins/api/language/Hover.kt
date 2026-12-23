@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.plugins.api.language
 import kotlinx.serialization.Serializable
 import su.kidoz.jetaprog.common.text.MarkedString
 import su.kidoz.jetaprog.common.text.TextRange
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 
 /**
  * Re-export MarkedString for backward compatibility.
@@ -37,4 +38,6 @@ public data class Location(
      * The range in the file.
      */
     val range: TextRange,
+    /** Server-owned document when this definition has no local file. */
+    val library: LibraryDocument? = null,
 )

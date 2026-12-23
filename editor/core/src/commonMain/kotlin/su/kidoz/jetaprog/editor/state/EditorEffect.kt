@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.editor.state
 
 import su.kidoz.jetaprog.common.mvi.Effect
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 
 /**
  * Side effects emitted by the editor.
@@ -35,6 +36,8 @@ public sealed interface EditorEffect : Effect {
     public data class NavigateTo(
         val path: String,
         val position: TextPosition,
+        /** Read-only destination owned by a language server. */
+        val library: LibraryDocument? = null,
     ) : EditorEffect
 
     /**

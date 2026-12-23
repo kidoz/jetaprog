@@ -30,6 +30,17 @@ import kotlin.test.assertTrue
 
 class JvmActivationTest {
     @Test
+    fun onlyAppleSiliconDefaultsToNativeJavaDiscovery() {
+        val native = mapOf("JAVA_ARCH" to "arm64")
+        assertEquals(native, javaServerEnvironment("Mac OS X", "aarch64", null))
+        assertEquals(native, javaServerEnvironment("Mac OS X", "arm64", null))
+        assertTrue(javaServerEnvironment("Mac OS X", "aarch64", "x86_64").isEmpty())
+        assertTrue(javaServerEnvironment("Mac OS X", "x86_64", null).isEmpty())
+        assertTrue(javaServerEnvironment("Linux", "aarch64", null).isEmpty())
+        assertTrue(javaServerEnvironment("Windows 11", "aarch64", null).isEmpty())
+    }
+
+    @Test
     fun projectRootsRespectBuildBoundaries() {
         val root = Files.createTempDirectory("jvm roots").toFile()
         try {

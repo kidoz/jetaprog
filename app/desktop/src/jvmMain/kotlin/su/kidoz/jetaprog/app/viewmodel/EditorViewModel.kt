@@ -8,6 +8,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +46,7 @@ import su.kidoz.jetaprog.editor.completion.smart.TypeContextKind
 import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.editor.editing.SelectedLines
 import su.kidoz.jetaprog.editor.language.LanguageDefinitionRegistry
 import su.kidoz.jetaprog.editor.navigation.NavigationService
@@ -388,9 +390,13 @@ public class EditorViewModel(
             }
         }
 
+    private var libraryLoad: Job? = null
+
     override suspend fun handleIntent(intent: EditorIntent) {
+        if (intent.changesDocument()) libraryLoad?.cancel()
         val active = currentState.activeTab
         if (active?.imageRevision != null && !intent.allowedInImageViewer()) return
+        if (active?.library != null && !intent.allowedInImageViewer() && !intent.allowedInLibrary()) return
         if (active?.svgMode == SvgViewMode.IMAGE && !handleSvgImageIntent(intent)) return
         when (intent) {
             is EditorIntent.SetSvgViewMode -> {
@@ -580,6 +586,11 @@ public class EditorViewModel(
             }
 
             is EditorIntent.NavigateTo -> {
+                val library = intent.library
+                if (library != null) {
+                    navigateToLibrary(intent, library)
+                    return
+                }
                 val target = DocumentUri.file(intent.path)
                 if (reviewPreview(currentState.tabs.firstOrNull { it.uri == target }, "jumping to a location")) return
                 navigateTo(intent)
@@ -796,7 +807,7 @@ public class EditorViewModel(
 
             // Find/replace intents
             is EditorIntent.OpenFindBar -> {
-                if (!reviewFindPreview()) openFindBar(intent.withReplace)
+                if (!reviewFindPreview()) openFindBar(intent.withReplace && active?.library == null)
             }
 
             is EditorIntent.CloseFindBar -> {
@@ -950,6 +961,7 @@ public class EditorViewModel(
     }
 
     private suspend fun openVirtualDocument(intent: EditorIntent.OpenVirtualDocument) {
+        if (intent.uri.value.startsWith("library:")) return
         val existingIndex = currentState.tabs.indexOfFirst { it.uri == intent.uri }
         if (existingIndex >= 0) {
             switchTab(existingIndex)
@@ -1346,7 +1358,7 @@ public class EditorViewModel(
         val session = documentSessions[uri.value] ?: return
         if (session.version != intent.expectedVersion) return
         val tab = currentState.tabs.firstOrNull { it.uri == uri } ?: return
-        if (tab.replacementPreview == intent.preview) return
+        if (tab.library != null || tab.replacementPreview == intent.preview) return
         intent.preview?.let { preview ->
             val start = minOf(preview.sourceAnchor, preview.sourceCaret)
             val end = maxOf(preview.sourceAnchor, preview.sourceCaret)
@@ -1520,7 +1532,11 @@ public class EditorViewModel(
     /** Capture the source after earlier editor intents, before starting symbol analysis. */
     internal suspend fun renameSource(): EditorState? =
         withIntentLock {
-            if (reviewPreview(currentState.activeTab, "renaming a symbol")) null else currentState
+            if (currentState.activeTab?.library != null || reviewPreview(currentState.activeTab, "renaming a symbol")) {
+                null
+            } else {
+                currentState
+            }
         }
 
     /** Serialize reviewed MCP writes with editor intents, then refresh clean open tabs. */
@@ -2241,6 +2257,9 @@ public class EditorViewModel(
             return
         }
         val session = documentSessions[tab.uri.value] ?: return
+        if (tab.library != null && currentState.findReplaceState.showReplace) {
+            updateState { copy(findReplaceState = findReplaceState.copy(showReplace = false)) }
+        }
         resetDocumentContext()
         val tokens = tokenize(session.content, session.languageId, documentKey = tab.uri.value)
 
@@ -2339,6 +2358,7 @@ public class EditorViewModel(
         newCursor: Cursor? = null,
         restored: BreakpointHistory? = null,
     ) {
+        if (currentState.activeTab?.library != null) return
         currentState.activeDocumentUri?.let { trackBreakpoints(it, currentState.content, content, restored) }
         // Provider edits and documentation belong to the previous buffer. Keep already
         // visible candidates for immediate local filtering on the next character.
@@ -3332,17 +3352,30 @@ public class EditorViewModel(
             return
         }
 
-        val path = currentState.activeTab?.uri?.toPath()
-        if (path == null) {
+        val active = currentState.activeTab
+        val path = active?.uri?.toPath()
+        val library = active?.library
+        if (path == null && library == null) {
             emitEffect(EditorEffect.ShowNotification("No active file", NotificationType.INFO))
             return
         }
 
         val position = currentState.cursor.position
-        val target = service.getDefinition(path, position)
+        val target =
+            if (library == null) {
+                service.getDefinition(checkNotNull(path), position)
+            } else {
+                try {
+                    service.libraryDefinitions(library, position).firstOrNull()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
 
         if (target != null) {
-            emitEffect(EditorEffect.NavigateTo(target.filePath, target.position))
+            emitEffect(EditorEffect.NavigateTo(target.filePath, target.position, target.library))
         } else {
             emitEffect(EditorEffect.ShowNotification("No definition found", NotificationType.INFO))
         }
@@ -3379,16 +3412,88 @@ public class EditorViewModel(
         emitEffect(EditorEffect.ShowSymbolSearch)
     }
 
+    private suspend fun navigateToLibrary(
+        intent: EditorIntent.NavigateTo,
+        document: LibraryDocument,
+    ) {
+        if (documentSessions.containsKey(document.tabUri.value)) {
+            showLibrary(intent, document, null)
+            return
+        }
+        val origin = currentState
+        libraryLoad =
+            viewModelScope.launch {
+                val content =
+                    try {
+                        languageRegistry?.libraryContent(document)?.takeIf {
+                            it.isNotBlank() &&
+                                it.length <= MAX_LIBRARY_CHARS
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        logger.debug(error) { "Library source request failed" }
+                        null
+                    }
+                withIntentLock {
+                    currentCoroutineContext().ensureActive()
+                    if (currentState.activeDocumentUri != origin.activeDocumentUri ||
+                        currentState.documentVersion != origin.documentVersion ||
+                        currentState.cursor != origin.cursor
+                    ) {
+                        return@withIntentLock
+                    }
+                    if (content == null) {
+                        val message = "Library source unavailable. Attach sources or retry from the project."
+                        emitEffect(EditorEffect.ShowError(message))
+                    } else {
+                        showLibrary(intent, document, content)
+                    }
+                }
+            }
+    }
+
+    private suspend fun showLibrary(
+        intent: EditorIntent.NavigateTo,
+        document: LibraryDocument,
+        content: String?,
+    ) {
+        val uri = document.tabUri
+        val origin = currentState.activeTab
+        val caret = currentState.cursor.position
+        val tabs = currentState.tabs
+        val existing = tabs.indexOfFirst { it.uri == uri }
+        if (existing >= 0) {
+            switchTab(existing)
+        } else {
+            snapshotActiveDocument()
+            val tab = EditorTab(uri, document.displayPath.substringAfterLast('/'), library = document)
+            documentSessions[uri.value] = DocumentSession(checkNotNull(content), LanguageId.JAVA)
+            activateTab(tabs + tab, tabs.size)
+        }
+        val position =
+            if (intent.fromHistory) intent.position else document.libraryPosition(currentState.content, intent.position)
+        if (!intent.fromHistory) {
+            origin?.library?.let { navigationService?.recordLibraryNavigation(it, caret) }
+            origin?.uri?.toPath()?.let { navigationService?.recordNavigation(it, caret) }
+            navigationService?.recordLibraryNavigation(document, position)
+        }
+        showNavigationTarget(position, intent.scroll, intent.highlight)
+        emitEffect(EditorEffect.RevealEditor(requestFocus = true))
+    }
+
     private suspend fun navigateTo(intent: EditorIntent.NavigateTo) {
         val path = intent.path
         val position = intent.position
-        val origin = currentState.activeTab?.uri?.toPath()
+        val originTab = currentState.activeTab
+        val origin = originTab?.uri?.toPath()
         val caret = currentState.cursor.position
         openFile(path, recordInHistory = false)
         if (currentState.activeTab?.uri != DocumentUri.file(path)) return
 
         setSvgMode(SvgViewMode.CODE)
         if (!intent.fromHistory) {
+            originTab?.library?.let { navigationService?.recordLibraryNavigation(it, caret) }
             if (origin != null && (origin != path || caret != position)) {
                 navigationService?.recordNavigation(origin, caret)
             }
@@ -3436,6 +3541,10 @@ public class EditorViewModel(
      * Recent Files and Back could not return to them.
      */
     private suspend fun recordActiveDocument() {
+        currentState.activeTab?.library?.let {
+            navigationService?.recordLibraryNavigation(it, currentState.cursor.position)
+            return
+        }
         val path = currentState.activeTab?.uri?.toPath() ?: return
         navigationService?.recordNavigation(path, currentState.cursor.position)
     }

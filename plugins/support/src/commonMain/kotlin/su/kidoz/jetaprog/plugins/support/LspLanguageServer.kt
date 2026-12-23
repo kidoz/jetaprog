@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonObject
 import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.common.completion.resolvedWith
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.lsp.client.LspClient
 import su.kidoz.jetaprog.lsp.client.LspClientConfig
 import su.kidoz.jetaprog.lsp.client.WorkspaceEditCallback
@@ -40,6 +41,7 @@ import su.kidoz.jetaprog.lsp.protocol.VersionedTextDocumentIdentifier
 import su.kidoz.jetaprog.lsp.protocol.WorkspaceSymbolParams
 import su.kidoz.jetaprog.plugins.api.language.CompletionItem
 import su.kidoz.jetaprog.plugins.api.language.CompletionList
+import su.kidoz.jetaprog.plugins.api.language.Location
 import su.kidoz.jetaprog.plugins.api.services.CodeActionProvider
 import su.kidoz.jetaprog.plugins.api.services.CompletionProvider
 import su.kidoz.jetaprog.plugins.api.services.CompletionTriggerKind
@@ -50,6 +52,7 @@ import su.kidoz.jetaprog.plugins.api.services.LanguageDiagnostic
 import su.kidoz.jetaprog.plugins.api.services.ReferencesProvider
 import su.kidoz.jetaprog.plugins.api.services.SignatureHelpProvider
 import su.kidoz.jetaprog.plugins.api.services.SignatureHelpTriggerKind
+import java.util.UUID
 
 /**
  * Configuration for an LSP language server.
@@ -95,6 +98,10 @@ public class LspLanguageServer(
     public val config: LspServerConfig,
     private val client: LspClient,
 ) : Disposable {
+    internal val instanceId = UUID.randomUUID().toString()
+
+    internal suspend fun libraryContent(document: LibraryDocument): String? = client.javaLibraryContent(document.uri)
+
     internal suspend fun notifyExtension(
         method: String,
         params: JsonObject,
@@ -392,14 +399,30 @@ public class LspLanguageServer(
      */
     public fun createDefinitionProvider(): DefinitionProvider =
         DefinitionProvider { document, position ->
-            val params =
-                TextDocumentPositionParams(
-                    textDocument = TextDocumentIdentifier(document.uri.value),
-                    position = position.toLspPosition(),
-                )
-
-            client.definition(params)?.map { it.toLocation() } ?: emptyList()
+            definitions(document.uri.value, position)
         }
+
+    internal suspend fun definitions(
+        uri: String,
+        position: TextPosition,
+    ): List<Location> {
+        val params = TextDocumentPositionParams(TextDocumentIdentifier(uri), position.toLspPosition())
+        return client.definition(params).orEmpty().mapNotNull { location ->
+            when {
+                location.uri.startsWith("file://") -> {
+                    location.toLocation()
+                }
+
+                config.languageId == "java" && location.uri.startsWith("jdt://contents/") -> {
+                    location.toLocation().copy(library = LibraryDocument(instanceId, location.uri))
+                }
+
+                else -> {
+                    null
+                }
+            }
+        }
+    }
 
     /** Characters the server asked to have completion triggered on, from its capabilities. */
     public val completionTriggerCharacters: Set<Char>

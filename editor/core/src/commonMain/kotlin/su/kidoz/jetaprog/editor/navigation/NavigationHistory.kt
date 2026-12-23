@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.editor.navigation
 
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 
 /**
  * Manages navigation history for back/forward navigation.
@@ -27,6 +28,7 @@ public class NavigationHistory(
         filePath: String,
         position: TextPosition,
         preview: String? = null,
+        library: LibraryDocument? = null,
     ) {
         val entry =
             NavigationHistoryEntry(
@@ -34,6 +36,7 @@ public class NavigationHistory(
                 position = position,
                 timestamp = currentTimeMillis(),
                 preview = preview,
+                library = library,
             )
 
         // Don't record duplicates of the current location
@@ -48,6 +51,8 @@ public class NavigationHistory(
         while (backStack.size > maxSize) {
             backStack.removeFirst()
         }
+
+        if (library != null) return
 
         // Track recent files
         recentFiles.remove(filePath)
@@ -153,7 +158,7 @@ public class NavigationHistory(
     }
 
     private fun NavigationHistoryEntry.isSameLocation(other: NavigationHistoryEntry): Boolean =
-        filePath == other.filePath &&
+        library == other.library && filePath == other.filePath &&
             position.line == other.position.line &&
             position.column == other.position.column
 
