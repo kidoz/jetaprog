@@ -82,11 +82,7 @@ public class ClangFormatFormatter(
             return FormattingResult.Success(original, emptyList())
         }
 
-        val edit =
-            TextEdit(
-                range = TextRange(TextPosition.Zero, positionAtEnd(original)),
-                newText = finalContent,
-            )
+        val edit = minimalEdit(original, finalContent) ?: return FormattingResult.Success(original, emptyList())
         return FormattingResult.Success(finalContent, listOf(edit))
     }
 
@@ -176,9 +172,46 @@ public class ClangFormatFormatter(
         return offset + position.column.coerceAtMost(lineLength)
     }
 
-    private fun positionAtEnd(content: String): TextPosition {
-        val lines = content.lines()
-        return TextPosition(lines.size - 1, lines.last().length)
+    private fun minimalEdit(
+        original: String,
+        formatted: String,
+    ): TextEdit? {
+        var prefix = 0
+        val maxPrefix = minOf(original.length, formatted.length)
+        while (prefix < maxPrefix && original[prefix] == formatted[prefix]) prefix++
+        while (prefix > 0 && prefix < original.length && Character.isLowSurrogate(original[prefix])) prefix--
+        while (prefix > 0 && prefix < formatted.length && Character.isLowSurrogate(formatted[prefix])) prefix--
+
+        var suffix = 0
+        while (suffix < maxPrefix - prefix &&
+            original[original.length - 1 - suffix] == formatted[formatted.length - 1 - suffix]
+        ) {
+            suffix++
+        }
+        val originalEnd = original.length - suffix
+        val formattedEnd = formatted.length - suffix
+        val start = positionAtOffset(original, prefix)
+        val end = positionAtOffset(original, originalEnd)
+        if (original.substring(prefix, originalEnd) == formatted.substring(prefix, formattedEnd)) return null
+        return TextEdit(TextRange(start, end), formatted.substring(prefix, formattedEnd))
+    }
+
+    private fun positionAtOffset(
+        content: String,
+        offset: Int,
+    ): TextPosition {
+        val bounded = offset.coerceIn(0, content.length)
+        var line = 0
+        var lineStart = 0
+        var index = 0
+        while (index < bounded) {
+            if (content[index] == '\n') {
+                line++
+                lineStart = index + 1
+            }
+            index++
+        }
+        return TextPosition(line, bounded - lineStart)
     }
 
     private companion object {

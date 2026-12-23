@@ -26,52 +26,55 @@ private val logger = KotlinLogging.logger {}
  * @property clangTidy Whether clang-tidy diagnostics are enabled.
  * @property sysroot SDK root applied to sources outside the compilation database.
  */
-internal data class ClangdOptions(
+public data class ClangdOptions(
     val executable: String = DEFAULT_EXECUTABLE,
     val compileCommandsDir: String? = null,
     val backgroundIndex: Boolean = true,
     val clangTidy: Boolean = true,
     val sysroot: String? = null,
+    val queryDriver: String? = null,
+    val argumentPlaceholders: Boolean = true,
+    val headerInsertion: String = "iwyu",
+    val modulesSupport: Boolean = false,
+    val fileStatus: Boolean = true,
+    val extraArguments: List<String> = emptyList(),
 ) {
     /**
      * The full command line, starting with the executable.
      */
-    fun command(): List<String> =
+    public fun command(): List<String> =
         buildList {
             add(executable)
             if (backgroundIndex) add("--background-index")
             if (clangTidy) add("--clang-tidy")
             add("--completion-style=detailed")
             // The bare flag is rejected by Apple's clangd, which wants an explicit value.
-            add("--function-arg-placeholders=true")
-            add("--header-insertion=iwyu")
+            add("--function-arg-placeholders=$argumentPlaceholders")
+            add("--header-insertion=$headerInsertion")
             add("--all-scopes-completion")
             add("--pch-storage=memory")
-            // Honour project-local .clangd files, which is where per-language
-            // -std flags belong for sources outside the compilation database.
             add("--enable-config")
+            if (modulesSupport) add("--experimental-modules-support")
+            if (!queryDriver.isNullOrBlank()) add("--query-driver=$queryDriver")
             compileCommandsDir?.let { add("--compile-commands-dir=$it") }
+            addAll(extraArguments)
         }
 
     /**
      * Initialization options for the server.
      *
-     * The macOS SDK path goes here rather than into the project's `.clangd` so
-     * a machine-specific path is never written into the repository. Without it,
-     * sources outside `compile_commands.json` compile with no sysroot and every
-     * system header is off the include path — which shows up as failed include
-     * insertion and missing completions.
+     * `fallbackFlags` applies to both C and C++, so it carries only language-neutral
+     * flags such as the macOS SDK root; `-std` belongs in the build or user `.clangd`.
      */
-    fun initializationOptions(): Map<String, Any?> =
-        if (sysroot == null) {
-            emptyMap()
-        } else {
-            mapOf("fallbackFlags" to listOf("-isysroot", sysroot))
+    public fun initializationOptions(): Map<String, Any?> =
+        buildMap {
+            if (sysroot != null) put("fallbackFlags", listOf("-isysroot", sysroot))
+            if (fileStatus) put("clangdFileStatus", true)
         }
 
-    companion object {
+    public companion object {
         /** The clangd binary name looked up on PATH. */
-        const val DEFAULT_EXECUTABLE: String = "clangd"
+        public const val DEFAULT_EXECUTABLE: String = "clangd"
 
         /** How long to wait for `xcrun` before giving up on SDK detection. */
         private const val SYSROOT_TIMEOUT_MILLIS = 5000L
@@ -80,7 +83,7 @@ internal data class ClangdOptions(
          * The macOS SDK path reported by `xcrun`, or null off macOS or when the
          * command tools are unavailable.
          */
-        fun detectMacosSysroot(): String? {
+        public fun detectMacosSysroot(): String? {
             if (!System.getProperty("os.name").orEmpty().startsWith("Mac")) return null
             val config = ProcessConfig(listOf("xcrun", "--show-sdk-path"), timeoutMillis = SYSROOT_TIMEOUT_MILLIS)
             val result = runBlocking { JvmProcessExecutor().executeRaw(config) }.getOrNull() ?: return null
@@ -88,10 +91,6 @@ internal data class ClangdOptions(
                 result.stdout
                     .trim()
                     .takeIf { result.exitCode == 0 && it.isNotEmpty() }
-                    // `xcrun` reports the versionless symlink (MacOSX.sdk) while clangd
-                    // resolves headers to the real one (MacOSX26.5.sdk). Passing the
-                    // symlink makes clangd's include-path prefix match fail, so every
-                    // header looks unreachable.
                     ?.let { File(it).canonicalPath }
             }.getOrNull()
         }
@@ -149,6 +148,7 @@ internal object ClangdCoordinator {
                     documentSelector = DocumentSelector(languages = LANGUAGES),
                     initializationOptions = options.initializationOptions(),
                     workingDirectory = workspacePath,
+                    clangdExtensions = true,
                 )
 
             try {
@@ -183,38 +183,26 @@ internal object ClangdCoordinator {
 }
 
 /**
- * Renders a `.clangd` configuration that applies the given language standards to
- * sources that are not covered by a compilation database.
- *
- * clangd's `fallbackFlags` initialization option cannot express per-language flags —
- * `-std=c++26` is rejected outright for a `.c` file — so the standards are expressed
- * as `If`-guarded blocks in a project-local config file instead.
- *
- * @param cStandard The C standard applied to C sources and `.h` headers.
- * @param cppStandard The C++ standard applied to C++ sources and headers.
+ * Renders a non-destructive `.clangd` template. `CompileFlags.Add` appends to every
+ * command, including compilation-database entries, so standard flags are only shown
+ * as commented guidance and never forced onto existing targets.
  */
 internal fun renderClangdConfig(
     cStandard: CStandard,
     cppStandard: CppStandard,
 ): String =
     """
-    # Generated by JetaProg. Applies to sources without an entry in compile_commands.json.
-    If:
-      PathMatch: .*\.(c|h)$
-    CompileFlags:
-      Add: [-std=${cStandard.flag}]
-    ---
-    If:
-      PathMatch: .*\.(cpp|cc|cxx|c\+\+|cppm|ixx|ccm|cxxm|hpp|hh|hxx|h\+\+|inl|ipp|tpp)$
-    CompileFlags:
-      Add: [-std=${cppStandard.flag}]
+    # Generated by JetaProg. Build standards come from compile_commands.json or your build system.
+    # If you must override unconfigured sources, uncomment only the block you need:
+    # CompileFlags:
+    #   Add: [-std=${cStandard.flag}]        # C files; use -std=${cppStandard.flag} for C++ sources
+    Documentation:
+      CommentFormat: Doxygen
     """.trimIndent() + "\n"
 
 /**
  * Writes [renderClangdConfig] to `<workspacePath>/.clangd`, refusing to overwrite a
  * config the user already maintains.
- *
- * @return A message describing what happened, for display in the command output.
  */
 internal fun writeClangdConfig(
     workspacePath: String,
@@ -227,7 +215,7 @@ internal fun writeClangdConfig(
     }
     return try {
         target.writeText(renderClangdConfig(cStandard, cppStandard))
-        "Wrote ${target.absolutePath} (${cStandard.displayName}, ${cppStandard.displayName})."
+        "Wrote ${target.absolutePath} (Doxygen hover config; build standards left to the build system)."
     } catch (e: Exception) {
         "Failed to write ${target.absolutePath}: ${e.message}"
     }
