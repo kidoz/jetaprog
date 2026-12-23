@@ -11,7 +11,6 @@ import su.kidoz.jetaprog.acp.protocol.EnvVariable
 import su.kidoz.jetaprog.acp.protocol.TerminalExitStatus
 import su.kidoz.jetaprog.acp.protocol.TerminalOutputResponse
 import su.kidoz.jetaprog.acp.protocol.WaitForTerminalExitResponse
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -139,11 +138,11 @@ public class JvmAgentTerminalManager(
                 onUpdate = onUpdate,
             )
         terminals[id] = managed
+        onUpdate(managed.snapshot())
         managed.readerJob =
             scope.launch(Dispatchers.IO) {
                 pumpTerminal(managed)
             }
-        onUpdate(managed.snapshot())
         return id
     }
 
@@ -202,6 +201,7 @@ public class JvmAgentTerminalManager(
 
     private fun pumpTerminal(managed: ManagedTerminal) {
         val chunk = ByteArray(READ_BUFFER_BYTES)
+        var lastUpdate = System.nanoTime() - REFRESH_NANOS
         try {
             managed.process.inputStream.use { stream ->
                 while (true) {
@@ -209,7 +209,11 @@ public class JvmAgentTerminalManager(
                     if (read < 0) break
                     if (read > 0) {
                         managed.appendBytes(chunk, read)
-                        managed.onUpdate(managed.snapshot())
+                        val now = System.nanoTime()
+                        if (now - lastUpdate >= REFRESH_NANOS) {
+                            managed.onUpdate(managed.snapshot())
+                            lastUpdate = now
+                        }
                     }
                 }
             }
@@ -229,11 +233,11 @@ public class JvmAgentTerminalManager(
                     TerminalExitStatus(exitCode = null, signal = "SIGKILL")
                 }
             managed.markExited(status)
-            managed.onUpdate(managed.snapshot())
         }
     }
 
     private companion object {
+        const val REFRESH_NANOS = 50_000_000L
         const val READ_BUFFER_BYTES: Int = 4096
     }
 }
@@ -247,7 +251,9 @@ private class ManagedTerminal(
     val onUpdate: (AgentTerminalSnapshot) -> Unit,
 ) {
     private val lock = Any()
-    private val buffer = ByteArrayOutputStream()
+    private val buffer = ByteArray(byteLimit)
+    private var end = 0
+    private var size = 0
     private var truncated = false
     private var exitStatus: TerminalExitStatus? = null
 
@@ -263,14 +269,22 @@ private class ManagedTerminal(
         length: Int,
     ) {
         synchronized(lock) {
-            buffer.write(bytes, 0, length)
-            if (buffer.size() > byteLimit) {
-                val trimmed = trimUtf8Tail(buffer.toByteArray(), byteLimit)
-                buffer.reset()
-                buffer.write(trimmed)
-                truncated = true
-            }
+            if (size + length > byteLimit) truncated = true
+            val count = minOf(length, byteLimit)
+            val first = minOf(count, byteLimit - end)
+            bytes.copyInto(buffer, end, length - count, length - count + first)
+            bytes.copyInto(buffer, 0, length - count + first, length)
+            end = (end + count) % byteLimit
+            size = minOf(size + count, byteLimit)
         }
+    }
+
+    private fun text(): String {
+        if (!truncated) return buffer.decodeToString(0, size)
+        val bytes = ByteArray(size)
+        buffer.copyInto(bytes, 0, end, size)
+        buffer.copyInto(bytes, size - end, 0, end)
+        return bytes.decodeToString(utf8Start(bytes, 0))
     }
 
     fun killProcess() {
@@ -290,13 +304,17 @@ private class ManagedTerminal(
                 exitStatus = status
             }
         }
-        exitDeferred.complete(status)
+        try {
+            onUpdate(snapshot())
+        } finally {
+            exitDeferred.complete(status)
+        }
     }
 
     fun toOutputResponse(): TerminalOutputResponse =
         synchronized(lock) {
             TerminalOutputResponse(
-                output = buffer.toString(Charsets.UTF_8),
+                output = text(),
                 truncated = truncated,
                 exitStatus = exitStatus,
             )
@@ -308,7 +326,7 @@ private class ManagedTerminal(
             AgentTerminalSnapshot(
                 terminalId = id,
                 commandLine = commandLine,
-                output = buffer.toString(Charsets.UTF_8),
+                output = text(),
                 truncated = truncated,
                 running = status == null,
                 exitCode = status?.exitCode,
@@ -327,12 +345,19 @@ internal fun trimUtf8Tail(
 ): ByteArray {
     if (maxBytes <= 0) return ByteArray(0)
     if (bytes.size <= maxBytes) return bytes
-    var start = bytes.size - maxBytes
+    return bytes.copyOfRange(utf8Start(bytes, bytes.size - maxBytes), bytes.size)
+}
+
+private fun utf8Start(
+    bytes: ByteArray,
+    offset: Int,
+): Int {
+    var start = offset
     // UTF-8 continuation bytes match 0b10xxxxxx (0x80..0xBF); skip them to land on a char boundary.
     while (start < bytes.size && (bytes[start].toInt() and UTF8_CONTINUATION_MASK) == UTF8_CONTINUATION_BITS) {
         start++
     }
-    return bytes.copyOfRange(start, bytes.size)
+    return start
 }
 
 /** Formats an executable and its arguments into a readable single-line command label. */

@@ -30,6 +30,25 @@ class AgentTerminalManagerTest {
     }
 
     @Test
+    fun highVolumeOutputBatchesSnapshotsAndDeliversFinalTail() =
+        runBlocking {
+            val count =
+                java.util.concurrent.atomic
+                    .AtomicInteger()
+            val (cmd, args) =
+                shellCommand(
+                    "awk 'BEGIN { for (i=0;i<3276800;i++) print \"abcdefghijklmnop\" }'; printf done",
+                )
+            val id = manager.create("s1", cmd, args, workDir.path, emptyList(), 128) { count.incrementAndGet() }
+            assertEquals(0, manager.waitForExit("s1", id)?.exitCode)
+            val snapshot = assertNotNull(manager.snapshot(id))
+            assertTrue(snapshot.output.endsWith("done"))
+            assertEquals(128, snapshot.output.length)
+            assertFalse(snapshot.running)
+            assertTrue(count.get() < 100)
+        }
+
+    @Test
     fun trimUtf8TailRespectsCharacterBoundaries() {
         val text = "a😀b"
         val bytes = text.toByteArray(Charsets.UTF_8) // [0x61, 0xF0, 0x9F, 0x98, 0x80, 0x62]
