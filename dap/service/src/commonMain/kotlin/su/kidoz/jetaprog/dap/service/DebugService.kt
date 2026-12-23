@@ -40,6 +40,7 @@ public data class DebugAdapterConfig(
     val environment: Map<String, String> = emptyMap(),
     /** Adapter-specific launch arguments. */
     val launchArgs: Map<String, Any> = emptyMap(),
+    val isNative: Boolean = false,
 )
 
 /** Exception filters provided by the .NET debug adapter. */
@@ -69,8 +70,15 @@ public class DebugService(
     private val processExecutor: ProcessExecutor,
     private val scope: CoroutineScope,
     private val dotNetBreakpoints: suspend () -> DotNetBreakpoints = { DotNetBreakpoints() },
+    private val nativeDebugOptions: () -> NativeDebugOptions = { NativeDebugOptions() },
     private val dotNetTools: () -> DotNetToolchain = { DotNetToolchain() },
 ) : Disposable {
+    internal var findNativeExecutable: (String) -> String? =
+        {
+            su.kidoz.jetaprog.platform.process.CommandResolver
+                .find(it)
+        }
+
     private val _sessions = MutableStateFlow<Map<String, DebugSession>>(emptyMap())
     private var disposed = false
 
@@ -231,62 +239,79 @@ public class DebugService(
                 environment = adapterConfig.environment,
             )
 
-        return processExecutor.start(processConfig).mapCatching { process ->
-            var pending: DebugSession? = null
-            try {
-                val inputStream =
-                    process.inputStream
-                        ?: error("Debug adapter process does not expose stdout stream")
-                val outputStream =
-                    process.outputStream
-                        ?: error("Debug adapter process does not expose stdin stream")
-
-                val client = DapClient(inputStream, outputStream, scope)
-                client.start()
-
-                val attachPid = (configuration.settings as? ConfigurationSettings.DotNetDebug)?.attachProcessId
-                val session =
-                    DebugSession(
-                        id = DebugSession.generateId(),
-                        configuration = configuration,
-                        client = client,
-                        scope = scope,
-                        adapterProcess = process,
-                        initialBreakpoints = breakpoints.lines,
-                        initialExceptions = breakpoints.exceptions,
-                        stopHost = host?.stop,
-                        attachOnly = host != null || attachPid != null,
+        return processExecutor.start(processConfig).fold(
+            onFailure = { failure ->
+                if (adapterConfig.isNative) {
+                    Result.failure(
+                        IllegalStateException(
+                            "Could not start native debug adapter '${adapterConfig.command.first()}'. " +
+                                "Install LLVM (lldb-dap) or GDB, or set its path in Settings > Tools. ${failure.message}",
+                            failure,
+                        ),
                     )
-                pending = session
-
-                // Initialize the debug adapter
-                val initParams =
-                    InitializeRequestArguments(
-                        clientID = "jetaprog",
-                        clientName = "JetaProg IDE",
-                        adapterID = getAdapterId(configuration),
-                        supportsRunInTerminalRequest = false,
-                        supportsProgressReporting = true,
-                    )
-
-                client.initialize(initParams).getOrThrow().also { /* Capabilities are retained by the client. */ }
-
-                // Some adapters emit initialized early, others await configurationDone before responding.
-                if (host == null && attachPid == null) {
-                    val launchArgs = buildLaunchArgs(configuration, workspacePath).getOrThrow()
-                    client.launch(launchArgs, onSent = session::startEventListener).getOrThrow()
                 } else {
-                    val args = AttachRequestArguments(processId = host?.pid ?: attachPid)
-                    client.attach(args, onSent = session::startEventListener).getOrThrow()
+                    Result.failure(failure)
                 }
-                session.setRunning()
-                _sessions.update { it + (session.id to session) }
-                session
-            } catch (failure: Throwable) {
-                pending?.dispose() ?: process.kill()
-                throw failure
-            }
-        }
+            },
+            onSuccess = { process ->
+                var pending: DebugSession? = null
+                try {
+                    val inputStream =
+                        process.inputStream
+                            ?: error("Debug adapter process does not expose stdout stream")
+                    val outputStream =
+                        process.outputStream
+                            ?: error("Debug adapter process does not expose stdin stream")
+
+                    val client = DapClient(inputStream, outputStream, scope)
+                    client.start()
+
+                    val attachPid =
+                        (configuration.settings as? ConfigurationSettings.DotNetDebug)?.attachProcessId
+                            ?: (configuration.settings as? ConfigurationSettings.Application)?.attachProcessId
+                    val session =
+                        DebugSession(
+                            id = DebugSession.generateId(),
+                            configuration = configuration,
+                            client = client,
+                            scope = scope,
+                            adapterProcess = process,
+                            initialBreakpoints = breakpoints.lines,
+                            initialExceptions = breakpoints.exceptions,
+                            stopHost = host?.stop,
+                            attachOnly = host != null || attachPid != null,
+                        )
+                    pending = session
+
+                    // Initialize the debug adapter
+                    val initParams =
+                        InitializeRequestArguments(
+                            clientID = "jetaprog",
+                            clientName = "JetaProg IDE",
+                            adapterID = getAdapterId(configuration),
+                            supportsRunInTerminalRequest = false,
+                            supportsProgressReporting = true,
+                        )
+
+                    client.initialize(initParams).getOrThrow().also { /* Capabilities are retained by the client. */ }
+
+                    // Some adapters emit initialized early, others await configurationDone before responding.
+                    if (host == null && attachPid == null) {
+                        val launchArgs = buildLaunchArgs(configuration, workspacePath).getOrThrow()
+                        client.launch(launchArgs, onSent = session::startEventListener).getOrThrow()
+                    } else {
+                        val args = AttachRequestArguments(processId = host?.pid ?: attachPid)
+                        client.attach(args, onSent = session::startEventListener).getOrThrow()
+                    }
+                    session.setRunning()
+                    _sessions.update { it + (session.id to session) }
+                    Result.success(session)
+                } catch (failure: Throwable) {
+                    pending?.dispose() ?: process.kill()
+                    throw failure
+                }
+            },
+        )
     }
 
     /**
@@ -317,7 +342,7 @@ public class DebugService(
             .forEach { stopSession(it) }
     }
 
-    private fun getDebugAdapterConfig(
+    internal fun getDebugAdapterConfig(
         configuration: RunConfiguration,
         workspacePath: String,
     ): DebugAdapterConfig? =
@@ -343,8 +368,11 @@ public class DebugService(
                 )
             }
 
-            is ConfigurationSettings.Application -> {
-                getGenericDebugAdapter(workspacePath)
+            is ConfigurationSettings.Application,
+            is ConfigurationSettings.CMakeBuild,
+            is ConfigurationSettings.MesonRun,
+            -> {
+                resolveNativeDebug(nativeDebugOptions(), workspacePath, findNativeExecutable).adapter
             }
 
             is ConfigurationSettings.DotNetDebug -> {
@@ -412,13 +440,6 @@ public class DebugService(
             workingDirectory = workspacePath,
         )
 
-    private fun getGenericDebugAdapter(workspacePath: String): DebugAdapterConfig =
-        // Use LLDB for native applications
-        DebugAdapterConfig(
-            command = listOf("lldb-vscode"),
-            workingDirectory = workspacePath,
-        )
-
     internal fun getDotNetDebugAdapter(
         settings: ConfigurationSettings.DotNetDebug,
         workspacePath: String,
@@ -444,22 +465,47 @@ public class DebugService(
 
     private fun getAdapterId(configuration: RunConfiguration): String =
         when (configuration.settings) {
-            is ConfigurationSettings.Gradle -> "jetaprog-jvm"
+            is ConfigurationSettings.Gradle -> {
+                "jetaprog-jvm"
+            }
 
-            is ConfigurationSettings.Java, is TomcatLocalSettings, is TomcatRemoteSettings -> "jetaprog-jvm"
+            is ConfigurationSettings.Java, is TomcatLocalSettings, is TomcatRemoteSettings -> {
+                "jetaprog-jvm"
+            }
 
-            is ConfigurationSettings.Python -> "debugpy"
+            is ConfigurationSettings.Python -> {
+                "debugpy"
+            }
 
             is ConfigurationSettings.CargoRun,
             is ConfigurationSettings.CargoBuild,
             is ConfigurationSettings.CargoTest,
-            -> "codelldb"
+            -> {
+                "codelldb"
+            }
 
-            is ConfigurationSettings.DotNetDebug -> "coreclr"
+            is ConfigurationSettings.DotNetDebug -> {
+                "coreclr"
+            }
 
-            is ConfigurationSettings.GoDebug -> "delve"
+            is ConfigurationSettings.GoDebug -> {
+                "delve"
+            }
 
-            else -> "generic"
+            is ConfigurationSettings.Application,
+            is ConfigurationSettings.CMakeBuild,
+            is ConfigurationSettings.MesonRun,
+            -> {
+                resolveNativeDebug(
+                    nativeDebugOptions(),
+                    workspacePath = "",
+                    findExecutable = findNativeExecutable,
+                ).adapterId
+            }
+
+            else -> {
+                "generic"
+            }
         }
 
     private fun buildLaunchArgs(
@@ -513,6 +559,32 @@ public class DebugService(
                         cwd = settings.workingDirectory ?: workspacePath,
                         env = settings.environment,
                         stopOnEntry = false,
+                    ),
+                )
+            }
+
+            is ConfigurationSettings.MesonRun -> {
+                Result.success(
+                    LaunchRequestArguments(
+                        program =
+                            su.kidoz.jetaprog.configuration.execution.NativeExecutablePaths.resolveMesonExecutable(
+                                workspacePath = workspacePath,
+                                buildDirectory = settings.buildDirectory,
+                                executable = settings.executable,
+                                executablePath = settings.executablePath,
+                            ),
+                        args = settings.programArguments,
+                        cwd = settings.workingDirectory ?: workspacePath,
+                        env = settings.environment,
+                        stopOnEntry = false,
+                    ),
+                )
+            }
+
+            is ConfigurationSettings.CMakeBuild -> {
+                Result.failure(
+                    IllegalArgumentException(
+                        "CMake Build is a build task. Select a CMake executable target configuration to debug.",
                     ),
                 )
             }
