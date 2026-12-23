@@ -20,9 +20,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import su.kidoz.jetaprog.acp.adapters.zcode.ZCODE_MODEL_REQUIRED
 import su.kidoz.jetaprog.acp.protocol.AcpConnection
 import su.kidoz.jetaprog.acp.protocol.AcpTransport
+import su.kidoz.jetaprog.app.agent.AgentBackend
 import su.kidoz.jetaprog.app.agent.AgentCheckout
+import su.kidoz.jetaprog.app.agent.AgentChoice
+import su.kidoz.jetaprog.app.agent.AgentLaunch
+import su.kidoz.jetaprog.app.agent.ZCODE_AGENT_ID
 import su.kidoz.jetaprog.app.ui.agent.AgentEditorAvailability
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.EditorSnippet
@@ -53,6 +58,7 @@ private class HeldPromptTransport(
     val secondRelease = CompletableDeferred<Unit>()
     val requests = mutableListOf<JsonObject>()
     val prompts = mutableListOf<String>()
+    var modelRequired = false
     private var promptCount = 0
 
     override val incoming: Flow<String> = inbound.receiveAsFlow()
@@ -85,7 +91,10 @@ private class HeldPromptTransport(
                 promptCount++
                 if (holdFirstPrompt && promptCount == 1) release.await()
                 if (holdSecondPrompt && promptCount == 2) secondRelease.await()
-                if (promptCount == failAt) {
+                if (modelRequired) {
+                    val error = """{"code":-32602,"message":"Choose a model","data":"$ZCODE_MODEL_REQUIRED"}"""
+                    inbound.send("""{"jsonrpc":"2.0","id":${request["id"]},"error":$error}""")
+                } else if (promptCount == failAt) {
                     inbound.send(
                         """{"jsonrpc":"2.0","id":${request["id"]},"error":{"code":-32603,"message":"Agent failed"}}""",
                     )
@@ -159,6 +168,74 @@ class AgentComposerQueueTest {
         viewModels.forEach { it.dispose() }
         mainDispatcher.scheduler.advanceUntilIdle()
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun missingZCodeModelRestoresDraftAndAttachmentsUntilResubmission() =
+        runTest {
+            val agent = HeldPromptTransport(holdFirstPrompt = false)
+            agent.modelRequired = true
+            val vm = zcodeViewModel(agent)
+            vm.dispatch(AgentIntent.SetComposerInput("Edit this"))
+            vm.dispatch(AgentIntent.AttachMention("src/App.java", "App.java"))
+            vm.dispatch(AgentIntent.Send("Edit this"))
+            runCurrent()
+            val blocked = vm.state.value
+            assertEquals("Choose a model", blocked.error)
+            assertTrue(blocked.turns.isEmpty())
+            assertNull(blocked.activeRecordId)
+            assertTrue(files.keys.none { "/agent-history/" in it })
+            assertEquals("Edit this", blocked.composerInput)
+            assertEquals("src/App.java", blocked.composerAttachments.single().path)
+            assertTrue(blocked.queuedPrompts.isEmpty())
+            agent.modelRequired = false
+            vm.dispatch(AgentIntent.Send(blocked.composerInput))
+            runCurrent()
+            assertNull(vm.state.value.error)
+            assertEquals(
+                1,
+                vm.state.value.turns
+                    .filterIsInstance<Turn.User>()
+                    .size,
+            )
+            assertEquals(2, agent.prompts.size)
+            assertEquals(agent.prompts.first(), agent.prompts.last())
+            assertEquals(1, agent.requests.count { it["method"]?.jsonPrimitive?.content == "session/new" })
+        }
+
+    @Test
+    fun missingZCodeModelLeavesANewerDraftIntactAndPausesTheUnsentPrompt() =
+        runTest {
+            val agent = HeldPromptTransport(holdFirstPrompt = true)
+            agent.modelRequired = true
+            val vm = zcodeViewModel(agent)
+            vm.dispatch(AgentIntent.SetComposerInput("First"))
+            vm.dispatch(AgentIntent.Send("First"))
+            runCurrent()
+            vm.dispatch(AgentIntent.SetComposerInput("New draft"))
+            runCurrent()
+            agent.release.complete(Unit)
+            runCurrent()
+            val blocked = vm.state.value
+            assertEquals("New draft", blocked.composerInput)
+            assertTrue(blocked.queuePaused)
+            assertEquals("First", blocked.queuedPrompts.single().prompt)
+            agent.modelRequired = false
+            vm.dispatch(AgentIntent.ResumeQueue)
+            runCurrent()
+            assertEquals(listOf("First", "First"), agent.prompts)
+            assertEquals("New draft", vm.state.value.composerInput)
+        }
+
+    private fun zcodeViewModel(agent: HeldPromptTransport): AgentSessionViewModel {
+        val launch = AgentLaunch(ZCODE_AGENT_ID, "ZCode", listOf("zcode"), backend = AgentBackend.ZCODE_APP_SERVER)
+        return AgentSessionViewModel(
+            projectPath = "/proj",
+            fileSystem = fileSystem,
+            transportFactory = { agent },
+            agentChoice = AgentChoice(launch),
+            discoverAgents = { listOf(launch) },
+        ).also { viewModels += it }
     }
 
     @Test

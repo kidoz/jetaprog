@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.acp.adapters.zcode
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -15,6 +16,9 @@ import su.kidoz.jetaprog.acp.protocol.AvailableCommand
 import su.kidoz.jetaprog.acp.protocol.ModelInfo
 import su.kidoz.jetaprog.acp.protocol.SessionModelState
 import su.kidoz.jetaprog.acp.protocol.SessionUpdate
+
+/** Identifies a prompt blocked locally before ZCode received any input. */
+public const val ZCODE_MODEL_REQUIRED: String = "jetaprog.zcode.modelRequired"
 
 internal fun JsonObject.objects(key: String): List<JsonObject> =
     (this[key] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
@@ -63,15 +67,16 @@ internal class ZCodeSettings(
             // Never imply that the first entry was selected by the user or server.
             SessionModelState(entries, current?.takeIf { it in available }.orEmpty())
         }
+    val emptyCatalog = models == null && model != null && current == null
     private val modelProblem =
         when {
             models != null && models.currentModelId.isEmpty() -> {
                 "Select a ZCode model in Session settings before sending."
             }
 
-            models == null && model != null && current == null -> {
-                "ZCode returned no models. Configure a CLI-compatible provider in ZCode Model settings and start a " +
-                    "new chat. Desktop sign-in alone does not connect the app server."
+            emptyCatalog -> {
+                "No models available. In ZCode → Settings → Model settings, add a provider with an API key, " +
+                    "enable a model, then send again here."
             }
 
             else -> {
@@ -93,7 +98,9 @@ internal class ZCodeSettings(
             }.distinctBy { it.name }
 
     fun requireModel() {
-        if (modelProblem != null) throw AcpRequestException(AcpError.INVALID_PARAMS, modelProblem)
+        if (modelProblem != null) {
+            throw AcpRequestException(AcpError.INVALID_PARAMS, modelProblem, JsonPrimitive(ZCODE_MODEL_REQUIRED))
+        }
     }
 
     suspend fun publish(session: AcpAgentSession) {

@@ -108,7 +108,9 @@ class ZCodeAdapterTest {
             File(root, "empty").createNewFile()
             val id = client.newSession(root.path).sessionId
             val error = assertFailsWith<AcpRequestException> { client.promptText(id, "never send") }
-            assertTrue(error.message.contains("CLI-compatible provider"))
+            assertTrue(error.message.contains("Model settings"))
+            assertTrue(error.message.contains("send again here"))
+            assertEquals(JsonPrimitive(ZCODE_MODEL_REQUIRED), error.data)
             assertEquals(
                 error.message,
                 handler.updates
@@ -121,6 +123,44 @@ class ZCodeAdapterTest {
             val loaded = client.loadSession(id, root.path)
             assertEquals("team/text", loaded.models?.currentModelId)
             assertEquals(StopReason.END_TURN, client.promptText(id, "deny").stopReason)
+        }
+
+    @Test
+    fun retryDiscoversNewModelsWithoutReplayingHistoryOrSendingBeforeSelection() =
+        exercise { client, root, handler ->
+            File(root, "empty").createNewFile()
+            val id = client.newSession(root.path).sessionId
+            assertFailsWith<AcpRequestException> { client.promptText(id, "blocked") }
+            File(root, "models").createNewFile()
+            File(root, "unselected").createNewFile()
+            val failure = assertFailsWith<AcpRequestException> { client.promptText(id, "retry") }
+            assertEquals(JsonPrimitive(ZCODE_MODEL_REQUIRED), failure.data)
+            assertTrue(failure.message.contains("Session settings"))
+            val update = handler.updates.filterIsInstance<SessionUpdate.ConfigOptionUpdate>().single()
+            val model = update.configOptions.single { it.id == "model" }
+            assertEquals(JsonPrimitive(""), model.currentValue)
+            assertTrue(handler.text().isEmpty())
+            assertFalse(File(root, "sent").exists())
+            client.setModel(id, "team/vision")
+            assertEquals(StopReason.END_TURN, client.promptText(id, "deny").stopReason)
+            assertEquals(listOf("first", "deny"), handler.text())
+        }
+
+    @Test
+    fun retryUsesTheServerSelectionAndChecksBuildPermissions() =
+        exercise { client, root, handler ->
+            File(root, "empty").createNewFile()
+            val id = client.newSession(root.path).sessionId
+            File(root, "models").createNewFile()
+            val drift = File(root, "drift")
+            drift.createNewFile()
+            assertFailsWith<AcpRequestException> { client.promptText(id, "blocked") }
+            assertFalse(File(root, "sent").exists())
+            drift.delete()
+            assertEquals(StopReason.END_TURN, client.promptText(id, "deny").stopReason)
+            val update = handler.updates.filterIsInstance<SessionUpdate.ConfigOptionUpdate>().single()
+            assertEquals(JsonPrimitive("team/text"), update.configOptions.single { it.id == "model" }.currentValue)
+            assertEquals(listOf("first", "deny"), handler.text())
         }
 
     @Test
@@ -324,6 +364,9 @@ private object ZCodeFixture {
                 }
 
                 "session/create", "session/read", "session/resume" -> {
+                    if (request.string("method") == "session/resume") {
+                        check(params.string("sessionId") == "s" && params.obj("workspace")?.get("workspacePath") == cwd)
+                    }
                     if (request.string("method") != "session/read") {
                         check(refreshed)
                         refreshed = false

@@ -80,15 +80,19 @@ needs Node.js and its matching provider configuration.
 
 ### When ZCode reports no models
 
-The adapter asks ZCode to refresh its provider registry before creating or
-resuming a chat. After adding a provider, start a new chat. An existing chat
-can retain the model list it received when it opened. Older servers without
-registry refresh may require restarting JetaProg.
+1. In ZCode Desktop, open **Settings → Model settings**. Add a provider
+   with an API key and enable a model. See [Connect Models](https://zcode.z.ai/en/docs/configuration).
+   The separate app server cannot use a login that requires authorization
+   headers from the Desktop window.
+2. Return to the same JetaProg chat and send the draft again. If you already
+   started another draft, the unsent message stays in the paused queue.
+   Resume the queue to retry.
+3. If prompted, choose a **Model** in **Session settings** and send again.
+   JetaProg waits for a selection when ZCode supplies no default.
 
-A provider that requires authorization headers from the Desktop window
-cannot use that login in the separate app server. Choose a CLI-compatible
-provider in [ZCode Model settings](https://zcode.z.ai/en/docs/configuration).
-JetaProg does not read or forward Desktop account credentials.
+The adapter refreshes an empty model list on each send. Older servers without
+registry refresh may require restarting JetaProg. JetaProg does not read or
+forward Desktop account credentials.
 
 ### Using a ZCode chat
 

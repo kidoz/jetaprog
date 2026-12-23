@@ -31,6 +31,7 @@ import kotlinx.serialization.json.contentOrNull
 import su.kidoz.jetaprog.acp.adapters.claude.openClaudeAdapter
 import su.kidoz.jetaprog.acp.adapters.codex.openCodexAdapter
 import su.kidoz.jetaprog.acp.adapters.common.launchProvider
+import su.kidoz.jetaprog.acp.adapters.zcode.ZCODE_MODEL_REQUIRED
 import su.kidoz.jetaprog.acp.adapters.zcode.openZCodeAdapter
 import su.kidoz.jetaprog.acp.client.AcpClient
 import su.kidoz.jetaprog.acp.client.AcpClientHandler
@@ -1692,7 +1693,7 @@ public class AgentSessionViewModel(
         attachments: List<ComposerAttachment>,
         clearComposer: Boolean,
         wirePrompt: String? = null,
-        queuedId: String? = null,
+        queued: QueuedFollowUp? = null,
         expectedQueueVersion: Long = 0,
         images: List<ComposerImageAttachment> = emptyList(),
     ): Boolean {
@@ -1708,7 +1709,7 @@ public class AgentSessionViewModel(
                 clearComposer,
                 includeInstructions = instructions != null,
                 includeJavaLevels = javaLevels != null,
-                queuedId = queuedId,
+                queuedId = queued?.id,
                 expectedQueueVersion = expectedQueueVersion,
             )
                 ?: return false
@@ -1739,19 +1740,57 @@ public class AgentSessionViewModel(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: AcpRequestException) {
             if (claim.generation != turnGeneration) return true
-            val closed = !claim.client.isOpen
-            if (closed) resetConnection()
-            _state.update {
-                it.copy(
-                    connection = if (closed) AgentConnection.ERROR else it.connection,
-                    error = e.message ?: "The agent run failed",
-                )
+            if (queued != null && activeLaunch.backend == AgentBackend.ZCODE_APP_SERVER &&
+                e.code == AcpError.INVALID_PARAMS && e.data == JsonPrimitive(ZCODE_MODEL_REQUIRED)
+            ) {
+                restoreUnsentPrompt(queued, claim.userId)
             }
-            endTurn()
+            failTurn(claim, e)
+        } catch (e: Exception) {
+            if (claim.generation == turnGeneration) failTurn(claim, e)
         }
         return true
+    }
+
+    private suspend fun failTurn(
+        claim: TurnClaim,
+        error: Exception,
+    ) {
+        val closed = !claim.client.isOpen
+        if (closed) resetConnection()
+        _state.update {
+            it.copy(
+                connection = if (closed) AgentConnection.ERROR else it.connection,
+                error = error.message ?: "The agent run failed",
+            )
+        }
+        endTurn()
+    }
+
+    // The adapter rejected the prompt before sending it. Keep newer edits and pause queued work in endTurn.
+    private fun restoreUnsentPrompt(
+        queued: QueuedFollowUp,
+        userId: String,
+    ) {
+        checkpoints.discardUnsent(userId)
+        _state.update { state ->
+            val turns = state.turns.takeWhile { it.id != userId }
+            if (queued.restoreComposerOnFailure && state.queuedPrompts.isEmpty() && state.composerInput.isEmpty() &&
+                state.composerAttachments.isEmpty() && state.composerImages.isEmpty()
+            ) {
+                state.copy(
+                    turns = turns,
+                    composerInput = queued.prompt,
+                    composerAttachments = queued.attachments,
+                    composerImages = queued.images,
+                )
+            } else {
+                state.copy(turns = turns, queuedPrompts = listOf(queued) + state.queuedPrompts)
+            }
+        }
+        rememberDraft()
     }
 
     /**
@@ -1847,7 +1886,14 @@ public class AgentSessionViewModel(
             val userId = nextId("usr")
             javaReview.cancel()
             checkpoints.begin(userId)
-            val activeId = recordId ?: UUID.randomUUID().toString().also { recordId = it }
+            // Until the server confirms a model, a send may only refresh the picker. Keep it out of history.
+            val awaitingModel =
+                activeLaunch.backend == AgentBackend.ZCODE_APP_SERVER &&
+                    _state.value.configOptions
+                        ?.firstOrNull { it.category == "model" }
+                        ?.currentValue
+                        .isNullOrEmpty()
+            if (recordId == null && !awaitingModel) recordId = UUID.randomUUID().toString()
             val visibleText =
                 text.ifEmpty {
                     if (images.size == 1) "Attached image" else "Attached ${images.size} images"
@@ -1862,7 +1908,7 @@ public class AgentSessionViewModel(
                     )
             _state.update {
                 it.copy(
-                    activeRecordId = activeId,
+                    activeRecordId = recordId,
                     turns =
                         it.turns +
                             Turn.User(userId, visibleText, "now", context) +
@@ -1886,8 +1932,8 @@ public class AgentSessionViewModel(
                 _state.update { it.copy(taskNavigation = it.taskNavigation.copy(newChatDraft = AgentDraft())) }
             }
             rememberDraft()
-            persistConversation()
-            return TurnClaim(acpClient, activeSession, generation, transcript)
+            if (!awaitingModel) persistConversation()
+            return TurnClaim(acpClient, activeSession, generation, transcript, userId)
         } finally {
             sendMutex.unlock()
         }
@@ -2107,7 +2153,7 @@ public class AgentSessionViewModel(
                             queued.prompt,
                             queued.attachments,
                             clearComposer = false,
-                            queuedId = queued.id,
+                            queued = queued,
                             expectedQueueVersion = version,
                             images = queued.images,
                         )
@@ -6070,6 +6116,7 @@ public class AgentSessionViewModel(
         val sessionId: String,
         val generation: Int,
         val transcript: String,
+        val userId: String,
     )
 
     /**

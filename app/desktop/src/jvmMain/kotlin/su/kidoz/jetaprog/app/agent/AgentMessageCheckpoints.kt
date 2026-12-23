@@ -49,6 +49,11 @@ internal class AgentMessageCheckpoints {
         baselines[turnId] = mutableMapOf()
     }
 
+    /** Drops the unused checkpoint of a prompt rejected before delivery. */
+    fun discardUnsent(turnId: String) {
+        if (baselines[turnId]?.isEmpty() == true && turnId !in commands) baselines.remove(turnId)
+    }
+
     /** Whether [turnId] has a checkpoint in this conversation. */
     fun has(turnId: String): Boolean = turnId in baselines
 

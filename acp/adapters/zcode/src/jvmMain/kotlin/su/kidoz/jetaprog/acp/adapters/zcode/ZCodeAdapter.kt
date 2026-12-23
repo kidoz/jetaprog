@@ -42,6 +42,7 @@ import su.kidoz.jetaprog.acp.protocol.PromptCapabilities
 import su.kidoz.jetaprog.acp.protocol.PromptRequest
 import su.kidoz.jetaprog.acp.protocol.PromptResponse
 import su.kidoz.jetaprog.acp.protocol.SessionFeatureCapability
+import su.kidoz.jetaprog.acp.protocol.SessionUpdate
 import su.kidoz.jetaprog.acp.protocol.SetSessionConfigRequest
 import su.kidoz.jetaprog.acp.protocol.SetSessionConfigResponse
 import su.kidoz.jetaprog.acp.protocol.SetSessionModeRequest
@@ -260,6 +261,20 @@ internal class ZCodeAdapter(
             updated
         }
 
+    // A read only returns the current model. Resume the subscribed session to get all newly enabled
+    // choices, without replaying its transcript or creating another conversation.
+    private suspend fun promptState(settings: ZCodeSettings): JsonObject {
+        if (!settings.emptyCatalog) return call("session/read", sessionParams(settings.id))
+        refreshProviders()
+        return call(
+            "session/resume",
+            buildJsonObject {
+                put("workspace", checkout(workspace.path))
+                put("sessionId", settings.id)
+            },
+        )
+    }
+
     override suspend fun prompt(
         request: PromptRequest,
         session: AcpAgentSession,
@@ -271,12 +286,18 @@ internal class ZCodeAdapter(
             check(active.putIfAbsent(id, turn) == null) { "ZCode turn already active" }
         }
         try {
-            val state = call("session/read", sessionParams(id))
+            val previous = sessions.getValue(id)
+            val state = promptState(previous)
             state.verifySession(workspace, id)
             turn.prepare(state)
             if (turn.cancelling) return PromptResponse(StopReason.CANCELLED)
-            val settings = ZCodeSettings(state, sessions.getValue(id))
+            val settings = ZCodeSettings(state, previous)
             sessions[id] = settings
+            if (previous.emptyCatalog && settings.options != null) {
+                session.update(SessionUpdate.ConfigOptionUpdate(settings.options))
+                settings.publish(session)
+                if (turn.cancelling) return PromptResponse(StopReason.CANCELLED)
+            }
             settings.requireModel()
             val params = request.sendParams(settings, state.revision())
             val compact = params.compactParams()
