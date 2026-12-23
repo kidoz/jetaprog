@@ -629,8 +629,18 @@ class AgentSwitchTest {
                     ?.id,
             )
             assertEquals("keep", viewModel.state.value.composerInput)
-            assertEquals(listOf("npx", "-y", "@agentclientprotocol/claude-agent-acp"), configs.last().command)
-            assertEquals(mapOf("ALLOW_BYPASS" to "1"), configs.last().environment)
+            assertEquals(
+                listOf(
+                    "npx",
+                    "-y",
+                    "--registry=https://registry.npmjs.org/",
+                    "@agentclientprotocol/claude-agent-acp@0.119.2",
+                ),
+                configs.last().command,
+            )
+            assertEquals("1", configs.last().environment["ALLOW_BYPASS"])
+            assertTrue(configs.last().environment.containsKey("NPM_CONFIG_USERCONFIG"))
+            assertTrue(configs.last().workingDirectory != "/project")
             assertNull(viewModel.state.value.agentNotice)
             assertNull(viewModel.state.value.error)
 
@@ -772,7 +782,13 @@ class AgentSwitchTest {
         AgentLaunch(
             id = "claude",
             label = "Claude",
-            command = listOf("/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp"),
+            command =
+                listOf(
+                    "/bin/npx",
+                    "-y",
+                    "--registry=https://registry.npmjs.org/",
+                    "@agentclientprotocol/claude-agent-acp@0.119.2",
+                ),
             environment = mapOf("CLAUDE_CODE_EXECUTABLE" to "/bin/claude"),
         )
 

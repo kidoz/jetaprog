@@ -77,11 +77,20 @@ class AgentDiscoveryTest {
 
         assertEquals(listOf("claude", "codex", "grok", "kimi", "zcode"), found.map { it.id })
         val claude = found.first()
-        assertEquals(listOf(file("/opt/bin", "npx"), "-y", "@agentclientprotocol/claude-agent-acp"), claude.command)
+        assertEquals(
+            listOf(
+                file("/opt/bin", "npx"),
+                "-y",
+                "--registry=https://registry.npmjs.org/",
+                "@agentclientprotocol/claude-agent-acp@0.119.2",
+            ),
+            claude.command,
+        )
         assertEquals(file("/opt/bin", "claude"), claude.environment["CLAUDE_CODE_EXECUTABLE"])
         assertEquals("1", claude.environment["ALLOW_BYPASS"])
         assertEquals("1", legacyClaudeLaunch().environment["ALLOW_BYPASS"])
         assertEquals(file("/opt/bin", "codex"), found[1].environment["CODEX_PATH"])
+        assertEquals("@agentclientprotocol/codex-acp@2.17.0", found[1].command.last())
         assertEquals(listOf(file("/opt/bin", "grok"), "agent", "stdio"), found[2].command)
         assertEquals(listOf(file("/opt/bin", "kimi"), "acp"), found[3].command)
         assertEquals("/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs", found[4].environment["ZCODE_BIN"])
@@ -153,7 +162,13 @@ class AgentDiscoveryTest {
             AgentLaunch(
                 id = "claude",
                 label = "Claude",
-                command = listOf("/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp"),
+                command =
+                    listOf(
+                        "/bin/npx",
+                        "-y",
+                        "--registry=https://registry.npmjs.org/",
+                        "@agentclientprotocol/claude-agent-acp@0.119.2",
+                    ),
                 environment = mapOf("CLAUDE_CODE_EXECUTABLE" to "/bin/claude"),
             )
         val grok = AgentLaunch(id = "grok", label = "Grok", command = listOf("/bin/grok", "agent", "stdio"))

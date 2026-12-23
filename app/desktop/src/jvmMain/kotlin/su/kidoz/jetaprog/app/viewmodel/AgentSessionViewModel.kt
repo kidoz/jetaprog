@@ -113,6 +113,7 @@ import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.AgentWorktreeLauncher
 import su.kidoz.jetaprog.app.agent.CLAUDE_AGENT_ID
 import su.kidoz.jetaprog.app.agent.CheckpointSkip
+import su.kidoz.jetaprog.app.agent.DEFAULT_CLAUDE_ADAPTER
 import su.kidoz.jetaprog.app.agent.FULL_ACCESS_IDE_ONLY_NOTICE
 import su.kidoz.jetaprog.app.agent.FileSnapshot
 import su.kidoz.jetaprog.app.agent.JavaFixCandidate
@@ -138,6 +139,7 @@ import su.kidoz.jetaprog.app.agent.normalizeImageMimeType
 import su.kidoz.jetaprog.app.agent.prepareJavaFixes
 import su.kidoz.jetaprog.app.agent.restoredLaunch
 import su.kidoz.jetaprog.app.agent.selectJavaFixes
+import su.kidoz.jetaprog.app.agent.stdioConfig
 import su.kidoz.jetaprog.app.agent.toModelOption
 import su.kidoz.jetaprog.app.agent.uniqueTranscriptIds
 import su.kidoz.jetaprog.app.agent.withAgentSearchPath
@@ -1510,14 +1512,7 @@ public class AgentSessionViewModel(
     }
 
     private suspend fun openConnection() {
-        val stdioTransport =
-            transportFactory(
-                StdioAgentConfig(
-                    command = activeLaunch.command,
-                    workingDirectory = projectPath,
-                    environment = activeLaunch.environment,
-                ),
-            )
+        val stdioTransport = transportFactory(activeLaunch.stdioConfig(projectPath))
 
         val acpClient =
             AcpClient(
@@ -5880,7 +5875,7 @@ public class AgentSessionViewModel(
          * Fallback launch used when Claude's binary is not installed.
          * Discovery replaces it with the installed `claude` and the current ACP adapter.
          */
-        const val DEFAULT_CLAUDE_CODE_COMMAND: String = "npx -y @agentclientprotocol/claude-agent-acp"
+        const val DEFAULT_CLAUDE_CODE_COMMAND: String = DEFAULT_CLAUDE_ADAPTER
 
         fun textOf(content: ContentBlock): String = (content as? ContentBlock.Text)?.text.orEmpty()
 

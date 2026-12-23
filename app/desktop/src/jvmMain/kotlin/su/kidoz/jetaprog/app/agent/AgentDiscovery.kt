@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.agent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.acp.client.StdioAgentConfig
+import su.kidoz.jetaprog.settings.storage.ideHomeDirectory
 import java.io.File
 
 /** Id stored for a Claude chat. Older records leave this blank and still launch Claude. */
@@ -57,9 +58,28 @@ internal const val ZCODE_INSTALL_COPIED_NOTICE: String = "Copied the ZCode bridg
 /** Shown when the ZCode install command could not be copied. */
 internal const val ZCODE_INSTALL_COPY_FAILED_NOTICE: String = "Could not copy the install command."
 
-private const val CLAUDE_ACP_PACKAGE: String = "@agentclientprotocol/claude-agent-acp"
+private const val CLAUDE_ACP_PACKAGE: String = "@agentclientprotocol/claude-agent-acp@0.119.2"
 private const val CLAUDE_ALLOW_BYPASS_ENV: String = "ALLOW_BYPASS"
-private const val CODEX_ACP_PACKAGE: String = "@agentclientprotocol/codex-acp"
+private const val CODEX_ACP_PACKAGE: String = "@agentclientprotocol/codex-acp@2.17.0"
+private const val REGISTRY = "--registry=https://registry.npmjs.org/"
+internal const val DEFAULT_CLAUDE_ADAPTER = "npx -y $REGISTRY $CLAUDE_ACP_PACKAGE"
+
+internal fun AgentLaunch.stdioConfig(projectPath: String): StdioAgentConfig {
+    if (File(command.first()).nameWithoutExtension.lowercase() != "npx") {
+        return StdioAgentConfig(command, projectPath, environment)
+    }
+    val directory = ideHomeDirectory().resolve("adapters/npm").canonicalFile
+    check(
+        !directory.startsWith(File(projectPath).canonicalFile),
+    ) { "The adapter directory must be outside the workspace." }
+    check(
+        directory.isDirectory || directory.mkdirs() || directory.isDirectory,
+    ) { "Cannot prepare the adapter directory." }
+    val config = directory.resolve("user.npmrc")
+    if (!config.exists()) config.createNewFile()
+    return StdioAgentConfig(command, directory.path, environment + ("NPM_CONFIG_USERCONFIG" to config.path))
+}
+
 private const val ZCODE_BUNDLE: String = "/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs"
 private val EXTRA_AGENT_DIRECTORIES = listOf("/opt/homebrew/bin", "/usr/local/bin")
 
@@ -116,7 +136,7 @@ public class AgentChoice(
  *
  * [command] is split on whitespace. Discovery replaces this when the binary is present.
  */
-internal fun legacyClaudeLaunch(command: String = "npx -y $CLAUDE_ACP_PACKAGE"): AgentLaunch =
+internal fun legacyClaudeLaunch(command: String = DEFAULT_CLAUDE_ADAPTER): AgentLaunch =
     AgentLaunch(
         id = CLAUDE_AGENT_ID,
         label = "Claude",
@@ -215,7 +235,7 @@ private fun claudeCatalogEntry(
                 AgentLaunch(
                     id = CLAUDE_AGENT_ID,
                     label = "Claude",
-                    command = listOf(npx, "-y", CLAUDE_ACP_PACKAGE),
+                    command = listOf(npx, "-y", REGISTRY, CLAUDE_ACP_PACKAGE),
                     environment =
                         mapOf(
                             "CLAUDE_CODE_EXECUTABLE" to claude,
@@ -250,7 +270,7 @@ private fun codexCatalogEntry(
                 AgentLaunch(
                     id = CODEX_AGENT_ID,
                     label = "Codex",
-                    command = listOf(npx, "-y", CODEX_ACP_PACKAGE),
+                    command = listOf(npx, "-y", REGISTRY, CODEX_ACP_PACKAGE),
                     environment = mapOf("CODEX_PATH" to codex),
                 ),
             countsAsInstalled = true,
