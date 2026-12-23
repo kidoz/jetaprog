@@ -136,8 +136,6 @@ import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.viewmodel.AgentSessionViewModel
-import java.awt.Toolkit
-import java.awt.datatransfer.StringSelection
 
 private const val CONVERSATION_MAX_WIDTH = 760
 private const val COMPOSER_MAX_LINES = 8
@@ -2618,13 +2616,6 @@ private fun AttachmentChip(
     }
 }
 
-/** Copies the ZCode install command. Tests replace this so they leave the system clipboard alone. */
-internal var copyAgentInstallText: (String) -> Boolean = { text ->
-    runCatching {
-        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
-    }.isSuccess
-}
-
 @Composable
 private fun AgentPickerChip(
     state: AgentUiState,
@@ -2706,11 +2697,7 @@ private fun AgentMenuEntry(
         selected = row.selectable && row.id == activeId,
         height = (Dimensions.popupRowHeight + Dimensions.popupRowHeightCompact).dp,
         onClick = {
-            val command = row.installCommand
-            if (command != null) {
-                dispatch(AgentIntent.ReportAgentInstallCopy(copyAgentInstallText(command)))
-                close()
-            } else if (row.selectable) {
+            if (row.selectable) {
                 dispatch(AgentIntent.SelectAgent(row.id))
                 close()
             }
@@ -2730,14 +2717,6 @@ private fun AgentMenuEntry(
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (row.installCommand != null) {
-            Text(
-                text = "Copy install command",
-                color = colors.accent,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(start = Spacing.sm.dp),
             )
         }
     }

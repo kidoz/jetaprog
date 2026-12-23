@@ -68,6 +68,7 @@ kotlin {
                 implementation(project(":acp:client"))
                 implementation(project(":acp:adapters:codex"))
                 implementation(project(":acp:adapters:claude"))
+                implementation(project(":acp:adapters:zcode"))
                 implementation(projects.buildSystem.cargo)
                 implementation(project(":build-system:dotnet"))
                 implementation(projects.buildSystem.gradle)

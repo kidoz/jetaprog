@@ -5,8 +5,9 @@ import su.kidoz.jetaprog.app.agent.CLAUDE_AGENT_ID
 import su.kidoz.jetaprog.app.agent.CODEX_AGENT_ID
 import su.kidoz.jetaprog.app.agent.GROK_AGENT_ID
 import su.kidoz.jetaprog.app.agent.KIMI_AGENT_ID
+import su.kidoz.jetaprog.app.agent.ZCODE_AGENT_ID
 
-private val supportedAgents = setOf(CLAUDE_AGENT_ID, CODEX_AGENT_ID, KIMI_AGENT_ID, GROK_AGENT_ID)
+private val supportedAgents = setOf(CLAUDE_AGENT_ID, CODEX_AGENT_ID, KIMI_AGENT_ID, GROK_AGENT_ID, ZCODE_AGENT_ID)
 
 /** Only offer history for providers integrated with this surface. Negotiate the actual operations on connect. */
 internal fun AgentOption.historyAvailable(): Boolean = id in supportedAgents

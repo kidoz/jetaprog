@@ -40,7 +40,6 @@ import su.kidoz.jetaprog.app.agent.AgentChoice
 import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.GitAgentWorkspaceReviewSource
 import su.kidoz.jetaprog.app.agent.GitAgentWorktreeLauncher
-import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.agent.projectUserData
 import su.kidoz.jetaprog.app.agent.scanAgentCatalog
 import su.kidoz.jetaprog.app.build.DotNetIntent
@@ -1285,7 +1284,7 @@ public class ProjectSession(
     private var agentHostSlot: AgentSessionHost? = null
 
     /** The agent a new chat launches on the main checkout; new worktrees start with this choice. */
-    private val agentChoice: AgentChoice = AgentChoice(legacyClaudeLaunch())
+    private val agentChoice: AgentChoice = AgentChoice()
 
     /** Creates each linked worktree, and looks after it once its session ends. */
     private val worktreeLauncher: GitAgentWorktreeLauncher = GitAgentWorktreeLauncher(processes, fileSystem)

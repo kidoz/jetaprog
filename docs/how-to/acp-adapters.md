@@ -1,21 +1,76 @@
-# Choose an ACP adapter for Claude or Codex
+# Connect coding agents over ACP
 
-Install and sign in to the provider CLI, then open the agent menu in JetaProg.
-Both built-in adapters run without npm. The menu shows the discovered path.
-Set an override **before launching JetaProg** and start a new chat. Remove it
-to restore automatic selection. JetaProg never retries a submitted prompt on a
-different adapter.
+Install and sign in to a provider, then open the agent menu in JetaProg.
+The menu scans for installed tools and explains missing prerequisites.
+Opening it starts no processes. JetaProg ships the adapters for Claude Code,
+Codex and ZCode and connects directly to Kimi and Grok. It never installs
+an adapter with npm or resends a submitted prompt on a different backend.
 
-| Agent | Automatic selection | Override |
+| Agent | Default launch | Setup |
 |---|---|---|
-| Claude | Installed `claude-agent-acp`, then built-in adapter for `claude` | `JETAPROG_CLAUDE_ADAPTER=native`, `text` or `npm` |
-| Codex | Built-in App Server adapter for `codex` | `JETAPROG_CODEX_ADAPTER=native` or `npm` |
+| Claude Code | Built-in adapter for `claude` | Install Claude Code and complete its sign-in. |
+| Codex | Built-in adapter for `codex app-server` | Install and sign in to the Codex CLI. |
+| Kimi | `kimi acp` | Run `kimi login` if asked to authenticate. |
+| Grok | `grok agent stdio` | Sign in through the Grok CLI. |
+| ZCode preview | Built-in adapter for `zcode app-server --stdio` | Set up a working model in ZCode. See the bundle requirements below. |
 
-Both built-in adapters stream replies and tool progress, accept images, forward
+Claude Code and Codex stream replies and tool progress, accept images, forward
 stdio and HTTP MCP settings, and support cancellation. They use the CLI's login.
-Use the terminal to resolve login errors. The tested versions were Claude Code
-2.1.357 and Codex CLI 0.180.0. If your CLI rejects a flag or protocol method,
-update it or select the corresponding npm adapter.
+Versions checked include Claude Code 2.1.357, Codex CLI 0.180.0, Kimi Code
+2.10.2 and Grok 2.0.25. Available operations depend on the installed version.
+
+## Upgrading from external adapters
+
+Remove old `JETAPROG_CLAUDE_ADAPTER=npm` or `JETAPROG_CODEX_ADAPTER=npm`
+settings before starting JetaProg. These overrides disable the affected row
+until cleared. An installed `claude-agent-acp` no longer takes priority.
+To use it explicitly, set `JETAPROG_CLAUDE_ADAPTER=standalone`. For a legacy
+ZCode session that uses a bridge-specific ID, set `JETAPROG_ZCODE_ADAPTER=bridge`
+with `zcode-acp-server` already installed. Restart JetaProg after setting or
+clearing overrides. A missing provider leaves its saved transcript in History.
+
+## Kimi and Grok
+
+JetaProg checks the capabilities reported by each CLI at connection time.
+Kimi History also checks the selected CLI for terminal conversations in this
+checkout. Grok 2.0.25 supports loading sessions and omits provider deletion.
+
+## ZCode preview
+
+Use the ZCode CLI on `PATH` or set `ZCODE_BIN` to an absolute CLI or
+`zcode.cjs` path. Avoid pointing it to the graphical launcher. JetaProg
+also checks the standard macOS desktop bundle, `/opt/ZCode` on Linux and
+the Programs or Program Files installation on Windows. The desktop bundle
+needs Node.js on `PATH` and the matching bundled provider configuration.
+The tested setup used macOS arm64, ZCode Desktop 4.2.1, CLI 0.18.4 and
+Node.js 26.15.1.
+
+Select a model in ZCode. The adapter verifies **Build** permissions at
+creation, resume and before each prompt. ZCode executes tools under its own
+policy and forwards requests for approval to the IDE. An IDE approval grants
+one use. Existing ZCode rules can affect which actions prompt. If a chat uses
+another mode, switch it to Build in ZCode or start a new chat. The adapter
+never requests unrestricted execution.
+
+The preview supports text, file links, streaming, Stop, tool progress, MCP
+and replay of visible messages from persisted sessions in this checkout.
+ZCode can discard empty sessions on exit. Images, provider deletion and
+account-specific runtime header requests are unavailable. If your account
+requires additional authorization through the desktop host, use a CLI-compatible
+provider configuration. Check your MCP settings after connecting as ZCode can
+use the supplied servers in place of its own list.
+
+## Continue from a saved transcript
+
+If **Resume conversation** fails, JetaProg keeps the original chat. By default,
+the next message starts a new conversation without the old messages.
+
+To share context with the same agent, select **Include transcript**, write your
+follow-up and send it. JetaProg adds up to 32,000 characters of recent user
+and assistant text to that first prompt. Select **Exclude transcript** before
+sending to undo the choice. This works across agents when the original agent
+is available. Tool state, attachments, private reasoning and review diffs stay
+out of the excerpt. The original provider session remains separate.
 
 ## Claude Code
 
@@ -23,6 +78,17 @@ The built-in adapter starts Claude Code in stream JSON mode. It asks the CLI for
 available models and passes MCP settings during initialization over stdin.
 Claude Code executes the tools. The adapter forwards approval requests to the
 IDE, which applies your configured permission policies.
+
+When Claude reports a successful `Edit` or `Write` with enough file content,
+JetaProg shows the change in review. Reopening a chat keeps pending reviews
+without reopening past decisions. If JetaProg lacks a safe copy to restore,
+review the file manually before reverting it.
+
+The adapter lists the slash commands and reasoning effort levels reported by
+the CLI. Choose **Default** to let Claude Code set the effort. Changing models
+resets an unsupported effort to **Default**. The IDE shows task lists from
+`TodoWrite`, context compactions and, when reported, token usage and estimated
+cost for the current connection.
 
 **Manual** is the initial mode. **Plan** asks the CLI to plan changes and
 **Accept edits** lets it edit without prompting. IDE Full Access can authorize
@@ -32,7 +98,11 @@ Session recovery reads visible conversation records from the current checkout's
 Claude Code JSONL files under `$CLAUDE_CONFIG_DIR/projects` or
 `~/.claude/projects`. It resumes using the CLI session ID. Missing transcripts,
 custom storage layouts and changes in the CLI storage format can prevent
-recovery. The adapter does not delete Claude Code history.
+recovery.
+
+**Delete from Claude** removes the selected JSONL transcript after confirmation.
+Other clients can lose access to that session. JetaProg keeps any local copy.
+If the file changed since the listing, refresh History before trying again.
 
 ### Text-only profile
 
@@ -54,35 +124,25 @@ when supported, a reasoning effort. Changing models refreshes the available
 effort levels. The adapter can list, replay and delete provider threads.
 Deleting a provider thread is separate from removing a local chat.
 
+During a turn, the adapter forwards plan updates, reasoning summaries and
+context compactions. When Codex reports a context window, the usage indicator
+shows the latest model call's token count.
+
 **Read only** is the initial sandbox. **Workspace** enables checkout writes
 while keeping network restrictions. **Full Access** allows unrestricted file,
 network and command access without provider approval. Switch modes between
 turns. Each turn sends the selected policy again. Command and file approvals
 apply once. Additional permission grants expire at the end of the turn.
 
-## Upstream adapters
-
-For standalone Claude, download the [upstream 0.119.2 archive](https://github.com/agentclientprotocol/claude-agent-acp/releases/tag/v0.119.2)
-for your OS and CPU. Verify the archive against the published checksum. Extract
-both executables into a dedicated trusted directory on the IDE's `PATH`.
-Keep the bundled CLI beside the adapter. If discovery finds a `claude`
-executable, JetaProg passes its path as `CLAUDE_CODE_EXECUTABLE`.
-
-The `npm` overrides use `npx` with `@agentclientprotocol/claude-agent-acp@0.119.2`
-or `@agentclientprotocol/codex-acp@2.17.0`. The Claude npm adapter needs
-Node.js 22+ and, when using a local CLI, Claude Code 2.1.327+. If no Claude
-executable or standalone adapter is installed, the menu retains the legacy
-Claude npm fallback with a warning.
-
 ## Run the Kotlin adapters from another ACP v1 client
 
 Build the standalone classpaths from the repository root with Gradle.
 
 ```sh
-./gradlew :acp:adapters:codex:installAdapter :acp:adapters:claude:installAdapter
+./gradlew :acp:adapters:codex:installAdapter :acp:adapters:claude:installAdapter :acp:adapters:zcode:installAdapter
 ```
 
-Use Java 27 and start the process in the checkout used for ACP sessions. Replace
+Use Java 25 or newer and start the process in the checkout used for ACP sessions. Replace
 the repository prefix below with its absolute path. The last argument can be
 omitted if the CLI is on `PATH`.
 
@@ -92,7 +152,10 @@ java -cp '/path/to/jetaprog/acp/adapters/codex/build/adapter/lib/*' \
 
 java -cp '/path/to/jetaprog/acp/adapters/claude/build/adapter/lib/*' \
   su.kidoz.jetaprog.acp.adapters.claude.ClaudeAdapterKt /path/to/claude
+
+java -cp '/path/to/jetaprog/acp/adapters/zcode/build/adapter/lib/*' \
+  su.kidoz.jetaprog.acp.adapters.zcode.ZCodeAdapterKt /path/to/zcode
 ```
 
 The desktop uses the same servers in memory. Only the provider CLI runs in a
-child process. Both standalone commands reserve stdout for ACP JSON messages.
+child process. All standalone commands reserve stdout for ACP JSON messages.

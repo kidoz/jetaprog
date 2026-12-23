@@ -26,14 +26,10 @@ import su.kidoz.jetaprog.app.agent.AGENT_OTHER_BUSY_NOTICE
 import su.kidoz.jetaprog.app.agent.AgentCatalogEntry
 import su.kidoz.jetaprog.app.agent.AgentChoice
 import su.kidoz.jetaprog.app.agent.AgentLaunch
-import su.kidoz.jetaprog.app.agent.CLAUDE_FALLBACK_DETAIL
+import su.kidoz.jetaprog.app.agent.CLAUDE_MISSING_DETAIL
 import su.kidoz.jetaprog.app.agent.CODEX_MISSING_DETAIL
 import su.kidoz.jetaprog.app.agent.KIMI_MISSING_DETAIL
-import su.kidoz.jetaprog.app.agent.ZCODE_BRIDGE_DETAIL
-import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COMMAND
-import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPIED_NOTICE
-import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPY_FAILED_NOTICE
-import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
+import su.kidoz.jetaprog.app.agent.ZCODE_NODE_MISSING_DETAIL
 import su.kidoz.jetaprog.app.agent.projectUserData
 import su.kidoz.jetaprog.app.ui.agent.AgentConnection
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
@@ -249,7 +245,7 @@ class AgentSwitchTest {
     fun aWorktreeCanUseTheSavedChoiceBeforeMainDiscoversAnything() =
         runTest {
             files["${projectUserData("/proj").path}/agent-prefs.json"] = """{"agentId":"grok"}"""
-            val choice = AgentChoice(legacyClaudeLaunch())
+            val choice = AgentChoice()
             val main = viewModel(choice = choice, scan = { error("Main must stay idle") })
             main.awaitInitialization()
             val configs = mutableListOf<StdioAgentConfig>()
@@ -401,7 +397,7 @@ class AgentSwitchTest {
                 ).text,
             )
             assertTrue(transports.last().methods.contains("session/load"))
-            assertEquals("/bin/npx", configs.last().command.first())
+            assertEquals("/bin/claude", configs.last().command.first())
         }
 
     @Test
@@ -456,7 +452,7 @@ class AgentSwitchTest {
     @Test
     fun theWorktreeCheckoutUsesTheSameAgent() =
         runTest {
-            val choice = AgentChoice(legacyClaudeLaunch())
+            val choice = AgentChoice()
             val mainConfigs = mutableListOf<StdioAgentConfig>()
             val worktreeConfigs = mutableListOf<StdioAgentConfig>()
             lateinit var worktree: AgentSessionViewModel
@@ -517,7 +513,7 @@ class AgentSwitchTest {
     @Test
     fun aRunningWorktreeRefusesTheChange() =
         runTest {
-            val choice = AgentChoice(legacyClaudeLaunch())
+            val choice = AgentChoice()
             val hold = CompletableDeferred<Unit>()
             lateinit var worktree: AgentSessionViewModel
             val main =
@@ -575,84 +571,45 @@ class AgentSwitchTest {
         }
 
     @Test
-    fun theMenuShowsTheScanAndAMissingClaudeUsesTheAdapter() =
+    fun missingAgentsCannotLaunchOrReplaceTheCurrentProvider() =
         runTest {
             val configs = mutableListOf<StdioAgentConfig>()
-            val viewModel =
-                viewModel(
-                    configs = configs,
-                    installed = listOf(grokLaunch()),
-                    catalog = scanCatalog(),
-                )
-            viewModel.dispatch(AgentIntent.EnsureConnected)
+            val vm = viewModel(configs = configs, catalog = scanCatalog())
+            vm.dispatch(AgentIntent.EnsureConnected)
             runCurrent()
-            viewModel.dispatch(AgentIntent.SetComposerInput("keep"))
+            vm.dispatch(AgentIntent.SetComposerInput("keep"))
             runCurrent()
-
-            val listed = viewModel.state.value.agentMenu
+            val listed = vm.state.value.agentMenu
             assertEquals(listOf("claude", "codex", "grok", "kimi", "zcode"), listed.map { it.id })
-            assertEquals(CLAUDE_FALLBACK_DETAIL, listed[0].detail)
-            assertTrue(listed[0].selectable)
-            assertTrue(listed[0].warning)
-            assertEquals(CODEX_MISSING_DETAIL, listed[1].detail)
-            assertFalse(listed[1].selectable)
-            assertEquals("/bin/grok agent stdio", listed[2].detail)
-            assertEquals(KIMI_MISSING_DETAIL, listed[3].detail)
-            assertEquals(ZCODE_BRIDGE_DETAIL, listed[4].detail)
-            assertEquals(ZCODE_INSTALL_COMMAND, listed[4].installCommand)
-            assertEquals(
-                listOf("grok"),
-                viewModel.state.value.availableAgents
-                    .map { it.id },
-            )
-
-            viewModel.dispatch(AgentIntent.ReportAgentInstallCopy(copied = false))
-            runCurrent()
-            assertEquals(ZCODE_INSTALL_COPY_FAILED_NOTICE, viewModel.state.value.agentNotice)
-            assertNull(viewModel.state.value.error)
-
-            viewModel.dispatch(AgentIntent.SelectAgent("codex"))
-            runCurrent()
+            assertEquals(listOf("grok"), listed.filter { it.selectable }.map { it.id })
+            for (id in listOf("claude", "codex", "zcode")) {
+                vm.dispatch(AgentIntent.SelectAgent(id))
+                runCurrent()
+            }
             assertEquals(
                 "grok",
-                viewModel.state.value.agent
+                vm.state.value.agent
                     ?.id,
             )
-            assertEquals(ZCODE_INSTALL_COPY_FAILED_NOTICE, viewModel.state.value.agentNotice)
-            assertEquals(1, configs.size)
+            assertEquals("keep", vm.state.value.composerInput)
+            assertEquals(grokLaunch().command, configs.single().command)
+        }
 
-            viewModel.dispatch(AgentIntent.SelectAgent("claude"))
+    @Test
+    fun anEmptyCatalogNeverStartsAProcessAndCanRecoverOnRefresh() =
+        runTest {
+            val configs = mutableListOf<StdioAgentConfig>()
+            var entries = emptyList<AgentCatalogEntry>()
+            val vm = viewModel(configs = configs, scan = { entries })
+            vm.dispatch(AgentIntent.EnsureConnected)
             runCurrent()
-            assertEquals(
-                "claude",
-                viewModel.state.value.agent
-                    ?.id,
-            )
-            assertEquals("keep", viewModel.state.value.composerInput)
-            assertEquals(
-                listOf(
-                    "npx",
-                    "-y",
-                    "--registry=https://registry.npmjs.org/",
-                    "@agentclientprotocol/claude-agent-acp@0.119.2",
-                ),
-                configs.last().command,
-            )
-            assertEquals("1", configs.last().environment["ALLOW_BYPASS"])
-            assertTrue(configs.last().environment.containsKey("NPM_CONFIG_USERCONFIG"))
-            assertTrue(configs.last().workingDirectory != "/project")
-            assertNull(viewModel.state.value.agentNotice)
-            assertNull(viewModel.state.value.error)
-
-            viewModel.dispatch(AgentIntent.ReportAgentInstallCopy(copied = true))
+            assertTrue(configs.isEmpty())
+            entries = scanCatalog()
+            vm.dispatch(AgentIntent.RefreshAgents)
             runCurrent()
-            assertEquals(ZCODE_INSTALL_COPIED_NOTICE, viewModel.state.value.agentNotice)
-            assertNull(viewModel.state.value.error)
-            assertEquals(
-                "claude",
-                viewModel.state.value.agent
-                    ?.id,
-            )
+            vm.dispatch(AgentIntent.EnsureConnected)
+            runCurrent()
+            assertEquals(grokLaunch().command, configs.single().command)
         }
 
     private fun scanCatalog(): List<AgentCatalogEntry> =
@@ -660,9 +617,7 @@ class AgentSwitchTest {
             AgentCatalogEntry(
                 id = "claude",
                 label = "Claude",
-                detail = CLAUDE_FALLBACK_DETAIL,
-                launch = legacyClaudeLaunch(),
-                warning = true,
+                detail = CLAUDE_MISSING_DETAIL,
             ),
             AgentCatalogEntry(id = "codex", label = "Codex", detail = CODEX_MISSING_DETAIL),
             AgentCatalogEntry(
@@ -676,8 +631,7 @@ class AgentSwitchTest {
             AgentCatalogEntry(
                 id = "zcode",
                 label = "ZCode",
-                detail = ZCODE_BRIDGE_DETAIL,
-                installCommand = ZCODE_INSTALL_COMMAND,
+                detail = ZCODE_NODE_MISSING_DETAIL,
             ),
         )
 
@@ -755,7 +709,7 @@ class AgentSwitchTest {
         installed: List<AgentLaunch>? = null,
         catalog: List<AgentCatalogEntry> = emptyList(),
         scan: suspend () -> List<AgentCatalogEntry> = { catalog },
-        choice: AgentChoice = AgentChoice(legacyClaudeLaunch()),
+        choice: AgentChoice = AgentChoice(),
         remembers: Boolean = true,
         transport: SwitchTransport? = null,
         transports: MutableList<SwitchTransport>? = null,
@@ -782,14 +736,7 @@ class AgentSwitchTest {
         AgentLaunch(
             id = "claude",
             label = "Claude",
-            command =
-                listOf(
-                    "/bin/npx",
-                    "-y",
-                    "--registry=https://registry.npmjs.org/",
-                    "@agentclientprotocol/claude-agent-acp@0.119.2",
-                ),
-            environment = mapOf("CLAUDE_CODE_EXECUTABLE" to "/bin/claude"),
+            command = listOf("/bin/claude"),
         )
 
     private fun grokLaunch(): AgentLaunch =

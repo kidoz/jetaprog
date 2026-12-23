@@ -136,14 +136,13 @@ public data class AgentOption(
 /**
  * One agent in the picker menu.
  *
- * Ready rows are [selectable]. A row with [installCommand] copies that command. The other rows
+ * Ready rows are [selectable]. Other rows
  * show why the scan could not launch the agent.
  *
  * @property id Stable id stored with the chat.
  * @property name Label shown on the row.
  * @property detail Discovered path, command, or the reason this agent cannot launch.
  * @property selectable When true, choosing the row switches to this agent.
- * @property installCommand Command copied by Install. Null when the row has no install action.
  * @property warning When true, [detail] uses the warning color.
  */
 @Immutable
@@ -152,7 +151,6 @@ public data class AgentMenuRow(
     val name: String,
     val detail: String,
     val selectable: Boolean,
-    val installCommand: String? = null,
     val warning: Boolean = false,
 )
 
@@ -1345,15 +1343,6 @@ public sealed interface AgentIntent {
 
     /** Look again for installed agents. The open chat stays on its current agent. */
     public data object RefreshAgents : AgentIntent
-
-    /**
-     * Record that Install copied its command, or that the copy failed.
-     *
-     * @property copied Whether the command reached the clipboard.
-     */
-    public data class ReportAgentInstallCopy(
-        val copied: Boolean,
-    ) : AgentIntent
 
     /** Expand the docked surface to the full perspective. */
     public data object ExpandToPerspective : AgentIntent

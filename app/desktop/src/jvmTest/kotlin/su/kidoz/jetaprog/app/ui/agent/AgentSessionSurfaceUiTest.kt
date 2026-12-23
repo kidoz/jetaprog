@@ -462,68 +462,51 @@ class AgentSessionSurfaceUiTest {
     }
 
     @Test
-    fun theAgentMenuCopiesTheZcodeInstallCommandAndLeavesMissingRowsAlone() {
+    fun theAgentMenuSelectsEmbeddedZCodeAndLeavesMissingRowsAlone() {
         val intents = mutableListOf<AgentIntent>()
-        val copied = mutableListOf<String>()
-        val original = copyAgentInstallText
-        copyAgentInstallText = { text ->
-            copied += text
-            true
-        }
-        try {
-            runComposeUiTest {
-                setContent {
-                    JetaProgTheme {
-                        Box(Modifier.size(520.dp, 720.dp)) {
-                            AgentSurfaceContent(
-                                state =
-                                    surfaceState(composerInput = "").copy(
-                                        agent = AgentOption(id = "claude", name = "Claude"),
-                                        agentMenu =
-                                            listOf(
-                                                AgentMenuRow(
-                                                    id = "claude",
-                                                    name = "Claude",
-                                                    detail = "/bin/claude",
-                                                    selectable = true,
-                                                ),
-                                                AgentMenuRow(
-                                                    id = "codex",
-                                                    name = "Codex",
-                                                    detail = "codex was not found.",
-                                                    selectable = false,
-                                                ),
-                                                AgentMenuRow(
-                                                    id = "zcode",
-                                                    name = "ZCode",
-                                                    detail = "App found. Needs zcode-acp-server.",
-                                                    selectable = false,
-                                                    installCommand = "npm install -g zcode-acp-server",
-                                                ),
+        runComposeUiTest {
+            setContent {
+                JetaProgTheme {
+                    Box(Modifier.size(520.dp, 720.dp)) {
+                        AgentSurfaceContent(
+                            state =
+                                surfaceState(composerInput = "").copy(
+                                    agent = AgentOption(id = "claude", name = "Claude"),
+                                    agentMenu =
+                                        listOf(
+                                            AgentMenuRow(
+                                                id = "claude",
+                                                name = "Claude",
+                                                detail = "/bin/claude",
+                                                selectable = true,
                                             ),
-                                    ),
-                                dispatch = { intents += it },
-                                showRail = false,
-                            )
-                        }
+                                            AgentMenuRow(
+                                                id = "codex",
+                                                name = "Codex",
+                                                detail = "codex was not found.",
+                                                selectable = false,
+                                            ),
+                                            AgentMenuRow(
+                                                id = "zcode",
+                                                name = "ZCode",
+                                                detail = "Built-in preview · zcode",
+                                                selectable = true,
+                                                warning = true,
+                                            ),
+                                        ),
+                                ),
+                            dispatch = { intents += it },
+                            showRail = false,
+                        )
                     }
                 }
-                onNodeWithText("Claude").performClick()
-                onNodeWithText("codex was not found.").performClick()
-                onNodeWithText("Copy install command").assertIsDisplayed().performClick()
-                onNodeWithText("Install").assertDoesNotExist()
             }
-        } finally {
-            copyAgentInstallText = original
+            onNodeWithText("Claude").performClick()
+            onNodeWithText("codex was not found.").performClick()
+            onNodeWithText("Copy install command").assertDoesNotExist()
+            onNodeWithText("ZCode").assertIsDisplayed().performClick()
         }
-        assertEquals(listOf("npm install -g zcode-acp-server"), copied)
-        assertEquals(
-            listOf(
-                AgentIntent.RefreshAgents,
-                AgentIntent.ReportAgentInstallCopy(copied = true),
-            ),
-            intents,
-        )
+        assertEquals(listOf(AgentIntent.RefreshAgents, AgentIntent.SelectAgent("zcode")), intents)
     }
 
     @Test

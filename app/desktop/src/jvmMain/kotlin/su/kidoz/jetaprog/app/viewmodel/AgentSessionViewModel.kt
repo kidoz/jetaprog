@@ -30,9 +30,10 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import su.kidoz.jetaprog.acp.adapters.claude.openClaudeAdapter
 import su.kidoz.jetaprog.acp.adapters.codex.openCodexAdapter
+import su.kidoz.jetaprog.acp.adapters.common.launchProvider
+import su.kidoz.jetaprog.acp.adapters.zcode.openZCodeAdapter
 import su.kidoz.jetaprog.acp.client.AcpClient
 import su.kidoz.jetaprog.acp.client.AcpClientHandler
-import su.kidoz.jetaprog.acp.client.StdioAcpTransport
 import su.kidoz.jetaprog.acp.client.StdioAgentConfig
 import su.kidoz.jetaprog.acp.protocol.AcpDiagnostic
 import su.kidoz.jetaprog.acp.protocol.AcpError
@@ -118,21 +119,17 @@ import su.kidoz.jetaprog.app.agent.AgentWorktreeLauncher
 import su.kidoz.jetaprog.app.agent.ApprovedCommand
 import su.kidoz.jetaprog.app.agent.CLAUDE_AGENT_ID
 import su.kidoz.jetaprog.app.agent.CheckpointSkip
-import su.kidoz.jetaprog.app.agent.DEFAULT_CLAUDE_ADAPTER
 import su.kidoz.jetaprog.app.agent.FULL_ACCESS_IDE_ONLY_NOTICE
 import su.kidoz.jetaprog.app.agent.FileSnapshot
 import su.kidoz.jetaprog.app.agent.JavaFixCandidate
 import su.kidoz.jetaprog.app.agent.JvmAgentTerminalManager
 import su.kidoz.jetaprog.app.agent.MAX_IMAGE_ATTACHMENTS_PER_MESSAGE
 import su.kidoz.jetaprog.app.agent.MAX_IMAGE_ATTACHMENT_BYTES
-import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPIED_NOTICE
-import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPY_FAILED_NOTICE
 import su.kidoz.jetaprog.app.agent.agentLabel
 import su.kidoz.jetaprog.app.agent.agentUnavailableNotice
 import su.kidoz.jetaprog.app.agent.approvalText
 import su.kidoz.jetaprog.app.agent.checkpointNotice
 import su.kidoz.jetaprog.app.agent.commandForApproval
-import su.kidoz.jetaprog.app.agent.configuredAgentCatalog
 import su.kidoz.jetaprog.app.agent.fileScope
 import su.kidoz.jetaprog.app.agent.findFullAccessBooleanConfigId
 import su.kidoz.jetaprog.app.agent.findFullAccessModeId
@@ -140,14 +137,13 @@ import su.kidoz.jetaprog.app.agent.formatImageByteSize
 import su.kidoz.jetaprog.app.agent.installedLaunches
 import su.kidoz.jetaprog.app.agent.isFullAccessModeId
 import su.kidoz.jetaprog.app.agent.kimiCliSessions
-import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.agent.loadProjectInstructions
 import su.kidoz.jetaprog.app.agent.normalizeImageMimeType
 import su.kidoz.jetaprog.app.agent.prepareJavaFixes
 import su.kidoz.jetaprog.app.agent.requiresFileReview
 import su.kidoz.jetaprog.app.agent.restoredLaunch
+import su.kidoz.jetaprog.app.agent.scanAgentCatalog
 import su.kidoz.jetaprog.app.agent.selectJavaFixes
-import su.kidoz.jetaprog.app.agent.stdioConfig
 import su.kidoz.jetaprog.app.agent.toModelOption
 import su.kidoz.jetaprog.app.agent.uniqueTranscriptIds
 import su.kidoz.jetaprog.app.agent.withAgentSearchPath
@@ -282,7 +278,6 @@ import java.util.concurrent.ConcurrentHashMap
  * @param fileSystem the file system used to satisfy the agent's file requests.
  * @param ideMcpEndpoint supplies the IDE's embedded MCP server so the agent can use the
  *   IDE's own tools; returns null when the server is not running.
- * @param defaultAgentCommand fallback command used when no installed agent is discovered.
  * @param transportFactory launches the configured agent transport; injectable for protocol testing.
  * @param editorContext reads the active editor file and selection when the user attaches context.
  * @param mentionSearch finds project files for an `@` query. Blank queries are not passed.
@@ -296,7 +291,7 @@ import java.util.concurrent.ConcurrentHashMap
  * @param onWorktreeReady Tells the host to show the second session. Called again to switch back to it.
  * @param onBringBack Copies this worktree's files into the main checkout. Null refuses `/bring`.
  * @param discoverAgents Optional override for installed launches. By default these come from the same catalog scan.
- * @param discoverCatalog Reads every catalog row, including agents that cannot launch yet.
+ * @param discoverCatalog Reads the menu. Injected transports default to one local endpoint without scanning PATH.
  * @param agentChoice The agent a new chat launches. Linked worktrees inherit the initial choice.
  * @param onAgentSwitch Tells the other checkout to adopt [AgentLaunch]. Returns a notice to refuse
  *   the change, or null when this chat may switch.
@@ -314,7 +309,6 @@ public class AgentSessionViewModel(
     private val projectPath: String,
     private val fileSystem: FileSystem,
     private val ideMcpEndpoint: () -> IdeMcpEndpoint? = { null },
-    defaultAgentCommand: String = DEFAULT_CLAUDE_CODE_COMMAND,
     private val transportFactory: (suspend (StdioAgentConfig) -> AcpTransport)? = null,
     private val editorContext: () -> EditorSnippet? = { null },
     private val mentionSearch: suspend (String) -> List<MentionMatch> = { emptyList() },
@@ -327,8 +321,15 @@ public class AgentSessionViewModel(
     private val onWorktreeReady: (AgentWorktree) -> Unit = {},
     private val onBringBack: (suspend (List<AgentBroughtChange>) -> AgentBringOutcome)? = null,
     private val discoverAgents: (() -> List<AgentLaunch>)? = null,
-    private val discoverCatalog: suspend () -> List<AgentCatalogEntry> = { configuredAgentCatalog() },
-    private val agentChoice: AgentChoice = AgentChoice(legacyClaudeLaunch(defaultAgentCommand)),
+    private val discoverCatalog: suspend () -> List<AgentCatalogEntry> = {
+        if (transportFactory == null) {
+            scanAgentCatalog()
+        } else {
+            val endpoint = AgentLaunch(CLAUDE_AGENT_ID, "Claude", listOf("claude"))
+            listOf(AgentCatalogEntry(endpoint.id, endpoint.label, "Injected ACP", endpoint, countsAsInstalled = true))
+        }
+    },
+    private val agentChoice: AgentChoice = AgentChoice(),
     private val onAgentSwitch: (suspend (AgentLaunch) -> String?)? = null,
     private val remembersAgentChoice: Boolean = true,
     private val workspaceReviewSource: AgentWorkspaceReviewSource? = null,
@@ -346,13 +347,11 @@ public class AgentSessionViewModel(
     private val terminals: AgentTerminalRunner = terminalRunner ?: JvmAgentTerminalManager(scope)
     private val pendingTerminalSnapshots = ConcurrentHashMap<String, AgentTerminalSnapshot>()
     private var terminalFlushJob: Job? = null
-    private val fallbackLaunch = legacyClaudeLaunch(defaultAgentCommand)
     private var activeLaunch: AgentLaunch = agentChoice.launch
     private var chosenAgentId: String? = null
 
     private data class AgentCatalog(
         val installed: List<AgentLaunch>,
-        val entries: List<AgentCatalogEntry>,
     )
 
     private var agents: AgentCatalog? = null
@@ -945,19 +944,6 @@ public class AgentSessionViewModel(
                 sendMutex.withLock { catalog(refresh = true) }
             }
 
-            is AgentIntent.ReportAgentInstallCopy -> {
-                _state.update {
-                    it.copy(
-                        agentNotice =
-                            if (intent.copied) {
-                                ZCODE_INSTALL_COPIED_NOTICE
-                            } else {
-                                ZCODE_INSTALL_COPY_FAILED_NOTICE
-                            },
-                    )
-                }
-            }
-
             AgentIntent.ExpandToPerspective -> {
                 _state.update { it.copy(docked = false) }
                 persist()
@@ -1300,7 +1286,7 @@ public class AgentSessionViewModel(
         prefsLoaded.await()
         val menu = catalog(refresh = true)
         val launch =
-            menu.installed.firstOrNull { it.id == agentId } ?: claudeAdapterFallback(agentId, menu.entries) ?: return
+            menu.installed.firstOrNull { it.id == agentId } ?: return
         if (launch == activeLaunch && _state.value.agent?.id == launch.id) {
             _state.update { it.copy(agentNotice = null) }
             return
@@ -1398,7 +1384,7 @@ public class AgentSessionViewModel(
      * message cannot resume the chat on a different agent.
      */
     private suspend fun prepareRestoredAgent(record: AgentSessionRecord): Boolean {
-        val target = restoredLaunch(record.agentId, catalog(refresh = true).installed, fallbackLaunch)
+        val target = restoredLaunch(record.agentId, catalog(refresh = true).installed)
         if (target == null) {
             if (client != null) resetConnection()
             val notice = agentUnavailableNotice(agentLabel(record.agentId))
@@ -1429,9 +1415,9 @@ public class AgentSessionViewModel(
         if (!refresh) agents?.let { return it }
         val entries = discoverCatalog()
         val installed = discoverAgents?.invoke() ?: entries.installedLaunches()
-        if (agents == null) {
+        if (agents == null || activeLaunch.command.isEmpty()) {
             activeLaunch = agentChoice.resolve(installed)
-            if (remembersAgentChoice) chosenAgentId = activeLaunch.id
+            if (remembersAgentChoice && activeLaunch.command.isNotEmpty()) chosenAgentId = activeLaunch.id
         }
         val pending =
             if (_state.value.restoration == SessionRestoration.Pending) {
@@ -1441,14 +1427,14 @@ public class AgentSessionViewModel(
             }
         var notice: String? = null
         if (pending != null) {
-            val target = restoredLaunch(pending.agentId, installed, fallbackLaunch)
+            val target = restoredLaunch(pending.agentId, installed)
             if (target == null) {
                 notice = agentUnavailableNotice(agentLabel(pending.agentId))
             } else {
                 activeLaunch = target
             }
         }
-        val result = AgentCatalog(installed, entries)
+        val result = AgentCatalog(installed)
         agents = result
         _state.update {
             it.copy(
@@ -1461,24 +1447,12 @@ public class AgentSessionViewModel(
         return result
     }
 
-    /** The npx Claude adapter, when the catalog row is the selectable fallback. */
-    private fun claudeAdapterFallback(
-        agentId: String,
-        catalog: List<AgentCatalogEntry>,
-    ): AgentLaunch? {
-        if (agentId != CLAUDE_AGENT_ID) return null
-        val entry = catalog.firstOrNull { it.id == CLAUDE_AGENT_ID } ?: return null
-        if (entry.countsAsInstalled || entry.launch == null) return null
-        return fallbackLaunch
-    }
-
     private fun AgentCatalogEntry.toMenuRow(): AgentMenuRow =
         AgentMenuRow(
             id = id,
             name = label,
             detail = detail,
             selectable = launch != null,
-            installCommand = installCommand,
             warning = warning,
         )
 
@@ -1496,7 +1470,12 @@ public class AgentSessionViewModel(
             if (current != null) resetConnection()
             catalog()
             if (activeLaunch.command.isEmpty()) {
-                _state.update { it.copy(connection = AgentConnection.ERROR, error = "No agent command configured") }
+                _state.update {
+                    it.copy(
+                        connection = AgentConnection.ERROR,
+                        error = "Install a supported agent and refresh the agent menu.",
+                    )
+                }
                 return false
             }
             _state.update { it.copy(connection = AgentConnection.CONNECTING, error = null) }
@@ -1528,18 +1507,11 @@ public class AgentSessionViewModel(
     }
 
     private suspend fun openConnection() {
-        // A missing CLI must not silently turn a requested text-only session into an npm tool session.
-        if (transportFactory == null &&
-            activeLaunch.id == CLAUDE_AGENT_ID &&
-            activeLaunch.backend == AgentBackend.EXTERNAL_ACP
-        ) {
-            val preference = System.getenv("JETAPROG_CLAUDE_ADAPTER")
-            check(preference != "text" && preference != "native") { "The requested adapter requires the claude CLI." }
-        }
-        val config = activeLaunch.stdioConfig(projectPath)
+        val config = StdioAgentConfig(activeLaunch.command, projectPath, activeLaunch.environment)
         val transport =
             transportFactory?.invoke(config) ?: when (activeLaunch.backend) {
-                AgentBackend.EXTERNAL_ACP -> StdioAcpTransport(config.withAgentSearchPath()).also { it.start() }
+                AgentBackend.EXTERNAL_ACP -> launchProvider(config.withAgentSearchPath())
+                AgentBackend.ZCODE_APP_SERVER -> openZCodeAdapter(config.withAgentSearchPath())
                 AgentBackend.CODEX_APP_SERVER -> openCodexAdapter(config.withAgentSearchPath())
                 AgentBackend.CLAUDE_NATIVE -> openClaudeAdapter(config.withAgentSearchPath())
                 AgentBackend.CLAUDE_TEXT -> openClaudeAdapter(config.withAgentSearchPath(), textOnly = true)
@@ -5916,12 +5888,6 @@ public class AgentSessionViewModel(
         /** Max characters of a persisted session title. */
         const val TITLE_MAX_CHARS = 40
         private const val REJECT_OPTION_ID = "reject"
-
-        /**
-         * Fallback launch used when Claude's binary is not installed.
-         * Discovery replaces it with the installed `claude` and the current ACP adapter.
-         */
-        const val DEFAULT_CLAUDE_CODE_COMMAND: String = DEFAULT_CLAUDE_ADAPTER
 
         fun textOf(content: ContentBlock): String = (content as? ContentBlock.Text)?.text.orEmpty()
 

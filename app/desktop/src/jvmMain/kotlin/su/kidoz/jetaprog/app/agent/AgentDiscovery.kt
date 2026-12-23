@@ -5,7 +5,6 @@ import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.acp.client.StdioAgentConfig
 import su.kidoz.jetaprog.platform.PlatformType
 import su.kidoz.jetaprog.platform.currentPlatform
-import su.kidoz.jetaprog.settings.storage.ideHomeDirectory
 import java.io.File
 
 /** Id stored for a Claude chat. Older records leave this blank and still launch Claude. */
@@ -30,59 +29,13 @@ internal const val AGENT_BUSY_NOTICE: String = "Finish the running task before c
 internal const val AGENT_OTHER_BUSY_NOTICE: String =
     "Finish the running task in the other checkout before changing the agent."
 
-/** Second line when Claude launches through the adapter because `claude` was not found. */
-internal const val CLAUDE_FALLBACK_DETAIL: String = "Adapter only. The claude CLI was not found."
+internal const val CLAUDE_MISSING_DETAIL = "claude was not found."
+internal const val CODEX_MISSING_DETAIL = "codex was not found."
+internal const val GROK_MISSING_DETAIL = "grok was not found."
+internal const val KIMI_MISSING_DETAIL = "kimi was not found."
+internal const val ZCODE_APP_MISSING_DETAIL = "Install ZCode or set ZCODE_BIN to its CLI."
+internal const val ZCODE_NODE_MISSING_DETAIL = "The ZCode bundle requires Node.js on PATH."
 
-/** Second line when the Codex CLI is not on the search path. */
-internal const val CODEX_MISSING_DETAIL: String = "codex was not found."
-
-/** Second line when a CLI is present and `npx` is not. */
-internal const val NPX_MISSING_DETAIL: String = "Needs npx."
-
-/** Second line when the Grok CLI is not on the search path. */
-internal const val GROK_MISSING_DETAIL: String = "grok was not found."
-
-/** Second line when the Kimi CLI is not on the search path. */
-internal const val KIMI_MISSING_DETAIL: String = "kimi was not found."
-
-/** Second line when the ZCode app is present and the ACP bridge is not. */
-internal const val ZCODE_BRIDGE_DETAIL: String = "App found. Needs zcode-acp-server."
-
-/** Second line when the ZCode app is not installed. */
-internal const val ZCODE_APP_MISSING_DETAIL: String = "The ZCode app was not found."
-
-/** Command copied for the ZCode bridge. The IDE does not run it. */
-internal const val ZCODE_INSTALL_COMMAND: String = "npm install -g zcode-acp-server"
-
-/** Shown after the ZCode install command is copied. */
-internal const val ZCODE_INSTALL_COPIED_NOTICE: String = "Copied the ZCode bridge install command."
-
-/** Shown when the ZCode install command could not be copied. */
-internal const val ZCODE_INSTALL_COPY_FAILED_NOTICE: String = "Could not copy the install command."
-
-private const val CLAUDE_ACP_PACKAGE: String = "@agentclientprotocol/claude-agent-acp@0.119.2"
-private const val CLAUDE_ALLOW_BYPASS_ENV: String = "ALLOW_BYPASS"
-private const val CODEX_ACP_PACKAGE: String = "@agentclientprotocol/codex-acp@2.17.0"
-private const val REGISTRY = "--registry=https://registry.npmjs.org/"
-internal const val DEFAULT_CLAUDE_ADAPTER = "npx -y $REGISTRY $CLAUDE_ACP_PACKAGE"
-
-internal fun AgentLaunch.stdioConfig(projectPath: String): StdioAgentConfig {
-    if (File(command.first()).nameWithoutExtension.lowercase() != "npx") {
-        return StdioAgentConfig(command, projectPath, environment)
-    }
-    val directory = ideHomeDirectory().resolve("adapters/npm").canonicalFile
-    check(
-        !directory.startsWith(File(projectPath).canonicalFile),
-    ) { "The adapter directory must be outside the workspace." }
-    check(
-        directory.isDirectory || directory.mkdirs() || directory.isDirectory,
-    ) { "Cannot prepare the adapter directory." }
-    val config = directory.resolve("user.npmrc")
-    if (!config.exists()) config.createNewFile()
-    return StdioAgentConfig(command, directory.path, environment + ("NPM_CONFIG_USERCONFIG" to config.path))
-}
-
-private const val ZCODE_BUNDLE: String = "/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs"
 private val EXTRA_AGENT_DIRECTORIES =
     extraAgentDirectories(currentPlatform().type, System.getProperty("user.home"), System.getenv("APPDATA"))
 
@@ -109,6 +62,7 @@ public enum class AgentBackend {
     CODEX_APP_SERVER,
     CLAUDE_NATIVE,
     CLAUDE_TEXT,
+    ZCODE_APP_SERVER,
 }
 
 /**
@@ -118,6 +72,7 @@ public enum class AgentBackend {
  * @property label Name shown on the agent chip.
  * @property command Program and arguments. Paths are absolute when discovery found them.
  * @property environment Variables for this process, such as the installed CLI the adapter should run.
+ * @property backend Protocol used to communicate with this executable.
  */
 public data class AgentLaunch(
     val id: String,
@@ -131,7 +86,7 @@ public data class AgentLaunch(
  * The agent a new chat uses. A linked checkout can inherit the choice before discovery.
  */
 public class AgentChoice(
-    launch: AgentLaunch,
+    launch: AgentLaunch = AgentLaunch(CLAUDE_AGENT_ID, "Claude", emptyList()),
 ) {
     private class Preference(
         val id: String?,
@@ -139,7 +94,7 @@ public class AgentChoice(
 
     private var pending: Preference? = null
 
-    /** Last resolved launch, or the configured fallback before discovery. */
+    /** Last resolved launch. An empty command stays idle until discovery succeeds. */
     public var launch: AgentLaunch = launch
         set(value) {
             pending = null
@@ -155,23 +110,13 @@ public class AgentChoice(
     internal fun forWorktree(): AgentChoice = AgentChoice(launch).also { it.pending = pending }
 
     internal fun resolve(installed: List<AgentLaunch>): AgentLaunch {
-        pending?.let { launch = defaultLaunch(it.id, installed, launch) }
+        if (pending != null || launch.command.isEmpty()) {
+            val selected = defaultLaunch(pending?.id, installed, launch)
+            if (selected.command.isNotEmpty()) launch = selected
+        }
         return launch
     }
 }
-
-/**
- * The fallback Claude launch used when `claude` is not installed.
- *
- * [command] is split on whitespace. Discovery replaces this when the binary is present.
- */
-internal fun legacyClaudeLaunch(command: String = DEFAULT_CLAUDE_ADAPTER): AgentLaunch =
-    AgentLaunch(
-        id = CLAUDE_AGENT_ID,
-        label = "Claude",
-        command = command.split(Regex("\\s+")).filter { it.isNotBlank() },
-        environment = mapOf(CLAUDE_ALLOW_BYPASS_ENV to "1"),
-    )
 
 /**
  * One row of the agent catalog, including an agent that cannot launch yet.
@@ -181,8 +126,7 @@ internal fun legacyClaudeLaunch(command: String = DEFAULT_CLAUDE_ADAPTER): Agent
  * @property detail The discovered path, or the reason this agent cannot launch.
  * @property launch Process to start when the row is chosen. Null when the row cannot switch.
  * @property countsAsInstalled When true, [launch] is an installation the scan found on disk.
- * @property installCommand Command the Install action copies. Null when the row has no install action.
- * @property warning When true, [detail] is the Claude adapter fallback.
+ * @property warning Whether to highlight a preview or restricted profile.
  */
 public data class AgentCatalogEntry(
     val id: String,
@@ -190,7 +134,6 @@ public data class AgentCatalogEntry(
     val detail: String,
     val launch: AgentLaunch? = null,
     val countsAsInstalled: Boolean = false,
-    val installCommand: String? = null,
     val warning: Boolean = false,
 )
 
@@ -204,6 +147,7 @@ internal fun configuredAgentCatalog(): List<AgentCatalogEntry> =
     discoverAgentCatalog(
         claudeAdapter = System.getenv("JETAPROG_CLAUDE_ADAPTER"),
         codexAdapter = System.getenv("JETAPROG_CODEX_ADAPTER"),
+        zcodeAdapter = System.getenv("JETAPROG_ZCODE_ADAPTER"),
     )
 
 internal fun List<AgentCatalogEntry>.installedLaunches(): List<AgentLaunch> =
@@ -212,8 +156,7 @@ internal fun List<AgentCatalogEntry>.installedLaunches(): List<AgentLaunch> =
 /**
  * Agents whose launch files exist.
  *
- * The search walks [path], then [extraDirectories]. Both built-in adapters
- * work without npm. ZCode is included when its bundled CLI and `zcode-acp-server` both exist.
+ * The search walks [path], then [extraDirectories].
  * Nothing is downloaded and no process is started.
  */
 internal fun discoverInstalledAgents(
@@ -228,8 +171,7 @@ internal fun discoverInstalledAgents(
 /**
  * Claude, Codex, Grok, Kimi, and ZCode, in that order, with a detail for every row.
  *
- * A missing `claude` stays selectable through the npx adapter. Other missing tools stay visible
- * and cannot launch. Nothing is downloaded and no process is started.
+ * Discovery only examines paths. Missing tools stay visible and disabled.
  */
 internal fun discoverAgentCatalog(
     path: String? = System.getenv("PATH"),
@@ -239,127 +181,76 @@ internal fun discoverAgentCatalog(
     zcodeBin: String? = System.getenv("ZCODE_BIN"),
     claudeAdapter: String? = null,
     codexAdapter: String? = null,
+    zcodeAdapter: String? = null,
 ): List<AgentCatalogEntry> {
     val directories = agentSearchDirectories(path, pathSeparator, extraDirectories)
-    val npx = resolveExecutable("npx", directories, fileExists)
-    val claude = resolveExecutable("claude", directories, fileExists)
-    val standalone = resolveExecutable("claude-agent-acp", directories, fileExists)
-    val codex = resolveExecutable("codex", directories, fileExists)
-    val grok = resolveExecutable("grok", directories, fileExists)
-    val kimi = resolveExecutable("kimi", directories, fileExists)
-    val zcodeCli =
-        zcodeBin?.takeIf { it.isNotBlank() && fileExists(it) }
-            ?: ZCODE_BUNDLE.takeIf(fileExists)
-    val bridge = resolveExecutable("zcode-acp-server", directories, fileExists)
+
+    fun find(name: String) = resolveExecutable(name, directories, fileExists)
+    val claude = find("claude")
+    val codex = find("codex")
+    val grok = find("grok")
+    val kimi = find("kimi")
     return listOf(
-        claudeCatalogEntry(npx, claude, standalone, claudeAdapter),
-        codexCatalogEntry(npx, codex, codexAdapter),
+        claudeCatalogEntry(claude, find("claude-agent-acp"), claudeAdapter),
+        if (codexAdapter.isNullOrBlank() || codexAdapter == "native") {
+            embeddedEntry(CODEX_AGENT_ID, "Codex", codex, AgentBackend.CODEX_APP_SERVER, CODEX_MISSING_DETAIL)
+        } else {
+            AgentCatalogEntry(CODEX_AGENT_ID, "Codex", "Unset JETAPROG_CODEX_ADAPTER to use App Server.")
+        },
         commandCatalogEntry(GROK_AGENT_ID, "Grok", grok, listOf("agent", "stdio"), GROK_MISSING_DETAIL),
         commandCatalogEntry(KIMI_AGENT_ID, "Kimi", kimi, listOf("acp"), KIMI_MISSING_DETAIL),
-        zcodeCatalogEntry(zcodeCli, bridge),
+        zcodeCatalogEntry(zcodeBin, zcodeAdapter, ::find, fileExists),
     )
 }
 
 private fun claudeCatalogEntry(
-    npx: String?,
     claude: String?,
     standalone: String?,
     preference: String?,
 ): AgentCatalogEntry {
-    if (claude == null && (preference == "text" || preference == "native")) {
-        return AgentCatalogEntry(CLAUDE_AGENT_ID, "Claude", "The requested adapter requires the claude CLI.")
-    }
-    if (preference == "text" && claude != null) {
-        return AgentCatalogEntry(
-            id = CLAUDE_AGENT_ID,
-            label = "Claude",
-            detail = "Text preview · $claude",
-            launch = AgentLaunch(CLAUDE_AGENT_ID, "Claude", listOf(claude), backend = AgentBackend.CLAUDE_TEXT),
-            countsAsInstalled = true,
-            warning = true,
-        )
-    }
-    if (standalone != null && preference != "npm" && preference != "native") {
+    if (preference == "standalone") {
+        if (standalone == null) return AgentCatalogEntry(CLAUDE_AGENT_ID, "Claude", "claude-agent-acp was not found.")
         val env = claude?.let { mapOf("CLAUDE_CODE_EXECUTABLE" to it) }.orEmpty()
-        return AgentCatalogEntry(
-            id = CLAUDE_AGENT_ID,
-            label = "Claude",
-            detail = standalone,
-            launch = AgentLaunch(CLAUDE_AGENT_ID, "Claude", listOf(standalone), env),
-            countsAsInstalled = true,
-        )
+        val launch = AgentLaunch(CLAUDE_AGENT_ID, "Claude", listOf(standalone), env)
+        return AgentCatalogEntry(launch.id, launch.label, standalone, launch, countsAsInstalled = true)
     }
-    if (claude != null && preference != "npm") {
-        return AgentCatalogEntry(
-            id = CLAUDE_AGENT_ID,
-            label = "Claude",
-            detail = claude,
-            launch = AgentLaunch(CLAUDE_AGENT_ID, "Claude", listOf(claude), backend = AgentBackend.CLAUDE_NATIVE),
-            countsAsInstalled = true,
-        )
-    }
-    if (npx != null && claude != null) {
-        return AgentCatalogEntry(
-            id = CLAUDE_AGENT_ID,
-            label = "Claude",
-            detail = claude,
-            launch =
-                AgentLaunch(
-                    id = CLAUDE_AGENT_ID,
-                    label = "Claude",
-                    command = listOf(npx, "-y", REGISTRY, CLAUDE_ACP_PACKAGE),
-                    environment =
-                        mapOf(
-                            "CLAUDE_CODE_EXECUTABLE" to claude,
-                            CLAUDE_ALLOW_BYPASS_ENV to "1",
-                        ),
-                ),
-            countsAsInstalled = true,
-        )
-    }
-    if (claude == null) {
-        return AgentCatalogEntry(
-            id = CLAUDE_AGENT_ID,
-            label = "Claude",
-            detail = CLAUDE_FALLBACK_DETAIL,
-            launch = legacyClaudeLaunch(),
-            warning = true,
-        )
-    }
-    return AgentCatalogEntry(id = CLAUDE_AGENT_ID, label = "Claude", detail = NPX_MISSING_DETAIL)
+    val backend =
+        when (preference) {
+            null, "", "native" -> AgentBackend.CLAUDE_NATIVE
+
+            "text" -> AgentBackend.CLAUDE_TEXT
+
+            else -> return AgentCatalogEntry(
+                CLAUDE_AGENT_ID,
+                "Claude",
+                "Unset JETAPROG_CLAUDE_ADAPTER to use Claude Code.",
+            )
+        }
+    return embeddedEntry(CLAUDE_AGENT_ID, "Claude", claude, backend, CLAUDE_MISSING_DETAIL)
 }
 
-private fun codexCatalogEntry(
-    npx: String?,
-    codex: String?,
-    preference: String?,
+private fun embeddedEntry(
+    id: String,
+    label: String,
+    executable: String?,
+    backend: AgentBackend,
+    missing: String,
 ): AgentCatalogEntry {
-    if (codex != null && preference != "npm") {
-        return AgentCatalogEntry(
-            id = CODEX_AGENT_ID,
-            label = "Codex",
-            detail = "App Server · $codex",
-            launch = AgentLaunch(CODEX_AGENT_ID, "Codex", listOf(codex), backend = AgentBackend.CODEX_APP_SERVER),
-            countsAsInstalled = true,
-        )
-    }
-    if (npx != null && codex != null) {
-        return AgentCatalogEntry(
-            id = CODEX_AGENT_ID,
-            label = "Codex",
-            detail = codex,
-            launch =
-                AgentLaunch(
-                    id = CODEX_AGENT_ID,
-                    label = "Codex",
-                    command = listOf(npx, "-y", REGISTRY, CODEX_ACP_PACKAGE),
-                    environment = mapOf("CODEX_PATH" to codex),
-                ),
-            countsAsInstalled = true,
-        )
-    }
-    val detail = if (codex == null) CODEX_MISSING_DETAIL else NPX_MISSING_DETAIL
-    return AgentCatalogEntry(id = CODEX_AGENT_ID, label = "Codex", detail = detail)
+    if (executable == null) return AgentCatalogEntry(id, label, missing)
+    val detail =
+        when (backend) {
+            AgentBackend.CLAUDE_TEXT -> "Text preview · $executable"
+            AgentBackend.CODEX_APP_SERVER -> "App Server · $executable"
+            else -> executable
+        }
+    return AgentCatalogEntry(
+        id,
+        label,
+        detail,
+        AgentLaunch(id, label, listOf(executable), backend = backend),
+        countsAsInstalled = true,
+        warning = backend == AgentBackend.CLAUDE_TEXT,
+    )
 }
 
 private fun commandCatalogEntry(
@@ -383,34 +274,70 @@ private fun commandCatalogEntry(
 }
 
 private fun zcodeCatalogEntry(
-    zcodeCli: String?,
-    bridge: String?,
+    explicitCli: String?,
+    preference: String?,
+    find: (String) -> String?,
+    exists: (String) -> Boolean,
 ): AgentCatalogEntry {
-    if (zcodeCli != null && bridge != null) {
-        return AgentCatalogEntry(
-            id = ZCODE_AGENT_ID,
-            label = "ZCode",
-            detail = bridge,
-            launch =
-                AgentLaunch(
-                    id = ZCODE_AGENT_ID,
-                    label = "ZCode",
-                    command = listOf(bridge),
-                    environment = mapOf("ZCODE_BIN" to zcodeCli),
-                ),
-            countsAsInstalled = true,
-        )
+    fun missing(detail: String) = AgentCatalogEntry(ZCODE_AGENT_ID, "ZCode", detail)
+    val cli =
+        if (!explicitCli.isNullOrBlank()) {
+            if (!File(explicitCli).isAbsolute || !exists(explicitCli)) {
+                return missing("Set ZCODE_BIN to an absolute path to the installed CLI.")
+            }
+            explicitCli
+        } else {
+            val executable = find("zcode")
+            val bundle =
+                executable
+                    ?.takeIf {
+                        it.endsWith(".exe", true)
+                    }?.let { File(File(it).parentFile, "resources/glm/zcode.cjs").path }
+            bundle?.takeIf(exists) ?: executable ?: zcodeBundles().firstOrNull(exists)
+                ?: return missing(ZCODE_APP_MISSING_DETAIL)
+        }
+    if (preference == "bridge") {
+        val bridge = find("zcode-acp-server") ?: return missing("Unset JETAPROG_ZCODE_ADAPTER to use built-in ZCode.")
+        val launch = AgentLaunch(ZCODE_AGENT_ID, "ZCode", listOf(bridge), mapOf("ZCODE_BIN" to cli))
+        return AgentCatalogEntry(launch.id, launch.label, bridge, launch, countsAsInstalled = true)
     }
-    if (zcodeCli != null) {
-        return AgentCatalogEntry(
-            id = ZCODE_AGENT_ID,
-            label = "ZCode",
-            detail = ZCODE_BRIDGE_DETAIL,
-            installCommand = ZCODE_INSTALL_COMMAND,
-        )
+    if (!preference.isNullOrBlank() && preference != "native") return missing("Unknown JETAPROG_ZCODE_ADAPTER.")
+    val entry = File(cli)
+    val command =
+        if (entry.extension.lowercase() in setOf("js", "cjs", "mjs")) {
+            listOf(find("node") ?: return missing(ZCODE_NODE_MISSING_DETAIL), cli)
+        } else {
+            listOf(cli)
+        }
+    val environment = mutableMapOf<String, String>()
+    if (command.size == 2) {
+        val directory = entry.absoluteFile.parentFile
+        val config =
+            listOf(
+                directory.resolve("provider/zcode-builtin.json"),
+                directory.parentFile?.resolve("config/provider/zcode-builtin.json"),
+            ).filterNotNull().firstOrNull { exists(it.path) }
+                ?: return missing("ZCode provider configuration was not found beside the CLI.")
+        environment["ZCODE_BUILTIN_PROVIDER_CONFIG_FILE"] = config.path
     }
-    return AgentCatalogEntry(id = ZCODE_AGENT_ID, label = "ZCode", detail = ZCODE_APP_MISSING_DETAIL)
+    val launch = AgentLaunch(ZCODE_AGENT_ID, "ZCode", command, environment, AgentBackend.ZCODE_APP_SERVER)
+    return AgentCatalogEntry(
+        launch.id,
+        launch.label,
+        "Built-in preview · $cli",
+        launch,
+        countsAsInstalled = true,
+        warning = true,
+    )
 }
+
+private fun zcodeBundles(): List<String> =
+    buildList {
+        add("/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs")
+        add("/opt/ZCode/resources/glm/zcode.cjs")
+        System.getenv("LOCALAPPDATA")?.let { add(File(it, "Programs/ZCode/resources/glm/zcode.cjs").path) }
+        System.getenv("ProgramFiles")?.let { add(File(it, "ZCode/resources/glm/zcode.cjs").path) }
+    }
 
 /**
  * The launch for a new chat.
@@ -439,12 +366,9 @@ internal fun defaultLaunch(
 internal fun restoredLaunch(
     agentId: String?,
     installed: List<AgentLaunch>,
-    fallback: AgentLaunch,
 ): AgentLaunch? {
-    if (agentId.isNullOrBlank() || agentId == CLAUDE_AGENT_ID) {
-        return installed.firstOrNull { it.id == CLAUDE_AGENT_ID } ?: fallback
-    }
-    return installed.firstOrNull { it.id == agentId }
+    val owner = agentId?.takeIf { it.isNotBlank() } ?: CLAUDE_AGENT_ID
+    return installed.firstOrNull { it.id == owner }
 }
 
 /** The chip label for a stored agent id, including one that is no longer installed. */
@@ -462,8 +386,7 @@ internal fun agentLabel(agentId: String?): String =
 internal fun agentUnavailableNotice(label: String): String = "$label is not installed."
 
 /**
- * A desktop launch can omit user and package manager directories from PATH. Even an absolute npx needs
- * the discovery directories on its PATH for the `#!/usr/bin/env node` shebang.
+ * Scripts may need an interpreter outside the desktop launcher PATH.
  */
 internal fun StdioAgentConfig.withAgentSearchPath(
     path: String? = System.getenv("PATH"),
@@ -471,11 +394,7 @@ internal fun StdioAgentConfig.withAgentSearchPath(
 ): StdioAgentConfig {
     if (File.pathSeparatorChar != ':' || "PATH" in environment) return this
     val directories = agentSearchDirectories(path, File.pathSeparator, extraDirectories)
-    // ProcessBuilder looks up the bare npx in the Claude fallback using the parent's PATH.
-    val executable =
-        if (command.firstOrNull() == "npx") resolveExecutable("npx", directories) { File(it).isFile } else null
     return copy(
-        command = if (executable == null) command else listOf(executable) + command.drop(1),
         environment = environment + ("PATH" to directories.joinToString(File.pathSeparator)),
     )
 }
