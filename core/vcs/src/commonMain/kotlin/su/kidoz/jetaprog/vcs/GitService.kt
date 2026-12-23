@@ -370,7 +370,8 @@ public class DefaultGitService(
         }
 
     override suspend fun checkout(name: String): Result<String> =
-        run("checkout", name).mapCatching { result ->
+        // A stale branch name must never be interpreted as a path to restore.
+        run("checkout", name, "--").mapCatching { result ->
             if (!result.isSuccess) error(result.stderr.ifBlank { result.stdout.ifBlank { "git checkout failed" } })
             result.stderr.ifBlank { result.stdout }
         }

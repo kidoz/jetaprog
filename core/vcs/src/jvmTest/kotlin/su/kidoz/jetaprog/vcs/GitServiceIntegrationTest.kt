@@ -32,6 +32,22 @@ class GitServiceIntegrationTest {
     }
 
     @Test
+    fun missingBranchCannotRestoreAnEditedPath() =
+        runTest {
+            git("init", "--initial-branch=main")
+            git("config", "user.email", "test@example.com")
+            git("config", "user.name", "Test")
+            val file = File(repoDir, "docs")
+            file.writeText("base")
+            git("add", "docs")
+            git("commit", "-m", "Add docs")
+            file.writeText("edited")
+            val result = git.checkout("docs")
+            assertTrue(file.readText() == "edited")
+            assertTrue(result.isFailure)
+        }
+
+    @Test
     fun statusStageCommitAndDiffFlow() =
         runTest {
             git("init", "--initial-branch=main")
