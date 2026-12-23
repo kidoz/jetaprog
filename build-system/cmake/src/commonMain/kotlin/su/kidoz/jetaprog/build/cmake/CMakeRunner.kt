@@ -82,6 +82,11 @@ public interface CMakeRunner {
     public suspend fun introspect(project: CMakeProject): Result<CMakeProject>
 
     /**
+     * Discovers CTest test names registered in the configured project.
+     */
+    public suspend fun discoverTests(project: CMakeProject): Result<List<String>> = Result.success(emptyList())
+
+    /**
      * Returns the absolute path of the directory holding `compile_commands.json`,
      * or null when the compilation database has not been generated yet.
      *

@@ -18,7 +18,22 @@ public data class CMakeProject(
     val targets: List<CMakeTarget> = emptyList(),
     /** Additional `-D` cache entries applied on configure. */
     val cacheEntries: Map<String, String> = emptyMap(),
-)
+    /** Configure preset name used with `cmake --preset`. */
+    val preset: String? = null,
+    /** Build preset name used with `cmake --build --preset`. */
+    val buildPreset: String? = null,
+    /** Test preset name used with `ctest --preset`. */
+    val testPreset: String? = null,
+    /** Custom generator name when not covered by [generator]. */
+    val customGenerator: String? = null,
+    /** Extra environment variables passed to CMake and CTest. */
+    val environment: Map<String, String> = emptyMap(),
+    /** Cache entries read from the CMake file API. */
+    val cache: Map<String, String> = emptyMap(),
+) {
+    public val effectiveBuildPreset: String? get() = buildPreset ?: preset
+    public val effectiveTestPreset: String? get() = testPreset ?: preset
+}
 
 /**
  * A build target within a CMake project.
@@ -30,7 +45,16 @@ public data class CMakeTarget(
     val type: CMakeTargetType,
     /** Path of the primary build artifact, relative to the build directory. */
     val artifactPath: String? = null,
-)
+    /** Artifact path keyed by configuration name, with empty string for single-config generators. */
+    val artifactsByConfiguration: Map<String, String> = emptyMap(),
+) {
+    /** Artifact relative to the build directory for [configuration]. */
+    public fun artifactFor(configuration: String? = null): String? =
+        (configuration?.let { artifactsByConfiguration[it] })
+            ?: artifactsByConfiguration[""]
+            ?: artifactPath
+            ?: artifactsByConfiguration.values.firstOrNull()
+}
 
 /**
  * Kind of a CMake build target.
@@ -69,6 +93,7 @@ public enum class CMakeGenerator(
     NINJA_MULTI_CONFIG("Ninja Multi-Config"),
     UNIX_MAKEFILES("Unix Makefiles"),
     XCODE("Xcode"),
+    VISUAL_STUDIO_18("Visual Studio 18 2026"),
     VISUAL_STUDIO_17("Visual Studio 17 2022"),
 }
 

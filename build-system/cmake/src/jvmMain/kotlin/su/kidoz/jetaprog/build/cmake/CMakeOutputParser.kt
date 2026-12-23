@@ -26,7 +26,12 @@ internal object CMakeOutputParser {
     private val CTEST_SUMMARY_PATTERN = Regex("""^\d+% tests passed,\s+(\d+) tests? failed out of\s+(\d+)$""")
 
     /** `src/main.cpp:12:5: error: expected ';'` */
-    private val DIAGNOSTIC_PATTERN = Regex("""^(.+?):(\d+):(\d+):\s+(error|warning|note|fatal error):\s+(.+)$""")
+    private val DIAGNOSTIC_PATTERN =
+        Regex("""^(.+?):(\d+)(?::(\d+))?:\s*(fatal error|error|warning|note):\s*(.+)$""")
+
+    /** `src\main.cpp(12,5): error C2065: undeclared identifier` (MSVC). */
+    private val MSVC_DIAGNOSTIC_PATTERN =
+        Regex("""^(.+?)\((\d+)(?:,\d+)?\)\s*:\s*(fatal error|error|warning|note)\s+[A-Za-z0-9]+:\s*(.+)$""")
 
     /**
      * Classifies a standard output line.
@@ -101,22 +106,42 @@ internal object CMakeOutputParser {
     }
 
     /**
-     * Parses a GCC/Clang style diagnostic: `path/to/file.cpp:12:5: error: message`.
+     * Parses GCC/Clang `path:line:col: error:` and MSVC `path(line,col): error C...` diagnostics.
      */
     private fun parseDiagnostic(rawLine: String): CMakeOutput.Diagnostic? {
-        val match = DIAGNOSTIC_PATTERN.matchEntire(rawLine.trim()) ?: return null
+        val line = rawLine.trim()
+        val match = DIAGNOSTIC_PATTERN.matchEntire(line)
+        val file: String
+        val lineNumber: Int?
+        val column: Int?
+        val kind: String
+        val message: String
+        if (match != null) {
+            file = match.groupValues[1]
+            lineNumber = match.groupValues[2].toIntOrNull()
+            column = match.groupValues[3].toIntOrNull()
+            kind = match.groupValues[4]
+            message = match.groupValues[5]
+        } else {
+            val msvc = MSVC_DIAGNOSTIC_PATTERN.matchEntire(line) ?: return null
+            file = msvc.groupValues[1]
+            lineNumber = msvc.groupValues[2].toIntOrNull()
+            column = null
+            kind = msvc.groupValues[3]
+            message = msvc.groupValues[4]
+        }
         val severity =
             when {
-                match.groupValues[4].endsWith("error") -> DiagnosticSeverity.ERROR
-                match.groupValues[4] == "warning" -> DiagnosticSeverity.WARNING
+                kind.endsWith("error") -> DiagnosticSeverity.ERROR
+                kind == "warning" -> DiagnosticSeverity.WARNING
                 else -> DiagnosticSeverity.NOTE
             }
         return CMakeOutput.Diagnostic(
             severity = severity,
-            message = match.groupValues[5],
-            file = match.groupValues[1],
-            line = match.groupValues[2].toIntOrNull(),
-            column = match.groupValues[3].toIntOrNull(),
+            message = message,
+            file = file,
+            line = lineNumber,
+            column = column,
         )
     }
 }

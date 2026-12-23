@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.build.cmake
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -36,23 +37,33 @@ public class JvmCMakeRunner(
         args: List<String>,
     ): Result<Flow<CMakeOutput>> =
         runCatching {
-            // Ask CMake for a codemodel reply so introspect() can read the targets later.
             writeFileApiQuery(project)
 
             val command =
                 buildList {
                     add(cmakePath)
-                    add("-S")
-                    add(project.rootPath)
-                    add("-B")
-                    add(buildDirectory(project).absolutePath)
-                    project.generator?.let {
-                        add("-G")
-                        add(it.generatorName)
+                    if (project.preset != null) {
+                        add("--preset")
+                        add(project.preset)
+                        project.cacheVariables().forEach { (key, value) -> add("-D$key=$value") }
+                    } else {
+                        add("-S")
+                        add(project.rootPath)
+                        add("-B")
+                        add(buildDirectory(project).absolutePath)
+                        val generator = project.customGenerator ?: project.generator?.generatorName
+                        generator?.let {
+                            add("-G")
+                            add(it)
+                        }
+                        add("-D${CMakeCacheKeys.EXPORT_COMPILE_COMMANDS}=ON")
+                        add("-D${CMakeCacheKeys.BUILD_TYPE}=${project.buildType.cmakeName}")
+                        project.cacheEntries
+                            .filterKeys {
+                                it != CMakeCacheKeys.EXPORT_COMPILE_COMMANDS &&
+                                    it != CMakeCacheKeys.BUILD_TYPE
+                            }.forEach { (key, value) -> add("-D$key=$value") }
                     }
-                    add("-D${CMakeCacheKeys.EXPORT_COMPILE_COMMANDS}=ON")
-                    add("-D${CMakeCacheKeys.BUILD_TYPE}=${project.buildType.cmakeName}")
-                    project.cacheEntries.forEach { (key, value) -> add("-D$key=$value") }
                     addAll(args)
                 }
 
@@ -70,7 +81,13 @@ public class JvmCMakeRunner(
                 buildList {
                     add(cmakePath)
                     add("--build")
-                    add(buildDirectory(project).absolutePath)
+                    val preset = project.effectiveBuildPreset
+                    if (preset != null) {
+                        add("--preset")
+                        add(preset)
+                    } else {
+                        add(buildDirectory(project).absolutePath)
+                    }
                     add("--config")
                     add(project.buildType.cmakeName)
                     targets.forEach {
@@ -99,10 +116,16 @@ public class JvmCMakeRunner(
             val command =
                 buildList {
                     add(ctestPath)
-                    add("--test-dir")
-                    add(buildDirectory(project).absolutePath)
-                    add("--build-config")
-                    add(project.buildType.cmakeName)
+                    val preset = project.effectiveTestPreset
+                    if (preset != null) {
+                        add("--preset")
+                        add(preset)
+                    } else {
+                        add("--test-dir")
+                        add(buildDirectory(project).absolutePath)
+                        add("--build-config")
+                        add(project.buildType.cmakeName)
+                    }
                     add("--output-on-failure")
                     filter?.let {
                         add("-R")
@@ -117,15 +140,21 @@ public class JvmCMakeRunner(
     override suspend fun clean(project: CMakeProject): Result<Flow<CMakeOutput>> =
         runCatching {
             val command =
-                listOf(
-                    cmakePath,
-                    "--build",
-                    buildDirectory(project).absolutePath,
-                    "--config",
-                    project.buildType.cmakeName,
-                    "--target",
-                    "clean",
-                )
+                buildList {
+                    add(cmakePath)
+                    add("--build")
+                    val preset = project.effectiveBuildPreset
+                    if (preset != null) {
+                        add("--preset")
+                        add(preset)
+                    } else {
+                        add(buildDirectory(project).absolutePath)
+                    }
+                    add("--config")
+                    add(project.buildType.cmakeName)
+                    add("--target")
+                    add("clean")
+                }
 
             runCommand(project, command)
         }
@@ -160,7 +189,7 @@ public class JvmCMakeRunner(
                 replyDir
                     .listFiles { file -> file.name.startsWith("codemodel-v2") && file.name.endsWith(".json") }
                     ?.maxByOrNull { it.lastModified() }
-                    ?: return@runCatching project
+                    ?: return@runCatching project.copy(cache = readCache(replyDir))
 
             val root = json.parseToJsonElement(codemodel.readText()).jsonObject
             val configuration =
@@ -171,13 +200,13 @@ public class JvmCMakeRunner(
                         config["name"]?.jsonPrimitive?.contentOrNull == project.buildType.cmakeName
                     }
                     ?: root["configurations"]?.jsonArray?.firstOrNull()?.jsonObject
-                    ?: return@runCatching project
+                    ?: return@runCatching project.copy(cache = readCache(replyDir))
 
             val projectName =
                 configuration["projects"]
                     ?.jsonArray
-                    ?.firstOrNull()
-                    ?.jsonObject
+                    ?.map { it.jsonObject }
+                    ?.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull != null }
                     ?.get("name")
                     ?.jsonPrimitive
                     ?.contentOrNull
@@ -191,8 +220,37 @@ public class JvmCMakeRunner(
                     parseTarget(File(replyDir, jsonFile))
                 }
 
-            project.copy(name = projectName, targets = targets)
+            project.copy(name = projectName, targets = targets, cache = readCache(replyDir))
         }
+
+    override suspend fun discoverTests(project: CMakeProject): Result<List<String>> {
+        val command =
+            buildList {
+                add(ctestPath)
+                val preset = project.effectiveTestPreset
+                if (preset != null) {
+                    add("--preset")
+                    add(preset)
+                } else {
+                    add("--test-dir")
+                    add(buildDirectory(project).absolutePath)
+                    add("-C")
+                    add(project.buildType.cmakeName)
+                }
+                add("--show-only=json-v1")
+            }
+        val result =
+            processExecutor
+                .execute(command = command, workingDirectory = project.rootPath, timeoutMillis = 30_000)
+                .getOrElse { return Result.failure(it) }
+        if (result.exitCode != 0) return Result.failure(IllegalStateException(result.stderr.ifBlank { result.stdout }))
+        return runCatching {
+            val root = json.parseToJsonElement(result.stdout).jsonObject
+            root["tests"]?.jsonArray.orEmpty().mapNotNull { item ->
+                item.jsonObject["name"]?.jsonPrimitive?.contentOrNull
+            }
+        }
+    }
 
     override fun compileCommandsDirectory(project: CMakeProject): String? {
         val buildDir = buildDirectory(project)
@@ -204,25 +262,48 @@ public class JvmCMakeRunner(
         runningProcess = null
     }
 
-    /**
-     * Resolves the build directory, treating a relative [CMakeProject.buildDir] as
-     * relative to the project root.
-     */
+    private fun CMakeProject.cacheVariables(): Map<String, String> =
+        if (cacheEntries.containsKey(CMakeCacheKeys.EXPORT_COMPILE_COMMANDS)) {
+            cacheEntries
+        } else {
+            cacheEntries + (CMakeCacheKeys.EXPORT_COMPILE_COMMANDS to "ON")
+        }
+
     private fun buildDirectory(project: CMakeProject): File {
         val configured = File(project.buildDir)
         return if (configured.isAbsolute) configured else File(project.rootPath, project.buildDir)
     }
 
-    /**
-     * Creates the shared stateless file API query so the next configure emits a codemodel reply.
-     */
     private fun writeFileApiQuery(project: CMakeProject) {
         val queryDir = File(buildDirectory(project), "$FILE_API_DIR/query")
         if (!queryDir.isDirectory && !queryDir.mkdirs()) return
-        val query = File(queryDir, "codemodel-v2")
-        if (!query.exists()) {
-            query.writeText("")
+        for (kind in listOf("codemodel-v2", "cache-v2")) {
+            val query = File(queryDir, kind)
+            try {
+                if (!query.exists()) query.writeText("")
+            } catch (_: java.io.IOException) {
+            }
         }
+    }
+
+    private fun readCache(replyDir: File): Map<String, String> {
+        val file =
+            replyDir
+                .listFiles { candidate -> candidate.name.startsWith("cache-v2") && candidate.name.endsWith(".json") }
+                ?.maxByOrNull { it.lastModified() } ?: return emptyMap()
+        return runCatching {
+            json
+                .parseToJsonElement(file.readText())
+                .jsonObject["entries"]
+                ?.jsonArray
+                .orEmpty()
+                .mapNotNull { entry ->
+                    val obj = entry.jsonObject
+                    val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val value = obj["value"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    name to value
+                }.toMap()
+        }.getOrDefault(emptyMap())
     }
 
     private fun parseTarget(file: File): CMakeTarget? {
@@ -239,17 +320,31 @@ public class JvmCMakeRunner(
                 "INTERFACE_LIBRARY" -> CMakeTargetType.INTERFACE_LIBRARY
                 else -> CMakeTargetType.UTILITY
             }
-        val artifact =
-            target["artifacts"]
-                ?.jsonArray
-                ?.firstOrNull()
-                ?.jsonObject
-                ?.get("path")
-                ?.jsonPrimitive
-                ?.contentOrNull
-
-        return CMakeTarget(name = name, type = type, artifactPath = artifact)
+        val topArtifacts = artifactPaths(target["artifacts"])
+        val byConfig = linkedMapOf<String, String>()
+        primaryArtifact(topArtifacts)?.let { byConfig[""] = it }
+        target["configurations"]?.let { configs ->
+            for (element in configs.jsonArray) {
+                val config = element.jsonObject
+                val configName = config["name"]?.jsonPrimitive?.contentOrNull ?: continue
+                primaryArtifact(artifactPaths(config["artifacts"]))?.let { byConfig[configName] = it }
+            }
+        }
+        return CMakeTarget(
+            name = name,
+            type = type,
+            artifactPath = byConfig[""] ?: byConfig.values.firstOrNull(),
+            artifactsByConfiguration = byConfig,
+        )
     }
+
+    private fun artifactPaths(element: Any?): List<String> {
+        val array = element as? JsonArray ?: return emptyList()
+        return array.mapNotNull { it.jsonObject["path"]?.jsonPrimitive?.contentOrNull }
+    }
+
+    private fun primaryArtifact(paths: List<String>): String? =
+        paths.firstOrNull { !it.endsWith(".pdb", ignoreCase = true) } ?: paths.firstOrNull()
 
     private suspend fun runCommand(
         project: CMakeProject,
@@ -259,6 +354,7 @@ public class JvmCMakeRunner(
             ProcessConfig(
                 command = command,
                 workingDirectory = project.rootPath,
+                environment = project.environment,
             )
 
         val process = processExecutor.start(config).getOrThrow()
