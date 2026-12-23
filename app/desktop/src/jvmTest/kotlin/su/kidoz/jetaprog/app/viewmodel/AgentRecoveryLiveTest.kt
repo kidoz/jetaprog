@@ -14,12 +14,14 @@ import su.kidoz.jetaprog.app.agent.AgentHistoryStore
 import su.kidoz.jetaprog.app.agent.GitAgentWorkspaceReviewSource
 import su.kidoz.jetaprog.app.ui.agent.AgentConnection
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
+import su.kidoz.jetaprog.app.ui.agent.ApprovalChoiceRole
 import su.kidoz.jetaprog.app.ui.agent.Block
 import su.kidoz.jetaprog.app.ui.agent.PermissionKind
 import su.kidoz.jetaprog.app.ui.agent.PermissionPolicy
 import su.kidoz.jetaprog.app.ui.agent.SessionRestoration
 import su.kidoz.jetaprog.app.ui.agent.ToolStatus
 import su.kidoz.jetaprog.app.ui.agent.Turn
+import su.kidoz.jetaprog.app.ui.agent.agentAttention
 import su.kidoz.jetaprog.app.ui.agent.agentChecks
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
@@ -115,9 +117,9 @@ class AgentRecoveryLiveTest {
             val first = model()
             first.dispatch(AgentIntent.EnsureConnected)
             await(first, "connect") { it.state.value.connection == AgentConnection.CONNECTED }
-            for (kind in listOf(PermissionKind.EDIT, PermissionKind.RUN)) {
-                first.dispatch(AgentIntent.SetPermission(kind, PermissionPolicy.AUTO))
-                await(first, "fixture permission") { it.state.value.permissions[kind] == PermissionPolicy.AUTO }
+            first.dispatch(AgentIntent.SetPermission(PermissionKind.EDIT, PermissionPolicy.AUTO))
+            await(first, "fixture permission") {
+                it.state.value.permissions[PermissionKind.EDIT] == PermissionPolicy.AUTO
             }
             first.dispatch(
                 AgentIntent.Send(
@@ -262,7 +264,17 @@ class AgentRecoveryLiveTest {
     ) {
         withTimeout(120_000) {
             while (!ready(model)) {
-                check(model.state.value.error == null) { "$phase: ${model.state.value.error}" }
+                val state = model.state.value
+                check(state.error == null) { "$phase: ${state.error}" }
+                // Claude can attach a description or timeout, which requires an explicit command decision.
+                agentAttention(state.turns, state.isStreaming, state.error).approval?.let { request ->
+                    check(
+                        request.kind == PermissionKind.RUN &&
+                            request.command in setOf("python3 test_counter.py", "python3 stress_counter.py"),
+                    ) { "$phase: unexpected approval for ${request.kind} ${request.command}" }
+                    val once = request.choices.single { it.role == ApprovalChoiceRole.ALLOW_ONCE }
+                    model.dispatch(AgentIntent.SelectApproval(request.id, once.optionId))
+                }
                 delay(100)
             }
         }
