@@ -195,7 +195,10 @@ public class HttpMcpTransport(
         // Reject browser origins before reading any untrusted payload.
         if (request.headers["Origin"] != null) return Response("POST", HttpStatusCode.Forbidden)
         if (!isAuthorized()) return Response("POST", HttpStatusCode.Unauthorized)
-        if (!tryAcquire()) return Response("POST", HttpStatusCode.TooManyRequests)
+        if (!tryAcquire()) {
+            response.headers.append("Retry-After", (RATE_WINDOW_MILLIS / 1000).toString())
+            return Response("POST", HttpStatusCode.TooManyRequests)
+        }
         val declared = request.headers["Content-Length"]?.toLongOrNull()
         if (declared != null && declared > limits.maxBodyBytes) return Response("POST", HttpStatusCode.PayloadTooLarge)
         return active.run { readAndDispatch(handler) } ?: Response("POST", HttpStatusCode.ServiceUnavailable)

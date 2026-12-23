@@ -60,6 +60,7 @@ import su.kidoz.jetaprog.lint.providers.PkgbuildLintProvider
 import su.kidoz.jetaprog.lint.providers.XmlLintProvider
 import su.kidoz.jetaprog.mcp.server.EmbeddedMcpServer
 import su.kidoz.jetaprog.mcp.server.McpServerConfig
+import su.kidoz.jetaprog.mcp.server.RateLimitingConfig
 import su.kidoz.jetaprog.mcp.server.SecurityConfig
 import su.kidoz.jetaprog.mcp.server.SseConfig
 import su.kidoz.jetaprog.mcp.server.TransportsConfig
@@ -764,7 +765,12 @@ internal fun newProjectMcpServer(
     EmbeddedMcpServer(
         McpServerConfig(
             transports = TransportsConfig(sse = SseConfig(port = port)),
-            security = SecurityConfig(authenticationEnabled = true, authToken = UUID.randomUUID().toString()),
+            security =
+                SecurityConfig(
+                    authenticationEnabled = true,
+                    authToken = UUID.randomUUID().toString(),
+                    rateLimiting = RateLimitingConfig(requestsPerMinute = 600),
+                ),
         ),
         serverVersion = AppVersion.current,
         allowTool = allowed,

@@ -148,7 +148,7 @@ The duration includes approvals, execution and JSON encoding. The response
 size counts UTF-8 body bytes before transport, excluding HTTP headers.
 **Failures only** includes JSON-RPC errors and tool failures with HTTP 200.
 For HTTP 401, check whether the client is using a previous project's token.
-For HTTP 429, wait a minute before retrying.
+For HTTP 429, wait for the number of seconds in the `Retry-After` header before retrying.
 
 If the server stops responding, choose **Restart server…** and confirm.
 This cancels pending requests, clears request history and asks the OS for a free port.
@@ -163,6 +163,7 @@ the entire JSON envelope, including escaped characters.
 | --- | --- | --- |
 | 413 | 2 MiB per body | Reduce the payload. A file write still needs the entire replacement text. |
 | 408 | 10 seconds to receive the body | Check the connection and send a complete request. |
+| 429 | 600 authenticated requests per rolling minute across the project | Pause for 60 seconds. |
 | 503 | 8 concurrent body readers and handlers combined | Wait for active calls to finish. |
 | 504 | 120 seconds to execute, including approval | Check the file or build state before retrying. |
 

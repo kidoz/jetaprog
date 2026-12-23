@@ -107,13 +107,13 @@ class HttpMcpTransportAuthTest {
                 write((headers.joinToString("\r\n") + "\r\n\r\n" + REQUEST_BODY).toByteArray())
                 flush()
             }
-            val statusLine =
-                socket
-                    .getInputStream()
-                    .bufferedReader()
-                    .readLine()
-                    ?: error("No response from transport")
-            statusLine.split(' ')[1].toInt()
+            val reader = socket.getInputStream().bufferedReader()
+            val status = reader.readLine().split(' ')[1].toInt()
+            if (status == HTTP_TOO_MANY) {
+                val response = generateSequence { reader.readLine() }.takeWhile { it.isNotBlank() }.toList()
+                kotlin.test.assertTrue(response.any { it.startsWith("Retry-After:", ignoreCase = true) })
+            }
+            status
         }
 
     private companion object {
