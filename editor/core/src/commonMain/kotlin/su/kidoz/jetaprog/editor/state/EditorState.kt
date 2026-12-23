@@ -172,6 +172,12 @@ public data class EditorState(
     val diagnostics: List<Diagnostic> = emptyList(),
     /** Diagnostics retained across all documents reported in the workspace. */
     val workspaceDiagnostics: List<WorkspaceDiagnostic> = emptyList(),
+    /** Preprocessor-inactive ranges in the active document reported by clangd. */
+    @Transient
+    val inactiveRegions: List<TextRange> = emptyList(),
+    /** Non-idle clangd activity for the active document, shown in the status bar. */
+    @Transient
+    val languageServerActivity: String? = null,
     /**
      * VCS change markers for the active document, keyed by 0-based line index.
      */

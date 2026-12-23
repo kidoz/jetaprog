@@ -835,6 +835,13 @@ public fun CodeEditor(
     val findMatches = if (preview == null) state.findReplaceState.matches else emptyList()
     val syntaxTokens = remember(state.tokens) { EditorSyntaxTokens(state.tokens) }
     val navigation = state.navigationHighlight?.takeIf { textFieldValue.text == state.content }
+    val inactiveRanges =
+        remember(textFieldValue.text, state.inactiveRegions, projection) {
+            state.inactiveRegions
+                .map { range ->
+                    documentLines.offset(range.start) until documentLines.offset(range.end)
+                }.filter { !it.isEmpty() }
+        }
     val highlighted =
         remember(
             projection,
@@ -848,6 +855,7 @@ public fun CodeEditor(
             usageMatches,
             sqlHighlight,
             navigation?.range,
+            inactiveRanges,
         ) {
             buildHighlightedText(
                 projection.source,
@@ -861,6 +869,7 @@ public fun CodeEditor(
                 usageMatches,
                 sqlHighlight,
                 navigation?.range,
+                inactiveRanges,
             )
         }
     if (wraps?.provisional == true && wraps.lines === documentLines) {
@@ -2559,6 +2568,7 @@ private fun buildHighlightedText(
     usages: List<FindMatch>,
     sqlHighlight: IntRange?,
     navigation: OffsetRange?,
+    inactiveRanges: List<IntRange> = emptyList(),
 ): AnnotatedString {
     val spans =
         buildList {
@@ -2576,6 +2586,9 @@ private fun buildHighlightedText(
             for (token in tokens.intersecting(syntaxRange)) {
                 val style = styles[token.type] ?: continue
                 span(style, maxOf(token.start, syntaxRange.first), minOf(token.end, syntaxRange.last + 1))
+            }
+            for (inactive in inactiveRanges) {
+                span(SpanStyle(color = palette.textMuted), inactive.first, inactive.last + 1)
             }
             for (diagnostic in diagnostics) {
                 val background =

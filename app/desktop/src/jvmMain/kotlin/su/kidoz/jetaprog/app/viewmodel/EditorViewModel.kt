@@ -13,6 +13,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -279,6 +282,33 @@ public class EditorViewModel(
                 lspDiagnostics.getOrPut(uri) { mutableMapOf() }[source] =
                     diagnostics.map { it.toEditorDiagnostic() }
                 refreshDiagnosticsState(uri)
+            }
+        }
+        languageRegistry?.let { registry ->
+            viewModelScope.launch {
+                combine(registry.inactiveRegions, state.map { it.activeDocumentUri }.distinctUntilChanged(), ::Pair)
+                    .collect { (byUri, activeUri) ->
+                        val textRanges =
+                            activeUri?.value?.let { uri -> byUri[uri] }.orEmpty().map { range ->
+                                TextRange(
+                                    TextPosition(range.start.line, range.start.character),
+                                    TextPosition(range.end.line, range.end.character),
+                                )
+                            }
+                        updateState { copy(inactiveRegions = textRanges) }
+                    }
+            }
+            viewModelScope.launch {
+                combine(registry.fileStatuses, state.map { it.activeDocumentUri }.distinctUntilChanged(), ::Pair)
+                    .collect { (byUri, activeUri) ->
+                        val activity =
+                            activeUri
+                                ?.value
+                                ?.let { uri ->
+                                    byUri[uri]
+                                }?.let { stateText -> "clangd: $stateText" }
+                        updateState { copy(languageServerActivity = activity) }
+                    }
             }
         }
         languageRegistry?.onWorkspaceEdit { label, edit ->

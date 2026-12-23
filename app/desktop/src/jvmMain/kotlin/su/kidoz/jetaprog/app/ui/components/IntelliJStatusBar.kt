@@ -69,6 +69,7 @@ public fun IntelliJStatusBar(
     encodingInfo: String? = null,
     lineEnding: String? = null,
     languageInfo: String? = null,
+    activityInfo: String? = null,
     isBuilding: Boolean = false,
     buildStatus: BuildStatus? = null,
     gradleSyncStatus: String? = null,
@@ -210,6 +211,13 @@ public fun IntelliJStatusBar(
                     StatusBarItem(text = it)
                 }
                 if (medium) {
+                    activityInfo?.let {
+                        StatusBarDivider()
+                        StatusBarItem(
+                            text = it,
+                            modifier = Modifier.semantics { contentDescription = "Language server activity: $it" },
+                        )
+                    }
                     languageInfo?.let {
                         StatusBarDivider()
                         StatusBarItem(

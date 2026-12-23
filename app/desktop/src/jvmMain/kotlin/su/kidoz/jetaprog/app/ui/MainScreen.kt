@@ -3408,6 +3408,7 @@ private fun WorkspaceStatusBar(
             } else {
                 null
             },
+        activityInfo = if (showingEditor) editorState.languageServerActivity else null,
         onLanguageClick =
             when {
                 pythonLabel != null -> onPythonClick
