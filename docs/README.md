@@ -11,6 +11,7 @@ editing a small Kotlin file and checking the saved result.
 - [Change the editor font, spacing or ligatures](how-to/change-editor-font.md)
 - [Choose when the editor saves files](how-to/autosave.md)
 - [Open Java library and framework declarations](how-to/java-library-navigation.md)
+- [Refresh code navigation and search results](how-to/rebuild-project-indexes.md)
 - [Change keyboard shortcuts and presets](how-to/change-keymap.md)
 - [Run SQL and compare results](how-to/database-console.md)
 - [View images in editor tabs](how-to/view-images.md)

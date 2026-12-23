@@ -1722,6 +1722,10 @@ public class ProjectSession(
                 .getCurrentSettings()
                 .languages.dotNet.formatOnSave
         registerDotNetSessionCommands()
+        commandService.registerCommand("project.rebuildProjectIndexes") {
+            rebuildProjectIndexes()
+            "Project indexes refreshed"
+        }
 
         // Register schema-aware SQL completion for PostgreSQL, StarRocks, and portable SQL tabs.
         val sqlCompletionProvider = SqlDatabaseCompletionProvider(databaseViewModel::ensureProfiles)
@@ -1852,6 +1856,13 @@ public class ProjectSession(
         searchIndex.invalidate(path, membershipChanged = false)
         if (WorkspaceSymbolIndexService.isExcluded(projectPath, path)) return
         sessionScope.launch { updateSymbolIndexes(path) }
+    }
+
+    /** Rebuild resident symbol scopes only. File lists and literal filters refill on the next search. */
+    internal suspend fun rebuildProjectIndexes() {
+        searchIndex.clear()
+        kotlinIndex.rescan()
+        workspaceIndex.rescan()
     }
 
     private val doubleShift = DoubleShiftGesture(keymapManager)

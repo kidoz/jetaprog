@@ -3833,6 +3833,12 @@ private fun IntelliJMenuBar(
             entries =
                 listOf(
                     MenuEntry("Toggle Build Tool Window", onClick = onToggleBuildTab),
+                    MenuEntry("Rebuild Project Indexes") {
+                        scope.launch {
+                            session.rebuildProjectIndexes()
+                            app.notificationCenter.info(title = "Navigation", message = "Project indexes refreshed")
+                        }
+                    },
                     MenuEntry("Maven Projects and Dependencies...", onClick = session.maven::open),
                     null,
                     MenuEntry(

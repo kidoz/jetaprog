@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import kotlinx.coroutines.CompletableDeferred
+import su.kidoz.jetaprog.app.command.CommandCatalog
 import su.kidoz.jetaprog.app.command.CommandPaletteIntent
 import su.kidoz.jetaprog.app.command.CommandPaletteState
 import su.kidoz.jetaprog.app.command.CommandPaletteViewModel
@@ -32,6 +33,27 @@ class CommandPaletteUiTest {
     private val build = PaletteCommand("project.build", "Build project", "Project")
     private val run = PaletteCommand("project.run", "Run project", "Project")
     private val intents = mutableListOf<CommandPaletteIntent>()
+
+    @Test
+    fun rebuildProjectIndexesCanBeFoundAndExecutedInBothThemes() {
+        val commands = CommandCatalog.build(listOf("project.rebuildProjectIndexes"), emptyList())
+        val filtered = CommandCatalog.filter(commands, "rebuild project indexes")
+        for (dark in listOf(true, false)) {
+            intents.clear()
+            runComposeUiTest {
+                showPalette(CommandPaletteState(isVisible = true, results = filtered), darkTheme = dark)
+                onNodeWithText("Rebuild Project Indexes").assertIsDisplayed()
+                onNodeWithTag("palette").saveUiArtifacts("rebuild-indexes-$dark")
+                onNodeWithText("Rebuild Project Indexes").performClick()
+                runOnIdle {
+                    assertEquals(
+                        listOf<CommandPaletteIntent>(CommandPaletteIntent.Execute(commands.single())),
+                        intents,
+                    )
+                }
+            }
+        }
+    }
 
     @Test
     fun clickingCommandDispatchesExactlyOneExecution() =

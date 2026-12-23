@@ -548,6 +548,34 @@ class SessionFeaturesTest {
         }
 
     @Test
+    fun rebuildPreservesDirtySymbolsAndDoesNotActivateUnusedServices() =
+        withProject({ root ->
+            root.resolve("Widget.java").writeText("public class WidgetDisk {}")
+            root.resolve("Widget.kt").writeText("class WidgetSaved")
+            root
+        }) { session, root ->
+            val editor = session.editorViewModel
+            val command = "project.rebuildProjectIndexes"
+            session.commandService.executeCommand(command)
+            assertFalse(session.workspaceIndex.started)
+            assertFalse(session.kotlinIndex.started)
+            assertNull(session.currentTextSearch)
+            assertFalse(session.searchIndex.resident)
+            editor.perform(EditorIntent.OpenFile(root.resolve("Widget.java").path))
+            editor.perform(EditorIntent.UpdateContent("public class WidgetLive {}"))
+            editor.perform(EditorIntent.OpenFile(root.resolve("Widget.kt").path))
+            editor.perform(EditorIntent.UpdateContent("class WidgetEdited"))
+
+            suspend fun symbols() = session.searchIndexedSymbols("Widget", 20).map { it.name }.toSet()
+            assertEquals(setOf("WidgetLive", "WidgetEdited"), symbols())
+            assertEquals("Project indexes refreshed", session.commandService.executeCommand(command))
+            assertEquals(setOf("WidgetLive", "WidgetEdited"), symbols())
+            editor.perform(EditorIntent.CloseTab(1, discardChanges = true))
+            editor.perform(EditorIntent.CloseTab(0, discardChanges = true))
+            assertEquals(setOf("WidgetDisk", "WidgetSaved"), symbols())
+        }
+
+    @Test
     fun watchedDirectoryMovesReconcileFileNamesAndBothSymbolStores() =
         withProject({ root ->
             val dir = root.resolve("src/main/kotlin/a/build").apply { mkdirs() }
