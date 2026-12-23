@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.platform.filesystem
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -41,7 +42,7 @@ public class JvmFileSystem(
 ) : FileSystem {
     override suspend fun readBytes(path: String): Result<ByteArray> =
         withContext(Dispatchers.IO) {
-            runCatching { Files.readAllBytes(Paths.get(path)) }
+            fileResult { Files.readAllBytes(Paths.get(path)) }
         }
 
     override suspend fun readText(
@@ -49,7 +50,7 @@ public class JvmFileSystem(
         charset: String,
     ): Result<String> =
         withContext(Dispatchers.IO) {
-            runCatching { Files.readString(Paths.get(path), Charset.forName(charset)) }
+            fileResult { Files.readString(Paths.get(path), Charset.forName(charset)) }
         }
 
     override suspend fun writeBytes(
@@ -58,7 +59,7 @@ public class JvmFileSystem(
     ): Result<Unit> =
         writeLock(path).withLock {
             withContext(Dispatchers.IO) {
-                runCatching {
+                fileResult {
                     val p = Paths.get(path)
                     p.parent?.let { Files.createDirectories(it) }
                     currentCoroutineContext().ensureActive()
@@ -91,7 +92,7 @@ public class JvmFileSystem(
         fun writeLock(path: String): Mutex {
             // Invalid paths still go through the normal Result failure path inside the lock.
             val key =
-                runCatching {
+                fileResult {
                     Paths
                         .get(path)
                         .toAbsolutePath()
@@ -111,12 +112,12 @@ public class JvmFileSystem(
         if (expected != null) return writeText(path, content, "UTF-8", expected, canCommit)
         return writeLock(path).withLock {
             withContext(Dispatchers.IO) {
-                runCatching {
+                fileResult {
                     val target = Paths.get(path).toAbsolutePath()
-                    if (!canCommit()) return@runCatching false
+                    if (!canCommit()) return@fileResult false
                     Files.createDirectories(target.parent)
                     currentCoroutineContext().ensureActive()
-                    if (!canCommit()) return@runCatching false
+                    if (!canCommit()) return@fileResult false
                     try {
                         Files.writeString(target, content, StandardOpenOption.CREATE_NEW)
                         true
@@ -137,7 +138,7 @@ public class JvmFileSystem(
     ): Result<Boolean> =
         writeLock(path).withLock {
             withContext(Dispatchers.IO) {
-                runCatching {
+                fileResult {
                     val target = Paths.get(path).toAbsolutePath()
                     require(
                         !Files.isSymbolicLink(target),
@@ -154,9 +155,9 @@ public class JvmFileSystem(
                         Files.writeString(temporaryFile, content, encoding)
                         if (!privateStorage) carryOverPermissions(temporaryFile, target)
                         // Validate the target again after preparing the replacement.
-                        if (Files.isSymbolicLink(target)) return@runCatching false
-                        if (expected != null && Files.readString(target, encoding) != expected) return@runCatching false
-                        if (!canCommit()) return@runCatching false
+                        if (Files.isSymbolicLink(target)) return@fileResult false
+                        if (expected != null && Files.readString(target, encoding) != expected) return@fileResult false
+                        if (!canCommit()) return@fileResult false
                         currentCoroutineContext().ensureActive()
                         replaceFile(temporaryFile, target)
                         true
@@ -222,20 +223,20 @@ public class JvmFileSystem(
     ): Result<Boolean> =
         writeLock(path).withLock {
             withContext(Dispatchers.IO) {
-                runCatching {
+                fileResult {
                     val target = Paths.get(path)
                     if (!canCommit() || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
-                        return@runCatching false
+                        return@fileResult false
                     }
                     if (Files.size(target) != expected.toByteArray().size.toLong() ||
                         Files.readString(target) != expected
                     ) {
-                        return@runCatching false
+                        return@fileResult false
                     }
                     if (!canCommit() ||
                         !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
                     ) {
-                        return@runCatching false
+                        return@fileResult false
                     }
                     currentCoroutineContext().ensureActive()
                     Files.deleteIfExists(target)
@@ -245,7 +246,7 @@ public class JvmFileSystem(
 
     override suspend fun delete(path: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            fileResult {
                 Files.deleteIfExists(Paths.get(path))
                 Unit
             }
@@ -253,7 +254,7 @@ public class JvmFileSystem(
 
     override suspend fun deleteRecursively(path: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            fileResult {
                 val p = Paths.get(path)
                 if (Files.exists(p)) {
                     Files.walkFileTree(
@@ -283,7 +284,7 @@ public class JvmFileSystem(
 
     override suspend fun createDirectory(path: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            fileResult {
                 val directory = Files.createDirectories(Paths.get(path))
                 if (privateStorage) restrictToOwner(directory)
                 Unit
@@ -292,7 +293,7 @@ public class JvmFileSystem(
 
     override suspend fun listDirectory(path: String): Result<List<FileEntry>> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            fileResult {
                 Files.list(Paths.get(path)).use { stream ->
                     stream.map { it.toFileEntry() }.toList()
                 }
@@ -316,7 +317,7 @@ public class JvmFileSystem(
 
     override suspend fun getInfo(path: String): Result<FileEntry> =
         withContext(Dispatchers.IO) {
-            runCatching { Paths.get(path).toFileEntry() }
+            fileResult { Paths.get(path).toFileEntry() }
         }
 
     override suspend fun copy(
@@ -325,7 +326,7 @@ public class JvmFileSystem(
         overwrite: Boolean,
     ): Result<Unit> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            fileResult {
                 if (overwrite) {
                     Files.copy(Paths.get(source), Paths.get(destination), StandardCopyOption.REPLACE_EXISTING)
                 } else {
@@ -340,7 +341,7 @@ public class JvmFileSystem(
         destination: String,
     ): Result<Unit> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            fileResult {
                 Files.move(Paths.get(source), Paths.get(destination), StandardCopyOption.REPLACE_EXISTING)
                 Unit
             }
@@ -369,11 +370,11 @@ public class JvmFileSystem(
 
     override suspend fun canonicalize(path: String): Result<String> =
         withContext(Dispatchers.IO) {
-            runCatching { Paths.get(path).toRealPath().toString() }
+            fileResult { Paths.get(path).toRealPath().toString() }
         }
 
     private fun Path.toFileEntry(): FileEntry {
-        val attrs = runCatching { Files.readAttributes(this, BasicFileAttributes::class.java) }.getOrNull()
+        val attrs = fileResult { Files.readAttributes(this, BasicFileAttributes::class.java) }.getOrNull()
         return FileEntry(
             name = this.name,
             path = this.toString(),
@@ -382,7 +383,16 @@ public class JvmFileSystem(
             isSymbolicLink = this.isSymbolicLink(),
             size = attrs?.size() ?: 0L,
             lastModified = attrs?.lastModifiedTime()?.toMillis() ?: 0L,
-            isHidden = runCatching { this.isHidden() }.getOrDefault(false),
+            isHidden = fileResult { this.isHidden() }.getOrDefault(false),
         )
     }
 }
+
+private inline fun <T> fileResult(block: () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        Result.failure(failure)
+    }

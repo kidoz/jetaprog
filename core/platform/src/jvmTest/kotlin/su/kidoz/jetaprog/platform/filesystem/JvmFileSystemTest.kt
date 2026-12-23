@@ -11,6 +11,25 @@ class JvmFileSystemTest {
     private val fileSystem = JvmFileSystem()
 
     @Test
+    fun cancellationDuringReviewedWriteEscapesAndCleansUp() =
+        runTest {
+            val root = Files.createTempDirectory("cancelled-save")
+            try {
+                val path = root.resolve("source")
+                Files.writeString(path, "old")
+                kotlin.test.assertFailsWith<kotlinx.coroutines.CancellationException> {
+                    fileSystem.writeReviewedText(path.toString(), "new", "old") {
+                        throw kotlinx.coroutines.CancellationException("cancelled")
+                    }
+                }
+                assertEquals("old", Files.readString(path))
+                assertEquals(listOf("source"), entryNames(root))
+            } finally {
+                root.toFile().deleteRecursively()
+            }
+        }
+
+    @Test
     fun writeTextReplacesExistingFileAndCleansTemporarySibling() =
         runTest {
             val root = Files.createTempDirectory("jvm-file-system-write")
