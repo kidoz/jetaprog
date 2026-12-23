@@ -4,8 +4,11 @@ import su.kidoz.jetaprog.acp.protocol.AcpError
 import su.kidoz.jetaprog.acp.protocol.AcpRequestException
 import su.kidoz.jetaprog.acp.protocol.AuthenticateRequest
 import su.kidoz.jetaprog.acp.protocol.CancelNotification
+import su.kidoz.jetaprog.acp.protocol.DeleteSessionRequest
 import su.kidoz.jetaprog.acp.protocol.InitializeRequest
 import su.kidoz.jetaprog.acp.protocol.InitializeResponse
+import su.kidoz.jetaprog.acp.protocol.ListSessionsRequest
+import su.kidoz.jetaprog.acp.protocol.ListSessionsResponse
 import su.kidoz.jetaprog.acp.protocol.LoadSessionRequest
 import su.kidoz.jetaprog.acp.protocol.LoadSessionResponse
 import su.kidoz.jetaprog.acp.protocol.NewSessionRequest
@@ -48,6 +51,20 @@ public interface AcpAgent {
      */
     public suspend fun loadSession(request: LoadSessionRequest): LoadSessionResponse =
         throw AcpRequestException(AcpError.METHOD_NOT_FOUND, "session/load is not supported")
+
+    /** Replays history through [session] before returning the restored settings. */
+    public suspend fun loadSession(
+        request: LoadSessionRequest,
+        session: AcpAgentSession,
+    ): LoadSessionResponse = loadSession(request)
+
+    /** Returns the next page of provider history for the requested workspace. */
+    public suspend fun listSessions(request: ListSessionsRequest): ListSessionsResponse =
+        throw AcpRequestException(AcpError.METHOD_NOT_FOUND, "session/list is not supported")
+
+    /** Removes the named session from the provider listing. */
+    public suspend fun deleteSession(request: DeleteSessionRequest): Unit =
+        throw AcpRequestException(AcpError.METHOD_NOT_FOUND, "session/delete is not supported")
 
     /**
      * Runs a prompt turn, streaming updates through [session], and returns the

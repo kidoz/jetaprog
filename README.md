@@ -539,6 +539,17 @@ To check breakpoints, local variables and stepping with both SDKs, set
 
 - ACP agent workspace with session history, recovery, approvals, queues, checkpoints,
   Git worktrees, and change review
+- Open the agent menu to rescan for installed tools. JetaProg checks `PATH` first,
+  then `~/.local/bin` (including native Claude Code installations) and common
+  package manager directories. Both Claude Code and Codex can use the built-in
+  Kotlin adapters without npm. An installed `claude-agent-acp` takes precedence
+  for Claude unless you set `JETAPROG_CLAUDE_ADAPTER=native`.
+  See [Choose an ACP adapter](docs/how-to/acp-adapters.md) for permissions,
+  command-line requirements, history support and npm fallbacks.
+  The pinned npm Claude adapter requires Node.js 22 or newer and, when using a
+  local Claude Code installation, Claude Code 2.1.327 or newer. If you see
+  **ACP transport closed** with an external adapter, check the `[ACP stderr]`
+  lines after the latest `Starting ACP agent` in `~/.jetaprog/logs/jetaprog.log`.
 - Select **Claude**, **Codex**, **Kimi** or **Grok**, open **History**, then
   choose the tab with the agent's name. It lists conversations the agent exposes
   for this checkout. Kimi also checks its terminal history. Search filters the

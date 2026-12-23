@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.acp.protocol.AcpTransport
+import su.kidoz.jetaprog.acp.protocol.readAcpFrame
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.InputStream
@@ -34,6 +35,7 @@ public class StdioServerTransport(
     input: InputStream,
     output: OutputStream,
 ) : AcpTransport {
+    private val ownsInput = input !== System.`in`
     private val reader = BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8))
     private val writer: BufferedWriter = BufferedWriter(OutputStreamWriter(output, StandardCharsets.UTF_8))
 
@@ -41,7 +43,7 @@ public class StdioServerTransport(
     private var closed = false
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private val incomingChannel = Channel<String>(Channel.UNLIMITED)
+    private val incomingChannel = Channel<String>(16)
 
     override val incoming: Flow<String>
         get() = incomingChannel.receiveAsFlow()
@@ -57,7 +59,7 @@ public class StdioServerTransport(
         withContext(Dispatchers.IO) {
             try {
                 while (isActive) {
-                    val line = reader.readLine() ?: break
+                    val line = reader.readAcpFrame() ?: break
                     if (line.isNotBlank()) {
                         logger.debug { "ACP <- message (${line.length} chars)" }
                         incomingChannel.send(line)
@@ -100,7 +102,9 @@ public class StdioServerTransport(
         withContext(Dispatchers.IO) {
             try {
                 writer.close()
-                reader.close()
+                // System.in is process-owned. Closing the reader waits for a blocked read
+                // if the provider exits first while the editor still holds stdin open.
+                if (ownsInput) reader.close()
             } catch (e: Exception) {
                 logger.error(e) { "Error closing ACP server transport" }
             }

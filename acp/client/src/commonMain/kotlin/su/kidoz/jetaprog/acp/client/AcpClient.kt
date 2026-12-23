@@ -313,7 +313,7 @@ public class AcpClient(
         params: JsonElement?,
     ): JsonElement =
         when (method) {
-            "elicitation/create" -> {
+            AcpMethod.ELICITATION_CREATE -> {
                 val request = decode(CreateElicitationRequest.serializer(), params)
                 if (request.mode != "form" || capabilities.elicitation?.form == null) {
                     throw AcpRequestException(AcpError.METHOD_NOT_FOUND, "Elicitation mode not supported")

@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.acp.protocol.AcpTransport
+import su.kidoz.jetaprog.acp.protocol.readAcpFrame
 import su.kidoz.jetaprog.platform.process.withResolvedExecutable
 import java.io.BufferedReader
 import java.io.BufferedWriter
@@ -50,6 +51,7 @@ public data class StdioAgentConfig(
  */
 public class StdioAcpTransport(
     private val config: StdioAgentConfig,
+    private val logStderr: Boolean = true,
 ) : AcpTransport {
     @Volatile
     private var process: Process? = null
@@ -86,13 +88,14 @@ public class StdioAcpTransport(
                     config.workingDirectory?.let { directory(File(it)) }
                     environment().putAll(config.environment)
                     redirectErrorStream(false)
+                    if (!logStderr) redirectError(ProcessBuilder.Redirect.DISCARD)
                 }
             val started = builder.start()
             process = started
             writer = BufferedWriter(OutputStreamWriter(started.outputStream, StandardCharsets.UTF_8))
 
             scope.launch { readLines(started) }
-            scope.launch { drainErrors(started) }
+            if (logStderr) scope.launch { drainErrors(started) }
         }
 
     private suspend fun readLines(process: Process) =
@@ -101,7 +104,7 @@ public class StdioAcpTransport(
                 BufferedReader(InputStreamReader(process.inputStream, StandardCharsets.UTF_8)).use { reader ->
                     try {
                         while (isActive) {
-                            val line = reader.readBoundedLine() ?: break
+                            val line = reader.readAcpFrame() ?: break
                             if (line.isNotBlank()) {
                                 logger.debug { "ACP <- message (${line.length} chars)" }
                                 val chars = queuedChars.addAndGet(line.length.toLong())
@@ -177,18 +180,5 @@ public class StdioAcpTransport(
     }
 }
 
-/** Bounds allocation even when a peer never terminates a line. */
-private fun BufferedReader.readBoundedLine(): String? {
-    val line = StringBuilder()
-    while (true) {
-        val char = read()
-        if (char < 0) return if (line.isEmpty()) null else line.toString()
-        if (char == '\n'.code) return line.toString().removeSuffix("\r")
-        if (line.length >= MAX_FRAME_CHARS) throw IOException("ACP frame exceeded the safety limit")
-        line.append(char.toChar())
-    }
-}
-
 private const val MAX_INCOMING_FRAMES = 2_048
 private const val MAX_INCOMING_CHARS = 16_777_216L
-private const val MAX_FRAME_CHARS = 8_388_608

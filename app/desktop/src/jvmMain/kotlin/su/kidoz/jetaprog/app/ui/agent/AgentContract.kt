@@ -152,8 +152,8 @@ public data class AgentMenuRow(
     val warning: Boolean = false,
 )
 
-/** Footer under the agent menu. The scan checks the IDE PATH, then Homebrew and `/usr/local/bin`. */
-internal const val AGENT_SCAN_FOOTER: String = "Scanned PATH, Homebrew, and /usr/local/bin."
+/** Footer under the agent menu. */
+internal const val AGENT_SCAN_FOOTER: String = "Scanned PATH, ~/.local/bin and package manager directories."
 
 /**
  * Ready rows first, then rows that cannot launch.

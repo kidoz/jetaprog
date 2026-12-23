@@ -28,6 +28,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import su.kidoz.jetaprog.acp.adapters.claude.openClaudeAdapter
+import su.kidoz.jetaprog.acp.adapters.codex.openCodexAdapter
 import su.kidoz.jetaprog.acp.client.AcpClient
 import su.kidoz.jetaprog.acp.client.AcpClientHandler
 import su.kidoz.jetaprog.acp.client.StdioAcpTransport
@@ -83,6 +85,7 @@ import su.kidoz.jetaprog.acp.protocol.WriteTextFileRequest
 import su.kidoz.jetaprog.app.AppVersion
 import su.kidoz.jetaprog.app.agent.AGENT_BUSY_NOTICE
 import su.kidoz.jetaprog.app.agent.AgentApprovals
+import su.kidoz.jetaprog.app.agent.AgentBackend
 import su.kidoz.jetaprog.app.agent.AgentBringOutcome
 import su.kidoz.jetaprog.app.agent.AgentBroughtChange
 import su.kidoz.jetaprog.app.agent.AgentCatalogEntry
@@ -129,7 +132,7 @@ import su.kidoz.jetaprog.app.agent.agentUnavailableNotice
 import su.kidoz.jetaprog.app.agent.approvalText
 import su.kidoz.jetaprog.app.agent.checkpointNotice
 import su.kidoz.jetaprog.app.agent.commandForApproval
-import su.kidoz.jetaprog.app.agent.discoverAgentCatalog
+import su.kidoz.jetaprog.app.agent.configuredAgentCatalog
 import su.kidoz.jetaprog.app.agent.fileScope
 import su.kidoz.jetaprog.app.agent.findFullAccessBooleanConfigId
 import su.kidoz.jetaprog.app.agent.findFullAccessModeId
@@ -312,9 +315,7 @@ public class AgentSessionViewModel(
     private val fileSystem: FileSystem,
     private val ideMcpEndpoint: () -> IdeMcpEndpoint? = { null },
     defaultAgentCommand: String = DEFAULT_CLAUDE_CODE_COMMAND,
-    private val transportFactory: suspend (StdioAgentConfig) -> AcpTransport = { config ->
-        StdioAcpTransport(config.withAgentSearchPath()).also { it.start() }
-    },
+    private val transportFactory: (suspend (StdioAgentConfig) -> AcpTransport)? = null,
     private val editorContext: () -> EditorSnippet? = { null },
     private val mentionSearch: suspend (String) -> List<MentionMatch> = { emptyList() },
     private val openInIdeDiff: (String) -> Unit = {},
@@ -326,7 +327,7 @@ public class AgentSessionViewModel(
     private val onWorktreeReady: (AgentWorktree) -> Unit = {},
     private val onBringBack: (suspend (List<AgentBroughtChange>) -> AgentBringOutcome)? = null,
     private val discoverAgents: (() -> List<AgentLaunch>)? = null,
-    private val discoverCatalog: suspend () -> List<AgentCatalogEntry> = { discoverAgentCatalog() },
+    private val discoverCatalog: suspend () -> List<AgentCatalogEntry> = { configuredAgentCatalog() },
     private val agentChoice: AgentChoice = AgentChoice(legacyClaudeLaunch(defaultAgentCommand)),
     private val onAgentSwitch: (suspend (AgentLaunch) -> String?)? = null,
     private val remembersAgentChoice: Boolean = true,
@@ -1515,11 +1516,26 @@ public class AgentSessionViewModel(
     }
 
     private suspend fun openConnection() {
-        val stdioTransport = transportFactory(activeLaunch.stdioConfig(projectPath))
+        // A missing CLI must not silently turn a requested text-only session into an npm tool session.
+        if (transportFactory == null &&
+            activeLaunch.id == CLAUDE_AGENT_ID &&
+            activeLaunch.backend == AgentBackend.EXTERNAL_ACP
+        ) {
+            val preference = System.getenv("JETAPROG_CLAUDE_ADAPTER")
+            check(preference != "text" && preference != "native") { "The requested adapter requires the claude CLI." }
+        }
+        val config = activeLaunch.stdioConfig(projectPath)
+        val transport =
+            transportFactory?.invoke(config) ?: when (activeLaunch.backend) {
+                AgentBackend.EXTERNAL_ACP -> StdioAcpTransport(config.withAgentSearchPath()).also { it.start() }
+                AgentBackend.CODEX_APP_SERVER -> openCodexAdapter(config.withAgentSearchPath())
+                AgentBackend.CLAUDE_NATIVE -> openClaudeAdapter(config.withAgentSearchPath())
+                AgentBackend.CLAUDE_TEXT -> openClaudeAdapter(config.withAgentSearchPath(), textOnly = true)
+            }
 
         val acpClient =
             AcpClient(
-                transport = stdioTransport,
+                transport = transport,
                 scope = scope,
                 capabilities =
                     ClientCapabilities(

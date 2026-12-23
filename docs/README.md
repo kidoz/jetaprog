@@ -19,6 +19,7 @@ editing a small Kotlin file and checking the saved result.
 - [Choose a Python interpreter and run tests](../README.md#python-projects)
 - [Configure a .NET project for building and debugging](../README.md#net-and-c)
 - [Use C# and the .NET ecosystem](how-to/csharp-dotnet.md)
+- [Choose an ACP adapter for Claude or Codex](how-to/acp-adapters.md)
 - [Configure MCP connections and tools](how-to/mcp.md)
 - [Preview Java compatibility fixes over MCP](../README.md#java-compatibility-fixes-over-mcp)
 

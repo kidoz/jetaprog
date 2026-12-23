@@ -4,6 +4,10 @@
 
 ### Added
 
+- Connect directly to Claude Code and Codex through built-in Kotlin ACP adapters
+  with streaming, tool approvals, model selection and session recovery. Installed
+  standalone Claude adapters and pinned npm alternatives remain available.
+  See [adapter setup](docs/how-to/acp-adapters.md).
 - Edit .NET projects, shared props, classic and XML solutions, and solution filters with
   syntax highlighting, inline checks, completion, hover help and navigation to referenced
   files. Review SDK diagnostics after .NET sync or build.
@@ -46,6 +50,8 @@
 
 ### Fixed
 
+- The agent menu now finds Claude Code and other tools installed in `~/.local/bin`
+  even when the desktop launcher omits that directory from `PATH`.
 - The new project wizard validates settings before creating folders.
 - Settings now ask for confirmation before discarding unsaved edits.
 - Saving through a symbolic link preserves the link and updates its target.

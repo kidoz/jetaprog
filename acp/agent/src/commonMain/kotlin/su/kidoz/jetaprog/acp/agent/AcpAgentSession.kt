@@ -8,6 +8,8 @@ import su.kidoz.jetaprog.acp.protocol.AcpMethod
 import su.kidoz.jetaprog.acp.protocol.AcpRequestException
 import su.kidoz.jetaprog.acp.protocol.ClientCapabilities
 import su.kidoz.jetaprog.acp.protocol.ContentBlock
+import su.kidoz.jetaprog.acp.protocol.CreateElicitationRequest
+import su.kidoz.jetaprog.acp.protocol.CreateElicitationResponse
 import su.kidoz.jetaprog.acp.protocol.CreateTerminalRequest
 import su.kidoz.jetaprog.acp.protocol.CreateTerminalResponse
 import su.kidoz.jetaprog.acp.protocol.EnvVariable
@@ -80,6 +82,19 @@ public class AcpAgentSession internal constructor(
                 ),
             )
         return decode(RequestPermissionResponse.serializer(), result)
+    }
+
+    /** Unsupported form requests are cancelled locally. Never send URL requests. */
+    public suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse {
+        if (request.mode != "form" || clientCapabilities.elicitation?.form == null) {
+            return CreateElicitationResponse("cancel")
+        }
+        val result =
+            connection.sendRequest(
+                AcpMethod.ELICITATION_CREATE,
+                json.encodeToJsonElement(CreateElicitationRequest.serializer(), request.copy(sessionId = sessionId)),
+            )
+        return decode(CreateElicitationResponse.serializer(), result)
     }
 
     /**

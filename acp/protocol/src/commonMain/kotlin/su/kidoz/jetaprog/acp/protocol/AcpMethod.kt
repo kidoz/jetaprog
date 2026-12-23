@@ -7,6 +7,9 @@ public object AcpMethod {
     /** The current ACP wire protocol version negotiated during [INITIALIZE]. */
     public const val PROTOCOL_VERSION: Int = 1
 
+    /** Requests structured user input. */
+    public const val ELICITATION_CREATE: String = "elicitation/create"
+
     // Lifecycle (client -> agent)
 
     /** Negotiates protocol version and capabilities. */

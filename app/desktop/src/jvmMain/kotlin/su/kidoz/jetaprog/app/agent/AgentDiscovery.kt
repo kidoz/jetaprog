@@ -3,6 +3,8 @@ package su.kidoz.jetaprog.app.agent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.acp.client.StdioAgentConfig
+import su.kidoz.jetaprog.platform.PlatformType
+import su.kidoz.jetaprog.platform.currentPlatform
 import su.kidoz.jetaprog.settings.storage.ideHomeDirectory
 import java.io.File
 
@@ -81,7 +83,33 @@ internal fun AgentLaunch.stdioConfig(projectPath: String): StdioAgentConfig {
 }
 
 private const val ZCODE_BUNDLE: String = "/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs"
-private val EXTRA_AGENT_DIRECTORIES = listOf("/opt/homebrew/bin", "/usr/local/bin")
+private val EXTRA_AGENT_DIRECTORIES =
+    extraAgentDirectories(currentPlatform().type, System.getProperty("user.home"), System.getenv("APPDATA"))
+
+/** Desktop launchers can omit the native Claude installer and package manager directories from PATH. */
+internal fun extraAgentDirectories(
+    platform: PlatformType,
+    home: String?,
+    appData: String?,
+): List<String> =
+    buildList {
+        home?.let(::File)?.takeIf { it.isAbsolute }?.let { add(it.resolve(".local/bin").path) }
+        if (platform == PlatformType.WINDOWS) {
+            appData?.let(::File)?.takeIf { it.isAbsolute }?.let { add(it.resolve("npm").path) }
+        } else {
+            add("/opt/homebrew/bin")
+            add("/usr/local/bin")
+            if (platform == PlatformType.LINUX) add("/home/linuxbrew/.linuxbrew/bin")
+        }
+    }
+
+/** Transport selected by discovery. Provider CLI commands are never interpreted as ACP servers. */
+public enum class AgentBackend {
+    EXTERNAL_ACP,
+    CODEX_APP_SERVER,
+    CLAUDE_NATIVE,
+    CLAUDE_TEXT,
+}
 
 /**
  * One installed agent the panel can launch over ACP.
@@ -96,6 +124,7 @@ public data class AgentLaunch(
     val label: String,
     val command: List<String>,
     val environment: Map<String, String> = emptyMap(),
+    val backend: AgentBackend = AgentBackend.EXTERNAL_ACP,
 )
 
 /**
@@ -168,8 +197,14 @@ public data class AgentCatalogEntry(
 /** Desktop discovery may touch network-mounted directories on the search path. */
 internal suspend fun scanAgentCatalog(): List<AgentCatalogEntry> =
     withContext(Dispatchers.IO) {
-        discoverAgentCatalog()
+        configuredAgentCatalog()
     }
+
+internal fun configuredAgentCatalog(): List<AgentCatalogEntry> =
+    discoverAgentCatalog(
+        claudeAdapter = System.getenv("JETAPROG_CLAUDE_ADAPTER"),
+        codexAdapter = System.getenv("JETAPROG_CODEX_ADAPTER"),
+    )
 
 internal fun List<AgentCatalogEntry>.installedLaunches(): List<AgentLaunch> =
     mapNotNull { entry -> if (entry.countsAsInstalled) entry.launch else null }
@@ -177,8 +212,8 @@ internal fun List<AgentCatalogEntry>.installedLaunches(): List<AgentLaunch> =
 /**
  * Agents whose launch files exist.
  *
- * The search walks [path], then [extraDirectories]. Claude and Codex are included when `npx` and
- * their CLI both resolve. ZCode is included when its bundled CLI and `zcode-acp-server` both exist.
+ * The search walks [path], then [extraDirectories]. Both built-in adapters
+ * work without npm. ZCode is included when its bundled CLI and `zcode-acp-server` both exist.
  * Nothing is downloaded and no process is started.
  */
 internal fun discoverInstalledAgents(
@@ -202,10 +237,13 @@ internal fun discoverAgentCatalog(
     extraDirectories: List<String> = EXTRA_AGENT_DIRECTORIES,
     fileExists: (String) -> Boolean = { candidate -> File(candidate).isFile },
     zcodeBin: String? = System.getenv("ZCODE_BIN"),
+    claudeAdapter: String? = null,
+    codexAdapter: String? = null,
 ): List<AgentCatalogEntry> {
     val directories = agentSearchDirectories(path, pathSeparator, extraDirectories)
     val npx = resolveExecutable("npx", directories, fileExists)
     val claude = resolveExecutable("claude", directories, fileExists)
+    val standalone = resolveExecutable("claude-agent-acp", directories, fileExists)
     val codex = resolveExecutable("codex", directories, fileExists)
     val grok = resolveExecutable("grok", directories, fileExists)
     val kimi = resolveExecutable("kimi", directories, fileExists)
@@ -214,8 +252,8 @@ internal fun discoverAgentCatalog(
             ?: ZCODE_BUNDLE.takeIf(fileExists)
     val bridge = resolveExecutable("zcode-acp-server", directories, fileExists)
     return listOf(
-        claudeCatalogEntry(npx, claude),
-        codexCatalogEntry(npx, codex),
+        claudeCatalogEntry(npx, claude, standalone, claudeAdapter),
+        codexCatalogEntry(npx, codex, codexAdapter),
         commandCatalogEntry(GROK_AGENT_ID, "Grok", grok, listOf("agent", "stdio"), GROK_MISSING_DETAIL),
         commandCatalogEntry(KIMI_AGENT_ID, "Kimi", kimi, listOf("acp"), KIMI_MISSING_DETAIL),
         zcodeCatalogEntry(zcodeCli, bridge),
@@ -225,7 +263,41 @@ internal fun discoverAgentCatalog(
 private fun claudeCatalogEntry(
     npx: String?,
     claude: String?,
+    standalone: String?,
+    preference: String?,
 ): AgentCatalogEntry {
+    if (claude == null && (preference == "text" || preference == "native")) {
+        return AgentCatalogEntry(CLAUDE_AGENT_ID, "Claude", "The requested adapter requires the claude CLI.")
+    }
+    if (preference == "text" && claude != null) {
+        return AgentCatalogEntry(
+            id = CLAUDE_AGENT_ID,
+            label = "Claude",
+            detail = "Text preview · $claude",
+            launch = AgentLaunch(CLAUDE_AGENT_ID, "Claude", listOf(claude), backend = AgentBackend.CLAUDE_TEXT),
+            countsAsInstalled = true,
+            warning = true,
+        )
+    }
+    if (standalone != null && preference != "npm" && preference != "native") {
+        val env = claude?.let { mapOf("CLAUDE_CODE_EXECUTABLE" to it) }.orEmpty()
+        return AgentCatalogEntry(
+            id = CLAUDE_AGENT_ID,
+            label = "Claude",
+            detail = standalone,
+            launch = AgentLaunch(CLAUDE_AGENT_ID, "Claude", listOf(standalone), env),
+            countsAsInstalled = true,
+        )
+    }
+    if (claude != null && preference != "npm") {
+        return AgentCatalogEntry(
+            id = CLAUDE_AGENT_ID,
+            label = "Claude",
+            detail = claude,
+            launch = AgentLaunch(CLAUDE_AGENT_ID, "Claude", listOf(claude), backend = AgentBackend.CLAUDE_NATIVE),
+            countsAsInstalled = true,
+        )
+    }
     if (npx != null && claude != null) {
         return AgentCatalogEntry(
             id = CLAUDE_AGENT_ID,
@@ -260,7 +332,17 @@ private fun claudeCatalogEntry(
 private fun codexCatalogEntry(
     npx: String?,
     codex: String?,
+    preference: String?,
 ): AgentCatalogEntry {
+    if (codex != null && preference != "npm") {
+        return AgentCatalogEntry(
+            id = CODEX_AGENT_ID,
+            label = "Codex",
+            detail = "App Server · $codex",
+            launch = AgentLaunch(CODEX_AGENT_ID, "Codex", listOf(codex), backend = AgentBackend.CODEX_APP_SERVER),
+            countsAsInstalled = true,
+        )
+    }
     if (npx != null && codex != null) {
         return AgentCatalogEntry(
             id = CODEX_AGENT_ID,
@@ -380,7 +462,7 @@ internal fun agentLabel(agentId: String?): String =
 internal fun agentUnavailableNotice(label: String): String = "$label is not installed."
 
 /**
- * A Finder launch can omit Homebrew from PATH. Even an absolute npx needs
+ * A desktop launch can omit user and package manager directories from PATH. Even an absolute npx needs
  * the discovery directories on its PATH for the `#!/usr/bin/env node` shebang.
  */
 internal fun StdioAgentConfig.withAgentSearchPath(
@@ -417,7 +499,13 @@ internal fun resolveExecutable(
     directories: List<String>,
     fileExists: (String) -> Boolean,
 ): String? {
-    val fileNames = listOf(name, "$name.exe", "$name.cmd")
+    // npm can put a POSIX script alongside the Windows command wrapper.
+    val fileNames =
+        if (File.separatorChar == '\\') {
+            listOf("$name.exe", "$name.cmd", name)
+        } else {
+            listOf(name, "$name.exe", "$name.cmd")
+        }
     for (directory in directories) {
         for (fileName in fileNames) {
             val candidate = File(directory, fileName).path

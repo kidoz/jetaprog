@@ -17,8 +17,11 @@ import su.kidoz.jetaprog.acp.protocol.AcpTransport
 import su.kidoz.jetaprog.acp.protocol.AuthenticateRequest
 import su.kidoz.jetaprog.acp.protocol.CancelNotification
 import su.kidoz.jetaprog.acp.protocol.ClientCapabilities
+import su.kidoz.jetaprog.acp.protocol.DeleteSessionRequest
 import su.kidoz.jetaprog.acp.protocol.InitializeRequest
 import su.kidoz.jetaprog.acp.protocol.InitializeResponse
+import su.kidoz.jetaprog.acp.protocol.ListSessionsRequest
+import su.kidoz.jetaprog.acp.protocol.ListSessionsResponse
 import su.kidoz.jetaprog.acp.protocol.LoadSessionRequest
 import su.kidoz.jetaprog.acp.protocol.LoadSessionResponse
 import su.kidoz.jetaprog.acp.protocol.NewSessionRequest
@@ -95,8 +98,20 @@ public class AcpAgentServer(
                 )
             }
 
+            AcpMethod.SESSION_LIST -> {
+                val page = agent.listSessions(decode(ListSessionsRequest.serializer(), params))
+                encode(ListSessionsResponse.serializer(), page)
+            }
+
+            AcpMethod.SESSION_DELETE -> {
+                agent.deleteSession(decode(DeleteSessionRequest.serializer(), params))
+                empty()
+            }
+
             AcpMethod.SESSION_LOAD -> {
-                val response = agent.loadSession(decode(LoadSessionRequest.serializer(), params))
+                val request = decode(LoadSessionRequest.serializer(), params)
+                val session = AcpAgentSession(request.sessionId, connection, json, clientCapabilities.value)
+                val response = agent.loadSession(request, session)
                 encode(
                     LoadSessionResponse.serializer(),
                     response.copy(configOptions = response.configOptions?.forClient(clientCapabilities.value)),

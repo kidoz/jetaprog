@@ -72,6 +72,9 @@ include(":mcp:server")
 include(":acp:protocol")
 include(":acp:client")
 include(":acp:agent")
+include(":acp:adapters:common")
+include(":acp:adapters:codex")
+include(":acp:adapters:claude")
 
 // LSP
 include(":lsp:client")
