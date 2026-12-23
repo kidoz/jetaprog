@@ -96,6 +96,7 @@ public class KotlinRenameService internal constructor(
     private val semanticAnalyzer: KotlinSemanticAnalyzerProvider,
     private val workspacePath: String,
     projectSearch: Lazy<ProjectTextSearcher>,
+    private val refresh: suspend (String) -> Unit = { symbolIndex.indexFile(it) },
 ) {
     /** Creates a standalone service with its own on-demand candidate search. */
     public constructor(
@@ -129,11 +130,21 @@ public class KotlinRenameService internal constructor(
             identifierAt(content, position)
                 ?: return RenamePreparation.Unavailable("Place the caret on a symbol to rename it.")
 
-        val candidates = candidateFiles(identifier, filePath)
+        val discovery =
+            textSearcher.matchingFiles(
+                workspacePath,
+                TextSearchQuery(identifier, caseSensitive = true, wholeWord = true),
+                MAX_CONTEXT_FILES + 1,
+            ) { isKotlinFile(it) && it != filePath }
+        val candidates = discovery.paths
         if (candidates.size > MAX_CONTEXT_FILES) {
             return RenamePreparation.Unavailable(
                 "\"$identifier\" appears in ${candidates.size} files, more than rename can analyze at once.",
             )
+        }
+
+        if (!discovery.complete) {
+            return RenamePreparation.Unavailable("Could not check every Kotlin source file for rename.")
         }
 
         val offset = position.toOffset(content)
@@ -216,7 +227,7 @@ public class KotlinRenameService internal constructor(
             fileSystem.writeText(path, content).getOrElse {
                 return RenameOutcome.Failed("Could not write ${path.substringAfterLast('/')}: ${it.message}")
             }
-            symbolIndex.indexFile(path)
+            refresh(path)
         }
 
         return RenameOutcome.Applied(
@@ -258,19 +269,6 @@ public class KotlinRenameService internal constructor(
             else -> null
         }
 
-    private suspend fun candidateFiles(
-        identifier: String,
-        originPath: String,
-    ): List<String> =
-        textSearcher
-            .search(
-                workspacePath,
-                TextSearchQuery(query = identifier, caseSensitive = true, wholeWord = true),
-                MAX_SEARCH_RESULTS,
-            ).map { it.filePath }
-            .filter { isKotlinFile(it) && it != originPath }
-            .distinct()
-
     private fun isKotlinFile(filePath: String): Boolean = filePath.endsWith(".kt") || filePath.endsWith(".kts")
 
     private fun identifierAt(
@@ -299,7 +297,6 @@ public class KotlinRenameService internal constructor(
     private companion object {
         /** Cap on files analyzed together, mirroring semantic find-usages. */
         const val MAX_CONTEXT_FILES = 24
-        const val MAX_SEARCH_RESULTS = 500
 
         val IDENTIFIER = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
 

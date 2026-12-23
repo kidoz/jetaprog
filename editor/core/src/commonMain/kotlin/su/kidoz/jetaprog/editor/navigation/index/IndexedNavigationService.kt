@@ -38,6 +38,7 @@ public class IndexedNavigationService(
     private val history: NavigationHistory = NavigationHistory(),
     private val lspDelegate: NavigationService? = null,
     private val fileContentProvider: FileContentProvider? = null,
+    private val usageFiles: suspend (SearchScope) -> List<String> = { symbolIndex.getIndexedFiles() },
 ) : NavigationService {
     // ========================================================================
     // Symbol Search - Merge provider and workspace matches
@@ -73,8 +74,7 @@ public class IndexedNavigationService(
         // Fallback: match indexed file names. This used to match symbol names and hand
         // back their files, so a file name that was not also a symbol found nothing.
         val matcher = CamelHumpMatcher(query)
-        return symbolIndex
-            .getIndexedFiles()
+        return usageFiles(scope)
             .mapNotNull { path -> matcher.matchingScore(path.substringAfterLast('/'))?.let { score -> path to score } }
             .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
             .take(limit)
@@ -229,7 +229,7 @@ public class IndexedNavigationService(
         val offset = offsetAt(filePath, position, source) ?: return null
         val word = declarationAt(filePath, offset)?.name ?: source?.wordAt(offset) ?: return null
         if (word.isEmpty()) return null
-        val declarations = symbolIndex.findByName(word).filter { it.name == word }
+        val declarations = symbolIndex.findByName(word, scope).filter { it.name == word }
         val declarationOffsets = declarations.map { it.filePath to it.offset }.toSet()
         val symbol =
             closestDeclaration(declarations, filePath)?.toNavigationTarget()
@@ -244,7 +244,7 @@ public class IndexedNavigationService(
             if (scope == SearchScope.FILE) {
                 listOf(filePath)
             } else {
-                listOf(filePath) + symbolIndex.getIndexedFiles().filter { it != filePath }.sorted()
+                listOf(filePath) + usageFiles(scope).filter { it != filePath }.sorted()
             }
 
         var remaining = MAX_FALLBACK_USAGES

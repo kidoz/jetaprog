@@ -81,6 +81,7 @@ import su.kidoz.jetaprog.app.navigation.EmbeddedServerDocumentSync
 import su.kidoz.jetaprog.app.navigation.IndexedSymbolLookup
 import su.kidoz.jetaprog.app.navigation.IndexedSymbolSearch
 import su.kidoz.jetaprog.app.navigation.KotlinIndexNavigationService
+import su.kidoz.jetaprog.app.navigation.ProjectSearchIndex
 import su.kidoz.jetaprog.app.navigation.SessionIndex
 import su.kidoz.jetaprog.app.navigation.WorkspaceSymbolIndexService
 import su.kidoz.jetaprog.app.navigation.monitorIndexPressure
@@ -440,6 +441,8 @@ public class ProjectSession(
     // Navigation
     // ========================================================================
 
+    internal val searchIndex = ProjectSearchIndex(fileSystem, projectPath)
+
     /**
      * Local Kotlin symbol index powering Go to Class/Symbol, file structure and
      * declaration navigation until a real language server is registered.
@@ -563,6 +566,35 @@ public class ProjectSession(
             }
         }
 
+    private suspend fun usageFiles(scope: SearchScope): List<String> =
+        withContext(Dispatchers.IO) {
+            val paths =
+                when (scope) {
+                    SearchScope.FILE -> {
+                        listOfNotNull(
+                            editorViewModel.state.value.activeTab
+                                ?.takeIf { it.library == null }
+                                ?.uri
+                                ?.value
+                                ?.filePath(),
+                        )
+                    }
+
+                    SearchScope.OPEN_FILES -> {
+                        openFilePaths()
+                    }
+
+                    else -> {
+                        searchIndex.files().map { it.path }
+                    }
+                }
+            paths.filter { path ->
+                workspaceSymbolIndexer.canIndex(path) &&
+                    !WorkspaceSymbolIndexService.isExcluded(projectPath, path) &&
+                    File(path).length() <= WorkspaceSymbolIndexService.MAX_INDEXED_FILE_BYTES
+            }
+        }
+
     private suspend fun prepareWorkspaceRead(path: String?) {
         if (path == null || workspaceSymbolIndexer.canIndex(path)) workspaceIndex.prepare(path)
     }
@@ -601,7 +633,7 @@ public class ProjectSession(
     private val navigationHistory = NavigationHistory()
 
     // Find Usages and rename share the searcher. Each scan keeps its own matches and limits.
-    private val kotlinProjectSearch = lazy { ProjectTextSearcher(fileSystem) }
+    private val kotlinProjectSearch = lazy { ProjectTextSearcher(fileSystem, index = searchIndex.text) }
     internal val kotlinSearchInitialized: Boolean get() = kotlinProjectSearch.isInitialized()
 
     /** One acceptance history for every editor in the project, saved with the workspace. */
@@ -625,6 +657,7 @@ public class ProjectSession(
                             fileSystem = fileSystem,
                             embeddedServerRegistry = embeddedServerRegistry,
                             workspacePath = projectPath,
+                            projectFiles = searchIndex::files,
                             // Lazy: the registry (and its LSP servers) spins up after navigation is built
                             languageRegistryProvider = { languageRegistry },
                             history = navigationHistory,
@@ -637,6 +670,7 @@ public class ProjectSession(
                     projectSearch = kotlinProjectSearch,
                     semanticAnalyzer = kotlinSemanticAnalyzer,
                     liveContent = ::openDocumentContent,
+                    openPaths = ::openFilePaths,
                 ),
             history = navigationHistory,
             fileContentProvider =
@@ -644,6 +678,7 @@ public class ProjectSession(
                     liveContent = ::openDocumentContent,
                     projectRoot = File(projectPath),
                 ),
+            usageFiles = ::usageFiles,
         )
 
     /** The editor's current text for [path] when it is open, so navigation sees unsaved edits. */
@@ -694,6 +729,10 @@ public class ProjectSession(
                 semanticAnalyzer = kotlinSemanticAnalyzer,
                 workspacePath = projectPath,
                 projectSearch = kotlinProjectSearch,
+                refresh = { path ->
+                    searchIndex.invalidate(path, membershipChanged = false)
+                    kotlinIndex.refresh(path)
+                },
             )
         }
     internal val renameService: KotlinRenameService by renameDelegate
@@ -1239,7 +1278,12 @@ public class ProjectSession(
     private var restoredReplaceHistory = emptyList<String>()
     private val textSearchDelegate =
         lazy {
-            TextSearchViewModel(projectPath = projectPath, fileSystem = fileSystem).apply {
+            TextSearchViewModel(
+                projectPath = projectPath,
+                fileSystem = fileSystem,
+                index = searchIndex.text,
+                onReplaced = ::reindexFile,
+            ).apply {
                 seedHistories(restoredSearchHistory, restoredReplaceHistory)
                 restoredSearchHistory = emptyList()
                 restoredReplaceHistory = emptyList()
@@ -1774,7 +1818,13 @@ public class ProjectSession(
                     idle to policy.indexHeapPercent
                 }.distinctUntilChanged()
                 .collectLatest { (idle, threshold) ->
-                    monitorIndexPressure(workspaceIndex, kotlinIndex, idleMinutes = idle, heapPercent = threshold)
+                    monitorIndexPressure(
+                        workspaceIndex,
+                        kotlinIndex,
+                        searchIndex,
+                        idleMinutes = idle,
+                        heapPercent = threshold,
+                    )
                 }
         }
         sessionScope.launch { observeAgentCheckEdits() }
@@ -1799,6 +1849,7 @@ public class ProjectSession(
      * each index ignores files it does not understand.
      */
     public fun reindexFile(path: String) {
+        searchIndex.invalidate(path, membershipChanged = false)
         if (WorkspaceSymbolIndexService.isExcluded(projectPath, path)) return
         sessionScope.launch { updateSymbolIndexes(path) }
     }
@@ -1938,6 +1989,7 @@ public class ProjectSession(
             editor = editorViewModel,
             refreshGit = gitViewModel::refreshIfIdle,
             debounceMillis = PROJECT_WATCH_REFRESH_DEBOUNCE_MS,
+            invalidate = searchIndex::onEvent,
         ) { event ->
             if (event.type == FileSystemEventType.RESCAN) {
                 kotlinIndex.rescan()
@@ -2353,7 +2405,8 @@ public class ProjectSession(
         databaseViewModel.dispose()
         debugger.dispose()
         embeddedServerRegistry.dispose()
-        sessionScope.cancel()
+        sessionScope.coroutineContext[Job]?.cancelAndJoin()
+        searchIndex.clear()
     }
 
     override fun dispose() {
@@ -2370,6 +2423,7 @@ public class ProjectSession(
         gradle.history.clear()
         debugger.dispose()
         sessionScope.cancel()
+        searchIndex.clear()
         kotlinSemanticAnalyzer.dispose()
         pythonConsoleCommandDisposable?.dispose()
         pythonConsoleCommandDisposable = null

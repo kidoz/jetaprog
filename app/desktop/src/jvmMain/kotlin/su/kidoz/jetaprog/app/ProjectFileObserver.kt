@@ -21,6 +21,7 @@ internal suspend fun observeProjectFiles(
     editor: EditorViewModel,
     refreshGit: () -> Unit,
     debounceMillis: Long,
+    invalidate: (FileSystemEvent) -> Unit = {},
     onFileEvent: suspend (FileSystemEvent) -> Unit,
 ): Unit =
     coroutineScope {
@@ -32,6 +33,7 @@ internal suspend fun observeProjectFiles(
                 .distinctUntilChanged()
                 .map { tabs -> tabs.mapTo(mutableSetOf()) { it.value.filePath() } }
         fileSystem.watchProject(projectPath, openFiles).collect { event ->
+            invalidate(event)
             if (event.type == FileSystemEventType.RESCAN) {
                 rescan?.cancel()
                 rescan =

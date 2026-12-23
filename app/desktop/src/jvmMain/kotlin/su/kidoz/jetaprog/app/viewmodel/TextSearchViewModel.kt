@@ -18,6 +18,7 @@ import su.kidoz.jetaprog.common.Disposable
 import su.kidoz.jetaprog.editor.search.FileReplaceStatus
 import su.kidoz.jetaprog.editor.search.FileTextMatches
 import su.kidoz.jetaprog.editor.search.ProjectReplacementPreview
+import su.kidoz.jetaprog.editor.search.ProjectTextIndex
 import su.kidoz.jetaprog.editor.search.ProjectTextReplacer
 import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
 import su.kidoz.jetaprog.editor.search.ReplacementMatch
@@ -92,8 +93,10 @@ public class TextSearchViewModel(
     private val projectPath: String,
     fileSystem: FileSystem,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    index: ProjectTextIndex? = null,
+    private val onReplaced: (String) -> Unit = {},
 ) : Disposable {
-    private val searcher = ProjectTextSearcher(fileSystem)
+    private val searcher = ProjectTextSearcher(fileSystem, index = index)
     private val replacer = ProjectTextReplacer(fileSystem)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var searchJob: Job? = null
@@ -248,6 +251,7 @@ public class TextSearchViewModel(
                             .filter { it.status == FileReplaceStatus.FAILED }
                             .associate { it.filePath to (it.error ?: "unknown error") },
                 )
+            summary.replacedPaths.forEach(onReplaced)
             _state.update { it.copy(isReplacing = false, replaceSummary = summary) }
             // Refresh the match list so it reflects the post-replace content.
             startSearch(debounced = false, preserveSummary = true)

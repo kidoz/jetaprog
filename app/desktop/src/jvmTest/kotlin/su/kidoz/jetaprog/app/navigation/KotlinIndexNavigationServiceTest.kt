@@ -8,6 +8,7 @@ import su.kidoz.jetaprog.editor.navigation.FindUsagesResult
 import su.kidoz.jetaprog.editor.navigation.NavigationService
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.NavigationTarget
+import su.kidoz.jetaprog.editor.navigation.SearchScope
 import su.kidoz.jetaprog.editor.navigation.UsageKind
 import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
 import su.kidoz.jetaprog.lsp.server.DefaultServerRegistry
@@ -232,6 +233,14 @@ class KotlinIndexNavigationServiceTest {
             val usages = assertNotNull(layered.findUsages(path, caret))
             assertTrue(search.isInitialized())
             assertTrue(usages.groups.any { it.fileName == "Main.kt" })
+        }
+
+    @Test
+    fun fileScopedUsagesStayInTheActiveDocument() =
+        runTest {
+            val file = File(projectDir, "Greeter.kt")
+            val result = service.findUsages(file.path, TextPosition(2, 6), SearchScope.FILE)
+            assertEquals(listOf(file.path), assertNotNull(result).groups.map { it.filePath })
         }
 
     @Test

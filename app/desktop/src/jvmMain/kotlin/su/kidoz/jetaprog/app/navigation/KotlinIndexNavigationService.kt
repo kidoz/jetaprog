@@ -24,6 +24,7 @@ import su.kidoz.jetaprog.editor.navigation.UsageInfo
 import su.kidoz.jetaprog.editor.navigation.UsageKind
 import su.kidoz.jetaprog.editor.search.FileTextMatches
 import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
+import su.kidoz.jetaprog.editor.search.TextSearchMatcher
 import su.kidoz.jetaprog.editor.search.TextSearchQuery
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.kotlin.KotlinNavigationProvider
@@ -61,6 +62,7 @@ public class KotlinIndexNavigationService internal constructor(
     private val semanticAnalyzer: KotlinSemanticAnalyzerProvider? = null,
     /** Text of a file as the editor currently holds it, or null when it is not open. */
     private val liveContent: (String) -> String? = { null },
+    private val openPaths: () -> List<String> = { emptyList() },
 ) : NavigationService {
     /** Creates a standalone navigation layer with its own on-demand usage search. */
     public constructor(
@@ -225,9 +227,11 @@ public class KotlinIndexNavigationService internal constructor(
         // both the fallback result and the candidate set for semantic resolution.
         val query = TextSearchQuery(query = identifier, caseSensitive = true, wholeWord = true)
         val textMatches =
-            textSearcher
-                .search(workspacePath, query, MAX_USAGE_RESULTS)
-                .filter { isKotlinFile(it.filePath) }
+            when (scope) {
+                SearchScope.FILE -> localUsages(listOf(filePath), query)
+                SearchScope.OPEN_FILES -> localUsages((listOf(filePath) + openPaths()).distinct(), query)
+                else -> textSearcher.search(workspacePath, query, MAX_USAGE_RESULTS, ::isKotlinFile, liveContent)
+            }
         if (textMatches.isEmpty()) return null
 
         val symbol =
@@ -241,9 +245,14 @@ public class KotlinIndexNavigationService internal constructor(
                     languageId = KOTLIN_LANGUAGE_ID,
                 )
 
-        val groups =
-            semanticUsages(filePath, content, position, identifier, textMatches.map { it.filePath })
-                ?: textUsages(identifier, textMatches)
+        // The display cap cannot prove that the semantic context is complete.
+        val resolved =
+            if (textMatches.sumOf { it.matches.size } < MAX_USAGE_RESULTS) {
+                semanticUsages(filePath, content, position, identifier, textMatches.map { it.filePath })
+            } else {
+                null
+            }
+        val groups = resolved ?: textUsages(identifier, textMatches)
 
         return FindUsagesResult(
             symbol = symbol,
@@ -251,6 +260,22 @@ public class KotlinIndexNavigationService internal constructor(
             totalCount = groups.sumOf { it.usages.size },
         )
     }
+
+    private suspend fun localUsages(
+        paths: List<String>,
+        query: TextSearchQuery,
+    ): List<FileTextMatches> =
+        buildList {
+            var remaining = MAX_USAGE_RESULTS
+            for (path in paths) {
+                if (remaining == 0) break
+                if (!isKotlinFile(path)) continue
+                val source = contentOf(path) ?: continue
+                val matches = TextSearchMatcher.matchesInText(source, query).take(remaining)
+                if (matches.isNotEmpty()) add(FileTextMatches(path, matches))
+                remaining -= matches.size
+            }
+        }
 
     /**
      * Resolves usages by binding, using [candidateFiles] (files that mention the
@@ -271,6 +296,14 @@ public class KotlinIndexNavigationService internal constructor(
     ): List<UsageGroup>? {
         val context = candidateFiles.filter { it != filePath }.distinct()
         if (context.size > MAX_SEMANTIC_CONTEXT_FILES) return null
+        // The analyzer loads context files from disk. Keep live matches if a sibling buffer differs.
+        if (context.any { path ->
+                val live = liveContent(path)
+                live != null && live != fileSystem.readText(path).getOrNull()
+            }
+        ) {
+            return null
+        }
         val analyzer = semanticAnalyzer?.forFile(filePath) ?: return null
 
         val offset = position.toOffset(content)

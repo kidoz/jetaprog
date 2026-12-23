@@ -48,6 +48,7 @@ import su.kidoz.jetaprog.lsp.protocol.TypeHierarchySupertypesParams
 import su.kidoz.jetaprog.lsp.protocol.WorkspaceSymbolParams
 import su.kidoz.jetaprog.lsp.server.EmbeddedLspServer
 import su.kidoz.jetaprog.lsp.server.EmbeddedServerRegistry
+import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.plugins.support.LanguageRegistry
 import java.io.File
@@ -91,6 +92,7 @@ public class DefaultNavigationService(
             position: TextPosition,
         ) -> NavigationTarget?
     )? = null,
+    private val projectFiles: suspend () -> List<FileEntry> = { ProjectSearchIndex(fileSystem, workspacePath).files() },
 ) : NavigationService {
     private val adapter = LspNavigationAdapter()
 
@@ -138,17 +140,30 @@ public class DefaultNavigationService(
         scope: SearchScope,
         limit: Int,
     ): List<NavigationSearchResult> {
-        if (query.isBlank()) return emptyList()
-
-        val results = mutableListOf<NavigationSearchResult>()
+        if (query.isBlank() || limit <= 0) return emptyList()
         val lowerQuery = query.lowercase()
-
-        // Recursively search for files matching the query
-        searchFilesRecursively(workspacePath, lowerQuery, results, limit)
-
-        return results
-            .sortedByDescending { it.score }
+        val searchable = searchableExtensions()
+        return projectFiles()
+            .asSequence()
+            .filter { !it.isHidden && it.name.lowercase().contains(lowerQuery) }
+            .filter { fileSystem.extension(it.path).lowercase() in searchable }
             .take(limit)
+            .map { entry ->
+                NavigationSearchResult(
+                    target =
+                        NavigationTarget(
+                            name = entry.name,
+                            qualifiedName = entry.path,
+                            kind = NavigationSymbolKind.FILE,
+                            filePath = entry.path,
+                            position = TextPosition(0, 0),
+                            languageId = detectLanguageId(entry.path),
+                        ),
+                    matchRanges = findMatchRanges(entry.name, lowerQuery),
+                    score = calculateMatchScore(entry.name, lowerQuery),
+                )
+            }.sortedByDescending { it.score }
+            .toList()
     }
 
     override suspend fun searchSymbols(
@@ -765,74 +780,6 @@ public class DefaultNavigationService(
     // ========================================================================
     // Search Helpers
     // ========================================================================
-
-    /**
-     * Recursively search for files matching a query.
-     */
-    private suspend fun searchFilesRecursively(
-        path: String,
-        query: String,
-        results: MutableList<NavigationSearchResult>,
-        limit: Int,
-    ) {
-        val searchable = searchableExtensions()
-        if (results.size >= limit) return
-
-        val entries = fileSystem.listDirectory(path).getOrNull() ?: return
-
-        for (entry in entries) {
-            if (results.size >= limit) break
-
-            // Skip hidden files and common non-source directories
-            if (entry.isHidden) continue
-            if (entry.isDirectory &&
-                entry.name in
-                listOf(
-                    "node_modules",
-                    ".git",
-                    ".gradle",
-                    "build",
-                    "out",
-                    ".idea",
-                    "target",
-                    "__pycache__",
-                    ".venv",
-                    "venv",
-                )
-            ) {
-                continue
-            }
-
-            if (entry.isDirectory) {
-                searchFilesRecursively(entry.path, query, results, limit)
-            } else if (entry.isFile) {
-                val ext = fileSystem.extension(entry.path).lowercase()
-                if (ext !in searchable) continue
-
-                val fileName = entry.name.lowercase()
-                if (fileName.contains(query)) {
-                    val matchRanges = findMatchRanges(entry.name, query)
-                    val score = calculateMatchScore(entry.name, query)
-
-                    results.add(
-                        NavigationSearchResult(
-                            target =
-                                NavigationTarget(
-                                    name = entry.name,
-                                    qualifiedName = entry.path,
-                                    kind = NavigationSymbolKind.FILE,
-                                    filePath = entry.path,
-                                    position = TextPosition(0, 0),
-                                    languageId = detectLanguageId(entry.path),
-                                ),
-                            matchRanges = matchRanges,
-                            score = score,
-                        ),
-                    )
-                }
-            }
-        }
-    }
 
     /**
      * Search symbols from an embedded server via `workspace/symbol`.

@@ -46,6 +46,15 @@ class KotlinRenameServiceTest {
             )
     }
 
+    @Test
+    fun renameRefusesOversizedContextEvenWhenOneFileConsumesTheDisplayBudget() =
+        runTest {
+            val origin = write("Origin.kt", "class Widget")
+            repeat(25) { write("Caller$it.kt", "// Widget\n".repeat(501)) }
+            val result = service.prepare(origin.path, TextPosition(0, 7), origin.readText())
+            assertTrue("25 files" in assertIs<RenamePreparation.Unavailable>(result).reason)
+        }
+
     @AfterTest
     fun tearDown() {
         analyzer.dispose()

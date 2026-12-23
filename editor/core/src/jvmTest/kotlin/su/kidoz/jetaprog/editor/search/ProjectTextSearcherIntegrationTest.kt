@@ -1,13 +1,17 @@
 package su.kidoz.jetaprog.editor.search
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -17,6 +21,99 @@ import kotlin.test.assertTrue
 class ProjectTextSearcherIntegrationTest {
     private val root: File = Files.createTempDirectory("jetaprog-search-it").toFile()
     private val searcher = ProjectTextSearcher(JvmFileSystem())
+
+    @Test
+    fun indexedAndPlainSearchAgreeAcrossPoliciesAndQueryModes() =
+        runTest {
+            write("src/main/kotlin/a/build/A.kt", "HELLO hello\r\nhelloworld\n🙂hello")
+            write("src/jvmTest/java/build/B.java", "hello\nhello")
+            write("build/generated.kt", "hello")
+            write("node_modules/src/main/kotlin/build/Fake.kt", "hello")
+            write("src/Other.kt", "Kelvin\nİndex\nΜῆνιν")
+            write("dist/file.txt", "hello")
+            val indexed = ProjectTextSearcher(JvmFileSystem(), index = ProjectTextIndex())
+            val queries =
+                listOf(
+                    TextSearchQuery("hello"),
+                    TextSearchQuery("HELLO", caseSensitive = true),
+                    TextSearchQuery("hello", wholeWord = true),
+                    TextSearchQuery("el"),
+                    TextSearchQuery("he.*o", regex = true),
+                    TextSearchQuery("kelvin"),
+                    TextSearchQuery("index"),
+                    TextSearchQuery("Μῆνιν"),
+                    TextSearchQuery("missing"),
+                )
+            for (cap in listOf(1, 1000)) {
+                for (query in queries) {
+                    assertEquals(searcher.search(root.path, query, cap), indexed.search(root.path, query, cap))
+                }
+            }
+            val paths = indexed.search(root.path, queries.first()).map { File(it.filePath).name }.toSet()
+            assertEquals(setOf("A.kt", "B.java", "file.txt"), paths)
+            val preview = ProjectTextReplacer(JvmFileSystem()).preview(root.path, queries.first(), "hi") { it }
+            assertEquals(paths, preview.files.map { File(it.path).name }.toSet())
+        }
+
+    @Test
+    fun repeatedMissesSkipReadsAndInvalidationRejectsLatePublication() =
+        runTest {
+            write("Main.kt", "oldName")
+            val file = root.resolve("Main.kt")
+            val before = Files.getLastModifiedTime(file.toPath())
+            val fs = JvmFileSystem()
+            val started = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            var reads = 0
+            val counting =
+                object : FileSystem by fs {
+                    override suspend fun readText(
+                        path: String,
+                        charset: String,
+                    ): Result<String> {
+                        val result = fs.readText(path, charset)
+                        reads++
+                        started.complete(Unit)
+                        resume.await()
+                        return result
+                    }
+                }
+            val index = ProjectTextIndex()
+            val indexed = ProjectTextSearcher(counting, index = index)
+            val query = TextSearchQuery("newName")
+            val older = async { indexed.search(root.path, query) }
+            started.await()
+            file.writeText("newName")
+            Files.setLastModifiedTime(file.toPath(), before)
+            index.invalidate(file.path)
+            resume.complete(Unit)
+            older.await()
+            assertEquals(1, indexed.search(root.path, query).size)
+            val absent = TextSearchQuery("absent")
+            assertTrue(indexed.search(root.path, absent).isEmpty())
+            assertEquals(2, reads)
+            index.clear()
+            indexed.search(root.path, absent)
+            assertEquals(3, reads)
+            val uncached = ProjectTextSearcher(counting, index = ProjectTextIndex(byteBudget = 0))
+            repeat(2) { uncached.search(root.path, absent) }
+            assertEquals(5, reads)
+        }
+
+    @Test
+    fun fileDiscoveryIsIndependentOfOccurrenceCountAndReportsIncompleteCoverage() =
+        runTest {
+            write("many.kt", "target()\n".repeat(501))
+            write("other.kt", "target()")
+            write("notes.txt", "target()")
+            val q = TextSearchQuery("target", caseSensitive = true, wholeWord = true)
+            val hits = searcher.matchingFiles(root.path, q, 25) { it.endsWith(".kt") }
+            assertTrue(hits.complete)
+            assertEquals(2, hits.paths.size)
+            assertFalse(searcher.matchingFiles(root.path, q, 2) { true }.complete)
+            val limited = ProjectTextSearcher(JvmFileSystem(), maxFileSizeBytes = 10)
+            assertFalse(limited.matchingFiles(root.path, q, 25) { it.endsWith(".kt") }.complete)
+        }
 
     @AfterTest
     fun tearDown() {

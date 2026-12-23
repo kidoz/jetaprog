@@ -4,6 +4,7 @@ import androidx.compose.ui.input.key.Key
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.runBlocking
@@ -544,6 +545,49 @@ class SessionFeaturesTest {
             val debugger = assertNotNull(session.debugger.current.value)
             val state = debugger.perform(DebugIntent.ToggleBreakpoint("main.py", 3))
             assertEquals(setOf(2, 3), state.breakpoints.map { it.line }.toSet())
+        }
+
+    @Test
+    fun watchedDirectoryMovesReconcileFileNamesAndBothSymbolStores() =
+        withProject({ root ->
+            val dir = root.resolve("src/main/kotlin/a/build").apply { mkdirs() }
+            dir.resolve("MovedJava.java").writeText("class MovedJava {}")
+            dir.resolve("MovedKotlin.kt").writeText("class MovedKotlin")
+            root
+        }) { session, root ->
+            val old = root.resolve("src/main/kotlin/a/build")
+            val moved = root.resolve("renamed")
+
+            suspend fun paths(): Set<String> = session.searchIndexedSymbols("Moved", 20).map { it.filePath }.toSet()
+
+            suspend fun files() =
+                session.navigationService
+                    .searchFiles("Moved")
+                    .map { it.target.filePath }
+                    .toSet()
+            val oldPaths = old.listFiles()!!.map { it.path }.toSet()
+            assertEquals(oldPaths, paths())
+            assertEquals(oldPaths, files())
+            assertTrue(old.renameTo(moved))
+            val newPaths = moved.listFiles()!!.map { it.path }.toSet()
+            withTimeout(10_000) {
+                while (paths() != newPaths || files() != newPaths) delay(50)
+            }
+            assertTrue(moved.deleteRecursively())
+            withTimeout(10_000) {
+                while (paths().isNotEmpty() || files().isNotEmpty()) delay(50)
+            }
+        }
+
+    @Test
+    fun genericReferencesIncludeFilesWithoutDeclarations() =
+        withProject({ root ->
+            root.resolve("A.java").writeText("class Widget {}")
+            root.resolve("Use.java").writeText("Widget.run();")
+            root
+        }) { session, root ->
+            val usages = session.navigationService.findUsages(root.resolve("A.java").path, TextPosition(0, 7))
+            assertTrue(assertNotNull(usages).groups.any { it.fileName == "Use.java" })
         }
 
     private fun withProject(
