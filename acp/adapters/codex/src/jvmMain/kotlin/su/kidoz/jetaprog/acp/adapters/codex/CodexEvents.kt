@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import su.kidoz.jetaprog.acp.adapters.common.string
 import su.kidoz.jetaprog.acp.agent.AcpAgentSession
 import su.kidoz.jetaprog.acp.protocol.ContentBlock
+import su.kidoz.jetaprog.acp.protocol.PlanEntry
 import su.kidoz.jetaprog.acp.protocol.SessionUpdate
 import su.kidoz.jetaprog.acp.protocol.StopReason
 import su.kidoz.jetaprog.acp.protocol.ToolCallLocation
@@ -36,6 +37,18 @@ internal class CodexTurn(
         if (id.await() != incoming) return
         try {
             when (method) {
+                "turn/plan/updated" -> {
+                    events.plan(data)
+                }
+
+                "thread/tokenUsage/updated" -> {
+                    events.usage(data)
+                }
+
+                "item/reasoning/summaryTextDelta" -> {
+                    events.summary(data)
+                }
+
                 "item/agentMessage/delta" -> {
                     events.delta(data)
                 }
@@ -81,6 +94,31 @@ internal class CodexEvents(
     private val started = mutableSetOf<String>()
     val edits = ConcurrentHashMap<String, JsonObject>()
 
+    suspend fun plan(data: JsonObject) {
+        val steps = data["plan"] as? JsonArray ?: return
+        val entries =
+            steps.mapNotNull { value ->
+                val step = value as? JsonObject ?: return@mapNotNull null
+                val content = step.string("step") ?: return@mapNotNull null
+                val status = step.string("status")
+                PlanEntry(content, status = if (status == "inProgress") "in_progress" else status)
+            }
+        session.update(SessionUpdate.Plan(entries))
+    }
+
+    suspend fun usage(data: JsonObject) {
+        val usage = data["tokenUsage"] as? JsonObject ?: return
+        val size = usage.string("modelContextWindow")?.toLongOrNull()?.takeIf { it > 0 } ?: return
+        val last = usage["last"] as? JsonObject ?: return
+        val used = last.string("totalTokens")?.toLongOrNull()?.takeIf { it >= 0 } ?: return
+        session.update(SessionUpdate.UsageUpdate(size, used))
+    }
+
+    suspend fun summary(data: JsonObject) {
+        val text = data.string("delta")?.takeIf { it.isNotEmpty() } ?: return
+        session.update(SessionUpdate.AgentThoughtChunk(ContentBlock.Text(text)))
+    }
+
     suspend fun delta(data: JsonObject) {
         val text = data.string("delta") ?: return
         val id = requireNotNull(data.string("itemId"))
@@ -101,7 +139,10 @@ internal class CodexEvents(
     }
 
     suspend fun complete(item: JsonObject) {
-        if (item.string("type") == "agentMessage") {
+        if (item.string("type") == "contextCompaction") {
+            val id = item.string("id") ?: return
+            session.update(SessionUpdate.CompactionUpdate(id, "completed"))
+        } else if (item.string("type") == "agentMessage") {
             val id = requireNotNull(item.string("id"))
             val text = item.string("text").orEmpty()
             val sent = streamed.remove(id)?.toString().orEmpty()

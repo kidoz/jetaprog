@@ -120,7 +120,7 @@ internal class CodexAdapter(
                 AgentCapabilities(
                     loadSession = true,
                     mcpCapabilities = McpCapabilities(http = true),
-                    promptCapabilities = PromptCapabilities(image = true),
+                    promptCapabilities = PromptCapabilities(image = true, embeddedContext = true),
                     sessionCapabilities =
                         AgentSessionCapabilities(
                             list = SessionFeatureCapability,

@@ -18,6 +18,7 @@ import su.kidoz.jetaprog.acp.client.AcpClientHandler
 import su.kidoz.jetaprog.acp.protocol.AcpRequestException
 import su.kidoz.jetaprog.acp.protocol.AcpTransport
 import su.kidoz.jetaprog.acp.protocol.ClientCapabilities
+import su.kidoz.jetaprog.acp.protocol.ClientSessionCapabilities
 import su.kidoz.jetaprog.acp.protocol.ContentBlock
 import su.kidoz.jetaprog.acp.protocol.CreateElicitationRequest
 import su.kidoz.jetaprog.acp.protocol.CreateElicitationResponse
@@ -82,6 +83,28 @@ class CodexAdapterTest {
                     .joinToString("") { (it.content as ContentBlock.Text).text },
             )
             assertEquals(1, wire.forms)
+        }
+
+    @Test
+    fun forwardsPlanSummaryCompactionAndCurrentContextUsage() =
+        exercise { client, wire ->
+            val id = client.newSession(wire.cwd).sessionId
+            val result = async { client.promptText(id, "plan") }
+            wire.turn.await()
+            wire.event("turn/plan/updated", """"plan":[{"step":"Test","status":"inProgress"}]""")
+            wire.event("item/reasoning/summaryTextDelta", """"delta":"Checking tests"""")
+            wire.event("item/completed", """"item":{"type":"contextCompaction","id":"c"}""")
+            wire.event("thread/tokenUsage/updated", """"tokenUsage":{"modelContextWindow":null}""")
+            val usage = """{"modelContextWindow":1000,"last":{"totalTokens":43},"total":{"totalTokens":2345}}"""
+            wire.event("thread/tokenUsage/updated", """"tokenUsage":$usage""")
+            wire.finish("completed")
+            assertEquals(StopReason.END_TURN, result.await().stopReason)
+            val plan = wire.updates.filterIsInstance<SessionUpdate.Plan>().single()
+            assertEquals("in_progress", plan.entries.single().status)
+            assertEquals(SessionUpdate.AgentThoughtChunk(ContentBlock.Text("Checking tests")), wire.updates[1])
+            assertEquals(SessionUpdate.CompactionUpdate("c", "completed"), wire.updates[2])
+            assertEquals(SessionUpdate.UsageUpdate(1000, 43), wire.updates.last())
+            assertEquals(4, wire.updates.size)
         }
 
     @Test
@@ -189,7 +212,10 @@ class CodexAdapterTest {
                     AcpClient(
                         local,
                         this,
-                        ClientCapabilities(elicitation = ElicitationCapabilities(form = SessionFeatureCapability)),
+                        ClientCapabilities(
+                            elicitation = ElicitationCapabilities(form = SessionFeatureCapability),
+                            session = ClientSessionCapabilities(compaction = SessionFeatureCapability),
+                        ),
                         handler = wire,
                     )
                 try {
