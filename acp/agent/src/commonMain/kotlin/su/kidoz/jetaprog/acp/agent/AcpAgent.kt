@@ -46,6 +46,11 @@ public interface AcpAgent {
      */
     public suspend fun newSession(request: NewSessionRequest): NewSessionResponse
 
+    /** Publishes initial session updates, such as commands, before the new session response. */
+    public suspend fun sessionCreated(session: AcpAgentSession) {
+        // Most agents have no initial updates.
+    }
+
     /**
      * Loads a previously created session. The default rejects the request.
      */

@@ -92,6 +92,7 @@ public class AcpAgentServer(
 
             AcpMethod.SESSION_NEW -> {
                 val response = agent.newSession(decode(NewSessionRequest.serializer(), params))
+                agent.sessionCreated(AcpAgentSession(response.sessionId, connection, json, clientCapabilities.value))
                 encode(
                     NewSessionResponse.serializer(),
                     response.copy(configOptions = response.configOptions?.forClient(clientCapabilities.value)),
