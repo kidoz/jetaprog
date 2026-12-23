@@ -16,9 +16,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcError
@@ -37,6 +38,8 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
 
+private const val MAX_FRAME_BYTES = 64 * 1024 * 1024
+private const val MAX_HEADER_BYTES = 8192
 private val logger = KotlinLogging.logger {}
 
 private val json =
@@ -59,18 +62,20 @@ private val json =
  *   block carries no `Content-Length`.
  */
 internal fun readLspMessage(input: InputStream): JsonRpcMessage? {
-    val headers = readHeaders(input) ?: return null
-    val contentLength =
-        headers["Content-Length"]?.toIntOrNull()
-            ?: throw IllegalStateException("Missing Content-Length header")
-
-    val body = input.readNBytes(contentLength)
-    if (body.size < contentLength) throw IllegalStateException("Unexpected end of stream")
-
-    val content = String(body, StandardCharsets.UTF_8)
-    logger.debug { "Received: $content" }
-
-    return parseMessage(content)
+    while (true) {
+        val headers = readHeaders(input) ?: return null
+        val length = headers["content-length"]?.toIntOrNull() ?: error("Missing Content-Length header")
+        check(length in 0..MAX_FRAME_BYTES) { "Invalid LSP frame length: $length" }
+        val body = input.readNBytes(length)
+        check(body.size == length) { "Unexpected end of stream" }
+        try {
+            return parseMessage(String(body, StandardCharsets.UTF_8))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            logger.warn { "Ignoring malformed LSP message (${failure::class.simpleName})" }
+        }
+    }
 }
 
 /**
@@ -80,13 +85,17 @@ internal fun readLspMessage(input: InputStream): JsonRpcMessage? {
  */
 private fun readHeaders(input: InputStream): Map<String, String>? {
     val headers = mutableMapOf<String, String>()
+    var size = 0
     while (true) {
         val line = readHeaderLine(input) ?: return null
+        size += line.length + 2
+        check(size <= MAX_HEADER_BYTES) { "Oversized LSP headers" }
         if (line.isEmpty()) return headers
 
         val colonIndex = line.indexOf(':')
         if (colonIndex > 0) {
-            val key = line.substring(0, colonIndex).trim()
+            val key = line.substring(0, colonIndex).trim().lowercase()
+            check(key != "content-length" || key !in headers) { "Duplicate Content-Length" }
             val value = line.substring(colonIndex + 1).trim()
             headers[key] = value
         }
@@ -102,6 +111,7 @@ private fun readHeaders(input: InputStream): Map<String, String>? {
 private fun readHeaderLine(input: InputStream): String? {
     val line = ByteArrayOutputStream()
     while (true) {
+        check(line.size() < MAX_HEADER_BYTES) { "Oversized LSP header" }
         val byte = input.read()
         when (byte) {
             -1 -> return null
@@ -118,7 +128,8 @@ private fun parseMessage(content: String): JsonRpcMessage {
     return when {
         // Response (has id but no method)
         jsonObject.containsKey("id") && !jsonObject.containsKey("method") -> {
-            val id = jsonObject["id"]!!.jsonPrimitive.int
+            val id = jsonObject.getValue("id").jsonPrimitive
+            require(id.isString || id.intOrNull != null || id is JsonNull)
             val result = jsonObject["result"]
             val error =
                 jsonObject["error"]?.let { errorJson ->
@@ -129,7 +140,8 @@ private fun parseMessage(content: String): JsonRpcMessage {
 
         // Request (has id and method)
         jsonObject.containsKey("id") && jsonObject.containsKey("method") -> {
-            val id = jsonObject["id"]!!.jsonPrimitive.int
+            val id = jsonObject.getValue("id").jsonPrimitive
+            require(id.isString || id.intOrNull != null)
             val method = jsonObject["method"]!!.jsonPrimitive.content
             val params = jsonObject["params"]
             JsonRpcRequest(id, method, params)
@@ -292,7 +304,7 @@ public class StdioTransport(
                     JsonObject(
                         buildMap {
                             put("jsonrpc", JsonPrimitive("2.0"))
-                            put("id", JsonPrimitive(message.id))
+                            put("id", message.id)
                             put("method", JsonPrimitive(message.method))
                             message.params?.let { put("params", it) }
                         },
@@ -303,7 +315,7 @@ public class StdioTransport(
                     JsonObject(
                         buildMap {
                             put("jsonrpc", JsonPrimitive("2.0"))
-                            put("id", JsonPrimitive(message.id))
+                            put("id", message.id)
                             message.result?.let { put("result", it) }
                             message.error?.let { errorObj ->
                                 put(
@@ -338,9 +350,10 @@ public class StdioTransport(
 
         withContext(Dispatchers.IO) {
             try {
+                // Stop the server before closing streams whose readers can be blocked on it.
+                process?.destroyForcibly()
                 writer?.close()
                 input?.close()
-                process?.destroyForcibly()
             } catch (e: Exception) {
                 logger.error(e) { "Error closing transport" }
             }

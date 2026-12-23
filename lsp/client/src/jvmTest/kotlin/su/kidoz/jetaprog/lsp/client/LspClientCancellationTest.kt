@@ -59,7 +59,7 @@ class LspClientCancellationTest {
 
             val job = launch { client.completion(params) }
             while (transport.sent.isEmpty()) yield()
-            val requestId = (transport.sent.single() as JsonRpcRequest).id
+            val requestId = (transport.sent.single() as JsonRpcRequest).id.int
 
             job.cancelAndJoin()
 
@@ -79,7 +79,7 @@ class LspClientCancellationTest {
             val result = client.completion(params)
 
             assertNull(result)
-            val requestId = (transport.sent.first() as JsonRpcRequest).id
+            val requestId = (transport.sent.first() as JsonRpcRequest).id.int
             assertEquals(listOf(requestId), transport.cancelNotifications())
         }
 }

@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.lsp.protocol
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * JSON-RPC message base.
@@ -19,10 +20,13 @@ public sealed interface JsonRpcMessage {
 @Serializable
 @SerialName("request")
 public data class JsonRpcRequest(
-    val id: Int,
+    val id: JsonPrimitive,
     val method: String,
     val params: JsonElement? = null,
-) : JsonRpcMessage
+) : JsonRpcMessage {
+    /** Construct a locally numbered request. */
+    public constructor(id: Int, method: String, params: JsonElement? = null) : this(JsonPrimitive(id), method, params)
+}
 
 /**
  * JSON-RPC Response.
@@ -30,10 +34,17 @@ public data class JsonRpcRequest(
 @Serializable
 @SerialName("response")
 public data class JsonRpcResponse(
-    val id: Int,
+    val id: JsonPrimitive,
     val result: JsonElement? = null,
     val error: JsonRpcError? = null,
-) : JsonRpcMessage
+) : JsonRpcMessage {
+    /** Respond to a numeric request. */
+    public constructor(
+        id: Int,
+        result: JsonElement? = null,
+        error: JsonRpcError? = null,
+    ) : this(JsonPrimitive(id), result, error)
+}
 
 /**
  * JSON-RPC Notification.

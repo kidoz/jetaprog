@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.lsp.client
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import su.kidoz.jetaprog.lsp.client.transport.LspTransport
 import su.kidoz.jetaprog.lsp.protocol.ApplyWorkspaceEditParams
 import su.kidoz.jetaprog.lsp.protocol.ApplyWorkspaceEditResult
@@ -174,6 +176,7 @@ public class LspClient(
     private val openVersions = mutableMapOf<String, Int>()
     private val pendingDiagnostics = mutableMapOf<String, Job>()
     private var requestId = 0
+    private val logger = KotlinLogging.logger {}
     private val pendingRequests = mutableMapOf<Int, CompletableDeferred<JsonElement?>>()
 
     private var _serverCapabilities: ServerCapabilities? = null
@@ -219,8 +222,15 @@ public class LspClient(
         // one run into its timeout.
         transport.incoming
             .catch { cause -> onTransportFailed(cause) }
-            .onEach { handleMessage(it) }
-            .launchIn(scope)
+            .onEach { message ->
+                try {
+                    handleMessage(message)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    logger.warn { "Ignoring invalid LSP payload (${failure::class.simpleName})" }
+                }
+            }.launchIn(scope)
 
         // Send initialize request
         val result = initialize()
@@ -369,7 +379,10 @@ public class LspClient(
     }
 
     private suspend fun handleResponse(response: JsonRpcResponse) {
-        val deferred = mutex.withLock { pendingRequests.remove(response.id) }
+        // This client issues numeric IDs only. A server string such as "1" is a different ID.
+        if (response.id.isString) return
+        val id = response.id.intOrNull ?: return
+        val deferred = mutex.withLock { pendingRequests.remove(id) }
         if (deferred != null) {
             val error = response.error
             if (error != null) {

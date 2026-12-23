@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.lsp.client.transport
 
+import kotlinx.serialization.json.int
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcNotification
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcResponse
 import java.io.ByteArrayInputStream
@@ -17,6 +18,20 @@ import kotlin.test.assertTrue
  */
 class LspMessageFramingTest {
     @Test
+    fun acceptsStringAndNullIdsAndSkipsInvalidBodies() {
+        val message = """{"jsonrpc":"2.0","id":"abc","method":"workspace/configuration"}"""
+        val lower = "content-length: ${message.length}\r\n\r\n$message".encodeToByteArray()
+        val input =
+            ByteArrayInputStream(
+                lower + frame("invalid") +
+                    frame("""{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"invalid"}}"""),
+            )
+        val request = readLspMessage(input) as su.kidoz.jetaprog.lsp.protocol.JsonRpcRequest
+        assertEquals("\"abc\"", request.id.toString())
+        assertEquals("null", (readLspMessage(input) as JsonRpcResponse).id.toString())
+    }
+
+    @Test
     fun aMultiByteFrameLeavesTheNextFrameIntact() {
         val hover =
             """{"jsonrpc":"2.0","id":3,"result":{"contents":{"kind":"markdown","value":"### function `add`\n→ `int`"}}}"""
@@ -27,7 +42,7 @@ class LspMessageFramingTest {
         val first = readLspMessage(input)
         val second = readLspMessage(input)
 
-        assertEquals(3, (first as JsonRpcResponse).id)
+        assertEquals(3, (first as JsonRpcResponse).id.int)
         assertTrue('→' in first.result.toString(), "the body was not decoded as UTF-8")
         assertEquals("textDocument/publishDiagnostics", (second as JsonRpcNotification).method)
         assertNull(readLspMessage(input), "expected the end of the stream")
@@ -38,7 +53,7 @@ class LspMessageFramingTest {
         // 𝄞 (U+1D11E) is four UTF-8 bytes and two UTF-16 units.
         val input = ByteArrayInputStream(frame("""{"jsonrpc":"2.0","id":7,"result":"𝄞"}"""))
 
-        assertEquals(7, (readLspMessage(input) as JsonRpcResponse).id)
+        assertEquals(7, (readLspMessage(input) as JsonRpcResponse).id.int)
     }
 
     @Test
