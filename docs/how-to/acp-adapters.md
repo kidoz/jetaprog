@@ -37,12 +37,15 @@ checkout. Grok 2.0.25 supports loading sessions and omits provider deletion.
 
 ## ZCode Desktop
 
-1. Install ZCode Desktop and set up a provider and default model there.
+1. Install ZCode Desktop. In **Settings → Model settings**, configure a
+   provider available to the CLI app server. Desktop OAuth sign-in alone
+   leaves the model list empty in the tested version.
 2. Open the agent menu in JetaProg. Select **ZCode**. The detail line shows
    **ZCode Desktop** with the executable path or **ZCode CLI** for a separate CLI.
 3. Start a chat or choose **History → ZCode** to resume a saved conversation
    for the current checkout. Change **Model** or **Reasoning effort** between
-   turns. The available choices come from ZCode.
+   turns in **Session settings**. If ZCode lists models without selecting
+   one, choose a model there before sending a prompt.
 
 On macOS, JetaProg checks `/Applications` and your personal `Applications`
 folder. With ZCode Desktop 4.2.1 on Apple silicon, the app provides its own
@@ -73,9 +76,19 @@ Windows. These locations depend on the installer.
 | `JETAPROG_ZCODE_ADAPTER=native` | Prefer the `zcode` command on `PATH` when `ZCODE_BIN` is unset. |
 
 Restart JetaProg after changing environment variables. A standalone JS entry
-needs Node.js and its matching provider configuration. If a provider requires
-an authorization header from the ZCode window, choose a provider supported by
-the CLI. JetaProg does not copy account credentials from Desktop.
+needs Node.js and its matching provider configuration.
+
+### When ZCode reports no models
+
+The adapter asks ZCode to refresh its provider registry before creating or
+resuming a chat. After adding a provider, start a new chat. An existing chat
+can retain the model list it received when it opened. Older servers without
+registry refresh may require restarting JetaProg.
+
+A provider that requires authorization headers from the Desktop window
+cannot use that login in the separate app server. Choose a CLI-compatible
+provider in [ZCode Model settings](https://zcode.z.ai/en/docs/configuration).
+JetaProg does not read or forward Desktop account credentials.
 
 ### Using a ZCode chat
 

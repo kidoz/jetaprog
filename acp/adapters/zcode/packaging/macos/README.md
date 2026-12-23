@@ -16,6 +16,10 @@ macOS arm64 was tested. The launcher prefers ZCode Helper so the CLI and
 its MCP tools stay out of the Dock. It falls back to the main executable
 in Node mode if the helper is unavailable.
 
+The app server refreshes its providers when a session opens. Start a new
+chat after adding a provider. Desktop OAuth sign-in alone does not supply
+models to the separate app server in the tested version.
+
 The adapter requires Build mode and forwards approval prompts to your client.
 ZCode's own rules can already authorize actions. Use trusted checkouts.
 Store credentials only in your provider. Desktop-only credentials, live GUI

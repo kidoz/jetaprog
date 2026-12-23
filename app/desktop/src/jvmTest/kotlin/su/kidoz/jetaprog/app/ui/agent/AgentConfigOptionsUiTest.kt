@@ -92,6 +92,32 @@ class AgentConfigOptionsUiTest {
     }
 
     @Test
+    fun modelWithoutASelectionRemainsSelectableInBothThemes() {
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                val intents = mutableListOf<AgentIntent>()
+                val choices = listOf(AgentConfigValue("team/text", "Text"))
+                val option = AgentConfigOption("model", "Model", "", choices, category = "model")
+                val state = AgentUiState(connection = AgentConnection.CONNECTED, configOptions = listOf(option))
+                setContent {
+                    JetaProgTheme(darkTheme = dark) {
+                        AgentSurfaceContent(state, { intents += it }, showRail = false)
+                    }
+                }
+                onNodeWithText("No model selected").assertIsDisplayed()
+                onNodeWithContentDescription("Session settings").performClick()
+                onAllNodes(isRoot())[1].saveUiArtifacts("agent-model-unselected-$dark")
+                onNodeWithContentDescription("Model: No model selected").performClick()
+                onNodeWithText("Text").performClick()
+                assertEquals(
+                    listOf(AgentIntent.SetConfigOption("model", "team/text")),
+                    intents.filterIsInstance<AgentIntent.SetConfigOption>(),
+                )
+            }
+        }
+    }
+
+    @Test
     fun agentConfigurationReplacesLegacyControlsAndExposesGroupedKeyboardChoices() {
         for (dark in listOf(true, false)) {
             runComposeUiTest {

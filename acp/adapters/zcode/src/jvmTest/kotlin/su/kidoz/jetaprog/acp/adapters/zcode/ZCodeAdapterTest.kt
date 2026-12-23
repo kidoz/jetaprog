@@ -83,6 +83,59 @@ class ZCodeAdapterTest {
         }
 
     @Test
+    fun keepsUnselectedModelsAvailableAndWaitsForExplicitSelection() =
+        exercise { client, root, handler ->
+            File(root, "models").createNewFile()
+            File(root, "unselected").createNewFile()
+            val created = client.newSession(root.path)
+            val id = created.sessionId
+            assertEquals("", created.models?.currentModelId)
+            assertEquals(listOf("team/text", "team/vision"), created.models?.availableModels?.map { it.modelId })
+            assertEquals(listOf("mode", "model"), created.configOptions?.map { it.id })
+            val error = assertFailsWith<AcpRequestException> { client.promptText(id, "never send") }
+            assertTrue(error.message.contains("Select a ZCode model"))
+            assertTrue(handler.updates.any { it is SessionUpdate.Notice })
+            assertFalse(File(root, "sent").exists())
+            assertFailsWith<AcpRequestException> { client.setModel(id, "") }
+            val options = client.setConfigOption(id, "model", "team/vision").configOptions
+            assertEquals(JsonPrimitive("team/vision"), options.single { it.id == "model" }.currentValue)
+            assertEquals(StopReason.END_TURN, client.promptText(id, "deny").stopReason)
+        }
+
+    @Test
+    fun reportsEmptyRegistryBeforeSendingAndRefreshesProvidersWhenResuming() =
+        exercise { client, root, handler ->
+            File(root, "empty").createNewFile()
+            val id = client.newSession(root.path).sessionId
+            val error = assertFailsWith<AcpRequestException> { client.promptText(id, "never send") }
+            assertTrue(error.message.contains("CLI-compatible provider"))
+            assertEquals(
+                error.message,
+                handler.updates
+                    .filterIsInstance<SessionUpdate.Notice>()
+                    .single()
+                    .description,
+            )
+            assertFalse(File(root, "sent").exists())
+            File(root, "models").createNewFile()
+            val loaded = client.loadSession(id, root.path)
+            assertEquals("team/text", loaded.models?.currentModelId)
+            assertEquals(StopReason.END_TURN, client.promptText(id, "deny").stopReason)
+        }
+
+    @Test
+    fun handlesOlderServersAndSeparatesAuthenticationFromConfigurationErrors() =
+        exercise { client, root, _ ->
+            File(root, "legacy").createNewFile()
+            val id = client.newSession(root.path).sessionId
+            val config = assertFailsWith<AcpRequestException> { client.promptText(id, "CONFIGURATION_ERROR") }
+            assertTrue(config.message.contains("Model settings"))
+            val auth = assertFailsWith<AcpRequestException> { client.promptText(id, "AUTHENTICATION_ERROR") }
+            assertTrue(auth.message.contains("authentication failed"))
+            assertFalse(auth.message.contains("sensitive"))
+        }
+
+    @Test
     fun routesCompactToNativeMethodAndPublishesProgress() =
         exercise { client, root, handler ->
             File(root, "models").createNewFile()
@@ -156,7 +209,8 @@ class ZCodeAdapterTest {
                 val transport = openZCodeAdapter(StdioAgentConfig(command, root.path))
                 val handler = Decisions()
                 val form = ElicitationCapabilities(form = SessionFeatureCapability)
-                val session = ClientSessionCapabilities(compaction = SessionFeatureCapability)
+                val session =
+                    ClientSessionCapabilities(compaction = SessionFeatureCapability, notices = SessionFeatureCapability)
                 val capabilities = ClientCapabilities(elicitation = form, session = session)
                 val client = AcpClient(transport, this, capabilities = capabilities, handler = handler)
                 try {
@@ -205,6 +259,7 @@ private object ZCodeFixture {
     private val cwd = JsonPrimitive(File(".").canonicalPath)
     private val info = """{"sessionId":"s","workspace":{"workspacePath":$cwd}}"""
     private const val PROTOCOL = """{"name":"ZCode Protocol","version":1}"""
+    private var refreshed = false
     private var subscribed = false
     private var model = "text"
     private var effort = "high"
@@ -212,7 +267,10 @@ private object ZCodeFixture {
     private fun settings(full: Boolean): String {
         val mode = if (File("drift").exists()) "guarded" else "build"
         val permissions = """"permission":{"mode":"$mode"},"mode":{"current":"build"}"""
-        if (!File("models").exists()) return """{$permissions}"""
+        if (!File("models").exists()) {
+            if (File("empty").exists()) return """{$permissions,"model":{"available":[]}}"""
+            return """{$permissions}"""
+        }
 
         fun ref(name: String) = """{"providerId":"team","modelId":"$name"}"""
         val entries =
@@ -221,7 +279,13 @@ private object ZCodeFixture {
                 val reasoning = """{"levels":[{"value":"high"}],"defaultLevel":"high"}"""
                 """{"ref":${ref(name)},"properties":$formats,"reasoning":$reasoning}"""
             }
-        val models = """"model":{"current":${ref(model)},"available":[$entries]}"""
+        val models =
+            if (File("unselected").exists()) {
+                val choices = if (full) entries else ""
+                """"model":{"available":[$choices]}"""
+            } else {
+                """"model":{"current":${ref(model)},"available":[$entries]}"""
+            }
         val thought = """{"available":[{"value":"high"},{"value":"low"}],"current":"$effort"}"""
         return """{$permissions,$models,"thoughtLevel":$thought}"""
     }
@@ -243,12 +307,27 @@ private object ZCodeFixture {
 
             fun reply(body: String) = println("""{"id":$id,"result":$body}""")
             when (request.string("method")) {
+                "provider/refreshRegistry" -> {
+                    check(params.string("reason") == "session-open")
+                    refreshed = true
+                    if (File("legacy").exists()) {
+                        println("""{"id":$id,"error":{"code":-32601,"message":"Unknown method"}}""")
+                    } else {
+                        reply("""{"refreshed":true}""")
+                    }
+                }
+
                 "session/list" -> {
+                    check(!refreshed)
                     val other = """{"sessionId":"foreign","workspace":{"workspacePath":"/other"}}"""
                     reply("""{"sessions":[$info,$other]}""")
                 }
 
                 "session/create", "session/read", "session/resume" -> {
+                    if (request.string("method") != "session/read") {
+                        check(refreshed)
+                        refreshed = false
+                    }
                     if (request.string("method") == "session/create") {
                         check(params.string("mode") == "build")
                         if ("mcpServers" in params) check(params.toString().contains("http://localhost/mcp"))
@@ -271,6 +350,7 @@ private object ZCodeFixture {
                     val ref = params.obj("model")
                     if (ref != null) {
                         check(ref.string("providerId") == "team")
+                        File("unselected").delete()
                         model = requireNotNull(ref.string("modelId"))
                         effort = requireNotNull(ref.obj("options")?.string("reasoningLevel"))
                     } else {
@@ -301,6 +381,11 @@ private object ZCodeFixture {
                     reply("""{"sessionId":"s","accepted":true}""")
                     val text = params.string("content")
                     if (text == "exit") return
+                    if (text == "CONFIGURATION_ERROR" || text == "AUTHENTICATION_ERROR") {
+                        event("turn.started", 1, "{}")
+                        event("turn.failed", 2, """{"error":{"code":"$text","message":"sensitive"}}""")
+                        continue
+                    }
                     if (text == "picture") {
                         val image = params.objects("attachments").single()
                         check(image.string("dataBase64") == "aW1hZ2U=" && "localPath" !in image)

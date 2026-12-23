@@ -146,10 +146,20 @@ internal class ZCodeTurn(
 
             type == "turn.failed" || outcome in setOf("error", "failed") -> {
                 val code = payload.obj("error")?.string("code")
-                if (code == "CONFIGURATION_ERROR" || code == "AUTHENTICATION_ERROR") {
-                    fail("Sign in and select a model in ZCode before continuing.")
-                } else {
-                    fail("ZCode could not complete the turn. Check the provider configuration.")
+                when (code) {
+                    "AUTHENTICATION_ERROR" -> {
+                        fail(
+                            "ZCode authentication failed. Check the selected provider's credentials.",
+                        )
+                    }
+
+                    "CONFIGURATION_ERROR" -> {
+                        fail("Check the selected provider and model in ZCode Model settings.")
+                    }
+
+                    else -> {
+                        fail("ZCode could not complete the turn. Check the provider configuration.")
+                    }
                 }
             }
 

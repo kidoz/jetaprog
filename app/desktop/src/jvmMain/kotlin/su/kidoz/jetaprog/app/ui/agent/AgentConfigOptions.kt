@@ -74,6 +74,11 @@ public data class AgentConfigOption(
     val booleanValue: Boolean? = null,
 )
 
+internal fun AgentConfigOption.displayValue(): String =
+    booleanValue?.let { if (it) "On" else "Off" }
+        ?: values.firstOrNull { it.value == currentValue }?.name
+        ?: if (category == "model" && currentValue.isBlank()) "No model selected" else currentValue
+
 private val configJson = Json { ignoreUnknownKeys = true }
 
 /** Unsupported types are ignored without losing the rest of the configuration. */
@@ -139,10 +144,7 @@ internal fun AgentConfigMenu(
                     modifier = Modifier.padding(Spacing.sm.dp),
                 )
                 options.forEach { option ->
-                    val current =
-                        option.booleanValue?.let { if (it) "On" else "Off" }
-                            ?: option.values.firstOrNull { it.value == option.currentValue }?.name
-                            ?: option.currentValue
+                    val current = option.displayValue()
                     PopupListRow(
                         selected = false,
                         height = (Dimensions.popupRowHeight + Dimensions.popupRowHeightCompact).dp,

@@ -887,10 +887,7 @@ private fun connectionStatusWord(connection: AgentConnection): String =
 private fun activeModelLabel(state: AgentUiState): String? {
     val config = state.configOptions?.firstOrNull { it.category == "model" && it.booleanValue == null }
     return if (state.configOptions != null) {
-        config?.let { option ->
-            option.values.firstOrNull { it.value == option.currentValue }?.name
-                ?: option.currentValue
-        }
+        config?.displayValue()
     } else {
         state.model?.shortName
     }

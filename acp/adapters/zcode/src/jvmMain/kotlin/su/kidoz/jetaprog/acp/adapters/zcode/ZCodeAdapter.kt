@@ -19,6 +19,7 @@ import su.kidoz.jetaprog.acp.adapters.common.string
 import su.kidoz.jetaprog.acp.agent.AcpAgentSession
 import su.kidoz.jetaprog.acp.client.StdioAgentConfig
 import su.kidoz.jetaprog.acp.protocol.AcpConnection
+import su.kidoz.jetaprog.acp.protocol.AcpError
 import su.kidoz.jetaprog.acp.protocol.AcpNotificationHandler
 import su.kidoz.jetaprog.acp.protocol.AcpRequestException
 import su.kidoz.jetaprog.acp.protocol.AcpRequestHandler
@@ -161,6 +162,19 @@ internal class ZCodeAdapter(
         return page.history(workspace)
     }
 
+    // A long-lived app-server can outlive changes to ZCode's personal providers.
+    private suspend fun refreshProviders() {
+        try {
+            val result = call("provider/refreshRegistry", buildJsonObject { put("reason", "session-open") })
+            check(result.string("refreshed") == "true") { "ZCode did not refresh its providers." }
+        } catch (failure: AcpRequestException) {
+            // Older protocol servers only supply the catalog in the session snapshot.
+            if (failure.code != AcpError.METHOD_NOT_FOUND) {
+                throw AcpRequestException(failure.code, "Cannot refresh ZCode providers. Check ZCode model settings.")
+            }
+        }
+    }
+
     private suspend fun open(
         cwd: String,
         servers: List<McpServer>,
@@ -172,6 +186,7 @@ internal class ZCodeAdapter(
                 if (id == null) put("mode", "build") else put("sessionId", id)
                 if (servers.isNotEmpty()) put("mcpServers", Json.encodeToJsonElement(servers))
             }
+        refreshProviders()
         val response = call(if (id == null) "session/create" else "session/resume", params)
         val sessionId = response.verifySession(workspace, id)
         val subscription =
@@ -262,6 +277,7 @@ internal class ZCodeAdapter(
             if (turn.cancelling) return PromptResponse(StopReason.CANCELLED)
             val settings = ZCodeSettings(state, sessions.getValue(id))
             sessions[id] = settings
+            settings.requireModel()
             val params = request.sendParams(settings, state.revision())
             val compact = params.compactParams()
             if (compact != null) {

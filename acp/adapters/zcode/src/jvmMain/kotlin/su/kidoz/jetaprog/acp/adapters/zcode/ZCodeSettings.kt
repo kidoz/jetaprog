@@ -9,6 +9,8 @@ import su.kidoz.jetaprog.acp.adapters.common.sessionControls
 import su.kidoz.jetaprog.acp.adapters.common.string
 import su.kidoz.jetaprog.acp.adapters.common.validateChoice
 import su.kidoz.jetaprog.acp.agent.AcpAgentSession
+import su.kidoz.jetaprog.acp.protocol.AcpError
+import su.kidoz.jetaprog.acp.protocol.AcpRequestException
 import su.kidoz.jetaprog.acp.protocol.AvailableCommand
 import su.kidoz.jetaprog.acp.protocol.ModelInfo
 import su.kidoz.jetaprog.acp.protocol.SessionModelState
@@ -29,7 +31,7 @@ internal class ZCodeSettings(
 ) {
     val id = requireNotNull(state.obj("session")?.string("sessionId"))
     private val settings = requireNotNull(state.obj("settings"))
-    private val model = settings.obj("model")
+    private val model: JsonObject? = settings.obj("model") ?: previous?.model
     private val current = model?.obj("current")?.modelKey()
     private val thought = settings.obj("thoughtLevel")
     private val effort = thought?.string("current")
@@ -51,16 +53,36 @@ internal class ZCodeSettings(
 
     val supportsImages = catalog[current]?.obj("properties")?.obj("inputFormat")?.string("supportsImage") == "true"
     val models =
-        current?.takeIf { it in catalog }?.let { selected ->
+        catalog.takeIf { it.isNotEmpty() }?.let { available ->
             val entries =
-                catalog.map { (key, entry) ->
+                available.map { (key, entry) ->
                     val name = entry.string("label") ?: key
                     val provider = entry.string("providerLabel") ?: key.substringBefore('/')
                     ModelInfo(key, "$name · $provider")
                 }
-            SessionModelState(entries, selected)
+            // Never imply that the first entry was selected by the user or server.
+            SessionModelState(entries, current?.takeIf { it in available }.orEmpty())
         }
-    val options = models?.let { sessionControls(it, buildMode, levels, effort?.takeIf(levels::containsKey)) }
+    private val modelProblem =
+        when {
+            models != null && models.currentModelId.isEmpty() -> {
+                "Select a ZCode model in Session settings before sending."
+            }
+
+            models == null && model != null && current == null -> {
+                "ZCode returned no models. Configure a CLI-compatible provider in ZCode Model settings and start a " +
+                    "new chat. Desktop sign-in alone does not connect the app server."
+            }
+
+            else -> {
+                null
+            }
+        }
+    val options =
+        models?.let {
+            val selectedEffort = effort?.takeIf { level -> modelProblem == null && level in levels }
+            sessionControls(it, buildMode, levels, selectedEffort)
+        }
     private val commands =
         state
             .objects("slashCommands")
@@ -70,7 +92,12 @@ internal class ZCodeSettings(
                 AvailableCommand(name, item.string("description"))
             }.distinctBy { it.name }
 
+    fun requireModel() {
+        if (modelProblem != null) throw AcpRequestException(AcpError.INVALID_PARAMS, modelProblem)
+    }
+
     suspend fun publish(session: AcpAgentSession) {
+        modelProblem?.let { session.update(SessionUpdate.Notice("ZCode model required", "warning", it)) }
         if (commands.isNotEmpty()) session.update(SessionUpdate.AvailableCommandsUpdate(commands))
     }
 
