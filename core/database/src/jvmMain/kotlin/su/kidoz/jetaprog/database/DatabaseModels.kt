@@ -291,6 +291,9 @@ public data class DatabaseConnectionProfile(
 public class DatabaseCredential private constructor(
     internal val value: String,
 ) {
+    /** Whether a connection would send a nonempty password. */
+    public val hasPassword: Boolean get() = value.isNotEmpty()
+
     override fun toString(): String = "DatabaseCredential(***)"
 
     /** Creates a transient credential from [password]. */

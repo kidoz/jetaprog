@@ -5,6 +5,11 @@ server, username and password. **Test connection** checks the draft before
 you save it. Passwords stay in memory for the session. **Duplicate connection**
 creates a separate profile without copying the password.
 
+For a remote database, choose **Verify Full** to check the server identity.
+With another TLS mode, the IDE asks before sending a nonempty password.
+**Connect once** approves only the current connection attempt. Cancel to
+return to the connection settings.
+
 ## Choose a target
 
 1. Select the connection and choose **Load** to fetch metadata. Use **Sys** to

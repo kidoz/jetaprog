@@ -30,6 +30,7 @@ import su.kidoz.jetaprog.database.DatabaseProfileStore
 import su.kidoz.jetaprog.database.DatabaseQueryResult
 import su.kidoz.jetaprog.database.DatabaseResultColumn
 import su.kidoz.jetaprog.database.DatabaseSchema
+import su.kidoz.jetaprog.database.DatabaseSslMode
 import su.kidoz.jetaprog.database.DatabaseTable
 import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
 import su.kidoz.jetaprog.editor.cursor.Cursor
@@ -47,6 +48,67 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 internal class DatabaseViewModelTest {
+    @Test
+    fun onlyUnverifiedRemotePasswordsNeedOneTimeConfirmation() =
+        runBlocking {
+            val prompts = mutableListOf<String>()
+            val service = FakeExecutionService(onTest = { _, _ -> DatabaseConnectionInfo("PostgreSQL", "17", "JDBC") })
+            val vm =
+                DatabaseViewModel(InMemoryProfileStore(emptyList()), SessionDatabaseCredentialStore(), service) {
+                    prompts.add(it.host)
+                    true
+                }
+            try {
+                val remote = DatabaseConnectionProfile.create().copy(host = "database.example.org", username = "user")
+                val password = DatabaseCredential.fromPassword("sample")
+
+                suspend fun test(
+                    profile: DatabaseConnectionProfile,
+                    secret: DatabaseCredential,
+                ) {
+                    vm.perform(DatabaseIntent.TestProfileDraft(profile, secret))
+                    awaitCondition {
+                        vm.state.value.dialogTestState is ConnectionTestState.Success && !vm.state.value.isBusy
+                    }
+                }
+                test(remote.copy(host = "localhost"), password)
+                test(remote.copy(sslMode = DatabaseSslMode.VERIFY_FULL), password)
+                test(remote, DatabaseCredential.Empty)
+                assertTrue(prompts.isEmpty())
+                test(remote, password)
+                test(remote, password)
+                assertEquals(listOf(remote.host, remote.host), prompts)
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun remoteDraftNeedsConfirmationBeforeSendingAPasswordWithoutVerifiedTls(): Unit =
+        runBlocking {
+            var connections = 0
+            val service =
+                FakeExecutionService(onTest = { _, _ ->
+                    connections++
+                    DatabaseConnectionInfo("PostgreSQL", "17", "JDBC")
+                })
+            val vm = DatabaseViewModel(InMemoryProfileStore(emptyList()), SessionDatabaseCredentialStore(), service)
+            try {
+                val draft = DatabaseConnectionProfile.create().copy(host = "database.example.org", username = "user")
+                val password = DatabaseCredential.fromPassword("sample")
+                vm.dispatch(DatabaseIntent.TestProfileDraft(draft, password))
+                awaitCondition {
+                    vm.state.value.dialogTestState.let {
+                        it is ConnectionTestState.Success || it is ConnectionTestState.Failure
+                    }
+                }
+                assertEquals(0, connections)
+                assertIs<ConnectionTestState.Failure>(vm.state.value.dialogTestState)
+            } finally {
+                vm.dispose()
+            }
+        }
+
     @Test
     fun `deleting the bound connection never retargets the console`() =
         runBlocking {

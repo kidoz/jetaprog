@@ -19,6 +19,7 @@ import su.kidoz.jetaprog.database.DatabaseProfileStore
 import su.kidoz.jetaprog.database.DatabaseQueryResult
 import su.kidoz.jetaprog.database.DatabaseSchema
 import su.kidoz.jetaprog.database.DatabaseSessionService
+import su.kidoz.jetaprog.database.DatabaseSslMode
 import su.kidoz.jetaprog.database.DatabaseTable
 import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
 import su.kidoz.jetaprog.database.SqlCommand
@@ -390,6 +391,7 @@ public class DatabaseViewModel(
     private val profileStore: DatabaseProfileStore,
     private val credentialStore: SessionDatabaseCredentialStore,
     private val executionService: DatabaseExecutionService,
+    private val confirmUnverified: suspend (DatabaseConnectionProfile) -> Boolean = { false },
 ) : MviViewModel<DatabaseIntent, DatabaseState, DatabaseEffect>(DatabaseState()) {
     private var operationJob: Job? = null
     private var operationGeneration: Long = 0L
@@ -675,7 +677,7 @@ public class DatabaseViewModel(
             profile = profile,
             retryAction = PendingDatabaseAction.TEST,
         ) {
-            val info = executionService.testConnection(profile, credentialFor(profile.id))
+            val info = executionService.testConnection(profile, approvedCredential(profile))
             currentCoroutineContext().ensureActive()
             updateState {
                 copy(connectionInfoByProfileId = connectionInfoByProfileId + (profile.id to info))
@@ -711,7 +713,11 @@ public class DatabaseViewModel(
         operationJob =
             viewModelScope.launch {
                 try {
-                    val info = executionService.testConnection(profile, effectiveCredential)
+                    val info =
+                        executionService.testConnection(
+                            profile,
+                            approvedCredential(profile, effectiveCredential),
+                        )
                     currentCoroutineContext().ensureActive()
                     updateState { copy(dialogTestState = ConnectionTestState.Success(info)) }
                 } catch (_: CancellationException) {
@@ -738,7 +744,7 @@ public class DatabaseViewModel(
             profile = profile,
             retryAction = PendingDatabaseAction.REFRESH_SCHEMA,
         ) {
-            val schemas = executionService.introspect(profile, credentialFor(profile.id), includeSystem)
+            val schemas = executionService.introspect(profile, approvedCredential(profile), includeSystem)
             currentCoroutineContext().ensureActive()
             updateState {
                 copy(
@@ -937,7 +943,7 @@ public class DatabaseViewModel(
         val tx = SqlTransaction(UUID.randomUUID().toString(), intent.uri, profile.id)
         updateState { copy(selectedProfileId = profile.id) }
         startOperation(DatabaseOperation.TRANSACTION, profile, PendingDatabaseAction.TEST) {
-            service.begin(profile, credentialFor(profile.id), tx.token)
+            service.begin(profile, approvedCredential(profile), tx.token)
             currentCoroutineContext().ensureActive()
             updateState { copy(transaction = tx, selectedProfileId = profile.id) }
         }
@@ -1120,13 +1126,13 @@ public class DatabaseViewModel(
         startOperation(DatabaseOperation.EXECUTING, profile, PendingDatabaseAction.EXECUTE_QUERY) {
             val result =
                 if (tx == null && values.isEmpty()) {
-                    executionService.execute(profile, credentialFor(profile.id), sql, rowLimit)
+                    executionService.execute(profile, approvedCredential(profile), sql, rowLimit)
                 } else {
                     checkNotNull(
                         sessions,
                     ).executeCommand(
                         effective,
-                        credentialFor(profile.id),
+                        if (tx == null) approvedCredential(effective) else DatabaseCredential.Empty,
                         SqlCommand(sql, values, tx?.token, edit),
                         rowLimit,
                     )
@@ -1326,6 +1332,18 @@ public class DatabaseViewModel(
             updateState { copy(error = "Select a database connection first", isAuthError = false) }
         }
         return resolved
+    }
+
+    private suspend fun approvedCredential(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential = credentialFor(profile.id),
+    ): DatabaseCredential {
+        if (credential.hasPassword && profile.sslMode != DatabaseSslMode.VERIFY_FULL &&
+            profile.host.lowercase() !in setOf("localhost", "127.0.0.1", "::1", "[::1]")
+        ) {
+            check(confirmUnverified(profile)) { "Connection canceled before sending the password." }
+        }
+        return credential
     }
 
     private fun credentialFor(profileId: String): DatabaseCredential =

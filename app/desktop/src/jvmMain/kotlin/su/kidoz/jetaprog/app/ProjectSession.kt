@@ -408,6 +408,16 @@ public class ProjectSession(
             profileStore = databaseProfileStore,
             credentialStore = databaseCredentialStore,
             executionService = databaseExecutionService,
+            confirmUnverified = { profile ->
+                launchConfirmation.confirm(
+                    title = "Send a password without verified TLS?",
+                    message =
+                        "The server at ${profile.host}:${profile.port} may receive your password without " +
+                            "encryption or identity verification. Choose Verify Full to verify the server.",
+                    allowLabel = "Connect once",
+                    denyLabel = "Cancel",
+                )
+            },
         )
 
     // ========================================================================
