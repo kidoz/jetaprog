@@ -1,7 +1,13 @@
 package su.kidoz.jetaprog.plugins.support
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -18,6 +24,7 @@ private val logger = KotlinLogging.logger {}
  */
 public actual class LanguageServerManager {
     private val mutex = Mutex()
+    private val pending = mutableMapOf<String, Deferred<LspLanguageServer>>()
     private val servers = ConcurrentHashMap<String, LspLanguageServerEntry>()
 
     /** Initialized server processes still alive in this session, keyed by server name. */
@@ -40,61 +47,73 @@ public actual class LanguageServerManager {
         config: LspServerConfig,
         clientConfig: LspClientConfig,
     ): LspLanguageServer =
-        mutex.withLock {
-            // Check if already running
-            servers[config.name]?.let { entry ->
-                logger.info { "Server ${config.name} already running" }
-                return@withLock entry.server
-            }
-
-            logger.info { "Starting LSP server: ${config.name}" }
-            logger.debug { "Command: ${config.command.joinToString(" ")}" }
-
-            // Create transport
-            val transportConfig =
-                TransportConfig.Stdio(
-                    command = config.command,
-                    workingDirectory = config.workingDirectory,
-                    environment = config.environment,
-                )
-            val transport = StdioTransport(transportConfig)
-
-            val localConfig =
-                clientConfig.copy(
-                    processId = ProcessHandle.current().pid().toInt(),
-                    requiresShutdownParams = config.requiresShutdownParams,
-                )
-            val client = LspClient(transport, localConfig)
+        supervisorScope {
+            val name = config.name
+            val start =
+                mutex.withLock {
+                    servers[name]?.let { return@supervisorScope it.server }
+                    pending.getOrPut(name) {
+                        async(start = CoroutineStart.LAZY) { initialize(config, clientConfig) }
+                    }
+                }
             try {
-                transport.start()
-                client.start()
-            } catch (failure: Exception) {
-                withContext(NonCancellable) { client.stop() }
-                throw failure
+                start.await()
+            } finally {
+                if (start.isCompleted) {
+                    withContext(NonCancellable) { mutex.withLock { pending.remove(name, start) } }
+                }
             }
+        }
 
-            logger.info { "LSP server ${config.name} initialized" }
-            logger.debug { "Server capabilities: ${client.serverCapabilities}" }
+    private suspend fun initialize(
+        config: LspServerConfig,
+        clientConfig: LspClientConfig,
+    ): LspLanguageServer {
+        logger.info { "Starting LSP server: ${config.name}" }
+        logger.debug { "Command: ${config.command.joinToString(" ")}" }
 
-            // Create wrapper
+        // Create transport
+        val transportConfig =
+            TransportConfig.Stdio(
+                command = config.command,
+                workingDirectory = config.workingDirectory,
+                environment = config.environment,
+            )
+        val transport = StdioTransport(transportConfig)
+
+        val localConfig =
+            clientConfig.copy(
+                processId = ProcessHandle.current().pid().toInt(),
+                requiresShutdownParams = config.requiresShutdownParams,
+            )
+        val client = LspClient(transport, localConfig)
+        try {
+            transport.start()
+            client.start()
             val server = LspLanguageServer(config, client)
-
-            // Store entry
-            servers[config.name] = LspLanguageServerEntry(server, client, transport)
-
-            server
-        }
-
-    /**
-     * Stop and remove a server.
-     */
-    public actual suspend fun stopServer(name: String): Unit =
-        mutex.withLock {
-            servers.remove(name)?.let { entry ->
-                logger.info { "Stopping LSP server: $name" }
-                entry.client.stop()
+            mutex.withLock {
+                currentCoroutineContext().ensureActive()
+                servers[config.name] = LspLanguageServerEntry(server, client, transport)
+                pending.remove(config.name)
             }
+            return server
+        } catch (failure: Exception) {
+            withContext(NonCancellable) { client.stop() }
+            throw failure
         }
+    }
+
+    /** Cancel a pending handshake or shut down an initialized server. */
+    public actual suspend fun stopServer(name: String) {
+        val (start, entry) =
+            mutex.withLock {
+                pending.remove(name)?.also { it.cancel() } to servers.remove(name)
+            }
+        withContext(NonCancellable) {
+            start?.join()
+            entry?.client?.stop()
+        }
+    }
 
     /**
      * Get a running server by name.
@@ -109,12 +128,21 @@ public actual class LanguageServerManager {
     /**
      * Stop all servers.
      */
-    public actual suspend fun stopAll(): Unit =
-        mutex.withLock {
-            logger.info { "Stopping all LSP servers (${servers.size})" }
-            servers.values.forEach { entry ->
-                entry.client.stop()
+    public actual suspend fun stopAll() {
+        val (starting, running) =
+            mutex.withLock {
+                val snapshot = pending.values.toList() to servers.values.toList()
+                pending.values.forEach { it.cancel() }
+                pending.clear()
+                servers.clear()
+                snapshot
             }
-            servers.clear()
+        withContext(NonCancellable) {
+            supervisorScope {
+                val jobs = running.map { async { it.client.stop() } }
+                starting.forEach { it.join() }
+                jobs.forEach { it.await() }
+            }
         }
+    }
 }
