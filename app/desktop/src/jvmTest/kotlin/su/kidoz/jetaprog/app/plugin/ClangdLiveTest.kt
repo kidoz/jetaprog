@@ -7,10 +7,12 @@ import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.JetaProgApplication
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
+import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.plugins.api.services.FormattingOptions
+import su.kidoz.jetaprog.plugins.cfamily.CFamilyProject
 import su.kidoz.jetaprog.plugins.cfamily.CPlugin
 import su.kidoz.jetaprog.plugins.cfamily.CppPlugin
 import su.kidoz.jetaprog.plugins.support.formatters.FormattingResult
@@ -44,6 +46,7 @@ class ClangdLiveTest {
                 val sibling = tools.resolve("entry.cpp")
                 val policy = AllSettings(performance = PerformanceSettings(pluginIdleSeconds = 1))
                 JvmSettingsStorage().save(SettingsScope.WORKSPACE, policy, root.path).getOrThrow()
+                trustWorkspace(root)
                 app.openProject(root.path)
                 val session = assertNotNull(app.session.value)
                 val registry = session.languageRegistry
@@ -129,6 +132,84 @@ class ClangdLiveTest {
             }
         }
 
+    @Test
+    fun presetDatabaseSourceHeaderAndInactiveRegionsWorkWithoutStandardOverrides() =
+        runBlocking {
+            val root = Files.createTempDirectory("jetaprog-clangd-preset").toRealPath().toFile()
+            val app = JetaProgApplication(mcpPort = 0)
+            try {
+                val dir = root.resolve("app").apply { mkdir() }
+                val source = dir.resolve("lib.cpp")
+                val header = dir.resolve("lib.h")
+                dir.resolve("CMakeLists.txt").writeText(
+                    """
+                    cmake_minimum_required(VERSION 3.25)
+                    project(preset_app LANGUAGES CXX)
+                    set(CMAKE_CXX_STANDARD 17)
+                    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+                    add_library(preset_app STATIC lib.cpp)
+                    """.trimIndent(),
+                )
+                header.writeText("#pragma once\nint lib_value();\n")
+                source.writeText(
+                    "#include \"lib.h\"\n#if 0\nint disabled_block_value = 1;\n#endif\nint lib_value() { return 7; }\n",
+                )
+                dir.resolve("CMakePresets.json").writeText(
+                    """
+                    {
+                      "version": 6,
+                      "configurePresets": [
+                        {
+                          "name": "dev",
+                          "generator": "Ninja",
+                          "binaryDir": "${'$'}{sourceDir}/out/build/dev",
+                          "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                )
+
+                trustWorkspace(dir)
+                app.openProject(dir.path)
+                val session = assertNotNull(app.session.value)
+                val sourceUri = fileUri(source.path)
+                val headerUri = fileUri(header.path)
+                session.open(source)
+
+                val output =
+                    withTimeout(120_000) {
+                        session.commandService.executeCommand("c.configure", "--preset=dev")
+                    }.toString()
+                assertTrue("SUCCESS" in output, output)
+
+                val cdbDir = dir.resolve("out/build/dev")
+                assertTrue(cdbDir.resolve("compile_commands.json").isFile)
+                val project = CFamilyProject.resolve(dir.path, source.path)
+                assertEquals(cdbDir.canonicalFile, File(project.database.orEmpty()).canonicalFile)
+
+                val cdb = cdbDir.resolve("compile_commands.json").readText()
+                assertTrue(Regex("""std=(gnu\+\+|c\+\+)17""").containsMatchIn(cdb), cdb)
+                assertFalse(Regex("""std=(gnu\+\+|c\+\+)26""").containsMatchIn(cdb), cdb)
+
+                session.awaitSource(source, "lib_value")
+                val switched = withTimeout(20_000) { session.languageRegistry.switchSourceHeader(sourceUri) }
+                assertNotNull(switched, "clangd switchSourceHeader returned no header")
+                assertEquals(headerUri, fileUri(switched.filePath()))
+
+                val regions =
+                    withTimeout(30_000) {
+                        session.languageRegistry.inactiveRegions.first { map ->
+                            map[sourceUri].orEmpty().any { it.start.line <= 2 && it.end.line >= 2 }
+                        }
+                    }
+                assertTrue(regions[sourceUri].orEmpty().isNotEmpty())
+            } finally {
+                app.shutdown()
+                root.deleteRecursively()
+            }
+        }
+
     private fun cmakeProject(root: File): File {
         val dir = project(root, "engine", 2)
         dir.resolve("CMakeLists.txt").writeText(
@@ -201,6 +282,15 @@ class ClangdLiveTest {
     }
 
     private fun serverName(root: File) = "clangd · ${root.path}"
+
+    private fun trustWorkspace(root: File) {
+        val trustFile =
+            su.kidoz.jetaprog.app.agent
+                .projectUserData(root.path)
+                .resolve("trust")
+        trustFile.parentFile.mkdirs()
+        trustFile.writeText("TRUSTED")
+    }
 
     private suspend fun ProjectSession.awaitSource(
         file: File,

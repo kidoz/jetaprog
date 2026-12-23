@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.plugins.cfamily.CFamilyProject
+import su.kidoz.jetaprog.plugins.cfamily.CFamilyToolOptions
 import su.kidoz.jetaprog.plugins.cfamily.ClangdHost
 import su.kidoz.jetaprog.plugins.support.LanguageRegistry
 
@@ -21,6 +22,7 @@ internal class ClangdServers(
     private val registry: LanguageRegistry,
     idleMillis: StateFlow<Long>,
     private val beforeResolve: suspend () -> Unit = {},
+    private val toolOptions: () -> CFamilyToolOptions = { CFamilyToolOptions() },
 ) : ClangdHost {
     private val lock = Mutex()
     private val users = MutableStateFlow(emptySet<String>())
@@ -32,7 +34,9 @@ internal class ClangdServers(
             languages = listOf("c", "cpp"),
             enabledLanguages = users,
             rootOf = CFamilyProject::root,
-            resolveDocument = { path, _ -> withContext(Dispatchers.IO) { CFamilyProject.resolve(workspace, path) } },
+            resolveDocument = { path, _ ->
+                withContext(Dispatchers.IO) { CFamilyProject.resolve(workspace, path, toolOptions()) }
+            },
             configurations = { listOf(it.serverConfig()) },
         )
 

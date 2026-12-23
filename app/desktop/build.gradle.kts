@@ -53,6 +53,7 @@ kotlin {
                 implementation(projects.plugins.support)
                 implementation(projects.plugins.bundled.kotlin)
                 implementation(projects.plugins.bundled.cfamily)
+                implementation(projects.plugins.bundled.cmake)
                 implementation(project(":plugins:bundled:dotnet"))
                 implementation(project(":plugins:bundled:go"))
                 implementation(project(":plugins:bundled:java"))
@@ -180,6 +181,7 @@ tasks.named<Test>("jvmTest") {
         "**/RustServerLiveTest*",
         "**/GoServerLiveTest*",
         "**/ClangdLiveTest*",
+        "**/NativeToolchainLiveTest*",
         "**/ValaServerLiveTest*",
         "**/JvmServerLiveTest*",
         "**/JustLiveTest*",
@@ -203,6 +205,7 @@ val externalChecks =
         "rustServerTest" to "RustServerLiveTest",
         "goServerTest" to "GoServerLiveTest",
         "clangdTest" to "ClangdLiveTest",
+        "nativeToolchainTest" to "NativeToolchainLiveTest",
         "valaServerTest" to "ValaServerLiveTest",
         "jvmServerTest" to "JvmServerLiveTest",
         "justTest" to "JustLiveTest",

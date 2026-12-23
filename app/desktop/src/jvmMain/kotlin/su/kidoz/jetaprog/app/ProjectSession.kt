@@ -105,6 +105,7 @@ import su.kidoz.jetaprog.app.plugin.kotlinServers
 import su.kidoz.jetaprog.app.plugin.observeRoslynDocuments
 import su.kidoz.jetaprog.app.plugin.pluginReports
 import su.kidoz.jetaprog.app.plugin.rustServers
+import su.kidoz.jetaprog.app.plugin.toCFamilyOptions
 import su.kidoz.jetaprog.app.plugin.valaServers
 import su.kidoz.jetaprog.app.project.ProjectFileActions
 import su.kidoz.jetaprog.app.project.registerGitignoreCompletion
@@ -123,6 +124,7 @@ import su.kidoz.jetaprog.app.refactoring.RenamePlan
 import su.kidoz.jetaprog.app.refactoring.RenamePreparation
 import su.kidoz.jetaprog.app.refactoring.UNSUPPORTED_RENAME_MESSAGE
 import su.kidoz.jetaprog.app.refactoring.prepareCSharpRename
+import su.kidoz.jetaprog.app.tooling.NativeBuildDiagnosticsPublisher
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.app.ui.agent.isCheckInput
 import su.kidoz.jetaprog.app.ui.debug.DebugUiState
@@ -171,10 +173,14 @@ import su.kidoz.jetaprog.configuration.JvmConfigurationStorage
 import su.kidoz.jetaprog.configuration.TomcatLocalSettings
 import su.kidoz.jetaprog.configuration.TomcatRemoteSettings
 import su.kidoz.jetaprog.configuration.discovery.ConfigurationDiscovery
+import su.kidoz.jetaprog.configuration.discovery.NativeDiscoverySettings
+import su.kidoz.jetaprog.configuration.discovery.NativeTargetCatalog
 import su.kidoz.jetaprog.configuration.discovery.ProjectDetector
 import su.kidoz.jetaprog.configuration.execution.ExecutionOrchestrator
+import su.kidoz.jetaprog.configuration.execution.NativeBuildToolPaths
 import su.kidoz.jetaprog.configuration.tomcatDeployments
 import su.kidoz.jetaprog.dap.service.DebugService
+import su.kidoz.jetaprog.dap.service.NativeDebugOptions
 import su.kidoz.jetaprog.database.DatabaseProfileStore
 import su.kidoz.jetaprog.database.JvmDatabaseExecutionService
 import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
@@ -217,6 +223,7 @@ import su.kidoz.jetaprog.plugins.api.services.CodeActionKind
 import su.kidoz.jetaprog.plugins.cfamily.CFamilyProject
 import su.kidoz.jetaprog.plugins.cfamily.CPlugin
 import su.kidoz.jetaprog.plugins.cfamily.CppPlugin
+import su.kidoz.jetaprog.plugins.cmake.CMakePlugin
 import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
 import su.kidoz.jetaprog.plugins.dotnet.ef.EntityFrameworkPlugin
 import su.kidoz.jetaprog.plugins.dotnet.prolog.DotPrologPlugin
@@ -386,7 +393,33 @@ public class ProjectSession(
         )
     private val dotNetLocator = DotNetTools()
     private val dotNetTools = { dotNetLocator.resolve(settingsService.getCurrentSettings().languages.dotNet) }
-    private val executionOrchestrator = ExecutionOrchestrator(processes, sessionScope, dotNetTools)
+    private val nativeBuildDiagnostics by lazy {
+        NativeBuildDiagnosticsPublisher(sessionScope) { languageRegistry }
+    }
+    private val nativeBuildTools = {
+        val buildSystems = settingsService.getCurrentSettings().tools.buildSystems
+        NativeBuildToolPaths(
+            buildSystems.cmake.executable.ifBlank { "cmake" },
+            buildSystems.meson.executable.ifBlank { "meson" },
+        )
+    }
+    private val executionOrchestrator =
+        ExecutionOrchestrator(
+            processExecutor = processes,
+            scope = sessionScope,
+            dotNetTools = dotNetTools,
+            buildTools = nativeBuildTools,
+            onBuildDiagnostic = { diagnostic ->
+                nativeBuildDiagnostics.report(
+                    diagnostic.filePath,
+                    diagnostic.line,
+                    diagnostic.column,
+                    diagnostic.severity,
+                    diagnostic.message,
+                )
+            },
+            onBuildStart = { nativeBuildDiagnostics.clearAll() },
+        )
     private val databaseExecutionService = JvmDatabaseExecutionService()
 
     /**
@@ -919,10 +952,46 @@ public class ProjectSession(
                 )
             },
             BundledPlugin(KotlinMultiplatformPlugin.descriptor()) { KotlinMultiplatformPlugin() },
-            BundledPlugin(CPlugin.descriptor()) { CPlugin(clangdHost = clangdServers, processExecutor = processes) },
+            BundledPlugin(CPlugin.descriptor()) {
+                CPlugin(
+                    clangdHost = clangdServers,
+                    processExecutor = processes,
+                    toolOptions = { settingsService.getCurrentSettings().tools.toCFamilyOptions() },
+                    onBuildDiagnostic = { _, diagnostic ->
+                        diagnostic.file?.let { file ->
+                            nativeBuildDiagnostics.report(
+                                file,
+                                diagnostic.line ?: 1,
+                                diagnostic.column,
+                                diagnostic.severity,
+                                diagnostic.message,
+                            )
+                        }
+                    },
+                    onBuildStarted = { nativeBuildDiagnostics.clearAll() },
+                )
+            },
             BundledPlugin(
                 CppPlugin.descriptor(),
-            ) { CppPlugin(clangdHost = clangdServers, processExecutor = processes) },
+            ) {
+                CppPlugin(
+                    clangdHost = clangdServers,
+                    processExecutor = processes,
+                    toolOptions = { settingsService.getCurrentSettings().tools.toCFamilyOptions() },
+                    onBuildDiagnostic = { _, diagnostic ->
+                        diagnostic.file?.let { file ->
+                            nativeBuildDiagnostics.report(
+                                file,
+                                diagnostic.line ?: 1,
+                                diagnostic.column,
+                                diagnostic.severity,
+                                diagnostic.message,
+                            )
+                        }
+                    },
+                    onBuildStarted = { nativeBuildDiagnostics.clearAll() },
+                )
+            },
             BundledPlugin(DotNetPlugin.descriptor()) {
                 DotNetPlugin(dotNet.state, dotNetTools, dotNet::buildFinished) { plugin ->
                     sessionScope.observeRoslynDocuments(
@@ -986,6 +1055,15 @@ public class ProjectSession(
                         clangdServers.refresh()
                     }
                 }
+            },
+            BundledPlugin(CMakePlugin.descriptor()) {
+                CMakePlugin(
+                    languageServerPath = {
+                        settingsService
+                            .getCurrentSettings()
+                            .tools.cFamily.cmakeLanguageServer
+                    },
+                )
             },
             BundledPlugin(JustPlugin.descriptor()) {
                 JustPlugin(fileSystem) { registerEditing ->
@@ -1371,6 +1449,7 @@ public class ProjectSession(
             languageRegistry,
             projectPlugins.idleMillis,
             workspaceTrust::awaitTrusted,
+            toolOptions = { settingsService.getCurrentSettings().tools.toCFamilyOptions() },
         )
     }
 
@@ -1589,8 +1668,22 @@ public class ProjectSession(
     private val projectDetector: ProjectDetector =
         ProjectDetector(fileSystem, pythonFactory = { pythonEnvironments.projects }) { dotNet.state.value }
 
+    private val nativeTargetCatalog =
+        NativeTargetCatalog(processes) {
+            val tools = settingsService.getCurrentSettings().tools
+            NativeDiscoverySettings(
+                cmakeExecutable = tools.buildSystems.cmake.executable,
+                cmakeBuildDir = tools.buildSystems.cmake.buildDir,
+                cmakeBuildType = tools.buildSystems.cmake.buildType.value,
+                mesonExecutable = tools.buildSystems.meson.executable,
+                mesonBuildDir = tools.buildSystems.meson.buildDir,
+                mesonBuildType = tools.buildSystems.meson.buildType.value,
+                preferredPreset = tools.cFamily.cmakePreset,
+            )
+        }
+
     private val configurationDiscovery: ConfigurationDiscovery =
-        ConfigurationDiscovery(projectDetector)
+        ConfigurationDiscovery(projectDetector, nativeTargetCatalog)
 
     internal val debugger =
         debuggerFeature(sessionScope, projectPath, fileSystem) {
@@ -1599,6 +1692,14 @@ public class ProjectSession(
                 processExecutor = processes,
                 scope = sessionScope,
                 dotNetBreakpoints = { debugViewModel.dotNetBreakpoints() },
+                nativeDebugOptions = {
+                    val native = settingsService.getCurrentSettings().tools.nativeDebug
+                    NativeDebugOptions(
+                        debugger = native.debugger.name.lowercase(),
+                        executable = native.executable,
+                        adapterArguments = native.adapterArguments,
+                    )
+                },
             )
         }
 
@@ -1656,6 +1757,21 @@ public class ProjectSession(
                         pythonEnvironments.prepare(config, debug)
                     }
 
+                    is ConfigurationSettings.CMakeBuild,
+                    is ConfigurationSettings.MesonBuild,
+                    is ConfigurationSettings.MesonRun,
+                    -> {
+                        nativeTargetCatalog.prepare(config, projectPath, debug)
+                    }
+
+                    is ConfigurationSettings.Application -> {
+                        if (settings.nativeTarget != null) {
+                            nativeTargetCatalog.prepare(config, projectPath, debug)
+                        } else {
+                            dotNet.prepare(config)
+                        }
+                    }
+
                     else -> {
                         dotNet.prepare(config)
                     }
@@ -1705,6 +1821,11 @@ public class ProjectSession(
 
     private suspend fun initializeProjectServices() {
         configureUnloading(settingsService.getCurrentSettings().performance)
+        sessionScope.launch {
+            settingsService.tools.distinctUntilChanged().drop(1).collect {
+                clangdServers.refresh()
+            }
+        }
         val performance = settingsService.settings.map { it.performance }.distinctUntilChanged()
         sessionScope.launch { performance.collect(::configureUnloading) }
         languageRegistry.registerGitignoreCompletion(projectPath, fileSystem)

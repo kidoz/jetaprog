@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.plugin
 
 import su.kidoz.jetaprog.plugins.cfamily.CPlugin
 import su.kidoz.jetaprog.plugins.cfamily.CppPlugin
+import su.kidoz.jetaprog.plugins.cmake.CMakePlugin
 import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
 import su.kidoz.jetaprog.plugins.dotnet.ef.EntityFrameworkPlugin
 import su.kidoz.jetaprog.plugins.dotnet.prolog.DotPrologPlugin
@@ -54,6 +55,7 @@ public object BundledPluginCatalog {
             RustPlugin.descriptor(),
             ValaPlugin.descriptor(),
             MesonPlugin.descriptor(),
+            CMakePlugin.descriptor(),
             JustPlugin.descriptor(),
         ).map { BundledPluginInfo(it.id, it.name, it.description, it.version) }
 }
