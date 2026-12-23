@@ -44,6 +44,8 @@ class EditorViewModelDiagnosticNavigationTest {
         coEvery { fileSystem.readText(any(), any()) } returns Result.success((1..10).joinToString("\n") { "line $it" })
         every { settingsService.getCurrentSettings() } returns AllSettings()
         every { settingsService.settings } returns MutableStateFlow(AllSettings())
+        every { languageRegistry.inactiveRegions } returns MutableStateFlow(emptyMap())
+        every { languageRegistry.fileStatuses } returns MutableStateFlow(emptyMap())
         every { languageRegistry.onDiagnostics(capture(diagnosticsListener)) } returns Disposable { }
         every { languageRegistry.onWorkspaceEdit(any()) } returns Disposable { }
         coEvery { languageRegistry.notifyDocumentOpened(any(), any(), any()) } returns Unit

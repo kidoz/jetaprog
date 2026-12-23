@@ -65,6 +65,8 @@ class EditorViewModelCompletionTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         every { settingsService.getCurrentSettings() } returns AllSettings()
         every { settingsService.settings } returns MutableStateFlow(AllSettings())
+        every { languageRegistry.inactiveRegions } returns MutableStateFlow(emptyMap())
+        every { languageRegistry.fileStatuses } returns MutableStateFlow(emptyMap())
         every { languageRegistry.onDiagnostics(any()) } returns Disposable { }
         every { languageRegistry.onWorkspaceEdit(any()) } returns Disposable { }
         every { languageRegistry.completionTriggerCharacters(any()) } returns setOf('>')
