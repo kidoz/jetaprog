@@ -28,6 +28,36 @@ class JvmProcessExecutorTest {
     }
 
     @Test
+    fun closingAttachedJobsPreservesAChildInItsOwnUnixSession(): Unit =
+        runBlocking {
+            val python = File("/usr/bin/python3")
+            if (!python.canExecute()) return@runBlocking
+            val pid = File(tempDir, "detached.pid")
+            val script =
+                """
+                import subprocess
+                child = subprocess.Popen(['/bin/sleep', '30'], start_new_session=True)
+                with open('detached.pid', 'w') as f:
+                    print(child.pid, file=f)
+                child.wait()
+                """.trimIndent()
+            val parent = ProcessBuilder(python.path, "-c", script).directory(tempDir).start()
+            try {
+                awaitPidFile(pid)
+                val child = ProcessHandle.of(pid.readText().trim().toLong()).orElseThrow()
+                try {
+                    terminateAttachedProcesses(parent.toHandle()) { parent.destroy() }
+                    assertTrue(parent.waitFor(5, java.util.concurrent.TimeUnit.SECONDS))
+                    assertTrue(child.isAlive)
+                } finally {
+                    child.destroyForcibly()
+                }
+            } finally {
+                if (parent.isAlive) parent.destroyForcibly()
+            }
+        }
+
+    @Test
     fun stopTimeoutAndCancellationTerminateTheWholeTree() =
         runBlocking {
             for (mode in listOf("stop", "timeout", "cancel")) {

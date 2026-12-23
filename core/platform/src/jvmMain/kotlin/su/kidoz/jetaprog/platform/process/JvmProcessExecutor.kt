@@ -211,6 +211,10 @@ private fun terminate(
     val children = if (killDescendants) process.descendants().use { it.toList().asReversed() } else emptyList()
     val handles = children + process.toHandle()
     handles.forEach { it.destroy() }
+    finishTermination(handles)
+}
+
+internal fun finishTermination(handles: List<ProcessHandle>) {
     try {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(GRACE_MILLIS)
         while (handles.any { it.isAlive } && System.nanoTime() < deadline) Thread.sleep(10)
