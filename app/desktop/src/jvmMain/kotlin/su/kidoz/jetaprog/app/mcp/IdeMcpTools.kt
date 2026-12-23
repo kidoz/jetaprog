@@ -698,7 +698,12 @@ public fun registerIdeTools(
         ) {
             val state = currentSession()?.editorViewModel?.state?.value
             ResourceContent.Text(
-                state?.activeDocumentUri?.let { "${it.value}\n\n${state.content}" } ?: "No active document.",
+                state
+                    ?.activeDocumentUri
+                    ?.takeIf {
+                        pathGuard.isInsideWorkspace(it.value.filePath())
+                    }?.let { "${it.value}\n\n${state.content}" }
+                    ?: "No active document.",
             )
         },
     )
