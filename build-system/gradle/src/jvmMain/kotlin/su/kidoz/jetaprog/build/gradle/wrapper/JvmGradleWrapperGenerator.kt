@@ -2,8 +2,8 @@ package su.kidoz.jetaprog.build.gradle.wrapper
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.gradle.tooling.GradleConnector
 import su.kidoz.jetaprog.build.gradle.GradleDaemonJavaHome
+import su.kidoz.jetaprog.build.gradle.withGradleConnection
 import java.io.File
 import java.nio.file.Files
 
@@ -19,17 +19,11 @@ public class JvmGradleWrapperGenerator : GradleWrapperGenerator {
                 require(root.isDirectory) { "Project directory does not exist: $root" }
                 validateSpec(spec)
 
-                val connector =
-                    GradleConnector
-                        .newConnector()
-                        .forProjectDirectory(root)
-                        .useGradleVersion(spec.gradleVersion)
-
                 val initScript = Files.createTempFile("jetaprog-wrapper", ".gradle").toFile()
                 val bootstrapSettings = createBootstrapSettingsIfNeeded(root)
                 try {
                     initScript.writeText(wrapperInitScript(spec))
-                    connector.connect().use { connection ->
+                    withGradleConnection(root, spec.gradleVersion) { connection ->
                         val launcher =
                             connection
                                 .newBuild()

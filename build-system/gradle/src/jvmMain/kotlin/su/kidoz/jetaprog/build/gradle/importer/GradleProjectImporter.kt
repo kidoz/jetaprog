@@ -14,6 +14,7 @@ import org.gradle.tooling.model.idea.IdeaProject
 import org.gradle.tooling.model.idea.IdeaSingleEntryLibraryDependency
 import org.gradle.tooling.model.idea.IdeaSourceDirectory
 import su.kidoz.jetaprog.build.gradle.GradleDaemonJavaHome
+import su.kidoz.jetaprog.build.gradle.withGradleConnection
 import java.io.File
 import kotlin.io.path.createTempDirectory
 
@@ -47,13 +48,7 @@ public class GradleProjectImporter : GradleModelImporter {
             synchronized(cancellationLock) { activeCancellation = cancellation }
             try {
                 val rootDir = File(projectRoot).canonicalFile
-                val connector =
-                    GradleConnector
-                        .newConnector()
-                        .forProjectDirectory(rootDir)
-                        .useBuildDistribution()
-
-                connector.connect().use { connection ->
+                withGradleConnection(rootDir) { connection ->
                     val request = connection.model(IdeaProject::class.java).withCancellationToken(cancellation.token())
                     // The packaged app runs on a runtime that cannot host a daemon, so an installed JDK is
                     // picked for it; in development the current JVM keeps hosting the daemon.

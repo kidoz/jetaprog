@@ -1,12 +1,16 @@
 package su.kidoz.jetaprog.build.gradle.wrapper
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import su.kidoz.jetaprog.build.gradle.importer.GradleProjectImporter
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class JvmGradleWrapperGeneratorTest {
@@ -20,6 +24,31 @@ class JvmGradleWrapperGeneratorTest {
     @AfterTest
     fun tearDown() {
         projectDir.deleteRecursively()
+    }
+
+    @Test
+    fun toolingReleasesItsOwnDaemonsAfterGenerationAndImport(): Unit =
+        runBlocking {
+            val registry = File(projectDir, "daemons")
+            File(projectDir, "gradle.properties").writeText(
+                "org.gradle.daemon.registry.base=${registry.invariantSeparatorsPath}\norg.gradle.daemon.idletimeout=30000",
+            )
+            val pid = File(projectDir, "daemon.pid")
+            File(projectDir, "settings.gradle").writeText(
+                "rootProject.name = 'probe'\nfile('daemon.pid').text = ProcessHandle.current().pid().toString()",
+            )
+            JvmGradleWrapperGenerator().generate(projectDir.path, GradleWrapperSpec("9.7.0")).getOrThrow()
+            awaitDaemonExit(pid)
+            pid.delete()
+            assertEquals("probe", GradleProjectImporter().import(projectDir.path).getOrThrow().rootName)
+            awaitDaemonExit(pid)
+        }
+
+    private suspend fun awaitDaemonExit(pid: File) {
+        val daemon = ProcessHandle.of(pid.readText().trim().toLong()).orElse(null) ?: return
+        withTimeout(10_000) {
+            while (daemon.isAlive) delay(50)
+        }
     }
 
     @Test
