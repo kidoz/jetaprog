@@ -1,8 +1,11 @@
 package su.kidoz.jetaprog.app.navigation
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -17,6 +20,7 @@ import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
 import kotlin.io.path.createTempFile
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -25,6 +29,22 @@ import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionIndexTest {
+    @Test
+    fun failedWalkCanBeRetried() =
+        runTest {
+            var attempts = 0
+            val owner = CoroutineScope(coroutineContext + SupervisorJob())
+            try {
+                val index = SessionIndex(owner, { check(++attempts > 1) }, {}, { true })
+                assertFailsWith<IllegalStateException> { index.prepare(null) }
+                index.prepare(null)
+                index.prepare(null)
+                assertEquals(2, attempts)
+            } finally {
+                owner.cancel()
+            }
+        }
+
     @Test
     fun emptyIndexesLeaveNoScheduledWakeups() =
         runTest {

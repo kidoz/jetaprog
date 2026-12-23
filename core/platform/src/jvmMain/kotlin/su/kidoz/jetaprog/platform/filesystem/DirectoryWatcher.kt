@@ -136,7 +136,7 @@ private class DirectoryWatcher(
                         dir: Path,
                         attrs: BasicFileAttributes,
                     ): FileVisitResult {
-                        if (dir != root && ScanExclusions.isExcludedDirectoryName(dir.name)) {
+                        if (dir != root && ScanExclusions.isExcludedRelativePath(root.relativize(dir).toString())) {
                             return FileVisitResult.SKIP_SUBTREE
                         }
                         register(dir)
@@ -205,8 +205,17 @@ private class DirectoryWatcher(
                 }
             change(parent.resolve(name), type)?.let(emit)
         }
-        if (!key.reset()) {
-            directories.remove(key)?.let { registrations.remove(it) }
+        if (!key.reset() && key in directories) {
+            // Some providers invalidate the child key before delivering its parent's delete.
+            // Report the old directory while we still know its type, even if it was replaced.
+            forgetTree(parent)
+            val replaced = Files.isDirectory(parent, NOFOLLOW_LINKS)
+            if (replaced) registerTree(parent)
+            if (parent == root || replaced) {
+                emit(FileSystemEvent(FileSystemEventType.RESCAN, root.toString(), true))
+            } else {
+                emit(FileSystemEvent(FileSystemEventType.DELETED, parent.toString(), true))
+            }
         }
     }
 
@@ -221,8 +230,8 @@ private class DirectoryWatcher(
         } else if (ScanExclusions.isExcludedRelativePath(root.relativize(path).toString())) {
             return null
         }
+        val directory = path in registrations || Files.isDirectory(path)
         if (type == FileSystemEventType.DELETED) forgetTree(path)
-        val directory = Files.isDirectory(path)
         if (project && path.name == ENVIRONMENT_MARKER && (env == null || env == parent) &&
             isEnvironment(parent) != (parent in environments)
         ) {

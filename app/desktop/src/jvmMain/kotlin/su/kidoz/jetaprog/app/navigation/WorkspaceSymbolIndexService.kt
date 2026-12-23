@@ -26,21 +26,29 @@ private val logger = KotlinLogging.logger {}
 public class WorkspaceSymbolIndexService(
     private val indexer: SymbolIndexer,
     private val fileSystem: FileSystem = JvmFileSystem(),
+    private val onReadFailure: (String) -> Unit = {},
 ) {
     private var workspaceRoot: String? = null
 
     /**
      * Walks the workspace and indexes every file a registered extractor understands.
      */
-    public suspend fun indexWorkspace(rootPath: String): Unit =
+    public suspend fun indexWorkspace(
+        rootPath: String,
+        subtree: String = rootPath,
+    ): Unit =
         withContext(Dispatchers.IO) {
             val root = fileSystem.canonicalize(rootPath).getOrNull() ?: return@withContext
-            if (!fileSystem.isDirectory(rootPath)) return@withContext
+            val target = fileSystem.canonicalize(subtree).getOrNull() ?: return@withContext
+            if (!isCanonicalPathInside(root, target) || !fileSystem.isDirectory(subtree)) return@withContext
             workspaceRoot = root
 
-            ContainedFileWalker(fileSystem).walk(
-                rootPath = rootPath,
-                onDirectory = { entry -> !entry.name.startsWith(".") && entry.name !in EXCLUDED_DIRECTORIES },
+            ContainedFileWalker(fileSystem, onFailure = onReadFailure).walk(
+                rootPath = subtree,
+                onDirectory = { entry ->
+                    !entry.name.startsWith(".") &&
+                        !ScanExclusions.skipDirectory(rootPath, entry, EXCLUDED_DIRECTORIES)
+                },
             ) { entry ->
                 // Closing the project cancels the scope; stop the walk instead of finishing it.
                 ensureActive()
@@ -55,7 +63,10 @@ public class WorkspaceSymbolIndexService(
      * Re-indexes one file after a save or open; removes it from the index when it no
      * longer exists.
      */
-    public suspend fun indexFile(path: String): Unit =
+    public suspend fun indexFile(
+        path: String,
+        liveText: String? = null,
+    ): Unit =
         withContext(Dispatchers.IO) {
             val canonical = fileSystem.canonicalize(path).getOrNull()
             val root = workspaceRoot
@@ -67,16 +78,28 @@ public class WorkspaceSymbolIndexService(
                 indexer.removeFile(path)
                 return@withContext
             }
-            val size = fileSystem.getInfo(canonical).getOrNull()?.size ?: return@withContext
-            if (!indexer.canIndex(path) || size > MAX_INDEXED_FILE_BYTES) return@withContext
-            indexSafely(path)
+            val size = fileSystem.getInfo(canonical).getOrNull()?.size
+            if (size == null || !indexer.canIndex(path) || size > MAX_INDEXED_FILE_BYTES ||
+                (root != null && isExcluded(root, canonical))
+            ) {
+                indexer.removeFile(path)
+                return@withContext
+            }
+            indexSafely(path, liveText)
         }
 
-    private suspend fun indexSafely(path: String) {
+    private suspend fun indexSafely(
+        path: String,
+        liveText: String? = null,
+    ) {
         try {
-            val content = fileSystem.readText(path).getOrThrow()
+            val content = liveText ?: fileSystem.readText(path).getOrThrow()
             indexer.indexFile(path, content)
-        } catch (error: IOException) {
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            onReadFailure(path)
+            indexer.removeFile(path)
             logger.debug { "Could not index $path: ${error.message}" }
         }
     }
@@ -97,10 +120,13 @@ public class WorkspaceSymbolIndexService(
         public fun isExcluded(
             rootPath: String,
             path: String,
+            directory: Boolean = false,
         ): Boolean {
             val relative = path.removePrefix(rootPath).trimStart('/', '\\')
-            val directories = relative.split('/', '\\').dropLast(1)
-            return directories.any { it.startsWith(".") || it in EXCLUDED_DIRECTORIES }
+            val parts = relative.split('/', '\\')
+            val directories = if (directory) parts else parts.dropLast(1)
+            return directories.any { it.startsWith(".") } ||
+                ScanExclusions.isExcludedRelativePath(directories.joinToString("/"), EXCLUDED_DIRECTORIES)
         }
     }
 }
@@ -109,6 +135,7 @@ public class WorkspaceSymbolIndexService(
  * Reads file content from disk for index-based navigation fallbacks.
  */
 public class DiskFileContentProvider(
+    private val projectRoot: File? = null,
     /** Text of a file as the editor currently holds it, or null when it is not open. */
     private val liveContent: (String) -> String? = { null },
 ) : FileContentProvider {
@@ -148,7 +175,9 @@ public class DiskFileContentProvider(
     override fun getContent(filePath: String): String? =
         liveContent(filePath)
             ?: try {
-                File(filePath).takeIf { it.isFile }?.readText()
+                val file = File(filePath).canonicalFile
+                val inside = projectRoot == null || file.startsWith(projectRoot.canonicalFile)
+                if (inside && file.isFile) file.readText() else null
             } catch (_: IOException) {
                 null
             }

@@ -46,6 +46,7 @@ import su.kidoz.jetaprog.mcp.server.tools.ToolContent
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 import su.kidoz.jetaprog.platform.filesystem.ContainedFileWalker
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.platform.filesystem.ScanExclusions
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathException
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathGuard
 import java.io.File
@@ -533,7 +534,9 @@ public fun registerIdeTools(
             var skipped = 0
             ContainedFileWalker(fileSystem).walk(
                 rootPath = searchRoot,
-                onDirectory = { entry -> entry.name !in SEARCH_EXCLUDED_DIRECTORIES },
+                onDirectory = { entry ->
+                    !ScanExclusions.skipDirectory(projectRoot.path, entry, SEARCH_EXCLUDED_DIRECTORIES)
+                },
             ) { entry ->
                 searchContext.ensureActive()
                 if (entry.size == 0L) return@walk true

@@ -211,6 +211,18 @@ public class InMemorySymbolIndex(
         }
     }
 
+    /** Drop descendants of a removed or replaced directory without preparing the workspace. */
+    public fun removeDirectory(path: String) {
+        synchronized(lock) {
+            fileToSymbols.keys
+                .filter {
+                    it.startsWith(
+                        "$path/",
+                    ) || it.startsWith("$path\\")
+                }.forEach(::removeFileLocked)
+        }
+    }
+
     /** Caller must hold [lock]. */
     private fun removeFileLocked(filePath: String) {
         val symbols = fileToSymbols.remove(filePath) ?: return

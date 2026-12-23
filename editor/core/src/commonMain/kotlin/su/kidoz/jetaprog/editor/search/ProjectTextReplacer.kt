@@ -4,6 +4,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import su.kidoz.jetaprog.platform.filesystem.ContainedFileWalker
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.platform.filesystem.ScanExclusions
 
 /**
  * Outcome of a Replace-in-Files attempt on a single file.
@@ -198,7 +199,7 @@ public class ProjectTextReplacer(
     ) {
         ContainedFileWalker(fileSystem).walk(
             rootPath = root,
-            onDirectory = { entry -> entry.name !in excludedDirectories },
+            onDirectory = { entry -> !ScanExclusions.skipDirectory(root, entry, excludedDirectories) },
         ) { entry ->
             currentCoroutineContext().ensureActive()
             entry.size !in 1..maxFileSizeBytes || visit(entry.path)

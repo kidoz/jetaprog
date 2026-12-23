@@ -13,6 +13,7 @@ import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.platform.filesystem.ContainedFileWalker
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
+import su.kidoz.jetaprog.platform.filesystem.ScanExclusions
 import su.kidoz.jetaprog.platform.filesystem.isCanonicalPathInside
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -28,6 +29,7 @@ public class KotlinSymbolIndex(
     private val fileSystem: FileSystem,
     private val prepareRead: suspend (String?) -> Unit,
     private val filesPresent: MutableStateFlow<Boolean>,
+    private val onReadFailure: (String) -> Unit = {},
 ) {
     /** Creates an index with its own file presence signal. */
     public constructor(
@@ -64,17 +66,24 @@ public class KotlinSymbolIndex(
     /**
      * Indexes all Kotlin files in a directory.
      */
-    public suspend fun indexDirectory(directory: String): Unit =
+    public suspend fun indexDirectory(
+        directory: String,
+        subtree: String = directory,
+    ): Unit =
         withContext(Dispatchers.IO) {
             val root = fileSystem.canonicalize(directory).getOrNull() ?: return@withContext
-            if (!fileSystem.isDirectory(directory)) return@withContext
+            val target = fileSystem.canonicalize(subtree).getOrNull() ?: return@withContext
+            if (!isCanonicalPathInside(root, target) || !fileSystem.isDirectory(subtree)) return@withContext
             indexedRoot = root
 
             // Generated sources under build/ and the like used to be indexed too, so Go to
             // Class offered copies of every symbol and definitions could land in build output.
-            ContainedFileWalker(fileSystem).walk(
-                rootPath = directory,
-                onDirectory = { entry -> !entry.name.startsWith(".") && entry.name !in EXCLUDED_DIRECTORIES },
+            ContainedFileWalker(fileSystem, onFailure = onReadFailure).walk(
+                rootPath = subtree,
+                onDirectory = { entry ->
+                    !entry.name.startsWith(".") &&
+                        !ScanExclusions.skipDirectory(directory, entry, EXCLUDED_DIRECTORIES)
+                },
             ) { entry ->
                 if (fileSystem.extension(entry.path) in KOTLIN_EXTENSIONS) indexFile(entry.path)
                 true
@@ -84,27 +93,31 @@ public class KotlinSymbolIndex(
     /**
      * Indexes a single Kotlin file.
      */
-    public suspend fun indexFile(filePath: String): Unit =
+    public suspend fun indexFile(
+        filePath: String,
+        liveText: String? = null,
+    ): Unit =
         accessing {
             withContext(Dispatchers.IO) {
                 if (fileSystem.extension(filePath) !in KOTLIN_EXTENSIONS) return@withContext
-                val canonical = fileSystem.canonicalize(filePath).getOrNull() ?: return@withContext
+                val canonical = fileSystem.canonicalize(filePath).getOrNull() ?: return@withContext removeFile(filePath)
                 val root = indexedRoot
                 if (root != null && !isCanonicalPathInside(root, canonical)) {
                     removeFile(filePath)
                     return@withContext
                 }
-                if (!fileSystem.isFile(canonical)) return@withContext
+                if (!fileSystem.isFile(canonical)) return@withContext removeFile(filePath)
 
-                val content = fileSystem.readText(canonical).getOrNull() ?: return@withContext
+                val content =
+                    liveText ?: fileSystem.readText(canonical).getOrElse {
+                        onReadFailure(filePath)
+                        return@withContext removeFile(filePath)
+                    }
                 val symbols = parseSymbols(content, filePath)
 
                 mutex.withLock {
                     // Remove old symbols from this file
-                    symbolsByFile[filePath]?.forEach { symbol ->
-                        symbolsByName[symbol.name]?.remove(symbol)
-                        if (symbolsByFqName[symbol.fqName] == symbol) symbolsByFqName.remove(symbol.fqName)
-                    }
+                    removeLocked(filePath)
 
                     // Add new symbols
                     symbolsByFile[filePath] = symbols
@@ -137,16 +150,27 @@ public class KotlinSymbolIndex(
      */
     public suspend fun removeFile(filePath: String): Unit =
         mutex.withLock {
-            val removed = symbolsByFile.remove(filePath) ?: return@withLock
+            removeLocked(filePath)
             filesPresent.value = symbolsByFile.isNotEmpty()
-            removed.forEach { symbol ->
-                symbolsByName[symbol.name]?.let { list ->
-                    list.remove(symbol)
-                    if (list.isEmpty()) symbolsByName.remove(symbol.name)
-                }
-                if (symbolsByFqName[symbol.fqName] == symbol) symbolsByFqName.remove(symbol.fqName)
-            }
         }
+
+    /** Remove all indexed files beneath a directory that disappeared or moved. */
+    public suspend fun removeDirectory(path: String): Unit =
+        mutex.withLock {
+            symbolsByFile.keys.filter { it.startsWith("$path/") || it.startsWith("$path\\") }.forEach(::removeLocked)
+            filesPresent.value = symbolsByFile.isNotEmpty()
+        }
+
+    private fun removeLocked(filePath: String) {
+        val removed = symbolsByFile.remove(filePath) ?: return
+        removed.forEach { symbol ->
+            symbolsByName[symbol.name]?.let { list ->
+                list.remove(symbol)
+                if (list.isEmpty()) symbolsByName.remove(symbol.name)
+            }
+            if (symbolsByFqName[symbol.fqName] == symbol) symbolsByFqName.remove(symbol.fqName)
+        }
+    }
 
     private suspend fun <T> read(
         path: String? = null,

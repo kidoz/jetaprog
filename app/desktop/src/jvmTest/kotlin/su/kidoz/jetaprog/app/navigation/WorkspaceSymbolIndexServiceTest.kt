@@ -1,6 +1,15 @@
 package su.kidoz.jetaprog.app.navigation
 
+import kotlinx.coroutines.test.runTest
+import su.kidoz.jetaprog.editor.navigation.index.InMemorySymbolIndex
+import su.kidoz.jetaprog.editor.navigation.index.JavaSymbolExtractor
+import su.kidoz.jetaprog.editor.navigation.index.SymbolIndexer
+import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
+import java.io.IOException
+import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -9,6 +18,75 @@ import kotlin.test.assertTrue
  * to the index even though the workspace walk skips those directories.
  */
 class WorkspaceSymbolIndexServiceTest {
+    @Test
+    fun failedReadDropsStaleSymbolsAndRetriesOnDemand() =
+        runTest {
+            val root = createTempDirectory().toFile()
+            try {
+                val file = root.resolve("A.java").apply { writeText("class Before {}") }
+                val disk = JvmFileSystem()
+                var readable = true
+                val files =
+                    object : FileSystem by disk {
+                        override suspend fun readText(
+                            path: String,
+                            charset: String,
+                        ): Result<String> =
+                            if (readable) disk.readText(path, charset) else Result.failure(IOException("Busy"))
+                    }
+                lateinit var session: SessionIndex
+                val index = InMemorySymbolIndex(prepareRead = { session.prepare(it) })
+                val indexer = SymbolIndexer(index).apply { registerExtractor(JavaSymbolExtractor()) }
+                val service = WorkspaceSymbolIndexService(indexer, files) { session.retryOnRead(it) }
+                session =
+                    SessionIndex(
+                        backgroundScope,
+                        { service.indexWorkspace(root.path) },
+                        { service.indexFile(it) },
+                        index::clearIfIdle,
+                    )
+                assertEquals(1, index.findByName("Before").size)
+                readable = false
+                session.changed(file.path)
+                assertTrue(index.findByName("Before").isEmpty())
+                file.writeText("class After {}")
+                readable = true
+                assertEquals(1, index.findByName("After").size)
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun staleNamesAreRemovedAcrossSizeChangesAndSubtreeReplacement() =
+        runTest {
+            val root = createTempDirectory().toFile()
+            try {
+                val pkg = root.resolve("src/main/java/a/build").apply { mkdirs() }
+                val file = pkg.resolve("A.java").apply { writeText("public class Before {}") }
+                val index = InMemorySymbolIndex()
+                val indexer = SymbolIndexer(index).apply { registerExtractor(JavaSymbolExtractor()) }
+                val service = WorkspaceSymbolIndexService(indexer)
+                service.indexWorkspace(root.path)
+                assertEquals(1, index.findByName("Before").size)
+                file.writeText(" ".repeat(1_000_001))
+                service.indexFile(file.path)
+                assertTrue(index.findByName("Before").isEmpty())
+                file.writeText("class After {}")
+                service.indexFile(file.path)
+                assertEquals(1, index.findByName("After").size)
+                index.removeDirectory(pkg.path)
+                assertTrue(index.findByName("After").isEmpty())
+                service.indexWorkspace(root.path, pkg.path)
+                assertEquals(1, index.findByName("After").size)
+                assertTrue(file.delete())
+                service.indexFile(file.path)
+                assertEquals(0, index.symbolCount)
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+
     @Test
     fun excludesBuildOutputAndHiddenDirectoriesRelativeToTheRoot() {
         val root = "/Users/dev/.projects/app"

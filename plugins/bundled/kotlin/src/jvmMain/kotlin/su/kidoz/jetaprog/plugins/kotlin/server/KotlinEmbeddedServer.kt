@@ -79,6 +79,7 @@ import java.util.concurrent.ConcurrentHashMap
 public class KotlinEmbeddedServer(
     private val symbolIndex: KotlinSymbolIndex,
     private val semanticAnalyzer: KotlinSemanticAnalyzerProvider? = null,
+    private val refresh: suspend (String) -> Unit = { symbolIndex.indexFile(it) },
 ) : EmbeddedLspServer {
     override val serverId: String = "kotlin-embedded"
     override val languageId: String = "kotlin"
@@ -136,7 +137,7 @@ public class KotlinEmbeddedServer(
     override suspend fun didOpen(params: DidOpenTextDocumentParams) {
         val path = uriToPath(params.textDocument.uri) ?: return
         openDocuments[path] = params.textDocument.text
-        symbolIndex.indexFile(path)
+        refresh(path)
     }
 
     override suspend fun didChange(params: DidChangeTextDocumentParams) {
@@ -148,7 +149,7 @@ public class KotlinEmbeddedServer(
     override suspend fun didSave(params: DidSaveTextDocumentParams) {
         val path = uriToPath(params.textDocument.uri) ?: return
         params.text?.let { openDocuments[path] = it }
-        symbolIndex.indexFile(path)
+        refresh(path)
     }
 
     override suspend fun didClose(params: DidCloseTextDocumentParams) {
@@ -273,7 +274,7 @@ public class KotlinEmbeddedServer(
         val path = uriToPath(params.textDocument.uri) ?: return emptyList()
         var symbols = symbolIndex.getFileSymbols(path)
         if (symbols.isEmpty()) {
-            symbolIndex.indexFile(path)
+            refresh(path)
             symbols = symbolIndex.getFileSymbols(path)
         }
         if (symbols.isEmpty()) return emptyList()

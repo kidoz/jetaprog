@@ -34,6 +34,9 @@ class ScanExclusionsTest {
         assertFalse(ScanExclusions.isExcludedRelativePath("core/vcs/src/Vcs.kt"))
         assertFalse(ScanExclusions.isExcludedRelativePath("build.gradle.kts"))
         assertFalse(ScanExclusions.isExcludedRelativePath(""))
+        assertFalse(ScanExclusions.isExcludedRelativePath("app/src/jvmMain/kotlin/a/build/Task.kt"))
+        assertFalse(ScanExclusions.isExcludedRelativePath("src\\main\\java\\build\\Task.java"))
+        assertTrue(ScanExclusions.isExcludedRelativePath("app/build/src/jvmMain/kotlin/build/Task.kt"))
     }
 
     @Test
@@ -57,6 +60,7 @@ class JvmFileSystemWatchTest {
     fun recursiveWatchSkipsExcludedDirectories() =
         runBlocking {
             val source = root.resolve("src").apply { mkdirs() }
+            val pkg = root.resolve("src/commonMain/kotlin/a/build").apply { mkdirs() }
             val output = root.resolve("build").apply { mkdirs() }
             val toolState = root.resolve(".git").apply { mkdirs() }
             val events = mutableListOf<String>()
@@ -77,6 +81,7 @@ class JvmFileSystemWatchTest {
 
             // Registration is asynchronous: wait until a source change is reported.
             awaitEvent(source.resolve("Main.kt"))
+            awaitEvent(pkg.resolve("Task.kt"))
             events.clear()
 
             // Churn where nobody listens must stay silent.

@@ -65,7 +65,7 @@ public class WorkspaceServiceImpl(
                 if (entry.isDirectory) {
                     if (exclude != null && matchesPattern(entry.name, exclude)) continue
                     // Build output and tool state hold no project files and dwarf the sources.
-                    if (ScanExclusions.isExcludedDirectoryName(entry.name)) continue
+                    if (ScanExclusions.skipDirectory(workspacePath, entry)) continue
                     searchDir(entry.path)
                 } else {
                     if (matchesPattern(entry.name, pattern)) {
@@ -176,7 +176,7 @@ public class WorkspaceServiceImpl(
             val pending = patterns.associateWith { filePattern(it).toPattern().matcher("") }.toMutableMap()
             ContainedFileWalker(fileSystem).walk(
                 rootPath = workspacePath,
-                onDirectory = { !ScanExclusions.isExcludedDirectoryName(it.name) && it.name !in ignoredEnvironments },
+                onDirectory = { !ScanExclusions.skipDirectory(workspacePath, it) && it.name !in ignoredEnvironments },
             ) { entry ->
                 inspect(entry)
                 exact.remove(entry.path)

@@ -445,7 +445,8 @@ public class ProjectSession(
      * declaration navigation until a real language server is registered.
      */
     private val kotlinFilesPresent = MutableStateFlow(false)
-    private val kotlinSymbols = lazy { KotlinSymbolIndex(fileSystem, ::prepareKotlinRead, kotlinFilesPresent) }
+    private val kotlinSymbols: Lazy<KotlinSymbolIndex> =
+        lazy { KotlinSymbolIndex(fileSystem, ::prepareKotlinRead, kotlinFilesPresent, ::retryKotlinRead) }
     private val kotlinSymbolIndex by kotlinSymbols
     internal val currentKotlinSymbolIndex: KotlinSymbolIndex?
         get() = if (kotlinSymbols.isInitialized()) kotlinSymbols.value else null
@@ -456,10 +457,17 @@ public class ProjectSession(
             scan = { kotlinSymbolIndex.indexDirectory(projectPath) },
             clearIfIdle = { currentKotlinSymbolIndex?.clearIfIdle() == true },
             externalFiles = kotlinFilesPresent,
+            recoverDirectory = { kotlinSymbolIndex.indexDirectory(projectPath, it) },
+            dirtyFiles = { dirtySources(::isKotlinSource) },
+            indexLive = { path, text -> if (indexableFile(path)) kotlinSymbolIndex.indexFile(path, text) },
             update = { path ->
                 if (indexableFile(path)) kotlinSymbolIndex.indexFile(path) else kotlinSymbolIndex.removeFile(path)
             },
         )
+
+    private fun retryKotlinRead(path: String): Unit = kotlinIndex.retryOnRead(path)
+
+    private fun retryWorkspaceRead(path: String): Unit = workspaceIndex.retryOnRead(path)
 
     private suspend fun prepareKotlinRead(path: String?) {
         if (path == null) {
@@ -490,11 +498,7 @@ public class ProjectSession(
         InMemorySymbolIndex(
             prepareRead = ::prepareWorkspaceRead,
             // The index stores plain paths while tabs expose file:// URIs; compare like with like.
-            openFilesProvider = {
-                editorViewModel.state.value.tabs
-                    .map { it.uri.value.filePath() }
-                    .toSet()
-            },
+            openFilesProvider = { openFilePaths().toSet() },
             activeFileProvider = {
                 editorViewModel.state.value.activeTab
                     ?.takeIf { it.library == null }
@@ -518,17 +522,18 @@ public class ProjectSession(
     internal val initializedWorkspaceExtractors: Set<String> get() = workspaceExtractors.getInitializedLanguages()
 
     private val workspaceSymbolIndexer = SymbolIndexer(workspaceSymbolIndex, workspaceExtractors)
-    private val workspaceSymbolIndexService = WorkspaceSymbolIndexService(workspaceSymbolIndexer, fileSystem)
+    private val workspaceSymbolIndexService =
+        WorkspaceSymbolIndexService(workspaceSymbolIndexer, fileSystem, ::retryWorkspaceRead)
     internal val workspaceIndex =
         SessionIndex(
             sessionScope,
             scan = { workspaceSymbolIndexService.indexWorkspace(projectPath) },
             clearIfIdle = ::clearWorkspaceIndexIfIdle,
+            recoverDirectory = { workspaceSymbolIndexService.indexWorkspace(projectPath, it) },
+            dirtyFiles = { dirtySources(workspaceSymbolIndexer::canIndex) },
+            indexLive = { path, text -> if (indexableFile(path)) workspaceSymbolIndexService.indexFile(path, text) },
             update = { path ->
-                if (indexableFile(
-                        path,
-                    )
-                ) {
+                if (indexableFile(path)) {
                     workspaceSymbolIndexService.indexFile(path)
                 } else {
                     workspaceSymbolIndex.removeFile(path)
@@ -541,6 +546,22 @@ public class ProjectSession(
         workspaceExtractors.releaseExtractors()
         return true
     }
+
+    private fun openFilePaths(): List<String> =
+        editorViewModel.state.value.tabs.mapNotNull { tab ->
+            tab.uri.value
+                .takeIf { it.startsWith("file:") }
+                ?.filePath()
+        }
+
+    private fun dirtySources(accept: (String) -> Boolean): Map<String, String> =
+        buildMap {
+            for (tab in editorViewModel.state.value.tabs) {
+                if (!tab.isDirty) continue
+                val path = tab.uri.value.filePath()
+                if (accept(path)) openDocumentContent(path)?.let { put(path, it) }
+            }
+        }
 
     private suspend fun prepareWorkspaceRead(path: String?) {
         if (path == null || workspaceSymbolIndexer.canIndex(path)) workspaceIndex.prepare(path)
@@ -618,7 +639,11 @@ public class ProjectSession(
                     liveContent = ::openDocumentContent,
                 ),
             history = navigationHistory,
-            fileContentProvider = DiskFileContentProvider(liveContent = ::openDocumentContent),
+            fileContentProvider =
+                DiskFileContentProvider(
+                    liveContent = ::openDocumentContent,
+                    projectRoot = File(projectPath),
+                ),
         )
 
     /** The editor's current text for [path] when it is open, so navigation sees unsaved edits. */
@@ -1272,7 +1297,7 @@ public class ProjectSession(
         sessionScope.launch(start = CoroutineStart.UNDISPATCHED) {
             val factory =
                 embeddedServerRegistry.registerServerFactory("kotlin") {
-                    KotlinEmbeddedServer(kotlinSymbolIndex, kotlinSemanticAnalyzer)
+                    KotlinEmbeddedServer(kotlinSymbolIndex, kotlinSemanticAnalyzer, kotlinIndex::refresh)
                 }
             try {
                 val sync =
@@ -1977,8 +2002,20 @@ public class ProjectSession(
      */
     private suspend fun reindexChangedFile(event: FileSystemEvent) {
         val path = event.path
-        if (event.isDirectory || WorkspaceSymbolIndexService.isExcluded(projectPath, path)) return
-        updateSymbolIndexes(path)
+        if (event.isDirectory) {
+            if (event.type != FileSystemEventType.CREATED && event.type != FileSystemEventType.DELETED) return
+            if (WorkspaceSymbolIndexService.isExcluded(projectPath, path, directory = true)) return
+            kotlinIndex.subtree(path) {
+                kotlinSymbolIndex.removeDirectory(path)
+                kotlinSymbolIndex.indexDirectory(projectPath, path)
+            }
+            workspaceIndex.subtree(path) {
+                workspaceSymbolIndex.removeDirectory(path)
+                workspaceSymbolIndexService.indexWorkspace(projectPath, path)
+            }
+        } else if (!WorkspaceSymbolIndexService.isExcluded(projectPath, path)) {
+            updateSymbolIndexes(path)
+        }
     }
 
     private suspend fun updateSymbolIndexes(path: String) {

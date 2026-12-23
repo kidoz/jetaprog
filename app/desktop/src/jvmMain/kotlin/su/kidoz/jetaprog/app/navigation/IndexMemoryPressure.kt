@@ -2,16 +2,25 @@ package su.kidoz.jetaprog.app.navigation
 
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
+internal interface ResidentIndex {
+    val residencySignals: List<StateFlow<Boolean>>
+    val resident: Boolean get() = residencySignals.any { it.value }
+
+    fun releaseIfIdle(minimumIdle: Duration): Boolean
+}
+
 /** Require sustained heap pressure. A short allocation spike should not trigger another workspace walk. */
 internal suspend fun monitorIndexPressure(
-    vararg indexes: SessionIndex,
+    vararg indexes: ResidentIndex,
     idleMinutes: Int = 1,
     heapPercent: Int = 80,
     underPressure: (Int) -> Boolean = ::heapUnderPressure,
