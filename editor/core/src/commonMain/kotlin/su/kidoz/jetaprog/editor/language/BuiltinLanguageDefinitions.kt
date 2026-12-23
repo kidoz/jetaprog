@@ -148,7 +148,7 @@ internal object BuiltinLanguageDefinitions {
             // compilation database, so map it to C like most editors do.
             LanguageDefinition(
                 id = LanguageId.C,
-                extensions = listOf("c", "h"),
+                extensions = listOf("c", "h", "m"),
                 aliases = listOf("C"),
                 lexerId = "c",
             ),
@@ -169,6 +169,7 @@ internal object BuiltinLanguageDefinitions {
                         "hh",
                         "hxx",
                         "h++",
+                        "mm",
                         "inl",
                         "ipp",
                         "tpp",

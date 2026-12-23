@@ -122,7 +122,7 @@ public class CppLexer : Lexer {
          * Identifiers with special meaning: keywords only in specific positions,
          * but conventionally highlighted as such.
          */
-        val CONTEXTUAL_KEYWORDS = setOf("final", "override")
+        val CONTEXTUAL_KEYWORDS = setOf("final", "override", "pre", "post")
 
         val CONSTANTS = setOf("true", "false", "nullptr", "NULL")
 
@@ -178,6 +178,7 @@ public class CppLexer : Lexer {
         val PREPROCESSOR_DIRECTIVES =
             setOf(
                 "include",
+                "embed",
                 "define",
                 "undef",
                 "ifdef",
