@@ -390,7 +390,11 @@ public class DefaultSettingsService(
                 } else {
                     user.allowPrerelease
                 },
-            trustedSources = user.trustedSources + workspace.trustedSources,
+            trustedSources =
+                userSettingsState.value
+                    ?.plugins
+                    ?.trustedSources
+                    .orEmpty(),
             pluginSettings = user.pluginSettings + workspace.pluginSettings,
         )
 }

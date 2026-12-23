@@ -64,6 +64,27 @@ class JvmSettingsStorageTest {
         }
 
     @Test
+    fun onlyUsersCanTrustPluginSources() =
+        runTest {
+            withIdeHome { home ->
+                val project = home.resolve("project").apply { mkdir() }
+                val storage = JvmSettingsStorage()
+                assertTrue(File(storage.getPath(SettingsScope.USER)).startsWith(home))
+                val service = DefaultSettingsService(storage)
+                service.initialize(project.path)
+                service
+                    .updateSettings(SettingsScope.USER) {
+                        copy(plugins = plugins.copy(trustedSources = setOf("user")))
+                    }.getOrThrow()
+                service
+                    .updateSettings(SettingsScope.WORKSPACE) {
+                        copy(plugins = plugins.copy(trustedSources = setOf("workspace")))
+                    }.getOrThrow()
+                assertEquals(setOf("user"), service.getCurrentSettings().plugins.trustedSources)
+            }
+        }
+
+    @Test
     fun malformedSettingsSurviveUntilExplicitReset() =
         runTest {
             withIdeHome {
