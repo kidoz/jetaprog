@@ -26,6 +26,40 @@ import kotlin.test.assertIs
 
 class IdeMcpSensitiveToolTest {
     @Test
+    fun metadataAlwaysRequiresReview() =
+        runTest {
+            val root =
+                java.nio.file.Files
+                    .createTempDirectory("metadata-review")
+                    .toFile()
+            try {
+                val files = mockk<FileSystem>()
+                coEvery { files.exists(any()) } returns false
+                val decisions = mutableListOf<McpSensitiveAction>()
+                val tools =
+                    server(session(root, mockk(), mockk()), files) { action, _ ->
+                        decisions.add(action)
+                        false
+                    }.tools
+                for (path in listOf(".git/config", ".GIT/config", "sub/.npmrc", "src/Main.kt")) {
+                    tools.execute(
+                        "write_file",
+                        buildJsonObject {
+                            put("path", path)
+                            put("content", "sample")
+                        },
+                    )
+                    assertEquals(
+                        if (path.startsWith("src/")) McpSensitiveAction.EDIT else McpSensitiveAction.REVIEW,
+                        decisions.last(),
+                    )
+                }
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
     fun deniesWritesBuildsAndDebugControlUntilTheUserAllowsThem() =
         runTest {
             val root = File(System.getProperty("java.io.tmpdir"), "mcp-gate-${System.nanoTime()}").apply { mkdirs() }

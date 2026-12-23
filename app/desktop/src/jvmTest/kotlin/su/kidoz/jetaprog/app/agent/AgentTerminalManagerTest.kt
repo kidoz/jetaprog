@@ -42,6 +42,15 @@ class AgentTerminalManagerTest {
     }
 
     @Test
+    fun commandDisplayPreservesAllArgumentBoundaries() {
+        val arguments =
+            listOf(listOf("a b"), listOf("a", "b"), listOf("a", ""), listOf("a"), listOf("a\\\"b"), listOf("a\nb"))
+        val rendered = arguments.map { formatTerminalCommand("demo", it) }
+        assertEquals(arguments.size, rendered.distinct().size)
+        assertTrue(rendered.none { '\n' in it })
+    }
+
+    @Test
     fun formatTerminalCommandQuotesWhitespaceArguments() {
         assertEquals(
             "git commit -m \"fix parser\"",

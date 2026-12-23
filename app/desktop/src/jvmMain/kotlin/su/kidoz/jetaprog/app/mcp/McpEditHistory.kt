@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.agent.requiresFileReview
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathGuard
 import java.io.File
@@ -112,6 +113,9 @@ public class McpEditHistory internal constructor(
             return "This selection is no longer available. Review the edit again."
         }
         val next = if (redo) edit.restored - selected else edit.restored + selected
+        if (entry.changes.any { requiresFileReview(session.projectPath, it.path) }) {
+            return "Protected project files must be restored manually in the editor."
+        }
         val guard = WorkspacePathGuard { session.projectPath }
 
         fun allowed(path: String): Boolean =
@@ -194,6 +198,9 @@ public class McpEditHistory internal constructor(
         val session = current() ?: return "This project is closed."
         val edit = review.edit
         val entry = synchronized(this) { entries.firstOrNull { it.edit === edit } } ?: return "This edit expired."
+        if (entry.changes.any { requiresFileReview(session.projectPath, it.path) }) {
+            return "Protected project files must be restored manually in the editor."
+        }
         val guard = WorkspacePathGuard { session.projectPath }
         try {
             val changes = review.files.map { it.resolve(results) }

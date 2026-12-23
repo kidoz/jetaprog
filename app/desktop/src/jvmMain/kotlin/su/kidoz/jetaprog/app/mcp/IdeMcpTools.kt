@@ -13,6 +13,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.agent.requiresFileReview
 import su.kidoz.jetaprog.app.build.java.buildLevelFor
 import su.kidoz.jetaprog.app.build.java.validateAgentJava
 import su.kidoz.jetaprog.app.inspection.FileInspection
@@ -257,7 +258,9 @@ public fun registerIdeTools(
                 } else {
                     null
                 }
-            val needsReview = (before != null && expected == null) || requireReview("write_file")
+            val needsReview =
+                (before != null && expected == null) || requireReview("write_file") ||
+                    requiresFileReview(session.projectPath, resolved)
             val action = if (needsReview) McpSensitiveAction.REVIEW else McpSensitiveAction.EDIT
             val relative = File(resolved).relativeTo(File(session.projectPath).canonicalFile).invariantSeparatorsPath
             val title = "Write $relative"

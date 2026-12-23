@@ -33,6 +33,8 @@ public data class PermissionToolCall(
     val kind: ToolKind? = null,
     /** The raw, tool-specific input. */
     val rawInput: JsonElement? = null,
+    /** File locations supplied alongside the raw input. */
+    val locations: List<ToolCallLocation> = emptyList(),
 )
 
 /**

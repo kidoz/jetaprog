@@ -141,6 +141,33 @@ class AgentApprovalTest {
     }
 
     @Test
+    fun outsideReadNeedsApprovalEvenUnderAuto() =
+        runTest {
+            val model = streamingViewModel()
+            model.dispatch(AgentIntent.SetPermission(PermissionKind.READ, PermissionPolicy.AUTO))
+            runCurrent()
+            val request =
+                async {
+                    model.requestPermission(
+                        RequestPermissionRequest(
+                            "s1",
+                            PermissionToolCall(
+                                "outside",
+                                rawInput = buildJsonObject { put("path", "../other/sample.txt") },
+                            ),
+                            listOf(PermissionOption("reject", "Deny", PermissionOptionKind.REJECT_ONCE)),
+                        ),
+                    )
+                }
+            runCurrent()
+            assertFalse(request.isCompleted)
+            assertTrue(approval(model, "outside").filePath.orEmpty().contains("outside the project"))
+            model.dispatch(AgentIntent.SelectApproval("outside", "reject"))
+            runCurrent()
+            assertEquals(PermissionOutcome.Selected("reject"), request.await().outcome)
+        }
+
+    @Test
     fun eachOfferedOptionKeepsItsOwnId() =
         runTest {
             val viewModel = streamingViewModel()

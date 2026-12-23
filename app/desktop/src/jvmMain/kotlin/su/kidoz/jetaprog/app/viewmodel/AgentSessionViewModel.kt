@@ -82,6 +82,7 @@ import su.kidoz.jetaprog.acp.protocol.WaitForTerminalExitResponse
 import su.kidoz.jetaprog.acp.protocol.WriteTextFileRequest
 import su.kidoz.jetaprog.app.AppVersion
 import su.kidoz.jetaprog.app.agent.AGENT_BUSY_NOTICE
+import su.kidoz.jetaprog.app.agent.AgentApprovals
 import su.kidoz.jetaprog.app.agent.AgentBringOutcome
 import su.kidoz.jetaprog.app.agent.AgentBroughtChange
 import su.kidoz.jetaprog.app.agent.AgentCatalogEntry
@@ -111,6 +112,7 @@ import su.kidoz.jetaprog.app.agent.AgentTerminalSnapshot
 import su.kidoz.jetaprog.app.agent.AgentWorkspaceReviewSource
 import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.AgentWorktreeLauncher
+import su.kidoz.jetaprog.app.agent.ApprovedCommand
 import su.kidoz.jetaprog.app.agent.CLAUDE_AGENT_ID
 import su.kidoz.jetaprog.app.agent.CheckpointSkip
 import su.kidoz.jetaprog.app.agent.DEFAULT_CLAUDE_ADAPTER
@@ -124,12 +126,14 @@ import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPIED_NOTICE
 import su.kidoz.jetaprog.app.agent.ZCODE_INSTALL_COPY_FAILED_NOTICE
 import su.kidoz.jetaprog.app.agent.agentLabel
 import su.kidoz.jetaprog.app.agent.agentUnavailableNotice
+import su.kidoz.jetaprog.app.agent.approvalText
 import su.kidoz.jetaprog.app.agent.checkpointNotice
+import su.kidoz.jetaprog.app.agent.commandForApproval
 import su.kidoz.jetaprog.app.agent.discoverAgentCatalog
+import su.kidoz.jetaprog.app.agent.fileScope
 import su.kidoz.jetaprog.app.agent.findFullAccessBooleanConfigId
 import su.kidoz.jetaprog.app.agent.findFullAccessModeId
 import su.kidoz.jetaprog.app.agent.formatImageByteSize
-import su.kidoz.jetaprog.app.agent.formatTerminalCommand
 import su.kidoz.jetaprog.app.agent.installedLaunches
 import su.kidoz.jetaprog.app.agent.isFullAccessModeId
 import su.kidoz.jetaprog.app.agent.kimiCliSessions
@@ -137,6 +141,7 @@ import su.kidoz.jetaprog.app.agent.legacyClaudeLaunch
 import su.kidoz.jetaprog.app.agent.loadProjectInstructions
 import su.kidoz.jetaprog.app.agent.normalizeImageMimeType
 import su.kidoz.jetaprog.app.agent.prepareJavaFixes
+import su.kidoz.jetaprog.app.agent.requiresFileReview
 import su.kidoz.jetaprog.app.agent.restoredLaunch
 import su.kidoz.jetaprog.app.agent.selectJavaFixes
 import su.kidoz.jetaprog.app.agent.stdioConfig
@@ -457,14 +462,10 @@ public class AgentSessionViewModel(
     /** File baselines taken at each user message. Not persisted. */
     private val checkpoints = AgentMessageCheckpoints()
 
-    /** Paths whose edit permission was already granted for an upcoming write. */
-    private val approvedEditPaths = mutableMapOf<String, Int>()
+    private val approvals = AgentApprovals()
 
     /** Full-file diffs can arrive on either side of the write callback during this turn. */
     private val correctedDrafts = mutableMapOf<String, CorrectedDraft>()
-
-    /** Remaining execute permissions already granted via `session/request_permission` for this turn. */
-    private var approvedExecuteCount = 0
 
     /** Session mode active before Full Access bridged the agent to a native full-access mode. */
     private var modeBeforeFullAccess: String? = null
@@ -889,11 +890,13 @@ public class AgentSessionViewModel(
             }
 
             is AgentIntent.SetPermission -> {
+                approvals.clear()
                 _state.update { it.copy(permissions = it.permissions + (intent.kind to intent.policy)) }
                 persist()
             }
 
             is AgentIntent.SetFullAccess -> {
+                approvals.clear()
                 setFullAccess(intent.enabled)
             }
 
@@ -1972,9 +1975,8 @@ public class AgentSessionViewModel(
         stopFallbackJob?.cancel()
         stopFallbackJob = null
         cancelPendingApprovals()
-        approvedEditPaths.clear()
+        approvals.clear()
         correctedDrafts.clear()
-        approvedExecuteCount = 0
         releaseTerminals()
     }
 
@@ -1986,9 +1988,8 @@ public class AgentSessionViewModel(
         stopFallbackJob?.cancel()
         stopFallbackJob = null
         cancelPendingApprovals()
-        approvedEditPaths.clear()
+        approvals.clear()
         correctedDrafts.clear()
-        approvedExecuteCount = 0
         releaseTerminals()
         val state = _state.value
         if (!state.error.isNullOrBlank() || (state.interrupted && state.queuedPrompts.firstOrNull()?.steer != true)) {
@@ -3940,6 +3941,7 @@ public class AgentSessionViewModel(
         if (kind in setOf(ToolKind.EDIT, ToolKind.DELETE, ToolKind.MOVE) || content.any { it.type == "diff" }) {
             invalidateCheckEvidence()
         }
+        if (status == ToolCallStatus.COMPLETED || status == ToolCallStatus.FAILED) approvals.remove(id)
         val toolStatus = toolStatusOf(status)
         val reportedLocations =
             locations
@@ -4825,7 +4827,16 @@ public class AgentSessionViewModel(
         // A permission request for this edit was already granted, in which case the
         // fs callback must not ask a second time. Otherwise apply the Edit policy as
         // a backstop for agents that write without asking.
-        val write = if (consumeApprovedEdit(path)) ApprovedWrite(request.content) else approveDirectWrite(path, request)
+        val write =
+            if (approvals.consume(
+                    path,
+                    request.content,
+                )
+            ) {
+                ApprovedWrite(request.content)
+            } else {
+                approveDirectWrite(path, request)
+            }
         if (write == null) {
             throw AcpRequestException(AcpError.INVALID_REQUEST, "The user denied writing ${File(path).name}")
         }
@@ -4879,9 +4890,11 @@ public class AgentSessionViewModel(
                 message = "Terminal command must not be blank",
             )
         }
-        val cwd = request.cwd?.takeIf { it.isNotBlank() }?.let(::guardedPath) ?: projectPath
-        val commandLine = formatTerminalCommand(request.command, request.args)
-        if (!consumeApprovedExecute() && !approveDirectExecute(commandLine)) {
+        val root = guardedPath(".")
+        val cwd = request.cwd?.takeIf { it.isNotBlank() }?.let(::guardedPath) ?: root
+        val commandLine = request.approvalText(cwd, root)
+        val approved = request.env.isEmpty() && approvals.consume(ApprovedCommand(request.command, request.args, cwd))
+        if (!approved && !approveDirectExecute(commandLine, request.env.isNotEmpty())) {
             throw AcpRequestException(
                 code = AcpError.INVALID_REQUEST,
                 message = "The user denied running $commandLine",
@@ -5020,8 +5033,10 @@ public class AgentSessionViewModel(
         request: WriteTextFileRequest,
     ): ApprovedWrite? {
         val original = ApprovedWrite(request.content)
-        if (_state.value.effectiveFullAccess) return original
-        return when (_state.value.permissions[PermissionKind.EDIT] ?: PermissionPolicy.ASK) {
+        val review = requiresFileReview(projectPath, path)
+        if (!review && _state.value.effectiveFullAccess) return original
+        val policy = _state.value.permissions[PermissionKind.EDIT] ?: PermissionPolicy.ASK
+        return when (if (review && policy == PermissionPolicy.AUTO) PermissionPolicy.ASK else policy) {
             PermissionPolicy.AUTO -> {
                 original
             }
@@ -5057,12 +5072,24 @@ public class AgentSessionViewModel(
         approveDirectAccess(PermissionKind.READ, "Read ${File(path).name}", path)
 
     /** Applies the Execute permission policy to a direct `terminal/create` call. */
-    private suspend fun approveDirectExecute(commandLine: String): Boolean {
+    private suspend fun approveDirectExecute(
+        commandLine: String,
+        hasEnvironment: Boolean,
+    ): Boolean {
         if (_state.value.effectiveFullAccess) return true
         return when (_state.value.permissions[PermissionKind.RUN] ?: PermissionPolicy.ASK) {
-            PermissionPolicy.AUTO -> true
-            PermissionPolicy.NEVER -> false
-            PermissionPolicy.ASK -> approveDirectAccess(PermissionKind.RUN, "Run command", commandLine)
+            PermissionPolicy.AUTO -> {
+                !hasEnvironment ||
+                    approveDirectAccess(PermissionKind.RUN, "Run command", commandLine)
+            }
+
+            PermissionPolicy.NEVER -> {
+                false
+            }
+
+            PermissionPolicy.ASK -> {
+                approveDirectAccess(PermissionKind.RUN, "Run command", commandLine)
+            }
         }
     }
 
@@ -5193,26 +5220,38 @@ public class AgentSessionViewModel(
         val allow =
             request.options.firstOrNull { it.kind == PermissionOptionKind.ALLOW_ONCE }?.optionId
                 ?: request.options.firstOrNull { it.kind == PermissionOptionKind.ALLOW_ALWAYS }?.optionId
-        if (_state.value.effectiveFullAccess) {
-            val mayEditFile = kind == PermissionKind.EDIT || AgentPermissionPolicy.pathOf(request.toolCall) != null
-            if (allow != null && mayEditFile) {
-                recordApprovedEdit(request.toolCall)
+        approvals.remove(request.toolCall.toolCallId)
+        val files =
+            when (kind) {
+                PermissionKind.EDIT, PermissionKind.READ -> {
+                    request.toolCall.fileScope(
+                        projectPath,
+                        kind == PermissionKind.EDIT,
+                    )
+                }
+
+                else -> {
+                    null
+                }
             }
-            if (allow != null && kind == PermissionKind.RUN) {
-                recordApprovedExecute()
-            }
+        if (_state.value.effectiveFullAccess &&
+            files?.automatic != false
+        ) {
             return RequestPermissionResponse(outcomeFor(allow))
         }
+        val command = if (kind == PermissionKind.RUN) request.toolCall.commandForApproval(::resolvedPath) else null
         // Unknown kinds are never auto-approved: fall back to asking the user.
-        val policy = kind?.let { _state.value.permissions[it] } ?: PermissionPolicy.ASK
+        val configured = kind?.let { _state.value.permissions[it] } ?: PermissionPolicy.ASK
+        val input = request.toolCall.rawInput as? JsonObject
+        val simpleCommand = input?.keys == setOf("command") && stringField(input, "command") != null
+        val needsReview = files?.automatic == false || (kind == PermissionKind.RUN && command == null && !simpleCommand)
+        val policy = if (configured == PermissionPolicy.AUTO && needsReview) PermissionPolicy.ASK else configured
         val reject =
             request.options.firstOrNull { it.kind == PermissionOptionKind.REJECT_ONCE }?.optionId
                 ?: request.options.firstOrNull { it.kind == PermissionOptionKind.REJECT_ALWAYS }?.optionId
 
         return when (policy) {
             PermissionPolicy.AUTO -> {
-                if (kind == PermissionKind.EDIT && allow != null) recordApprovedEdit(request.toolCall)
-                if (kind == PermissionKind.RUN && allow != null) recordApprovedExecute()
                 RequestPermissionResponse(outcomeFor(allow))
             }
 
@@ -5245,8 +5284,10 @@ public class AgentSessionViewModel(
                         Block.Approval(
                             id = callId,
                             title = request.toolCall.title ?: "Tool call",
-                            command = stringField(request.toolCall.rawInput, "command", "cmd"),
-                            filePath = filePath,
+                            command =
+                                command?.display(guardedPath("."))
+                                    ?: stringField(request.toolCall.rawInput, "command", "cmd"),
+                            filePath = files?.display ?: filePath,
                             javaWarning = draft?.report?.panelText,
                             javaFindings = draft?.report?.visibleFindings(),
                             javaFindingPage = draft?.report?.findingPage(),
@@ -5257,45 +5298,17 @@ public class AgentSessionViewModel(
                 }
                 val response = deferred.await()
                 val selected = (response.outcome as? PermissionOutcome.Selected)?.optionId
-                if (kind == PermissionKind.EDIT && optionAllowsEdit(request.options, selected)) {
-                    recordApprovedEdit(request.toolCall)
-                }
-                if (kind == PermissionKind.RUN && optionAllowsEdit(request.options, selected)) {
-                    recordApprovedExecute()
+                if (optionAllowsEdit(request.options, selected)) {
+                    if (command != null) approvals.record(callId, command)
+                    if (kind == PermissionKind.EDIT && filePath != null) {
+                        val path = resolvedPath(filePath)
+                        val content = stringField(request.toolCall.rawInput, "content")
+                        if (path != null && content != null) approvals.record(callId, path, content)
+                    }
                 }
                 response
             }
         }
-    }
-
-    /** Records that the upcoming terminal command for this turn has already been approved. */
-    private fun recordApprovedExecute() {
-        approvedExecuteCount++
-    }
-
-    /** Consumes a previously granted execute approval for this turn, if one exists. */
-    private fun consumeApprovedExecute(): Boolean {
-        if (approvedExecuteCount <= 0) return false
-        approvedExecuteCount--
-        return true
-    }
-
-    /** Records that the upcoming write for this tool call has already been approved. */
-    private fun recordApprovedEdit(toolCall: PermissionToolCall) {
-        val rawPath = AgentPermissionPolicy.pathOf(toolCall) ?: return
-        val path = runCatching { pathGuard.resolve(rawPath) }.getOrNull() ?: return
-        approvedEditPaths[path] = (approvedEditPaths[path] ?: 0) + 1
-    }
-
-    /** Consumes a previously granted edit approval for [path], if one exists. */
-    private fun consumeApprovedEdit(path: String): Boolean {
-        val remaining = approvedEditPaths[path] ?: return false
-        if (remaining <= 1) {
-            approvedEditPaths.remove(path)
-        } else {
-            approvedEditPaths[path] = remaining - 1
-        }
-        return true
     }
 
     /**

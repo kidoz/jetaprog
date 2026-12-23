@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
@@ -350,6 +351,46 @@ class AgentTerminalProtocolTest {
         }
 
     @Test
+    fun terminalEnvironmentRequiresVisibleApprovalUnderAuto() =
+        runTest {
+            val runner = FakeTerminalRunner()
+            val vm = createViewModel(TerminalProtocolTransport(), runner)
+            vm.dispatch(AgentIntent.EnsureConnected)
+            runCurrent()
+            vm.dispatch(AgentIntent.Send("Run build"))
+            vm.dispatch(AgentIntent.SetPermission(PermissionKind.RUN, PermissionPolicy.AUTO))
+            runCurrent()
+            val pending =
+                async {
+                    runCatching {
+                        vm.createTerminal(
+                            CreateTerminalRequest(
+                                "s1",
+                                "demo",
+                                env = listOf(EnvVariable("PATH", "tools"), EnvVariable("API_TOKEN", "sample")),
+                            ),
+                        )
+                    }
+                }
+            runCurrent()
+            assertFalse(pending.isCompleted)
+            val card =
+                vm.state.value.turns
+                    .filterIsInstance<Turn.Agent>()
+                    .last()
+                    .blocks
+                    .filterIsInstance<Block.Approval>()
+                    .last()
+            val command = requireNotNull(card.command)
+            assertTrue("PATH=tools" in command && "API_TOKEN" in command)
+            assertFalse("sample" in command)
+            vm.dispatch(AgentIntent.SelectApproval(card.id, "reject"))
+            runCurrent()
+            assertTrue(pending.await().isFailure)
+            assertTrue(runner.entries.isEmpty())
+        }
+
+    @Test
     fun enforcesWorkspaceCwdContainmentExecutePolicyAndApprovalDeduplication() =
         runTest {
             val transport = TerminalProtocolTransport()
@@ -392,6 +433,7 @@ class AgentTerminalProtocolTest {
                                     toolCallId = "perm-exec",
                                     title = "Run gradle",
                                     kind = ToolKind.EXECUTE,
+                                    rawInput = Json.parseToJsonElement("""{"command":"./gradlew","args":["check"]}"""),
                                 ),
                             options =
                                 listOf(
@@ -405,6 +447,25 @@ class AgentTerminalProtocolTest {
             vm.dispatch(AgentIntent.SelectApproval("perm-exec", "allow"))
             runCurrent()
             permissionDeferred.await()
+
+            val other =
+                async {
+                    runCatching { vm.createTerminal(CreateTerminalRequest("s1", "./gradlew", listOf("help"))) }
+                }
+            runCurrent()
+            assertFalse(other.isCompleted)
+            val card =
+                vm.state.value.turns
+                    .filterIsInstance<Turn.Agent>()
+                    .last()
+                    .blocks
+                    .filterIsInstance<Block.Approval>()
+                    .last()
+            assertEquals("./gradlew help", card.command)
+            vm.dispatch(AgentIntent.SelectApproval(card.id, "reject"))
+            runCurrent()
+            assertTrue(other.await().isFailure)
+            assertTrue(runner.entries.isEmpty())
 
             val created =
                 vm.createTerminal(

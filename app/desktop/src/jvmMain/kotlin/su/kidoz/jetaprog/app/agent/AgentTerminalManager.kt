@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
 import su.kidoz.jetaprog.acp.protocol.EnvVariable
 import su.kidoz.jetaprog.acp.protocol.TerminalExitStatus
 import su.kidoz.jetaprog.acp.protocol.TerminalOutputResponse
@@ -338,12 +339,12 @@ internal fun trimUtf8Tail(
 internal fun formatTerminalCommand(
     command: String,
     args: List<String>,
-): String =
-    (listOf(command) + args)
-        .filter { it.isNotEmpty() }
-        .joinToString(" ") { part ->
-            if (part.any { it.isWhitespace() }) "\"$part\"" else part
-        }
+): String = (listOf(command) + args).joinToString(" ", transform = ::displayArgument)
+
+private val plainArgument = Regex("[a-zA-Z0-9_./:=+@%-]+")
+
+internal fun displayArgument(value: String): String =
+    if (value.matches(plainArgument)) value else JsonPrimitive(value).toString()
 
 private const val UTF8_CONTINUATION_MASK: Int = 0xC0
 private const val UTF8_CONTINUATION_BITS: Int = 0x80
