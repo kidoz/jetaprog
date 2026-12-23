@@ -17,6 +17,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.platform.process.CommandResolver
+import su.kidoz.jetaprog.platform.process.terminateAttachedProcesses
 import su.kidoz.jetaprog.settings.model.TerminalProfile
 import java.io.Closeable
 import java.io.File
@@ -59,7 +60,9 @@ private class Pty4JProcessHandle(
     override fun waitFor(): Int = process.waitFor()
 
     override fun destroyForcibly() {
-        process.destroyForcibly()
+        // Pty4J exposes a PID but does not implement Process.toHandle on every backend.
+        val shell = runCatching { ProcessHandle.of(process.pid()).orElse(null) }.getOrNull()
+        terminateAttachedProcesses(shell) { process.destroyForcibly() }
     }
 
     override fun setWinSize(

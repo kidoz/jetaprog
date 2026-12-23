@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -17,6 +18,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -24,6 +26,36 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PtyTerminalBackendTest {
+    @Test
+    fun closingTerminalStopsJobsInOtherProcessGroupsEvenWhenTheyIgnoreHangup(): Unit =
+        runBlocking {
+            if (!File("/bin/zsh").canExecute()) return@runBlocking
+            val directory = createTempDirectory("terminal-close").toFile()
+            val pid = File(directory, "child.pid")
+            val command = """/bin/sh -c 'trap "" HUP TERM; echo $$ > child.pid; exec sleep 30'; exit"""
+            val backend =
+                PtyTerminalBackend
+                    .start(listOf("/bin/zsh", "-f", "-i", "-c", command), directory.path)
+                    .getOrThrow()
+            try {
+                withTimeout(5_000) {
+                    while (pid.length() == 0L) delay(10)
+                }
+                val child = ProcessHandle.of(pid.readText().trim().toLong()).orElseThrow()
+                try {
+                    backend.dispose()
+                    withTimeout(3_000) {
+                        while (child.isAlive) delay(10)
+                    }
+                } finally {
+                    if (child.isAlive) child.destroyForcibly()
+                }
+            } finally {
+                backend.dispose()
+                directory.deleteRecursively()
+            }
+        }
+
     @Test
     fun slowCollectorReceivesEveryUtf8ChunkBeforeOneExit() =
         runTest {
