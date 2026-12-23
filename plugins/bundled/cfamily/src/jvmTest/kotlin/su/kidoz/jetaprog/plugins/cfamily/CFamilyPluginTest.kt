@@ -7,6 +7,8 @@ import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.build.meson.MesonOptions
 import su.kidoz.jetaprog.build.meson.MesonProject
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.plugins.api.PluginContext
 import su.kidoz.jetaprog.plugins.api.services.FormattingOptions
@@ -22,6 +24,52 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class CFamilyPluginTest {
+    @Test
+    fun formatterTimesOutEvenWhenStdoutIsClosedEarly() {
+        if (File.separatorChar != '/') return
+        val root = createTempDirectory("clang-timeout").toFile()
+        try {
+            val tool = root.resolve("format")
+            val formatter = ClangFormatFormatter(LanguageId.CPP, root.path, tool.path, timeoutMillis = 250)
+            for (redirect in listOf("", "exec 1>&-")) {
+                tool.writeText("#!/bin/sh\necho \$\$ > pid\ncat >/dev/null\n$redirect\nexec sleep 10\n")
+                assertTrue(tool.setExecutable(true))
+                val start = System.nanoTime()
+                val result = formatter.format("input", FormattingOptions())
+                assertEquals("input", assertIs<FormattingResult.Success>(result).formattedText)
+                assertTrue(System.nanoTime() - start < 3_000_000_000L)
+                val pid =
+                    root
+                        .resolve("pid")
+                        .readText()
+                        .trim()
+                        .toLong()
+                assertTrue(ProcessHandle.of(pid).map { !it.isAlive }.orElse(true))
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun formatterDrainsStderrAndUsesUtf8RangeOffsets() {
+        if (File.separatorChar != '/') return
+        val root = createTempDirectory("clang-format-test").toFile()
+        try {
+            val tool = root.resolve("format")
+            tool.writeText(
+                "#!/bin/sh\ncat >/dev/null\nhead -c 262144 /dev/zero >&2\nprintf '%s' \"\$*\"\n",
+            )
+            assertTrue(tool.setExecutable(true))
+            val formatter = ClangFormatFormatter(LanguageId.CPP, root.path, tool.path)
+            val range = TextRange(TextPosition(0, 1), TextPosition(0, 2))
+            val formatted = formatter.formatRange("éλ", range, FormattingOptions())
+            assertContains(assertIs<FormattingResult.Success>(formatted).formattedText, "--offset=2 --length=2")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun clangdIsSharedOnlyWithinOneProjectSession() =
         runTest {

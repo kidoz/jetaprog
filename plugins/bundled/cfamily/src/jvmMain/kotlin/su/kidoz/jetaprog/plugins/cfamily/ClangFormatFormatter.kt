@@ -1,16 +1,19 @@
 package su.kidoz.jetaprog.plugins.cfamily
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessConfig
+import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.plugins.api.services.FormattingOptions
 import su.kidoz.jetaprog.plugins.api.services.TextEdit
 import su.kidoz.jetaprog.plugins.support.formatters.CodeFormatter
 import su.kidoz.jetaprog.plugins.support.formatters.FormattingResult
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 private val logger = KotlinLogging.logger {}
 
@@ -24,12 +27,16 @@ private val logger = KotlinLogging.logger {}
  *
  * @property languageId The language this instance is registered for.
  * @property workspacePath Workspace root, used to resolve the project's `.clang-format`.
+ * @property executor Project process launcher.
+ * @property timeoutMillis Maximum time to wait for formatting.
  * @property clangFormatPath Path or name of the clang-format executable.
  */
 public class ClangFormatFormatter(
     override val languageId: LanguageId,
     private val workspacePath: String,
     private val clangFormatPath: String = DEFAULT_EXECUTABLE,
+    private val executor: ProcessExecutor = JvmProcessExecutor(),
+    private val timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
 ) : CodeFormatter {
     override fun format(
         content: String,
@@ -49,10 +56,11 @@ public class ClangFormatFormatter(
     ): FormattingResult {
         val startOffset = offsetOf(content, range.start)
         val endOffset = offsetOf(content, range.end)
-        val length = (endOffset - startOffset).coerceAtLeast(0)
+        val startByte = content.substring(0, startOffset).encodeToByteArray().size
+        val length = content.substring(startOffset, maxOf(endOffset, startOffset)).encodeToByteArray().size
 
         val formatted =
-            runClangFormat(content, options, ranges = listOf(startOffset to length))
+            runClangFormat(content, options, ranges = listOf(startByte to length))
                 ?: return FormattingResult.Success(content, emptyList())
 
         return toResult(content, formatted, options)
@@ -91,59 +99,33 @@ public class ClangFormatFormatter(
         content: String,
         options: FormattingOptions,
         ranges: List<Pair<Int, Int>>,
-    ): String? =
-        try {
-            val file = assumedFile(options)
-            val command =
-                buildList {
-                    add(clangFormatPath)
-                    add("--assume-filename=${file.path}")
-                    add(styleArgument(options, file))
-                    add("--fallback-style=$FALLBACK_STYLE")
-                    ranges.forEach { (offset, length) ->
-                        add("--offset=$offset")
-                        add("--length=$length")
-                    }
+    ): String? {
+        val file = assumedFile(options)
+        val command =
+            buildList {
+                add(clangFormatPath)
+                add("--assume-filename=${file.path}")
+                add(styleArgument(options, file))
+                add("--fallback-style=$FALLBACK_STYLE")
+                ranges.forEach { (offset, length) ->
+                    add("--offset=$offset")
+                    add("--length=$length")
                 }
-
-            val process =
-                ProcessBuilder(command)
-                    .directory(
-                        file.parentFile.takeIf { it.isDirectory } ?: File(workspacePath).takeIf { it.isDirectory },
-                    ).start()
-
-            // Feed stdin from a separate thread: clang-format streams its result while
-            // reading, so writing and reading on one thread deadlocks on large files.
-            val writer =
-                Thread {
-                    runCatching { process.outputStream.use { it.write(content.toByteArray()) } }.onFailure {
-                        // Best effort: the formatter result is validated from its output and exit code.
-                    }
-                }
-            writer.isDaemon = true
-            writer.start()
-
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            val completed = process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            writer.join(TIMEOUT_SECONDS * MILLIS_PER_SECOND)
-
-            if (completed && process.exitValue() == 0 && output.isNotEmpty()) {
-                output
-            } else {
-                // Surface the reason: a silent fallback makes a misconfigured
-                // clang-format look like a document that simply needed no changes.
-                val error =
-                    process.errorStream
-                        .bufferedReader()
-                        .use { it.readText() }
-                        .trim()
-                logger.warn { "clang-format failed (exit ${process.exitValue()}): $error" }
-                null
             }
-        } catch (e: Exception) {
-            logger.debug { "clang-format unavailable at '$clangFormatPath': ${e.message}" }
-            null
+
+        val directory = file.parentFile.takeIf { it.isDirectory } ?: File(workspacePath).takeIf { it.isDirectory }
+        val config = ProcessConfig(command, directory?.path, timeoutMillis = timeoutMillis, standardInput = content)
+        val result =
+            runBlocking { executor.executeRaw(config) }.getOrElse {
+                logger.debug { "clang-format unavailable at '$clangFormatPath': ${it.message}" }
+                return null
+            }
+        if (result.exitCode != 0) {
+            logger.warn { "clang-format failed (exit ${result.exitCode}): ${result.stderr.trim()}" }
+            return null
         }
+        return result.stdout.ifEmpty { null }
+    }
 
     /**
      * Selects the style argument.
@@ -187,7 +169,8 @@ public class ClangFormatFormatter(
         var offset = 0
         val lines = content.lines()
         for (index in 0 until position.line.coerceAtMost(lines.size - 1)) {
-            offset += lines[index].length + 1
+            offset += lines[index].length
+            offset += if (content.startsWith("\r\n", offset)) 2 else 1
         }
         val lineLength = lines.getOrNull(position.line)?.length ?: 0
         return offset + position.column.coerceAtMost(lineLength)
@@ -200,8 +183,7 @@ public class ClangFormatFormatter(
 
     private companion object {
         const val DEFAULT_EXECUTABLE = "clang-format"
-        const val TIMEOUT_SECONDS = 10L
-        const val MILLIS_PER_SECOND = 1000L
+        const val DEFAULT_TIMEOUT_MILLIS = 10_000L
 
         /** Named style used when `--style=file` finds no `.clang-format`. */
         const val FALLBACK_STYLE = "LLVM"

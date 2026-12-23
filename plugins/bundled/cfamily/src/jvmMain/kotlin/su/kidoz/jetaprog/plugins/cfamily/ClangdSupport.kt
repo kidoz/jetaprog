@@ -2,16 +2,18 @@ package su.kidoz.jetaprog.plugins.cfamily
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.plugins.api.PluginContext
 import su.kidoz.jetaprog.plugins.api.language.DocumentSelector
 import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
 import su.kidoz.jetaprog.plugins.api.services.LanguageService
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 private val logger = KotlinLogging.logger {}
 
@@ -72,7 +74,7 @@ internal data class ClangdOptions(
         const val DEFAULT_EXECUTABLE: String = "clangd"
 
         /** How long to wait for `xcrun` before giving up on SDK detection. */
-        private const val SYSROOT_TIMEOUT_SECONDS = 5L
+        private const val SYSROOT_TIMEOUT_MILLIS = 5000L
 
         /**
          * The macOS SDK path reported by `xcrun`, or null off macOS or when the
@@ -80,19 +82,12 @@ internal data class ClangdOptions(
          */
         fun detectMacosSysroot(): String? {
             if (!System.getProperty("os.name").orEmpty().startsWith("Mac")) return null
+            val config = ProcessConfig(listOf("xcrun", "--show-sdk-path"), timeoutMillis = SYSROOT_TIMEOUT_MILLIS)
+            val result = runBlocking { JvmProcessExecutor().executeRaw(config) }.getOrNull() ?: return null
             return runCatching {
-                val process = ProcessBuilder("xcrun", "--show-sdk-path").start()
-                val output =
-                    process.inputStream
-                        .bufferedReader()
-                        .use { it.readText() }
-                        .trim()
-                if (!process.waitFor(SYSROOT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                    process.destroy()
-                    return@runCatching null
-                }
-                output
-                    .takeIf { process.exitValue() == 0 && it.isNotEmpty() }
+                result.stdout
+                    .trim()
+                    .takeIf { result.exitCode == 0 && it.isNotEmpty() }
                     // `xcrun` reports the versionless symlink (MacOSX.sdk) while clangd
                     // resolves headers to the real one (MacOSX26.5.sdk). Passing the
                     // symlink makes clangd's include-path prefix match fail, so every
