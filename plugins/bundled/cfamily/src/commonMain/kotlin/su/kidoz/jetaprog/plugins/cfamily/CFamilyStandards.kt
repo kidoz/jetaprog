@@ -12,11 +12,12 @@ public enum class CStandard(
     public val displayName: String,
     public val cmakeValue: String,
 ) {
+    C99("c99", "C99", "99"),
     C11("c11", "C11", "11"),
     C17("c17", "C17", "17"),
     C23("c23", "C23", "23"),
 
-    /** The in-progress standard that follows C23. */
+    /** The in-progress standard that follows C23; CMake maps this to C23 until C2y support lands. */
     C2Y("c2y", "C2y (draft)", "23"),
     ;
 
@@ -38,14 +39,16 @@ public enum class CppStandard(
     public val displayName: String,
     public val cmakeValue: String,
 ) {
+    CPP11("c++11", "C++11", "11"),
+    CPP14("c++14", "C++14", "14"),
     CPP17("c++17", "C++17", "17"),
     CPP20("c++20", "C++20", "20"),
     CPP23("c++23", "C++23", "23"),
-    CPP26("c++26", "C++26", "26"),
+    CPP26("c++26", "C++26 (draft)", "26"),
     ;
 
     public companion object {
-        /** The most recent C++ standard Clang and GCC accept a `-std=` flag for. */
+        /** The most recent C++ standard Clang and GCC accept a `-std=` flag for (ISO ballot in progress). */
         public val LATEST: CppStandard = CPP26
     }
 }
@@ -54,8 +57,8 @@ public enum class CppStandard(
  * File extensions and well-known filenames for the C family languages.
  */
 public object CFamilyFiles {
-    /** Extensions that map to the `c` language. */
-    public val C_EXTENSIONS: List<String> = listOf(".c")
+    /** Extensions that map to the `c` language (including Objective-C for clangd). */
+    public val C_EXTENSIONS: List<String> = listOf(".c", ".m")
 
     /**
      * Header extensions treated as C. `.h` is shared with C++, and is mapped to C
@@ -65,7 +68,7 @@ public object CFamilyFiles {
 
     /** Extensions that map to the `cpp` language, including C++20 module units. */
     public val CPP_EXTENSIONS: List<String> =
-        listOf(".cpp", ".cc", ".cxx", ".c++", ".cppm", ".ixx", ".ccm", ".cxxm", ".c++m")
+        listOf(".cpp", ".cc", ".cxx", ".c++", ".cppm", ".ixx", ".ccm", ".cxxm", ".c++m", ".mm")
 
     /** Header and inline-implementation extensions that map to the `cpp` language. */
     public val CPP_HEADER_EXTENSIONS: List<String> =

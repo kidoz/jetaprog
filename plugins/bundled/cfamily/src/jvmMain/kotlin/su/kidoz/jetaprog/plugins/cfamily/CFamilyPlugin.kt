@@ -17,21 +17,6 @@ private val logger = KotlinLogging.logger {}
 
 /**
  * Shared activation logic for the C and C++ plugins.
- *
- * Both languages share one clangd process per project and a build integration, so
- * everything except the language identity lives here. [CPlugin] and [CppPlugin] stay
- * separate so a project can enable either on its own.
- *
- * @property languageId The language this plugin owns.
- * @property commandPrefix Namespace for the commands this plugin registers, e.g. `cpp`.
- * @property extensions File extensions mapped to [languageId].
- * @property aliases Display aliases for [languageId].
- * @property cStandard C standard applied to CMake configuration and generated clangd config.
- * @property cppStandard C++ standard applied to CMake configuration and generated clangd config.
- * @property clangdExecutable Path or name of the clangd binary.
- * @property processExecutor Launcher shared with workspace build tools.
- * @property clangdHost Optional session manager for separate project servers.
- * @property clangFormatExecutable Path or name of the clang-format binary.
  */
 public abstract class CFamilyPlugin(
     manifest: PluginManifest,
@@ -45,18 +30,15 @@ public abstract class CFamilyPlugin(
     protected val clangFormatExecutable: String = "clang-format",
     private val processExecutor: ProcessExecutor = JvmProcessExecutor(),
     private val clangdHost: ClangdHost? = null,
+    private val toolOptions: () -> CFamilyToolOptions = { CFamilyToolOptions() },
+    private val onBuildDiagnostic: (String, CFamilyBuildDiagnostic) -> Unit = { _, _ -> },
+    private val onBuildStarted: () -> Unit = {},
 ) : BasePlugin(manifest) {
     private var standaloneRunning = false
 
-    /**
-     * Build system integration for this workspace, available after activation.
-     */
     public var buildSupport: CFamilyBuildSupport? = null
         private set
 
-    /**
-     * Whether clangd is running for this workspace.
-     */
     public val isLanguageServerRunning: Boolean
         get() = clangdHost?.isRunning(languageId) ?: standaloneRunning
 
@@ -98,18 +80,35 @@ public abstract class CFamilyPlugin(
                     context = context,
                     workspacePath = root,
                     pluginId = manifest.id,
-                    options =
-                        ClangdOptions(
-                            executable = clangdExecutable,
-                            compileCommandsDir = buildSupport?.compileCommandsDirectory(),
-                            sysroot = ClangdOptions.detectMacosSysroot(),
-                        ),
+                    options = clangdOptions(buildSupport?.compileCommandsDirectory()),
                 )
         }
     }
 
+    private fun clangdOptions(database: String?): ClangdOptions {
+        val opts = toolOptions()
+        return ClangdOptions(
+            executable = opts.clangdExecutable.ifBlank { clangdExecutable },
+            compileCommandsDir = database,
+            clangTidy = opts.clangTidy,
+            sysroot = ClangdOptions.detectMacosSysroot(),
+            queryDriver = opts.queryDriver.ifBlank { null },
+            argumentPlaceholders = opts.argumentPlaceholders,
+            headerInsertion = opts.headerInsertion,
+            modulesSupport = opts.modulesSupport,
+            fileStatus = opts.fileStatus,
+            extraArguments = opts.clangdArguments,
+        )
+    }
+
     private suspend fun detect(root: String): CFamilyBuildSupport =
-        CFamilyBuildSupport.detect(context.workspace, root, processExecutor, cStandard, cppStandard)
+        CFamilyBuildSupport.detect(
+            workspace = context.workspace,
+            workspacePath = root,
+            processExecutor = processExecutor,
+            options = toolOptions(),
+            onDiagnostic = { diagnostic -> onBuildDiagnostic(root, diagnostic) },
+        )
 
     private suspend fun commandRoot(): String? {
         val base = context.workspace.rootPath ?: return null
@@ -127,7 +126,9 @@ public abstract class CFamilyPlugin(
         ) {
             return null
         }
-        return withContext(Dispatchers.IO) { CFamilyProject.resolve(base, file.path).root }
+        return withContext(Dispatchers.IO) {
+            CFamilyProject.resolve(base, file.path, toolOptions()).root
+        }
     }
 
     private fun isProjectFile(file: File): Boolean {
@@ -138,23 +139,91 @@ public abstract class CFamilyPlugin(
     }
 
     private fun registerCommands() {
-        register("$commandPrefix.configure") { support, _ -> support.configure() }
+        register("$commandPrefix.configure") { support, args -> support.configure(presetArg(args)) }
         register("$commandPrefix.build") { support, args ->
-            support.build(args.filterIsInstance<String>().filter { !it.startsWith("-") })
+            support.build(positionalArgs(args), presetArg(args), parallelArg(args))
         }
         register("$commandPrefix.test") { support, args ->
-            support.test(args.filterIsInstance<String>().firstOrNull { !it.startsWith("-") })
+            support.test(positionalArgs(args).firstOrNull(), presetArg(args))
         }
         register("$commandPrefix.clean") { support, _ -> support.clean() }
         register("$commandPrefix.install") { support, args ->
             val prefix = args.filterIsInstance<String>().firstOrNull { it.startsWith("--prefix=") }?.substringAfter("=")
             support.install(prefix)
         }
+        register("$commandPrefix.conanInstall") { support, args ->
+            val buildType =
+                args
+                    .filterIsInstance<String>()
+                    .firstOrNull { it.startsWith("--build-type=") }
+                    ?.substringAfter("=") ?: "Debug"
+            support.conanInstall(buildType = buildType)
+        }
+        register("$commandPrefix.captureMake") { support, args ->
+            support.captureMakeCompilationDatabase(positionalArgs(args))
+        }
+
+        context.commands
+            .registerCommand("$commandPrefix.switchHeader") {
+                val uri =
+                    context.editor.activeEditor
+                        ?.document
+                        ?.uri
+                        ?.value ?: return@registerCommand NO_ACTIVE_DOCUMENT
+                val target = context.languages.switchSourceHeader(uri)
+                if (target.isNullOrBlank()) {
+                    NO_HEADER_MATCH
+                } else {
+                    context.editor.openFile(target.filePath())
+                    "Opened $target"
+                }
+            }.also { context.subscriptions.add(it) }
+
         context.commands
             .registerCommand("$commandPrefix.writeClangdConfig") {
                 val root = commandRoot() ?: return@registerCommand OUTSIDE_PROJECT
                 withContext(Dispatchers.IO) { writeClangdConfig(root, cStandard, cppStandard) }
             }.also { context.subscriptions.add(it) }
+    }
+
+    private fun presetArg(args: List<Any?>): String? =
+        args
+            .filterIsInstance<String>()
+            .firstOrNull { it.startsWith("--preset=") }
+            ?.substringAfter("=")
+            ?: run {
+                val strings = args.filterIsInstance<String>()
+                val index = strings.indexOf("--preset")
+                if (index >= 0) strings.getOrNull(index + 1) else null
+            }
+
+    private fun parallelArg(args: List<Any?>): Int? {
+        val strings = args.filterIsInstance<String>()
+        for (i in strings.indices) {
+            val value = strings[i]
+            if (value.startsWith("--parallel=")) return value.substringAfter("=").toIntOrNull()
+            if (value.startsWith("-j") && value.length > 2) return value.drop(2).toIntOrNull()
+            if (value == "-j" || value == "--parallel") strings.getOrNull(i + 1)?.toIntOrNull()?.let { return it }
+        }
+        return null
+    }
+
+    private fun positionalArgs(args: List<Any?>): List<String> {
+        val strings = args.filterIsInstance<String>()
+        val result = mutableListOf<String>()
+        var index = 0
+        while (index < strings.size) {
+            val value = strings[index]
+            when {
+                value in setOf("--preset", "--parallel", "-j") -> index++
+                value.startsWith("--preset=") || value.startsWith("--parallel=") -> Unit
+                value.startsWith("-j") && value.length > 2 -> Unit
+                value.startsWith("-") -> Unit
+                else -> result.add(value)
+            }
+            index++
+        }
+        return result
     }
 
     private fun register(
@@ -164,10 +233,10 @@ public abstract class CFamilyPlugin(
         context.commands
             .registerCommand(id) { args ->
                 val root = commandRoot() ?: return@registerCommand OUTSIDE_PROJECT
+                onBuildStarted()
                 val support = detect(root)
                 buildSupport = support
                 val result = handler(support, args)
-                // Generated build directories are excluded from the workspace watcher.
                 clangdHost?.refresh()
                 result
             }.also { context.subscriptions.add(it) }
@@ -184,5 +253,7 @@ public abstract class CFamilyPlugin(
 
     private companion object {
         const val OUTSIDE_PROJECT = "Select a C or C++ file in the open project."
+        const val NO_ACTIVE_DOCUMENT = "Open a C or C++ file first."
+        const val NO_HEADER_MATCH = "No matching source or header found."
     }
 }

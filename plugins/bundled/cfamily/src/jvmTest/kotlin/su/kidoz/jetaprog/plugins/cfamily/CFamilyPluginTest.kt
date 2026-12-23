@@ -219,45 +219,42 @@ class CFamilyPluginTest {
     }
 
     @Test
-    fun mesonReceivesTheSameLanguageStandardsAsCMake() {
-        val meson = CFamilyBuildSupport.mesonOptions(CStandard.LATEST, CppStandard.LATEST)
+    fun defaultBuildOptionsLeaveProjectStandardsUntouched() {
+        assertEquals(emptyMap(), CFamilyBuildSupport.mesonOptions(CStandard.LATEST, CppStandard.LATEST))
+        assertEquals(
+            mapOf("CMAKE_EXPORT_COMPILE_COMMANDS" to "ON"),
+            CFamilyBuildSupport.cmakeCacheEntries(CStandard.LATEST, CppStandard.LATEST),
+        )
+    }
+
+    @Test
+    fun optInBuildOverridesCarryConfiguredStandards() {
+        val meson = CFamilyBuildSupport.mesonOptions(CStandard.LATEST, CppStandard.LATEST, overrideStandards = true)
+        val cmake =
+            CFamilyBuildSupport.cmakeCacheEntries(
+                CStandard.LATEST,
+                CppStandard.LATEST,
+                overrideStandards = true,
+            )
 
         assertEquals("c23", meson["c_std"])
         assertEquals("c++26", meson["cpp_std"])
-    }
-
-    @Test
-    fun cmakeCacheEntriesCarryStandardsAndTheCompilationDatabase() {
-        val cmake = CFamilyBuildSupport.cmakeCacheEntries(CStandard.LATEST, CppStandard.LATEST)
-
-        assertEquals("ON", cmake["CMAKE_EXPORT_COMPILE_COMMANDS"])
         assertEquals("23", cmake["CMAKE_C_STANDARD"])
         assertEquals("26", cmake["CMAKE_CXX_STANDARD"])
-    }
-
-    @Test
-    fun mesonStandardsUseCompilerFlagSpellingNotCMakeNumbers() {
-        // meson wants -Dcpp_std=c++26; CMake wants CMAKE_CXX_STANDARD=26.
-        val meson = CFamilyBuildSupport.mesonOptions(CStandard.LATEST, CppStandard.LATEST)
-        val cmake = CFamilyBuildSupport.cmakeCacheEntries(CStandard.LATEST, CppStandard.LATEST)
-
         assertEquals(CppStandard.LATEST.flag, meson[MesonOptions.CPP_STD])
-        assertEquals(CppStandard.LATEST.cmakeValue, cmake["CMAKE_CXX_STANDARD"])
         assertTrue(meson.getValue(MesonOptions.CPP_STD) != cmake.getValue("CMAKE_CXX_STANDARD"))
     }
 
     @Test
-    fun mesonSetupEmitsProjectOptions() {
+    fun mesonSetupEmitsExplicitOverrideOptionsOnly() {
         val project =
             MesonProject(
                 rootPath = "/tmp/project",
-                options = CFamilyBuildSupport.mesonOptions(CStandard.LATEST, CppStandard.LATEST),
+                options = CFamilyBuildSupport.mesonOptions(CStandard.C17, CppStandard.CPP17, overrideStandards = true),
             )
-
-        // The runner turns each option into a -Dkey=value argument for `meson setup`.
         val rendered = project.options.map { (key, value) -> "-D$key=$value" }
-        assertContains(rendered, "-Dc_std=c23")
-        assertContains(rendered, "-Dcpp_std=c++26")
+        assertContains(rendered, "-Dc_std=c17")
+        assertContains(rendered, "-Dcpp_std=c++17")
     }
 
     @Test
@@ -280,14 +277,18 @@ class CFamilyPluginTest {
     }
 
     @Test
-    fun clangdConfigAppliesEachStandardToItsOwnSources() {
+    fun clangdConfigDoesNotOverrideCompilationDatabaseStandards() {
         val config = renderClangdConfig(CStandard.LATEST, CppStandard.LATEST)
 
-        // Per-language blocks matter: clang rejects -std=c++26 outright for a .c file.
-        assertContains(config, "-std=c23")
-        assertContains(config, "-std=c++26")
-        assertTrue(config.indexOf("-std=c23") < config.indexOf("-std=c++26"))
-        assertContains(config, "PathMatch")
+        val activeLines =
+            config.lines().filter {
+                it.trimStart().let { line ->
+                    line.isNotEmpty() &&
+                        !line.startsWith("#")
+                }
+            }
+        assertTrue(activeLines.none { it.contains("CompileFlags") || it.contains("-std=") }, config)
+        assertTrue(config.contains("CommentFormat: Doxygen"))
     }
 
     @Test
@@ -299,7 +300,7 @@ class CFamilyPluginTest {
 
             val configFile = File(workspace, ".clangd")
             assertTrue(configFile.isFile)
-            assertContains(configFile.readText(), "-std=c++26")
+            assertTrue(configFile.readText().contains("Doxygen"))
 
             val second = writeClangdConfig(workspace.absolutePath, CStandard.LATEST, CppStandard.LATEST)
             assertContains(second, "already exists")
@@ -374,7 +375,7 @@ class CFamilyPluginTest {
 
     @Test
     fun `sysroot is passed to clangd as fallback flags`() {
-        val options = ClangdOptions(sysroot = "/SDKs/MacOSX26.5.sdk")
+        val options = ClangdOptions(sysroot = "/SDKs/MacOSX26.5.sdk", fileStatus = false)
 
         assertEquals(
             mapOf("fallbackFlags" to listOf("-isysroot", "/SDKs/MacOSX26.5.sdk")),
@@ -384,6 +385,21 @@ class CFamilyPluginTest {
 
     @Test
     fun `no fallback flags without a sysroot`() {
-        assertEquals(emptyMap(), ClangdOptions(sysroot = null).initializationOptions())
+        assertEquals(mapOf("clangdFileStatus" to true), ClangdOptions(sysroot = null).initializationOptions())
+    }
+
+    @Test
+    fun clangdOptionsIncludeToolchainAndModuleFlags() {
+        val command =
+            ClangdOptions(
+                queryDriver = "/opt/**/g++-*",
+                modulesSupport = true,
+                argumentPlaceholders = false,
+                headerInsertion = "never",
+            ).command()
+        assertContains(command, "--query-driver=/opt/**/g++-*")
+        assertContains(command, "--experimental-modules-support")
+        assertContains(command, "--function-arg-placeholders=false")
+        assertContains(command, "--header-insertion=never")
     }
 }
