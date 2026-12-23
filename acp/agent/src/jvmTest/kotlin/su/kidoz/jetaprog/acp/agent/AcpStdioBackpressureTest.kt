@@ -16,6 +16,29 @@ import kotlin.test.assertTrue
 
 class AcpStdioBackpressureTest {
     @Test
+    fun closingAgentStopsItsStubbornChild(): Unit =
+        runBlocking {
+            if (!File("/bin/sh").canExecute()) return@runBlocking
+            val script = """sh -c 'trap "" TERM; echo $$; exec sleep 30' & wait"""
+            val transport = StdioAcpTransport(StdioAgentConfig(listOf("/bin/sh", "-c", script)))
+            try {
+                transport.start()
+                val pid = withTimeout(5_000) { transport.incoming.first().toLong() }
+                val child = ProcessHandle.of(pid).orElseThrow()
+                try {
+                    withTimeout(4_000) {
+                        transport.close()
+                        while (child.isAlive) delay(10)
+                    }
+                } finally {
+                    if (child.isAlive) child.destroyForcibly()
+                }
+            } finally {
+                transport.close()
+            }
+        }
+
+    @Test
     fun closingUnblocksAWriterWhenTheAgentNeverReadsStdin(): Unit =
         runBlocking {
             val transport = transport("ignore-input")

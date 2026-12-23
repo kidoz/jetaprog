@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.acp.client
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -16,6 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.acp.protocol.AcpTransport
 import su.kidoz.jetaprog.acp.protocol.readAcpFrame
+import su.kidoz.jetaprog.platform.process.terminateAttachedProcesses
 import su.kidoz.jetaprog.platform.process.withResolvedExecutable
 import java.io.BufferedReader
 import java.io.BufferedWriter
@@ -60,6 +62,7 @@ public class StdioAcpTransport(
     private var writer: BufferedWriter? = null
 
     private val sendMutex = Mutex()
+    private val lifecycleMutex = Mutex()
     private val closed = AtomicBoolean(false)
     private val queuedChars = AtomicLong()
 
@@ -76,27 +79,28 @@ public class StdioAcpTransport(
     /**
      * Launches the agent process and begins reading its output.
      */
-    public suspend fun start(): Unit =
-        withContext(Dispatchers.IO) {
-            check(!closed.get()) { "Transport is closed" }
-            if (process != null) return@withContext
+    public suspend fun start(): Unit = withContext(Dispatchers.IO) { lifecycleMutex.withLock { startProcess() } }
 
-            logger.info { "Starting ACP agent: ${config.command.joinToString(" ")}" }
+    private fun startProcess() {
+        check(!closed.get()) { "Transport is closed" }
+        if (process != null) return
 
-            val builder =
-                ProcessBuilder(config.command.withResolvedExecutable(config.environment)).apply {
-                    config.workingDirectory?.let { directory(File(it)) }
-                    environment().putAll(config.environment)
-                    redirectErrorStream(false)
-                    if (!logStderr) redirectError(ProcessBuilder.Redirect.DISCARD)
-                }
-            val started = builder.start()
-            process = started
-            writer = BufferedWriter(OutputStreamWriter(started.outputStream, StandardCharsets.UTF_8))
+        logger.info { "Starting ACP agent: ${config.command.joinToString(" ")}" }
 
-            scope.launch { readLines(started) }
-            if (logStderr) scope.launch { drainErrors(started) }
-        }
+        val builder =
+            ProcessBuilder(config.command.withResolvedExecutable(config.environment)).apply {
+                config.workingDirectory?.let { directory(File(it)) }
+                environment().putAll(config.environment)
+                redirectErrorStream(false)
+                if (!logStderr) redirectError(ProcessBuilder.Redirect.DISCARD)
+            }
+        val started = builder.start()
+        process = started
+        writer = BufferedWriter(OutputStreamWriter(started.outputStream, StandardCharsets.UTF_8))
+
+        scope.launch { readLines(started) }
+        if (logStderr) scope.launch { drainErrors(started) }
+    }
 
     private suspend fun readLines(process: Process) =
         withContext(Dispatchers.IO) {
@@ -118,7 +122,7 @@ public class StdioAcpTransport(
                         if (isActive) {
                             logger.error { "ACP output reader stopped (${e::class.simpleName})" }
                             incomingChannel.close(e)
-                            process.destroy()
+                            close()
                         }
                     }
                 }
@@ -164,10 +168,13 @@ public class StdioAcpTransport(
         logger.info { "Closing ACP agent transport" }
         scope.cancel()
         incomingChannel.close()
-        withContext(Dispatchers.IO) {
-            val running = process
-            process = null
-            running?.destroy()
+        withContext(NonCancellable + Dispatchers.IO) {
+            val running = lifecycleMutex.withLock { process.also { process = null } }
+            if (running != null) {
+                // Process.destroy() also closes streams and can block on a writer holding the pipe.
+                val handle = running.toHandle()
+                terminateAttachedProcesses(handle) { handle.destroy() }
+            }
 
             val target = writer
             writer = null
