@@ -47,6 +47,54 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
 class TerminalTabBarUiTest {
     @Test
+    fun headerKeepsTheLastVisibleCursorPositionPerTabDuringRedraws() {
+        val dispatcher = UnconfinedTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        val first = FakeTerminalBackend()
+        val backends = listOf(first, FakeTerminalBackend()).iterator()
+        val model = TerminalViewModel(backendFactory = { Result.success(backends.next()) }, ioDispatcher = dispatcher)
+        try {
+            model.dispatch(TerminalIntent.CreateTerminal())
+            runComposeUiTest {
+                setContent {
+                    JetaProgTheme(darkTheme = true) {
+                        TerminalPanel(model.state.collectAsState().value, model::dispatch, embedded = true)
+                    }
+                }
+                runOnIdle { first.emit(TerminalBackendOutput.Text("\u001b[16;3H")) }
+                val position = onNodeWithText("Row 16, Col 3")
+                val bounds = position.assertIsDisplayed().getBoundsInRoot()
+
+                // A repaint can span several PTY reads, each of which can reach the UI.
+                runOnIdle { first.emit(TerminalBackendOutput.Text("\u001b[?25l")) }
+                position.assertIsDisplayed()
+                runOnIdle { first.emit(TerminalBackendOutput.Text("\u001b[2;1HWorking")) }
+                assertEquals(bounds, position.getBoundsInRoot())
+                onRoot().saveUiArtifacts("terminal-hidden-cursor-redraw")
+                runOnIdle {
+                    val tab = checkNotNull(model.state.value.activeTab)
+                    assertFalse(tab.isCursorVisible)
+                    assertEquals(1, tab.cursorRow)
+                    assertEquals(7, tab.cursorColumn)
+                    model.dispatch(TerminalIntent.CreateTerminal())
+                }
+                onNodeWithText("Row 1, Col 1").assertIsDisplayed()
+                runOnIdle { model.dispatch(TerminalIntent.SwitchTerminal(0)) }
+                position.assertIsDisplayed()
+                runOnIdle { model.dispatch(TerminalIntent.ToggleSearch) }
+                onNodeWithText("Row 16, Col 3").assertDoesNotExist()
+                runOnIdle { model.dispatch(TerminalIntent.ToggleSearch) }
+                onNodeWithText("Row 16, Col 3").assertIsDisplayed()
+                runOnIdle { first.emit(TerminalBackendOutput.Text("\u001b[5;9H\u001b[?25h")) }
+                onNodeWithText("Row 5, Col 9").assertIsDisplayed()
+            }
+        } finally {
+            model.dispose()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
     fun tabMenuRenamesAndRestoresTheLiveTitle() =
         runComposeUiTest {
             val tab = mutableStateOf(TerminalTab(1, "Terminal 1", ".", terminalTitle = "Fix tests"))
@@ -226,6 +274,7 @@ class TerminalTabBarUiTest {
                     }
                 }
                 runOnIdle { width.value = 340.dp }
+                onNodeWithText("Row 1, Col 1").assertDoesNotExist()
                 add.assertIsDisplayed().performClick()
                 onNodeWithText("Terminal 4").assertIsDisplayed().assertIsSelected()
                 onNodeWithContentDescription("Terminal input").assertIsFocused()

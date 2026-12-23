@@ -79,6 +79,9 @@ public data class TerminalTab(
     val customName: String? = null,
     /** Image placements use the original line IDs and are hidden during filtered search. */
     val images: List<TerminalPlacement> = emptyList(),
+    // Keep the header steady while a program moves the hidden cursor to repaint its output.
+    internal val lastVisibleCursorRow: Int = cursorRow,
+    internal val lastVisibleCursorColumn: Int = cursorColumn,
 ) {
     internal val displayName: String
         get() {
@@ -595,6 +598,8 @@ public class TerminalViewModel(
             cursorRow = snapshot.cursorRow,
             cursorColumn = snapshot.cursorColumn,
             isCursorVisible = snapshot.isCursorVisible,
+            lastVisibleCursorRow = if (snapshot.isCursorVisible) snapshot.cursorRow else lastVisibleCursorRow,
+            lastVisibleCursorColumn = if (snapshot.isCursorVisible) snapshot.cursorColumn else lastVisibleCursorColumn,
             applicationCursorKeys = snapshot.inputMode.applicationCursorKeys,
             bracketedPaste = snapshot.inputMode.bracketedPaste,
             focusReporting = snapshot.inputMode.focusReporting,

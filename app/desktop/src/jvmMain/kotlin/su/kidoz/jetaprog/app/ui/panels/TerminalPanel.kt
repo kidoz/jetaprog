@@ -450,9 +450,9 @@ private fun TerminalTabBar(
         ) {
             if (tabs.isNotEmpty()) {
                 val active = tabs.getOrNull(activeTabIndex)
-                if (showPosition && active != null && active.isCursorVisible && !isSearchVisible) {
+                if (showPosition && active != null && !isSearchVisible) {
                     Text(
-                        text = "Row ${active.cursorRow + 1}, Col ${active.cursorColumn + 1}",
+                        text = "Row ${active.lastVisibleCursorRow + 1}, Col ${active.lastVisibleCursorColumn + 1}",
                         color = LocalIntelliJColors.current.textSecondary,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = Spacing.sm.dp),
