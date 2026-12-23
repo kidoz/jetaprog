@@ -26,6 +26,8 @@ public data class ToolsSettings(
     /** User preference for on-demand discovery and smaller MCP result pages. */
     val compactMcp: Boolean = false,
     val terminal: TerminalSettings = TerminalSettings(),
+    val cFamily: CFamilyConfig = CFamilyConfig(),
+    val nativeDebug: NativeDebugConfig = NativeDebugConfig(),
 ) {
     public companion object {
         public val DEFAULT: ToolsSettings = ToolsSettings()
@@ -110,7 +112,7 @@ public data class MesonConfig(
     /**
      * Build directory name.
      */
-    val buildDir: String = "build",
+    val buildDir: String = "builddir",
     /**
      * Build type.
      */
@@ -185,6 +187,67 @@ public enum class CMakeBuildType(
     REL_WITH_DEB_INFO("RelWithDebInfo"),
     MIN_SIZE_REL("MinSizeRel"),
 }
+
+/** Standard selected for unconfigured files or optional build overrides. */
+@Serializable
+public enum class CFamilyStandard(
+    public val clangFlag: String,
+    public val cmakeValue: String,
+    public val mesonValue: String,
+) {
+    C99("c99", "99", "c99"),
+    C11("c11", "11", "c11"),
+    C17("c17", "17", "c17"),
+    C23("c23", "23", "c23"),
+    CPP11("c++11", "11", "c++11"),
+    CPP14("c++14", "14", "c++14"),
+    CPP17("c++17", "17", "c++17"),
+    CPP20("c++20", "20", "c++20"),
+    CPP23("c++23", "23", "c++23"),
+    CPP26("c++26", "26", "c++26"),
+}
+
+@Serializable
+public enum class CFamilyHeaderInsertion(
+    public val clangdValue: String,
+) {
+    IWYU("iwyu"),
+    NEVER("never"),
+}
+
+/** Shared C and C++ clangd and build preferences. */
+@Serializable
+public data class CFamilyConfig(
+    val clangdExecutable: String = "clangd",
+    val clangdArguments: List<String> = emptyList(),
+    val queryDriver: String = "",
+    val clangTidy: Boolean = true,
+    val argumentPlaceholders: Boolean = true,
+    val headerInsertion: CFamilyHeaderInsertion = CFamilyHeaderInsertion.IWYU,
+    val modulesSupport: Boolean = false,
+    val inactiveRegions: Boolean = true,
+    val fileStatus: Boolean = true,
+    val overrideProjectStandards: Boolean = false,
+    val overrideCStandard: CFamilyStandard = CFamilyStandard.C23,
+    val overrideCppStandard: CFamilyStandard = CFamilyStandard.CPP26,
+    val vcpkgToolchainFile: String = "",
+    val cmakePreset: String = "",
+    val cmakeLanguageServer: String = "",
+)
+
+@Serializable
+public enum class NativeDebuggerType {
+    AUTO,
+    LLDB_DAP,
+    GDB,
+}
+
+@Serializable
+public data class NativeDebugConfig(
+    val debugger: NativeDebuggerType = NativeDebuggerType.AUTO,
+    val executable: String = "",
+    val adapterArguments: List<String> = emptyList(),
+)
 
 /**
  * MCP (Model Context Protocol) server configuration.

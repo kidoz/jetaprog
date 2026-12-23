@@ -270,6 +270,22 @@ public class SettingsViewModel(
                 }
             }
 
+            is SettingsIntent.UpdateCMakeSettings -> {
+                updateTools { copy(buildSystems = buildSystems.copy(cmake = intent.settings)) }
+            }
+
+            is SettingsIntent.UpdateMesonSettings -> {
+                updateTools { copy(buildSystems = buildSystems.copy(meson = intent.settings)) }
+            }
+
+            is SettingsIntent.UpdateCFamilySettings -> {
+                updateTools { copy(cFamily = intent.settings) }
+            }
+
+            is SettingsIntent.UpdateNativeDebugSettings -> {
+                updateTools { copy(nativeDebug = intent.settings) }
+            }
+
             // MCP Servers
             SettingsIntent.TestMcp -> {
                 testMcp()

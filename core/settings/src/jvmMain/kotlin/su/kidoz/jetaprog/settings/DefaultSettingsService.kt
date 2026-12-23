@@ -365,6 +365,12 @@ public class DefaultSettingsService(
             disabledMcpEntries = user.disabledMcpEntries + workspace.disabledMcpEntries,
             reviewMcpTools = user.reviewMcpTools + workspace.reviewMcpTools,
             externalTools = user.externalTools + workspace.externalTools,
+            cFamily =
+                workspace.cFamily.takeUnless { it == defaults.cFamily }
+                    ?: user.cFamily,
+            nativeDebug =
+                workspace.nativeDebug.takeUnless { it == defaults.nativeDebug }
+                    ?: user.nativeDebug,
         )
 
     /**

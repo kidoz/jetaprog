@@ -13,6 +13,8 @@ import su.kidoz.jetaprog.settings.SettingsCategory
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
 import su.kidoz.jetaprog.settings.model.AppearanceSettings
+import su.kidoz.jetaprog.settings.model.CFamilyConfig
+import su.kidoz.jetaprog.settings.model.CMakeConfig
 import su.kidoz.jetaprog.settings.model.CompletionProviderPreference
 import su.kidoz.jetaprog.settings.model.DotNetToolSettings
 import su.kidoz.jetaprog.settings.model.EditorSettings
@@ -22,6 +24,8 @@ import su.kidoz.jetaprog.settings.model.KeymapProfile
 import su.kidoz.jetaprog.settings.model.KeymapSettings
 import su.kidoz.jetaprog.settings.model.LanguagesSettings
 import su.kidoz.jetaprog.settings.model.McpServerConfig
+import su.kidoz.jetaprog.settings.model.MesonConfig
+import su.kidoz.jetaprog.settings.model.NativeDebugConfig
 import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.settings.model.PluginUpdatePolicy
 import su.kidoz.jetaprog.settings.model.PluginsSettings
@@ -428,6 +432,22 @@ public sealed interface SettingsIntent : Intent {
     // Tools - Build Systems
     public data class SetBuildSystemAutoDetect(
         val autoDetect: Boolean,
+    ) : SettingsIntent
+
+    public data class UpdateCMakeSettings(
+        val settings: CMakeConfig,
+    ) : SettingsIntent
+
+    public data class UpdateMesonSettings(
+        val settings: MesonConfig,
+    ) : SettingsIntent
+
+    public data class UpdateCFamilySettings(
+        val settings: CFamilyConfig,
+    ) : SettingsIntent
+
+    public data class UpdateNativeDebugSettings(
+        val settings: NativeDebugConfig,
     ) : SettingsIntent
 
     /** Change one field without copying inherited settings into this scope. */

@@ -95,24 +95,9 @@ public fun ToolsPanel(
                 color = LocalIntelliJColors.current.textMuted,
                 fontSize = 11.sp,
             )
-
-            Text(
-                text = "Meson",
-                color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(top = Spacing.md.dp, bottom = Spacing.xs.dp),
-            )
-            Text(
-                text = "Build Type: ${settings.buildSystems.meson.buildType.value}",
-                color = LocalIntelliJColors.current.textMuted,
-                fontSize = 11.sp,
-            )
-            Text(
-                text = "Backend: ${settings.buildSystems.meson.backend.value}",
-                color = LocalIntelliJColors.current.textMuted,
-                fontSize = 11.sp,
-            )
         }
+
+        NativeBuildSettingsSections(settings, onIntent)
 
         EmbeddedMcpPanel(settings, state, onIntent)
 
