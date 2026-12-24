@@ -105,7 +105,8 @@ public class DebugSession(
     public val exceptionError: StateFlow<String?> = exceptionFailure.asStateFlow()
 
     /** Whether .NET exception filter preferences apply to this session. */
-    public val isDotNet: Boolean get() = configuration.settings is ConfigurationSettings.DotNetDebug
+    public val isDotNet: Boolean
+        get() = (configuration.settings as? ConfigurationSettings.DotNetDebug)?.dotPrologSource == false
 
     /** Adapter description for a pause caused by an exception. */
     @Volatile

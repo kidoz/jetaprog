@@ -78,7 +78,7 @@ public data class LaunchRequestArguments(
     val attachTimeoutMs: Long? = null,
     /** Source roots used to resolve compiled locations back to files (JVM adapter). */
     val sourceRoots: List<String>? = null,
-    /** Delve launch mode: `debug`, `test`, or `exec`. Omitted for other adapters. */
+    /** Loose Prolog language mode or Delve launch mode: `debug`, `test`, or `exec`. Omitted for other adapters. */
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val mode: String? = null,
     /** Extra compiler flags Delve forwards to `go build`. Omitted when unset. */
@@ -93,6 +93,12 @@ public data class LaunchRequestArguments(
     /** Python code used to dispatch installed entry points. */
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val code: String? = null,
+    /** DotProlog project evaluated by the source adapter instead of a loose program. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val project: String? = null,
+    /** MSBuild configuration for project source launches. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val configuration: String? = null,
 )
 
 /**

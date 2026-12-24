@@ -263,6 +263,10 @@ internal class DotNetSession(
             }
 
             is ConfigurationSettings.DotNetDebug -> {
+                if (settings.dotPrologSource) {
+                    check(tools().dotPrologCommand != null) { "Configure dotprolog-lsp in .NET settings." }
+                    return config
+                }
                 val attachPid = settings.attachProcessId
                 if (attachPid != null) {
                     check(attachPid > 0) { "Attach process ID must be positive" }

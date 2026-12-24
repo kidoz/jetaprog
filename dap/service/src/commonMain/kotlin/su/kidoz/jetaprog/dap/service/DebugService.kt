@@ -445,6 +445,14 @@ public class DebugService(
         workspacePath: String,
     ): DebugAdapterConfig {
         val tools = dotNetTools()
+        if (settings.dotPrologSource) {
+            val command = requireNotNull(tools.dotPrologCommand) { "Configure dotprolog-lsp in .NET settings." }
+            return DebugAdapterConfig(
+                command = command + "--debug-adapter",
+                environment = tools.dotPrologEnvironment,
+                workingDirectory = settings.workingDirectory ?: workspacePath,
+            )
+        }
         val adapter = settings.adapterCommand.takeUnless { it.isBlank() || it == "netcoredbg" } ?: tools.debugger
         return DebugAdapterConfig(
             command = listOf(adapter) + settings.adapterArguments,
@@ -464,7 +472,7 @@ public class DebugService(
         )
 
     private fun getAdapterId(configuration: RunConfiguration): String =
-        when (configuration.settings) {
+        when (val settings = configuration.settings) {
             is ConfigurationSettings.Gradle -> {
                 "jetaprog-jvm"
             }
@@ -485,7 +493,7 @@ public class DebugService(
             }
 
             is ConfigurationSettings.DotNetDebug -> {
-                "coreclr"
+                if (settings.dotPrologSource) "dotprolog" else "coreclr"
             }
 
             is ConfigurationSettings.GoDebug -> {
@@ -730,6 +738,18 @@ public class DebugService(
         workspacePath: String,
     ): Result<LaunchRequestArguments> {
         val cwd = settings.workingDirectory ?: workspacePath
+        if (settings.dotPrologSource) {
+            return Result.success(
+                LaunchRequestArguments(
+                    program = settings.programPath,
+                    project = settings.projectPath,
+                    configuration = settings.projectPath?.let { settings.configuration.value },
+                    mode = if (settings.projectPath == null) dotNetTools().dotPrologMode else null,
+                    cwd = cwd,
+                    stopOnEntry = settings.stopAtEntry,
+                ),
+            )
+        }
         val program =
             settings.programPath?.takeIf { it.isNotBlank() }
                 ?: inferDotNetProgramPath(settings)

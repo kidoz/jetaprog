@@ -68,4 +68,23 @@ class DotNetDebugLaunchTest {
         override suspend fun start(config: ProcessConfig): Result<RunningProcess> =
             Result.failure(UnsupportedOperationException())
     }
+
+    @Test
+    fun dotPrologSourcesUseTheirOwnAdapterAndProjectMode() {
+        val tools =
+            DotNetToolchain(cli = "/sdk/dotnet", dotPrologServer = "/tools/server.dll", dotPrologMode = "strict-iso")
+        val debug = DebugService(UnusedProcessExecutor, CoroutineScope(EmptyCoroutineContext)) { tools }
+        val file = ConfigurationSettings.DotNetDebug(dotPrologSource = true, programPath = "/src/main.pl")
+        val adapter = debug.getDotNetDebugAdapter(file, "/src")
+        assertEquals(listOf("/sdk/dotnet", "/tools/server.dll", "--debug-adapter"), adapter.command)
+        val loose = debug.buildDotNetLaunchArgs(file, "/src").getOrThrow()
+        assertEquals("/src/main.pl", loose.program)
+        assertEquals("strict-iso", loose.mode)
+        val project = file.copy(programPath = null, projectPath = "/src/App.dplproj")
+        val launch = debug.buildDotNetLaunchArgs(project, "/src").getOrThrow()
+        assertEquals("/src/App.dplproj", launch.project)
+        assertEquals("Debug", launch.configuration)
+        assertEquals(null, launch.mode)
+        assertEquals(null, launch.program)
+    }
 }

@@ -658,6 +658,8 @@ public sealed interface ConfigurationSettings {
         val attachProcessId: Int? = null,
         /** Debug console mode: `internalConsole`, `integratedTerminal` or `externalTerminal`. */
         val console: String = "internalConsole",
+        /** Launch Prolog sources via dotprolog-lsp, leaving managed assembly debugging available separately. */
+        val dotPrologSource: Boolean = false,
     ) : ConfigurationSettings
 
     /**
