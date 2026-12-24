@@ -245,7 +245,7 @@ public class NewProjectViewModel(
         val sanitized = projectName.lowercase().replace(Regex("[^a-z0-9]"), "")
         return when (currentState.language) {
             ProjectLanguage.GO -> "example.com/$sanitized"
-            ProjectLanguage.VALA -> sanitized.replaceFirstChar { it.uppercase() }
+            ProjectLanguage.VALA, ProjectLanguage.DOTPROLOG -> sanitized.replaceFirstChar { it.uppercase() }
             else -> "com.example.$sanitized"
         }
     }

@@ -23,6 +23,7 @@ public enum class ProjectLanguage(
     CPP("C++"),
     VALA("Vala"),
     GO("Go"),
+    DOTPROLOG("DotProlog"),
 }
 
 /**
@@ -36,6 +37,7 @@ public enum class BuildTool(
     CARGO("Cargo"),
     CMAKE("CMake"),
     MESON("Meson"),
+    DOTNET(".NET SDK"),
     GO("Go"),
 }
 
@@ -50,6 +52,7 @@ public fun ProjectLanguage.availableBuildTools(): List<BuildTool> =
         ProjectLanguage.C, ProjectLanguage.CPP -> listOf(BuildTool.CMAKE, BuildTool.MESON)
         ProjectLanguage.VALA -> listOf(BuildTool.MESON)
         ProjectLanguage.GO -> listOf(BuildTool.GO)
+        ProjectLanguage.DOTPROLOG -> listOf(BuildTool.DOTNET)
     }
 
 /**
@@ -128,6 +131,14 @@ public data object CMesonTemplate : ProjectTemplate {
     override val buildTool: BuildTool = BuildTool.MESON
 }
 
+/** Console application compiled by the DotProlog MSBuild SDK. */
+public data object DotPrologTemplate : ProjectTemplate {
+    override val name: String = "DotProlog Console"
+    override val description: String = "Prolog console application for .NET with a main predicate"
+    override val language: ProjectLanguage = ProjectLanguage.DOTPROLOG
+    override val buildTool: BuildTool = BuildTool.DOTNET
+}
+
 public data object GoModuleTemplate : ProjectTemplate {
     override val name: String = "Go Module"
     override val description: String = "Go module with go.mod, a main package, and the Go toolchain"
@@ -178,6 +189,10 @@ public fun getTemplate(
 
         ProjectLanguage.VALA -> {
             ValaMesonTemplate
+        }
+
+        ProjectLanguage.DOTPROLOG -> {
+            DotPrologTemplate
         }
 
         ProjectLanguage.GO -> {

@@ -62,6 +62,24 @@ class ProjectCreatorTest {
         }
 
     @Test
+    fun dotPrologCreatesSdkConsoleForSelectedFrameworkWithoutRunningTools() =
+        runTest {
+            val creator = ProjectCreator(JvmFileSystem(), processExecutor)
+            val template = getTemplate(ProjectLanguage.DOTPROLOG, BuildTool.DOTNET)
+            val config =
+                ProjectConfig("Rules", projectsDir.path, template, "Shop", initGit = false, sdkVersion = "net11.0")
+            val project = File(creator.createProject(config).getOrThrow())
+            val xml = project.resolve("Rules.dplproj").readText()
+            assertContains(xml, "DotProlog.Sdk")
+            assertContains(xml, "DotProlog.Compiler")
+            assertContains(xml, "<TargetFramework>net11.0</TargetFramework>")
+            assertContains(xml, "<RootNamespace>Shop</RootNamespace>")
+            assertContains(project.resolve("main.pl").readText(), ":- initialization(main).")
+            assertContains(project.resolve("README.md").readText(), "dotnet run --project Rules.dplproj")
+            coVerify(exactly = 0) { processExecutor.execute(any(), any(), any(), any()) }
+        }
+
+    @Test
     fun `refuses to overwrite existing project directory`() =
         runTest {
             val project = File(projectsDir, PROJECT_NAME).apply { mkdirs() }

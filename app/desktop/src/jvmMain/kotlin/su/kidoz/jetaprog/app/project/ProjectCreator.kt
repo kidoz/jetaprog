@@ -46,6 +46,7 @@ public class ProjectCreator(
                 is CppCMakeTemplate -> createCppCMakeProject(config)
                 is CCMakeTemplate, is CMesonTemplate -> createCProject(config)
                 is ValaMesonTemplate -> createValaMesonProject(config)
+                is DotPrologTemplate -> createDotPrologProject(config)
                 is GoModuleTemplate -> createGoModuleProject(config)
             }
 
@@ -668,6 +669,38 @@ public class ProjectCreator(
         )
     }
 
+    private suspend fun createDotPrologProject(config: ProjectConfig) {
+        val version = ProjectTemplateVersions.DOTPROLOG
+        val frameworks = ProjectTemplateVersions.dotPrologFrameworks
+        val framework = config.sdkVersion.ifEmpty { frameworks.first() }
+        require(framework in frameworks) { "Choose a supported .NET target framework." }
+        require(config.packageName.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) { "Enter a valid root namespace." }
+        writeFile(
+            "${config.projectPath}/${config.name}.dplproj",
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <Sdk Name="DotProlog.Sdk" Version="$version" />
+              <PropertyGroup>
+                <OutputType>Exe</OutputType>
+                <TargetFramework>$framework</TargetFramework>
+                <RootNamespace>${config.packageName}</RootNamespace>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="DotProlog.Compiler" Version="$version" />
+              </ItemGroup>
+            </Project>
+            """.trimIndent(),
+        )
+        writeFile(
+            "${config.projectPath}/main.pl",
+            """
+            :- initialization(main).
+
+            main :- write('Hello from DotProlog!'), nl.
+            """.trimIndent(),
+        )
+    }
+
     private suspend fun createGoModuleProject(config: ProjectConfig) {
         val projectPath = config.projectPath
         val goVersion = config.sdkVersion.ifEmpty { "1.25" }
@@ -742,6 +775,18 @@ public class ProjectCreator(
 
                     ```bash
                     cargo run
+                    ```
+                    """.trimIndent()
+                }
+
+                is DotPrologTemplate -> {
+                    """
+                    ## Run
+
+                    Edit `main.pl`, then run the console application from this directory.
+
+                    ```bash
+                    dotnet run --project ${config.name}.dplproj
                     ```
                     """.trimIndent()
                 }
@@ -907,6 +952,14 @@ public class ProjectCreator(
                     # OS
                     .DS_Store
                     Thumbs.db
+                    """.trimIndent()
+                }
+
+                is DotPrologTemplate -> {
+                    """
+                    bin/
+                    obj/
+                    .vs/
                     """.trimIndent()
                 }
 

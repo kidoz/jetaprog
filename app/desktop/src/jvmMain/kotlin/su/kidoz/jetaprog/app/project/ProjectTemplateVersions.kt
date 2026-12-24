@@ -9,6 +9,9 @@ internal object ProjectTemplateVersions {
     const val JVM_TOOLCHAIN = 25
     const val GRADLE_DISTRIBUTION_SHA256 = "84fbba45c7f4c64abc77460e1c00f541e9f960e3c7ed2538f1ede19eacd873ae"
 
+    const val DOTPROLOG = "0.21.0"
+    val dotPrologFrameworks = listOf("net10.0", "net11.0")
+
     val supportedKotlinVersions = listOf(KOTLIN, "2.3.21", "2.2.21")
     val supportedJavaVersions = listOf(JVM_TOOLCHAIN.toString(), "21", "17")
 

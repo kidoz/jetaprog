@@ -56,6 +56,7 @@ public data class NewProjectState(
                 ProjectLanguage.C -> listOf("C23", "C17", "C11", "C99")
                 ProjectLanguage.CPP -> listOf("C++23", "C++20", "C++17", "C++26")
                 ProjectLanguage.VALA -> listOf("0.56", "0.54", "0.52", "0.48")
+                ProjectLanguage.DOTPROLOG -> ProjectTemplateVersions.dotPrologFrameworks
                 ProjectLanguage.GO -> listOf("1.25", "1.24", "1.23", "1.22")
             }
 
@@ -105,7 +106,7 @@ public data class NewProjectState(
                 if (packageName.matches(MODULE)) null else "Enter a module path such as example.com/atlas."
             }
 
-            ProjectLanguage.VALA -> {
+            ProjectLanguage.VALA, ProjectLanguage.DOTPROLOG -> {
                 if (packageName.matches(NAMESPACE)) null else "Enter a namespace such as AtlasApp."
             }
 

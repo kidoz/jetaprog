@@ -214,7 +214,7 @@ private fun StepIndicator(state: NewProjectState) {
                 add(
                     when (state.language) {
                         ProjectLanguage.GO -> "Module"
-                        ProjectLanguage.VALA -> "Namespace"
+                        ProjectLanguage.VALA, ProjectLanguage.DOTPROLOG -> "Namespace"
                         else -> "Package"
                     },
                 )
@@ -407,7 +407,7 @@ private fun Step2Content(
                 ProjectLanguage.KOTLIN, ProjectLanguage.JAVA -> "Package Name"
                 ProjectLanguage.RUST -> "Crate Name"
                 ProjectLanguage.C, ProjectLanguage.CPP -> "Project Name"
-                ProjectLanguage.VALA -> "Namespace"
+                ProjectLanguage.VALA, ProjectLanguage.DOTPROLOG -> "Namespace"
                 ProjectLanguage.GO -> "Module Path"
             }
 
@@ -416,7 +416,7 @@ private fun Step2Content(
                 ProjectLanguage.KOTLIN, ProjectLanguage.JAVA -> "com.example.myproject"
                 ProjectLanguage.RUST -> "my_crate"
                 ProjectLanguage.C, ProjectLanguage.CPP -> "myproject"
-                ProjectLanguage.VALA -> "MyApp"
+                ProjectLanguage.VALA, ProjectLanguage.DOTPROLOG -> "MyApp"
                 ProjectLanguage.GO -> "example.com/myapp"
             }
 
@@ -457,6 +457,7 @@ private fun Step3Content(
                 ProjectLanguage.C -> "C Standard"
                 ProjectLanguage.CPP -> "C++ Standard"
                 ProjectLanguage.VALA -> "Vala Version"
+                ProjectLanguage.DOTPROLOG -> "Target Framework"
                 ProjectLanguage.GO -> "Go Version"
             }
 
