@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.build.DotNetInspection
@@ -111,6 +112,28 @@ class DotNetWorkbenchUiTest {
             onNodeWithText("Send HTTP request").assertIsDisplayed()
             onRoot().saveUiArtifacts("dotnet-workbench-http-dark")
         }
+
+    @Test
+    fun dotPrologSettingsAreVisibleInBothThemes() {
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                val settings = DotNetToolSettings()
+                setContent {
+                    JetaProgTheme(darkTheme = dark) {
+                        DotNetSettingsPanel(
+                            saved = settings,
+                            settings = settings,
+                            onIntent = {},
+                            inspect = { DotNetInspection(DotNetToolchain(), emptyList(), null) },
+                        )
+                    }
+                }
+                waitForIdle()
+                onNodeWithText("DotProlog language server").performScrollTo().assertIsDisplayed()
+                onNodeWithText("Use strict ISO mode for loose Prolog files").performScrollTo().assertIsDisplayed()
+            }
+        }
+    }
 
     @Test
     fun settingsPanelInstallButtonsUpdateToolPaths() =

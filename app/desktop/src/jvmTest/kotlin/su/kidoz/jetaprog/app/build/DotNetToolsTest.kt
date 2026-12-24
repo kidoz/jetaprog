@@ -126,4 +126,20 @@ class DotNetToolsTest {
                 assertEquals(sdk, workspace.targets.single().sdkVersion)
             }
         }
+
+    @Test
+    fun dotPrologResolvesManagedAndNativeServersWithoutExecutingEither() {
+        val cli = executable("bin/dotnet")
+        val server = executable("bin/dotprolog-lsp")
+        val dll = home.resolve("server with spaces.dll").apply { createNewFile() }
+        val host = DotNetTools(mapOf("PATH" to cli.parent), home, windows = false)
+        val settings = DotNetToolSettings()
+        assertEquals(listOf(server.path), host.resolve(settings).dotPrologCommand)
+        val managed = host.resolve(settings.copy(dotPrologServer = dll.path, dotPrologStrictIso = true))
+        assertEquals(listOf(cli.path, dll.path), managed.dotPrologCommand)
+        assertEquals("strict-iso", managed.dotPrologMode)
+        assertEquals(cli.path, managed.dotPrologEnvironment["DOTPROLOG_DOTNET_PATH"])
+        assertNull(host.resolve(settings.copy(dotPrologServer = home.resolve("missing").path)).dotPrologCommand)
+        assertFalse(settings.copy(dotPrologServer = "relative.dll").validPaths())
+    }
 }

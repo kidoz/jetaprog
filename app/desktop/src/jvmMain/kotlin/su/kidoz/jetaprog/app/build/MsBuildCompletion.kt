@@ -49,19 +49,36 @@ internal class MsBuildCompletion(
             }
         }
 
-        val candidates = candidates(before.dropLast(prefix.length))
+        val candidates = candidates(before.dropLast(prefix.length), document.uri.value.endsWith(".dplproj", true))
         val items = candidates.filter { it.label.startsWith(prefix, true) }.map { it.copy(range = range) }
         return if (items.isEmpty()) null else CompletionList(items)
     }
 
-    internal fun candidates(before: String): List<CompletionItem> =
+    internal fun candidates(
+        before: String,
+        dotProlog: Boolean = false,
+    ): List<CompletionItem> =
         when {
             before.endsWith("<") -> {
-                TAGS.map { CompletionItem(it, CompletionItemKind.Property) }
+                val tags = if (dotProlog) TAGS + PROLOG_PROPERTIES + PROLOG_ITEMS else TAGS
+                tags.map { CompletionItem(it, CompletionItemKind.Property) }
             }
 
             before.endsWith("$(") -> {
-                PROPERTIES.map { CompletionItem(it, CompletionItemKind.Property) }
+                val properties = if (dotProlog) PROPERTIES + PROLOG_PROPERTIES else PROPERTIES
+                properties.map { CompletionItem(it, CompletionItemKind.Property) }
+            }
+
+            dotProlog && before.endsWith("<DotPrologLanguageMode>") -> {
+                values("modern", "strict-iso")
+            }
+
+            dotProlog && PROLOG_SWITCHES.any { before.endsWith("<$it>") } -> {
+                values("true", "false")
+            }
+
+            dotProlog && before.endsWith("<Sdk Name=\"") -> {
+                values("DotProlog.Sdk")
             }
 
             before.endsWith("<LangVersion>") -> {
@@ -90,6 +107,10 @@ internal class MsBuildCompletion(
         val PACKAGE = Regex("""<Package(?:Reference|Version)\s+[^>]*\b(?:Include|Update)\s*=\s*["']$""")
         val VERSION_ATTR_END = Regex("""\bVersion\s*=\s*["'][^"']*$""")
         val INCLUDE_ATTR = Regex("""\b(?:Include|Update)\s*=\s*["']([^"']+)["']""")
+        val PROLOG_SWITCHES = listOf("EnableDefaultPrologItems", "DotPrologTestProject", "DotPrologDebug")
+        val PROLOG_PROPERTIES =
+            PROLOG_SWITCHES + listOf("DotPrologLanguageMode", "DotPrologFlags", "DotPrologPackageDirectory")
+        val PROLOG_ITEMS = listOf("Sdk", "PrologCompile", "PrologContract", "PrologMapping", "PrologClrImport")
         val PROPERTIES =
             listOf(
                 "TargetFramework",

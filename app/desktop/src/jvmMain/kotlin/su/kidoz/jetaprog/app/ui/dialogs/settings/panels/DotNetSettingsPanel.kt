@@ -228,6 +228,30 @@ internal fun DotNetSettingsPanel(
             Text("Format C# on save (CSharpier, fallback to Roslyn)", color = colors.textPrimary)
         }
         ToolField(
+            label = "DotProlog language server",
+            path = settings.dotPrologServer,
+            detected = current?.tools?.dotPrologServer,
+            help = "Choose dotprolog-lsp or dotprolog-lsp.dll for live analysis, the REPL and source debugging.",
+            link = "Setup guide",
+            url = "https://github.com/kidoz/dotprolog/blob/main/docs/how-to/install-language-server.md",
+            warning =
+                if (current != null &&
+                    current.tools.dotPrologServer == null
+                ) {
+                    "DotProlog server not found."
+                } else {
+                    null
+                },
+        ) { update(settings.copy(dotPrologServer = it)) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = settings.dotPrologStrictIso,
+                onCheckedChange = { update(settings.copy(dotPrologStrictIso = it)) },
+                colors = CheckboxDefaults.colors(checkedColor = colors.accent),
+            )
+            Text("Use strict ISO mode for loose Prolog files", color = colors.textPrimary)
+        }
+        ToolField(
             label = "CSharpier formatter",
             path = settings.csharpier,
             detected = current?.tools?.csharpier?.takeIf { File(it).isAbsolute },

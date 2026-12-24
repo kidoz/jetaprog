@@ -341,7 +341,10 @@ internal fun matchingSettings(
                 (it == PerformanceSettings.labels[SettingField.AUTOMATIC_UNLOADING] && needle in "idletimeouts") ||
                 (
                     it == ".NET" &&
-                        listOf("dotnet", "sdk", "roslyn", "netcoredbg", "csharp").any { alias -> needle in alias }
+                        listOf("dotnet", "sdk", "roslyn", "netcoredbg", "csharp", "dotprolog").any { alias ->
+                            needle in
+                                alias
+                        }
                 )
         }
 }

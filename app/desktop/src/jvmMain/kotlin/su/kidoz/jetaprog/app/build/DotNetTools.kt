@@ -24,7 +24,7 @@ internal data class DotNetInspection(
 private fun executable(path: String): Boolean = File(path).let { it.isAbsolute && it.isFile && it.canExecute() }
 
 internal fun DotNetToolSettings.validPaths(): Boolean =
-    listOf(cli, roslyn, debugger, csharpier, ilspy).all { it.isBlank() || File(it.trim()).isAbsolute }
+    listOf(cli, roslyn, debugger, csharpier, ilspy, dotPrologServer).all { it.isBlank() || File(it.trim()).isAbsolute }
 
 /** Search the host environment only. Relative PATH entries could point into an open project. */
 internal class DotNetTools(
@@ -81,6 +81,14 @@ internal class DotNetTools(
         return name
     }
 
+    private fun dotPrologServer(setting: String): String? {
+        val override = setting.trim().ifBlank { environment["DOTPROLOG_LSP"].orEmpty() }
+        if (override.isBlank()) return findOnPath("dotprolog-lsp")
+        val file = File(override)
+        if (!file.isAbsolute || !file.isFile) return null
+        return file.path.takeIf { file.canExecute() || file.extension.equals("dll", true) }
+    }
+
     fun resolve(settings: DotNetToolSettings): DotNetToolchain {
         val cli = find(settings.cli, "dotnet")
         val roslyn =
@@ -97,6 +105,8 @@ internal class DotNetTools(
             logDirectory = File(System.getProperty("java.io.tmpdir"), "jetaprog-roslyn-logs").path,
             roslynLogLevel = settings.roslynLogLevel.ifBlank { "Warning" },
             inlayHintsEnabled = settings.inlayHintsEnabled,
+            dotPrologServer = dotPrologServer(settings.dotPrologServer),
+            dotPrologMode = if (settings.dotPrologStrictIso) "strict-iso" else "modern",
         )
     }
 

@@ -184,6 +184,10 @@ public data class DotNetToolSettings(
     val inlayHintsEnabled: Boolean = true,
     /** Format C# documents with CSharpier or Roslyn before saving. */
     val formatOnSave: Boolean = false,
+    /** Absolute dotprolog-lsp executable or managed DLL, or blank for discovery. */
+    val dotPrologServer: String = "",
+    /** Reject Modern extensions in loose Prolog files. Projects specify their own mode. */
+    val dotPrologStrictIso: Boolean = false,
 )
 
 /** An explicit Java editor choice. Absence means automatic build detection. */

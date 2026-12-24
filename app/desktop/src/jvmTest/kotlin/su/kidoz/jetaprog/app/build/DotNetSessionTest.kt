@@ -353,4 +353,13 @@ class DotNetSessionTest {
                 runner.dispose()
             }
         }
+
+    @Test
+    fun dotPrologProjectCompletesItemsAndModesOnlyInItsOwnDialect() {
+        val provider = MsBuildCompletion { DotNetWorkspace() }
+        assertTrue(provider.candidates("<").none { it.label == "PrologMapping" })
+        assertTrue(provider.candidates("<", dotProlog = true).any { it.label == "PrologMapping" })
+        val modes = provider.candidates("<DotPrologLanguageMode>", dotProlog = true)
+        assertEquals(listOf("modern", "strict-iso"), modes.map { it.label })
+    }
 }

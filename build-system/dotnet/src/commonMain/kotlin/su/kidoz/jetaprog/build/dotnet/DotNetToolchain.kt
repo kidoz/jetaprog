@@ -12,4 +12,16 @@ public data class DotNetToolchain(
     val logDirectory: String? = null,
     val roslynLogLevel: String = "Warning",
     val inlayHintsEnabled: Boolean = true,
-)
+    /** Resolved executable or managed DLL for language services and source debugging. */
+    val dotPrologServer: String? = null,
+    /** Loose-file mode. Project sessions use the SDK's evaluated settings. */
+    val dotPrologMode: String = "modern",
+) {
+    /** Launch the managed server without mixing build output into the protocol stream. */
+    public val dotPrologCommand: List<String>?
+        get() = dotPrologServer?.let { if (it.endsWith(".dll", true)) listOf(cli, it) else listOf(it) }
+
+    /** Project evaluation runs on the same host as build and run. */
+    public val dotPrologEnvironment: Map<String, String>
+        get() = environment + ("DOTPROLOG_DOTNET_PATH" to cli)
+}
