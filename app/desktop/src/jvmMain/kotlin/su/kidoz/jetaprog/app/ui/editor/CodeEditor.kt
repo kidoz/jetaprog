@@ -1756,7 +1756,25 @@ public fun CodeEditor(
                                         }
                                         textFieldFocused = it.hasFocus
                                     }.then(resizeModifier)
-                                    .verticalScroll(verticalScrollState)
+                                    .selectionAutoScroll(verticalScrollState, lineHeightPxF, focusGeneration) { point ->
+                                        val layout = textLayout.value ?: return@selectionAutoScroll
+                                        val value = textFieldValue
+                                        if (value.text != projection.source ||
+                                            layout.layoutInput.text.length != inlayTransformed.text.length
+                                        ) {
+                                            return@selectionAutoScroll
+                                        }
+                                        val position =
+                                            Offset(
+                                                point.x + horizontalScrollState.value - editorPaddingStartPx,
+                                                point.y + verticalScrollState.value - editorPaddingTopPx,
+                                            )
+                                        val offset = layout.getOffsetForPosition(position)
+                                        val end = inlayTransformed.offsetMapping.transformedToOriginal(offset)
+                                        if (end != value.selection.end) {
+                                            changeValue(value.copy(selection = TextRange(value.selection.start, end)))
+                                        }
+                                    }.verticalScroll(verticalScrollState)
                                     .let { scrollModifier ->
                                         if (settings.wordWrap) {
                                             scrollModifier

@@ -47,6 +47,7 @@ import su.kidoz.jetaprog.editor.state.FindReplaceState
 import su.kidoz.jetaprog.editor.syntax.Token
 import su.kidoz.jetaprog.editor.syntax.TokenList
 import su.kidoz.jetaprog.editor.syntax.TokenType
+import su.kidoz.jetaprog.settings.model.EditorSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -101,6 +102,95 @@ class CodeEditorScrollUiTest {
             }
         }
     }
+
+    @Test
+    fun holdingSelectionBeyondEitherEdgeScrollsUntilReentryOrRelease() =
+        runComposeUiTest {
+            showEditor(mutableStateOf(EditorState(content = content)))
+            val field = onNode(hasSetTextAction())
+
+            fun selection() = field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 50 * 21f).let { } }
+            waitForIdle()
+            mainClock.autoAdvance = false
+            field.performMouseInput {
+                updatePointerTo(Offset(30f, yForLine(6)))
+                press()
+                moveTo(Offset(30f, height + 12f))
+            }
+            mainClock.advanceTimeBy(100)
+            val down = selection()
+            val scrolled = field.scrollOffset()
+            mainClock.advanceTimeBy(400)
+            assertTrue(field.scrollOffset() > scrolled, "a stationary drag below the field should keep scrolling")
+            assertEquals(56, offsetToPosition(content, down.start).line)
+            assertEquals(down.start, selection().start)
+            assertTrue(selection().end > down.end)
+            onRoot().saveUiArtifacts("code-editor-selection-scroll")
+
+            field.performMouseInput { moveTo(center) }
+            mainClock.advanceTimeBy(100)
+            val inside = field.scrollOffset()
+            mainClock.advanceTimeBy(300)
+            assertEquals(inside, field.scrollOffset())
+
+            field.performMouseInput { moveTo(Offset(30f, -12f)) }
+            mainClock.advanceTimeBy(100)
+            val up = selection()
+            val returning = field.scrollOffset()
+            mainClock.advanceTimeBy(400)
+            assertTrue(field.scrollOffset() < returning, "a stationary drag above the field should keep scrolling")
+            assertEquals(down.start, selection().start)
+            assertTrue(selection().end < up.end)
+            assertTrue(selection().reversed)
+
+            field.performMouseInput { release() }
+            val released = field.scrollOffset()
+            val range = selection()
+            mainClock.advanceTimeBy(400)
+            assertEquals(released, field.scrollOffset())
+            assertEquals(range, selection())
+        }
+
+    @Test
+    fun draggingAcrossWrappedRowsStopsAtBothDocumentEnds() =
+        runComposeUiTest {
+            val text = "word ".repeat(180)
+            setContent {
+                JetaProgTheme {
+                    CodeEditor(
+                        state = EditorState(content = text),
+                        onContentChange = {},
+                        settings = EditorSettings.DEFAULT.copy(wordWrap = true),
+                        modifier = Modifier.size(300.dp, 160.dp),
+                    )
+                }
+            }
+            val field = onNode(hasSetTextAction())
+
+            fun selection() = field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+
+            waitForIdle()
+            mainClock.autoAdvance = false
+            field.performMouseInput {
+                updatePointerTo(center)
+                press()
+                moveTo(Offset(right, height + 100f))
+            }
+            mainClock.advanceTimeBy(1500)
+            val down = selection()
+            assertTrue(field.scrollOffset() > 0f)
+            assertTrue(down.start in 1 until text.length)
+            assertEquals(text.length, down.end)
+
+            field.performMouseInput { moveTo(Offset(0f, -100f)) }
+            mainClock.advanceTimeBy(1500)
+            field.performMouseInput { release() }
+            mainClock.advanceTimeBy(100)
+            assertEquals(0f, field.scrollOffset())
+            assertEquals(TextRange(down.start, 0), selection())
+        }
 
     @Test
     fun scrollingMovesSyntaxStylesWithoutChangingTheBufferOrPullingTheCaretIntoView() =
