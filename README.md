@@ -65,6 +65,8 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 - Bundled language plugins: **Kotlin, Java (+Spring and Micronaut), Python, Rust, Vala, Go,
   JavaScript/TypeScript, C/C++ (clangd), .NET (Roslyn), Terraform, just** — with framework
   sub-plugins for Spring Boot, Kotlin Multiplatform, Entity Framework Core, and DotProlog
+- [DotProlog](docs/how-to/dotprolog.md) console projects for .NET 10 and 11, CLR contract and
+  mapping navigation, predicate tests, and optional live analysis, REPL and source debugging.
 - [Kubernetes and Terraform](docs/how-to/kubernetes-terraform.md) editing with native YAML and HCL
   highlighting, offline schema checks, contextual completion and optional Terraform tools.
 - Native JSON highlighting and syntax checks. The editor flags the first error on open
