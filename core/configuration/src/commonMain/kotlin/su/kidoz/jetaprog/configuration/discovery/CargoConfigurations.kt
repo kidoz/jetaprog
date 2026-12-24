@@ -14,23 +14,58 @@ public fun CargoMetadata.configurations(projectPath: String): List<RunConfigurat
     require(workspace.startsWith(project)) { "Open the Cargo workspace at $root to import its members." }
     val directory = workspace.relativeTo(project).invariantSeparatorsPath.ifEmpty { null }
     return buildList {
-        fun target(name: String, type: ConfigurationType, settings: ConfigurationSettings) {
+        fun target(
+            name: String,
+            type: ConfigurationType,
+            settings: ConfigurationSettings,
+        ) {
             val label = if (directory == null) name else "$directory · $name"
-            add(RunConfiguration(ConfigurationId("cargo:$label"), label, type, settings = settings))
+            add(
+                RunConfiguration(
+                    ConfigurationId("cargo:${directory.orEmpty()}:$name"),
+                    label,
+                    type,
+                    settings = settings,
+                ),
+            )
         }
 
-        fun tasks(label: String, pkg: String?) {
-            target("$label Build", ConfigurationType.CARGO_BUILD,
-                ConfigurationSettings.CargoBuild(packageName = pkg, workingDirectory = directory))
-            target("$label Test", ConfigurationType.CARGO_TEST,
-                ConfigurationSettings.CargoTest(packageName = pkg, workingDirectory = directory))
-            target("$label Clippy", ConfigurationType.CARGO_CLIPPY,
-                ConfigurationSettings.CargoClippy(packageName = pkg, workingDirectory = directory))
+        fun tasks(
+            label: String,
+            pkg: String?,
+        ) {
+            val all = pkg == null
+            val build =
+                ConfigurationSettings.CargoBuild(
+                    packageName = pkg,
+                    workingDirectory = directory,
+                    workspace = all,
+                )
+            target("$label Build", ConfigurationType.CARGO_BUILD, build)
+            target("$label Check", ConfigurationType.CARGO_BUILD, build.copy(checkOnly = true))
+            target(
+                "$label Test",
+                ConfigurationType.CARGO_TEST,
+                ConfigurationSettings.CargoTest(
+                    packageName = pkg,
+                    workingDirectory = directory,
+                    workspace = all,
+                ),
+            )
+            target(
+                "$label Clippy",
+                ConfigurationType.CARGO_CLIPPY,
+                ConfigurationSettings.CargoClippy(
+                    packageName = pkg,
+                    workingDirectory = directory,
+                    workspace = all,
+                ),
+            )
         }
 
         val members = crates.filter { File(it.manifest).canonicalFile.startsWith(project) }
         if (members.size > 1 || members.none { File(it.manifest).canonicalFile.parentFile == workspace }) {
-            tasks("Cargo", null)
+            tasks("Cargo Workspace", null)
         }
         for (member in members) {
             val pkg = member.name
@@ -39,21 +74,39 @@ public fun CargoMetadata.configurations(projectPath: String): List<RunConfigurat
                 val name = item.name
                 val features = item.requiredFeatures
                 when {
-                    "bin" in item.kind || "example" in item.kind && "bin" in item.crateTypes -> {
+                    "bin" in item.kind || ("example" in item.kind && "bin" in item.crateTypes) -> {
                         val example = "example" in item.kind
-                        val label = when {
-                            example -> "$pkg Example $name"
-                            name == pkg -> "$pkg Run"
-                            else -> "$pkg Run $name"
-                        }
-                        target(label, ConfigurationType.CARGO_RUN, ConfigurationSettings.CargoRun(
-                            packageName = pkg, workingDirectory = directory, features = features,
-                            bin = name.takeUnless { example }, example = name.takeIf { example },
-                        ))
+                        val label =
+                            when {
+                                example -> "$pkg Example $name"
+                                name == pkg -> "$pkg Run"
+                                else -> "$pkg Run $name"
+                            }
+                        target(
+                            label,
+                            ConfigurationType.CARGO_RUN,
+                            ConfigurationSettings.CargoRun(
+                                packageName = pkg,
+                                workingDirectory = directory,
+                                features = features,
+                                bin = name.takeUnless { example },
+                                example = name.takeIf { example },
+                            ),
+                        )
                     }
-                    "test" in item.kind -> target("$pkg Test $name", ConfigurationType.CARGO_TEST,
-                        ConfigurationSettings.CargoTest(packageName = pkg, workingDirectory = directory,
-                            integrationTest = name, features = features))
+
+                    "test" in item.kind -> {
+                        target(
+                            "$pkg Test $name",
+                            ConfigurationType.CARGO_TEST,
+                            ConfigurationSettings.CargoTest(
+                                packageName = pkg,
+                                workingDirectory = directory,
+                                integrationTest = name,
+                                features = features,
+                            ),
+                        )
+                    }
                 }
             }
         }

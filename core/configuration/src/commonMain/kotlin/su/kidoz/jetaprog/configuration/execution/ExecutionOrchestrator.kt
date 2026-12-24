@@ -7,9 +7,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.build.cargo.RustDiagnostics
 import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.common.Disposable
-import su.kidoz.jetaprog.build.cargo.RustDiagnostics
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.DockerBuildSettings
 import su.kidoz.jetaprog.configuration.DockerComposeSettings
@@ -322,7 +322,9 @@ public class ExecutionOrchestrator(
                                 onBuildDiagnostic(
                                     CompilerDiagnostic(
                                         File(baseDir).resolve(diagnostic.path).normalize().absolutePath,
-                                        diagnostic.line, diagnostic.column, diagnostic.severity,
+                                        diagnostic.line,
+                                        diagnostic.column,
+                                        diagnostic.severity,
                                         listOfNotNull(diagnostic.code, diagnostic.message).joinToString(" "),
                                     ),
                                 )

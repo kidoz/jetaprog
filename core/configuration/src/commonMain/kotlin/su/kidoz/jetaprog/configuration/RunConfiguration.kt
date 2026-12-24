@@ -383,6 +383,10 @@ public sealed interface ConfigurationSettings {
         val environment: Map<String, String> = emptyMap(),
         /** Working directory. */
         val workingDirectory: String? = null,
+        /** Select every workspace member, including non-default packages. */
+        val workspace: Boolean = false,
+        /** Use cargo check to type-check without producing the final executable. */
+        val checkOnly: Boolean = false,
     ) : ConfigurationSettings
 
     /**
@@ -439,6 +443,10 @@ public sealed interface ConfigurationSettings {
         val integrationTest: String? = null,
         /** Features enabled for the test build. */
         val features: List<String> = emptyList(),
+        /** Select every workspace member, including non-default packages. */
+        val workspace: Boolean = false,
+        /** Run unit tests for one binary target. */
+        val bin: String? = null,
     ) : ConfigurationSettings
 
     /**
@@ -462,6 +470,8 @@ public sealed interface ConfigurationSettings {
         val workingDirectory: String? = null,
         /** Features enabled for linting. */
         val features: List<String> = emptyList(),
+        /** Select every workspace member, including non-default packages. */
+        val workspace: Boolean = false,
     ) : ConfigurationSettings
 
     /**

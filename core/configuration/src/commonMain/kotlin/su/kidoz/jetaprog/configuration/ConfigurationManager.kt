@@ -19,7 +19,15 @@ public class ConfigurationManager(
     public fun refreshDotNet(targets: List<RunConfiguration>): ConfigurationState = refreshTargets(targets, "dotnet:")
 
     /** Replace Cargo targets without deleting saved edits or other generated configurations. */
-    public fun refreshCargo(targets: List<RunConfiguration>): ConfigurationState = refreshTargets(targets, "cargo:")
+    public fun refreshCargo(targets: List<RunConfiguration>): ConfigurationState {
+        val scope =
+            targets
+                .firstOrNull()
+                ?.id
+                ?.value
+                ?.substringBeforeLast(':') ?: "cargo"
+        return refreshTargets(targets, "$scope:")
+    }
 
     private fun refreshTargets(
         targets: List<RunConfiguration>,
@@ -34,7 +42,8 @@ public class ConfigurationManager(
         val active = previous?.takeIf { id -> all.any { it.id == id } }
         val fallback =
             if (prefix != "python:" && (previous in replacing || (previous == null && saved.isEmpty()))) {
-                val preferred = if (prefix == "cargo:") ConfigurationType.CARGO_RUN else ConfigurationType.DOTNET_RUN
+                val cargo = prefix.startsWith("cargo:")
+                val preferred = if (cargo) ConfigurationType.CARGO_RUN else ConfigurationType.DOTNET_RUN
                 fresh.firstOrNull { it.type == preferred } ?: fresh.firstOrNull()
             } else {
                 null

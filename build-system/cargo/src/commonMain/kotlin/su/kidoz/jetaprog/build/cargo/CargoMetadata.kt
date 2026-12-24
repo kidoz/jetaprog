@@ -21,14 +21,19 @@ public data class CargoMetadata(
         private val json = Json { ignoreUnknownKeys = true }
 
         /** Query the selected crate using the host's trust-aware executor. */
-        public suspend fun load(executor: ProcessExecutor, directory: String): CargoMetadata {
-            val result = executor.executeRaw(
-                ProcessConfig(
-                    command = listOf("cargo", "metadata", "--offline", "--no-deps", "--format-version=1"),
-                    workingDirectory = directory,
-                    timeoutMillis = 15000,
-                ),
-            ).getOrThrow()
+        public suspend fun load(
+            executor: ProcessExecutor,
+            directory: String,
+        ): CargoMetadata {
+            val result =
+                executor
+                    .executeRaw(
+                        ProcessConfig(
+                            command = listOf("cargo", "metadata", "--offline", "--no-deps", "--format-version=1"),
+                            workingDirectory = directory,
+                            timeoutMillis = 15000,
+                        ),
+                    ).getOrThrow()
             check(result.isSuccess) { result.stderr.ifBlank { "Cargo metadata failed (${result.exitCode})" } }
             return json.decodeFromString(result.stdout)
         }

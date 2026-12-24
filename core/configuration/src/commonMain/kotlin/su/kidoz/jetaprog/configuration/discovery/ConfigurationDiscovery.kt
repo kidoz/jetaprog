@@ -259,17 +259,37 @@ public class ConfigurationDiscovery(
     ): List<RunConfiguration> {
         val base = project.projectName ?: "Cargo"
         return buildList {
-            fun target(action: String, type: ConfigurationType, settings: ConfigurationSettings) {
+            fun target(
+                action: String,
+                type: ConfigurationType,
+                settings: ConfigurationSettings,
+            ) {
                 val name = "$base $action"
-                if (name !in existingNames) add(RunConfiguration(ConfigurationId("cargo:$name"), name, type, settings = settings))
+                if (name !in
+                    existingNames
+                ) {
+                    add(RunConfiguration(ConfigurationId("cargo::$name"), name, type, settings = settings))
+                }
             }
             val directory = project.rootPath
-            target("Build", ConfigurationType.CARGO_BUILD, ConfigurationSettings.CargoBuild(workingDirectory = directory))
+            target(
+                "Build",
+                ConfigurationType.CARGO_BUILD,
+                ConfigurationSettings.CargoBuild(workingDirectory = directory),
+            )
             project.mainEntry?.let {
-                target("Run", ConfigurationType.CARGO_RUN, ConfigurationSettings.CargoRun(bin = it, workingDirectory = directory))
+                target(
+                    "Run",
+                    ConfigurationType.CARGO_RUN,
+                    ConfigurationSettings.CargoRun(bin = it, workingDirectory = directory),
+                )
             }
             target("Test", ConfigurationType.CARGO_TEST, ConfigurationSettings.CargoTest(workingDirectory = directory))
-            target("Clippy", ConfigurationType.CARGO_CLIPPY, ConfigurationSettings.CargoClippy(workingDirectory = directory))
+            target(
+                "Clippy",
+                ConfigurationType.CARGO_CLIPPY,
+                ConfigurationSettings.CargoClippy(workingDirectory = directory),
+            )
         }
     }
 

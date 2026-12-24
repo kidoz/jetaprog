@@ -84,7 +84,9 @@ public data class ConfigurationState(
  */
 public sealed interface ConfigurationIntent : Intent {
     /** Replace transient Cargo targets after a successful metadata import. */
-    public data class RefreshCargo(val targets: List<RunConfiguration>) : ConfigurationIntent
+    public data class RefreshCargo(
+        val targets: List<RunConfiguration>,
+    ) : ConfigurationIntent
 
     /** Re-read project targets after changing the manifest, environment or lock. */
     public data object RefreshPython : ConfigurationIntent

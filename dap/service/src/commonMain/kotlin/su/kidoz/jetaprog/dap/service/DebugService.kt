@@ -104,7 +104,12 @@ public class DebugService(
             return startPythonTcpAttach(configuration, settings)
         }
         if (settings is ConfigurationSettings.CargoRun || settings is ConfigurationSettings.CargoTest) {
-            val launch = processExecutor.prepareCargoDebug(settings, workspacePath).getOrElse { return Result.failure(it) }
+            val launch =
+                processExecutor
+                    .prepareCargoDebug(
+                        settings,
+                        workspacePath,
+                    ).getOrElse { return Result.failure(it) }
             return start(configuration, workspacePath, null, launch)
         }
         return start(configuration, workspacePath, null)
