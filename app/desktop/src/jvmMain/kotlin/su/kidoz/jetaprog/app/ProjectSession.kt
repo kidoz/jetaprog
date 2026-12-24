@@ -104,6 +104,7 @@ import su.kidoz.jetaprog.app.plugin.kotlinServers
 import su.kidoz.jetaprog.app.plugin.observeRoslynDocuments
 import su.kidoz.jetaprog.app.plugin.pluginReports
 import su.kidoz.jetaprog.app.plugin.rustServers
+import su.kidoz.jetaprog.app.plugin.terraformServers
 import su.kidoz.jetaprog.app.plugin.toCFamilyOptions
 import su.kidoz.jetaprog.app.plugin.valaServers
 import su.kidoz.jetaprog.app.project.ProjectFileActions
@@ -216,6 +217,7 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystemEvent
 import su.kidoz.jetaprog.platform.filesystem.FileSystemEventType
 import su.kidoz.jetaprog.platform.filesystem.isCanonicalPathInside
 import su.kidoz.jetaprog.platform.filesystem.watchProject
+import su.kidoz.jetaprog.platform.process.CommandResolver
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.plugins.api.services.CodeActionContext
 import su.kidoz.jetaprog.plugins.api.services.CodeActionKind
@@ -228,6 +230,8 @@ import su.kidoz.jetaprog.plugins.dotnet.ef.EntityFrameworkPlugin
 import su.kidoz.jetaprog.plugins.dotnet.prolog.DotPrologPlugin
 import su.kidoz.jetaprog.plugins.go.GoPlugin
 import su.kidoz.jetaprog.plugins.go.GoRoots
+import su.kidoz.jetaprog.plugins.infrastructure.TerraformPlugin
+import su.kidoz.jetaprog.plugins.infrastructure.manifestCompletion
 import su.kidoz.jetaprog.plugins.java.JavaPlugin
 import su.kidoz.jetaprog.plugins.java.spring.SpringPlugin
 import su.kidoz.jetaprog.plugins.javascript.JavaScriptProjects
@@ -1007,6 +1011,35 @@ public class ProjectSession(
             BundledPlugin(DotPrologPlugin.descriptor()) { DotPrologPlugin(dotNet.state, dotNetTools) },
             BundledPlugin(GoPlugin.descriptor()) {
                 GoPlugin(startProjectServers = { goServers.start(sessionScope, workspaceTrust::awaitTrusted) })
+            },
+            BundledPlugin(TerraformPlugin.descriptor()) {
+                TerraformPlugin(
+                    buffers = {
+                        dirtySources { it.endsWith(".tf") || it.endsWith(".tf.json") || it.endsWith(".tfvars") }
+                    },
+                    startServers = {
+                        CommandResolver.find("terraform-ls")?.let { executable ->
+                            terraformServers(projectPath, executable, languageRegistry, projectPlugins.idleMillis)
+                                .start(sessionScope, workspaceTrust::awaitTrusted)
+                        }
+                    },
+                    runValidation = { directory ->
+                        processes
+                            .execute(
+                                listOf("terraform", "validate", "-json"),
+                                workingDirectory = directory,
+                                environment = mapOf("CHECKPOINT_DISABLE" to "1", "TF_IN_AUTOMATION" to "1"),
+                                timeoutMillis = 30_000L,
+                            ).getOrNull()
+                            ?.stdout
+                    },
+                    publish = {
+                        uri,
+                        results,
+                        ->
+                        languageRegistry.publishExternalDiagnostics("terraform validate", uri, results)
+                    },
+                )
             },
             BundledPlugin(JavaPlugin.descriptor()) {
                 JavaPlugin(startProjectServers = { javaServers.start(sessionScope, workspaceTrust::awaitTrusted) })
@@ -1828,6 +1861,9 @@ public class ProjectSession(
         val performance = settingsService.settings.map { it.performance }.distinctUntilChanged()
         sessionScope.launch { performance.collect(::configureUnloading) }
         languageRegistry.registerGitignoreCompletion(projectPath, fileSystem)
+        for (language in listOf("yaml", "json")) {
+            languageRegistry.registerCompletionProvider(language, manifestCompletion, triggerCharacters = setOf(':'))
+        }
         languageRegistry.registerCompletionProvider(
             languageId = "msbuild",
             provider =

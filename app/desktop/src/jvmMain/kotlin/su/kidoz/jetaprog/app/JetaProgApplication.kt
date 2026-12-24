@@ -68,6 +68,7 @@ import su.kidoz.jetaprog.platform.JvmPlatform
 import su.kidoz.jetaprog.platform.Platform
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
+import su.kidoz.jetaprog.plugins.infrastructure.InfrastructureLintProvider
 import su.kidoz.jetaprog.plugins.support.LanguageServerManager
 import su.kidoz.jetaprog.settings.DefaultSettingsService
 import su.kidoz.jetaprog.settings.SettingsScope
@@ -137,6 +138,7 @@ public class JetaProgApplication(
         LintProviderRegistry(lintEngine).apply {
             register(DockerfileLintProvider())
             register(JsonLintProvider())
+            register(InfrastructureLintProvider())
             register(MakefileLintProvider())
             register(PkgbuildLintProvider())
             register(XmlLintProvider())

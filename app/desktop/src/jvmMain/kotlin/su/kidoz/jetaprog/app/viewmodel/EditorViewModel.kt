@@ -105,6 +105,7 @@ import su.kidoz.jetaprog.plugins.api.services.SignatureHelpContext
 import su.kidoz.jetaprog.plugins.api.services.SignatureHelpTriggerKind
 import su.kidoz.jetaprog.plugins.api.services.TextDocumentChangeEvent
 import su.kidoz.jetaprog.plugins.api.services.TextDocumentContentChange
+import su.kidoz.jetaprog.plugins.infrastructure.preserveTerraformValue
 import su.kidoz.jetaprog.plugins.java.JavaFeature
 import su.kidoz.jetaprog.plugins.java.inspectJavaApis
 import su.kidoz.jetaprog.plugins.java.javaCompletionFilter
@@ -4153,7 +4154,16 @@ public class EditorViewModel(
         // Do not let a queued keyboard preview start a second request.
         cancelCompletionRequests()
         // Servers such as jdtls and rust-analyzer deliver import edits only on resolve.
-        val item = resolveCompletionItem(selected) ?: selected
+        val resolved = resolveCompletionItem(selected) ?: selected
+        val item =
+            if (currentState.languageId == LanguageId.TERRAFORM ||
+                currentState.languageId == LanguageId.TERRAFORM_VARS
+            ) {
+                val cursor = currentState.cursor.position
+                preserveTerraformValue(resolved, TextDocumentAdapter(currentState).getLine(cursor.line), cursor)
+            } else {
+                resolved
+            }
         // The build may have changed while the provider resolved the selected item.
         if (completionFilter(currentState, currentJavaLevel())?.invoke(item) == false) {
             dismissCompletion()

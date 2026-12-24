@@ -7,6 +7,7 @@ import su.kidoz.jetaprog.plugins.dotnet.DotNetPlugin
 import su.kidoz.jetaprog.plugins.dotnet.ef.EntityFrameworkPlugin
 import su.kidoz.jetaprog.plugins.dotnet.prolog.DotPrologPlugin
 import su.kidoz.jetaprog.plugins.go.GoPlugin
+import su.kidoz.jetaprog.plugins.infrastructure.TerraformPlugin
 import su.kidoz.jetaprog.plugins.java.JavaPlugin
 import su.kidoz.jetaprog.plugins.java.spring.SpringPlugin
 import su.kidoz.jetaprog.plugins.javascript.JavaScriptTypeScriptPlugin
@@ -48,6 +49,7 @@ public object BundledPluginCatalog {
             EntityFrameworkPlugin.descriptor(),
             DotPrologPlugin.descriptor(),
             GoPlugin.descriptor(),
+            TerraformPlugin.descriptor(),
             JavaPlugin.descriptor(),
             SpringPlugin.descriptor(),
             JavaScriptTypeScriptPlugin.descriptor(),

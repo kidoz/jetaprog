@@ -58,6 +58,7 @@ kotlin {
                 implementation(project(":plugins:bundled:go"))
                 implementation(project(":plugins:bundled:java"))
                 implementation(project(":plugins:bundled:javascript"))
+                implementation(projects.plugins.bundled.infrastructure)
                 implementation(projects.plugins.bundled.just)
                 implementation(projects.plugins.bundled.python)
                 implementation(projects.plugins.bundled.rust)
@@ -181,6 +182,7 @@ tasks.named<Test>("jvmTest") {
         "**/FrontendServerLiveTest*",
         "**/RustServerLiveTest*",
         "**/GoServerLiveTest*",
+        "**/TerraformServerLiveTest*",
         "**/ClangdLiveTest*",
         "**/NativeToolchainLiveTest*",
         "**/ValaServerLiveTest*",
@@ -205,6 +207,7 @@ val externalChecks =
         "frontendServerTest" to "FrontendServerLiveTest",
         "rustServerTest" to "RustServerLiveTest",
         "goServerTest" to "GoServerLiveTest",
+        "terraformServerTest" to "TerraformServerLiveTest",
         "clangdTest" to "ClangdLiveTest",
         "nativeToolchainTest" to "NativeToolchainLiveTest",
         "valaServerTest" to "ValaServerLiveTest",
@@ -232,6 +235,7 @@ externalChecks.forEach { (task, suite) ->
                 "valaServerTest" -> "Exercises Meson commands and separate Vala language servers."
                 "clangdTest" -> "Exercises C and C++ projects with CMake, Meson, clangd and clang-format."
                 "goServerTest" -> "Exercises Go commands and gopls in modules and workspaces."
+                "terraformServerTest" -> "Checks Kubernetes editing, terraform-ls and Terraform CLI validation."
                 "rustServerTest" -> "Exercises Cargo commands and rust-analyzer in separate workspaces."
                 "frontendServerTest" -> "Exercises TypeScript language servers and Prettier in separate packages."
                 else -> "Exercises real Pyright and clangd processes."
