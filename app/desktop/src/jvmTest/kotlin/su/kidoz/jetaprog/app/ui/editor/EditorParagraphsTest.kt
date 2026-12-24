@@ -4,6 +4,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.editor.folding.DependencyFolding
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -12,6 +14,45 @@ import kotlin.test.assertTrue
 
 class EditorParagraphsTest {
     private val line = "val target = 42\n"
+
+    @Test
+    fun onlyRetainedRowsCountTowardsTheLayoutLimitWithOrWithoutCollapsedIncludes() {
+        val header = "#include <array>\n#include <vector>\n"
+        val body = "    const auto value = items.at(index);\n"
+        val text = header + body.repeat(6_500)
+        val lines = EditorLineIndex(text)
+        val fold = DependencyFolding.detect(text, LanguageId.CPP).single()
+        val target = lines.start(6_100)
+        val style = SpanStyle(fontWeight = FontWeight.Bold)
+        val spans =
+            listOf(
+                AnnotatedString.Range(style, fold.start, fold.end),
+                AnnotatedString.Range(style, target, target + 9),
+            )
+        for (projection in listOf(null, FoldProjection(lines, listOf(fold)))) {
+            val row = projection?.visualLine(6_100) ?: 6_100
+            val rows = requiredEditorRows(row..row + 64, 0)
+            val pages = assertNotNull(editorParagraphs(lines, rows, 21.sp, projection = projection))
+            val view = assertNotNull(pages.viewport)
+            val display = pages.highlight(spans)
+            assertTrue(display.length < text.length / 10)
+            assertTrue(view.displayLineCount < 300)
+            assertEquals(row, view.row(target))
+            assertEquals(target, view.rowStart(row))
+            val from = view.originalToTransformed(target)
+            assertEquals(target + 9, view.transformedToOriginal(from + 9))
+            assertEquals(body.take(9), display.text.substring(from, from + 9))
+            assertTrue(AnnotatedString.Range(style, from, from + 9) in display.spanStyles)
+            if (projection != null) {
+                assertTrue(display.text.startsWith("includes … (2)"))
+                assertEquals(fold.end, view.rowEnd(0))
+                assertTrue(display.spanStyles.none { it.start == 0 })
+                val marked =
+                    assertNotNull(editorParagraphs(lines, rows, 21.sp, showWhitespace = true, projection = projection))
+                assertTrue(marked.highlight(emptyList()).text.startsWith("includes … (2)\n····const"))
+            }
+        }
+    }
 
     @Test
     fun deepEditsKeepOneScreenAroundEachEndpointWithoutDuplicatingSyntaxOverscan() {

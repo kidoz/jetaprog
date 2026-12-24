@@ -70,7 +70,8 @@ class CodeEditorRenderingUiTest {
     @Test
     fun largeEditsRotateLayoutCachesWithoutChangingGlyphWidthsOrTheSelection() =
         runComposeUiTest {
-            val content = "val target = 42\n".repeat(4_500)
+            // Exercise the per-document cache with a large buffer below the paging row threshold.
+            val content = "val target = 42 // unpaged document\n".repeat(2_000)
             val file =
                 EditorState(
                     activeDocumentUri = DocumentUri.file("/w/large.kt"),

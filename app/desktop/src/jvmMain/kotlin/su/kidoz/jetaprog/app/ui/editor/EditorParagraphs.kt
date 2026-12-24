@@ -63,17 +63,29 @@ internal fun EditorLineIndex.supportsParagraphs(): Boolean =
  * and syntax offsets still address the source. Never feed this copy back into the field.
  */
 internal fun editorParagraphs(
-    lines: EditorLineIndex,
+    source: EditorLineIndex,
     requiredRows: List<IntRange>? = null,
     lineHeight: TextUnit? = null,
     showWhitespace: Boolean = false,
     wraps: WrappedRows? = null,
     measureWrap: Boolean = false,
+    projection: FoldProjection? = null,
 ): EditorParagraphs? {
+    if (!source.supportsParagraphs()) return null
+    val lines = projection?.visualIndex ?: source
+    if (projection != null && !lines.supportsParagraphs()) return null
     val text = lines.text
-    if (!lines.supportsParagraphs()) return null
-
-    val defer = requiredRows != null && (wraps != null || lines.viewportWidths != null)
+    // Only the opening sections and retained rows reach Skia. A full 2048-line block
+    // can exceed the cache budget even when the displayed page fits comfortably.
+    val viewport =
+        when {
+            requiredRows == null || measureWrap -> null
+            wraps != null -> EditorViewport(lines, 0, requiredRows, lineHeight != null, wraps)
+            requiredRows.any { it.first == 0 && it.last >= lines.lineCount - 1 } -> null
+            lines.viewportWidths == null -> null
+            else -> EditorViewport(lines, OPENING_LINES, requiredRows, lineHeight != null, projection = projection)
+        }
+    if (projection != null && viewport == null) return null
     val sections =
         when {
             wraps != null -> {
@@ -88,40 +100,31 @@ internal fun editorParagraphs(
             }
 
             else -> {
-                paragraphBoundaries(lines, defer) ?: return null
+                paragraphBoundaries(lines, viewport) ?: return null
             }
-        }
-    val firstDeferred =
-        if (wraps != null) {
-            0
-        } else if (defer && requiredRows.none { it.first == 0 && it.last >= lines.lineCount - 1 }) {
-            sections.firstOrNull {
-                it >= OPENING_LINES && it + PARAGRAPH_LINES < lines.lineCount
-            }
-        } else {
-            null
-        }
-    val viewport =
-        firstDeferred?.let {
-            EditorViewport(lines, it, requiredRows.orEmpty(), lineHeight != null, wraps)
         }
     // Without an offset mapping (including full accessibility measurement), preserve CRLF verbatim.
     if (!measureWrap && viewport == null && '\r' in text) return null
     val display = viewport?.display() ?: text.toCharArray()
     // Mark only source characters. Paragraph separators and gap spacers below must stay invisible.
-    if (showWhitespace) display.markWhitespace()
+    if (showWhitespace) {
+        if (viewport == null) {
+            display.markWhitespace()
+        } else {
+            viewport.forEachVisibleRange(0, source.text.length, display::markWhitespace)
+        }
+    }
     val ranges = mutableListOf<AnnotatedString.Range<ParagraphStyle>>()
     val separators = mutableListOf<AnnotatedString.Range<SpanStyle>>()
     var start = 0
     for (row in sections) {
         val sourceEnd = lines.start(row)
-        val end = viewport?.originalToTransformed(sourceEnd) ?: sourceEnd
+        val end = viewport?.projectedToTransformed(sourceEnd) ?: sourceEnd
         val separator = if (measureWrap) lines.end(row - 1) else end - 1
         display.fill(' ', separator, end)
         ranges.add(AnnotatedString.Range(ParagraphStyle(), start, end))
         separators.add(AnnotatedString.Range(SpanStyle(fontSize = 0.sp), separator, end))
         start = end
-        if (row == firstDeferred) break
     }
     if (viewport != null && lineHeight != null) {
         for ((gap, count) in viewport.gaps) {
@@ -143,8 +146,11 @@ internal fun AnnotatedString.withVisibleWhitespace(): AnnotatedString {
     return AnnotatedString(display.concatToString(), spanStyles = spanStyles)
 }
 
-private fun CharArray.markWhitespace() {
-    for (index in indices) {
+private fun CharArray.markWhitespace(
+    start: Int = 0,
+    end: Int = size,
+) {
+    for (index in start until end) {
         when (this[index]) {
             ' ' -> this[index] = '·'
             '\t' -> this[index] = '→'
@@ -155,13 +161,17 @@ private fun CharArray.markWhitespace() {
 /** The smaller opening sections let us start editing before measuring the rest of the file. */
 private fun paragraphBoundaries(
     lines: EditorLineIndex,
-    splitOpening: Boolean,
+    viewport: EditorViewport?,
 ): List<Int>? {
     val text = lines.text
-    // Keep the original cap on the size of each section, including ones we may need later.
     val limit = minOf(MAX_PARAGRAPH_CHARS, text.length / PARAGRAPH_CACHE_FACTOR)
-    val blocks = PARAGRAPH_LINES until lines.lineCount step PARAGRAPH_LINES
-    val rows = if (splitOpening) listOf(FIRST_SECTION, OPENING_LINES) + blocks else blocks
+    val rows =
+        if (viewport == null) {
+            PARAGRAPH_LINES until lines.lineCount step PARAGRAPH_LINES
+        } else {
+            if (viewport.length > limit) return null
+            FIRST_SECTION..OPENING_LINES step FIRST_SECTION
+        }
     val sections = mutableListOf<Int>()
     var start = 0
     for (row in rows) {
@@ -172,5 +182,6 @@ private fun paragraphBoundaries(
         sections.add(row)
         start = end
     }
+    if (viewport != null) return sections
     return sections.takeIf { it.isNotEmpty() && text.length - start <= limit }
 }

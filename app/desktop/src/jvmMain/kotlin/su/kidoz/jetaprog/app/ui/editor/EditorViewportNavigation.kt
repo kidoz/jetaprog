@@ -33,14 +33,14 @@ internal class EditorViewportNavigation(
         viewport: EditorViewport,
     ): Int {
         val wraps = viewport.wraps
-        val start = wraps?.start(row) ?: lines.start(row)
+        val start = viewport.rowStart(row)
         val visual = layout.getLineForOffset(viewport.originalToTransformed(start))
-        val line = lines.lineOfOffset(start)
+        val lineEnd = viewport.rowEnd(row)
         val end =
-            if (wraps != null && row + 1 < wraps.size && wraps.start(row + 1) <= lines.end(line)) {
+            if (wraps != null && row + 1 < wraps.size && wraps.start(row + 1) <= lineEnd) {
                 viewport.transformedToOriginal(layout.getLineEnd(visual, visibleEnd = true))
             } else {
-                lines.end(line)
+                lineEnd
             }
         if (preferredX >= layout.getLineRight(visual)) return end
         val y = (layout.getLineTop(visual) + layout.getLineBottom(visual)) / 2
@@ -139,14 +139,14 @@ internal class EditorViewportNavigation(
         val step = event.verticalStep(pageLines)
         val active = selection.end
         if (step != 0) {
-            val row = viewport.wraps?.row(active) ?: lines.lineOfOffset(active)
+            val row = viewport.row(active)
             if (layout == null || layout.layoutInput.text.length != viewport.length) return false
             if (previous != selection) preferredX = layout.getCursorRect(viewport.originalToTransformed(active)).left
             val next = row + step
             val target =
                 when {
                     next < 0 -> 0
-                    next >= (viewport.wraps?.size ?: lines.lineCount) -> lines.text.length
+                    next >= viewport.rowCount -> lines.text.length
                     else -> offsetAt(next, layout, viewport)
                 }
             val moved = if (event.isShiftPressed) TextRange(selection.start, target) else TextRange(target)

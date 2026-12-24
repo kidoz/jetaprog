@@ -44,6 +44,7 @@ import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.search.FindMatch
 import su.kidoz.jetaprog.editor.state.CaretScroll
 import su.kidoz.jetaprog.editor.state.EditorIntent
@@ -52,6 +53,7 @@ import su.kidoz.jetaprog.editor.state.FindReplaceState
 import su.kidoz.jetaprog.editor.syntax.Token
 import su.kidoz.jetaprog.editor.syntax.TokenList
 import su.kidoz.jetaprog.editor.syntax.TokenType
+import su.kidoz.jetaprog.editor.syntax.cpp.CppLexer
 import su.kidoz.jetaprog.settings.model.EditorSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -424,6 +426,37 @@ class CodeEditorScrollUiTest {
             // Too close to the start to have a viewport third above it: the scroll stops at the top.
             jumpTo(2)
             assertEquals(0f, field.scrollOffset(), absoluteTolerance = 0.5f)
+        }
+
+    @Test
+    fun scrollingPastCollapsedIncludesKeepsGutterClicksAndEditsOnSourceLines() =
+        runComposeUiTest {
+            val header = (1..85).joinToString("") { "#include \"header$it.hpp\"\n" }
+            val text = header + (1..6_500).joinToString("\n") { "int value$it = $it;" }
+            val lines = EditorLineIndex(text)
+            val state = EditorState(content = text, languageId = LanguageId.CPP, tokens = CppLexer().tokenize(text))
+            showEditor(mutableStateOf(state))
+            val field = onNode(hasSetTextAction())
+            onNodeWithContentDescription("Expand includes (85)").assertIsDisplayed()
+            field.requestFocus()
+            val top = 6_000 * 21f
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, top).let { } }
+            assertEquals(top, field.scrollOffset(), absoluteTolerance = 1f)
+            val row = 6_000 + 84 + 5
+            onNodeWithText((row + 1).toString()).assertIsDisplayed()
+            field.performMouseInput { click(Offset(right - 40f, yForLine(5))) }
+            assertEquals(
+                TextRange(lines.end(row)),
+                field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
+            )
+            field.performKeyInput { pressKey(Key.DirectionDown) }
+            val end = lines.end(row + 1)
+            assertEquals(TextRange(end), field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            field.performTextInput("!")
+            assertEquals(
+                text.substring(0, end) + "!" + text.substring(end),
+                field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
+            )
         }
 
     @Test

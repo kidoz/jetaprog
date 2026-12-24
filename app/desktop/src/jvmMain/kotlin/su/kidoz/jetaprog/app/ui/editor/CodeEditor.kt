@@ -748,8 +748,8 @@ public fun CodeEditor(
         if (bundledGrid && largeFile) {
             requiredEditorRows(
                 sourceRows,
-                documentLines.lineOfOffset(textFieldValue.selection.end),
-                documentLines.lineOfOffset(textFieldValue.selection.start),
+                projection.visualLine(documentLines.lineOfOffset(textFieldValue.selection.end)),
+                projection.visualLine(documentLines.lineOfOffset(textFieldValue.selection.start)),
                 pageLines = ceil(viewportLines).toInt() + 1,
                 wraps = wraps,
             )
@@ -760,7 +760,7 @@ public fun CodeEditor(
         remember(projection, settings.wordWrap, settings.showWhitespace, requiredRows, gapHeight, wraps) {
             if (wrapEligible && wraps == null) {
                 editorParagraphs(documentLines, showWhitespace = settings.showWhitespace, measureWrap = true)
-            } else if ((settings.wordWrap && wraps == null) || projection.folds.isNotEmpty()) {
+            } else if (settings.wordWrap && wraps == null) {
                 null
             } else {
                 editorParagraphs(
@@ -769,6 +769,7 @@ public fun CodeEditor(
                     gapHeight,
                     settings.showWhitespace,
                     wraps,
+                    projection = projection.takeIf { it.folds.isNotEmpty() },
                 )
             }
         }
@@ -917,7 +918,7 @@ public fun CodeEditor(
                 lineOffsets = inlayLineOffsets,
                 visibleSourceLines = inlayVisibleLines,
                 style = inlaySpanStyle,
-                hiddenRanges = if (paragraphs == null) projection.folds.map { it.start until it.end } else emptyList(),
+                hiddenRanges = projection.folds.map { it.start until it.end },
             )
         }
     SideEffect { inlayLayoutState.value = inlayTransformed }
@@ -1512,9 +1513,10 @@ public fun CodeEditor(
                                     if (liveProjection.folds.isEmpty()) {
                                         null
                                     } else {
+                                        val mapping = inlayLayoutState.value?.offsetMapping ?: liveProjection
                                         textLayout.value
                                             ?.characterAt(position)
-                                            ?.let(liveProjection::transformedToOriginal)
+                                            ?.let(mapping::transformedToOriginal)
                                             ?.let { offset -> liveProjection.folds.firstOrNull { it.start == offset } }
                                     }
                                 if (fold != null) {

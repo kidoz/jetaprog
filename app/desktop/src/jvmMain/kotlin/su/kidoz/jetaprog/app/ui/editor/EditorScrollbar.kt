@@ -84,7 +84,7 @@ private fun scrollbarMarks(
     // Use the field's measured rows so both wrapped lines and collapsed imports map to the thumb.
     fun row(offset: Int): Int =
         if (viewport != null) {
-            viewport.wraps?.row(offset) ?: lines.lineOfOffset(offset)
+            viewport.row(offset)
         } else {
             layout.getLineForOffset(
                 projection.originalToTransformed(offset).coerceIn(0, layout.layoutInput.text.length),
@@ -223,7 +223,7 @@ internal fun EditorScrollbar(
                 }.orEmpty()
         }
     val padding = with(LocalDensity.current) { Spacing.xs.dp.roundToPx() }
-    val sourceRows = viewport?.let { it.wraps?.size ?: lines.lineCount }
+    val sourceRows = viewport?.rowCount
     val track =
         remember(
             measured,
@@ -373,15 +373,15 @@ private fun ScrollbarPreview(
             }
             val first = (target.row - PREVIEW_CONTEXT).coerceAtLeast(0)
             val wraps = viewport?.wraps
-            val count = wraps?.size ?: if (viewport != null) lines.lineCount else layout.lineCount
-            val content = if (viewport != null) lines.text else layout.layoutInput.text.text
+            val count = viewport?.rowCount ?: layout.lineCount
+            val content = viewport?.lines?.text ?: layout.layoutInput.text.text
             val last = (target.row + PREVIEW_CONTEXT).coerceAtMost(count - 1)
             for (row in first..last) {
-                val start = wraps?.start(row) ?: if (viewport != null) lines.start(row) else layout.getLineStart(row)
+                val start = wraps?.start(row) ?: viewport?.lines?.start(row) ?: layout.getLineStart(row)
                 val rowEnd =
                     when {
                         wraps != null -> minOf(lines.end(lines.lineOfOffset(start)), wraps.end(row))
-                        viewport != null -> lines.end(row)
+                        viewport != null -> viewport.lines.end(row)
                         else -> layout.getLineEnd(row, visibleEnd = true)
                     }
                 // During reflow the previous row map may briefly outlive the edited line.

@@ -35,11 +35,12 @@ private const val MAX_GAP_ROWS = 8192
  */
 @Suppress("DEPRECATION")
 internal class EditorViewport(
-    private val lines: EditorLineIndex,
+    val lines: EditorLineIndex,
     first: Int,
     windows: List<IntRange> = emptyList(),
     compact: Boolean = false,
     val wraps: WrappedRows? = null,
+    private val projection: FoldProjection? = null,
 ) : OffsetMapping {
     private val last = lines.lineCount - 1
     private val starts: IntArray
@@ -134,7 +135,24 @@ internal class EditorViewport(
         return result
     }
 
-    override fun originalToTransformed(offset: Int): Int {
+    private fun projected(offset: Int): Int = projection?.originalToTransformed(offset) ?: offset
+
+    private fun source(offset: Int): Int = projection?.transformedToOriginal(offset) ?: offset
+
+    val rowCount: Int get() = wraps?.size ?: lines.lineCount
+
+    fun row(offset: Int): Int = wraps?.row(offset) ?: lines.lineOfOffset(projected(offset))
+
+    fun rowStart(row: Int): Int = wraps?.start(row) ?: source(lines.start(row))
+
+    fun rowEnd(row: Int): Int {
+        val line = wraps?.let { lines.lineOfOffset(it.start(row)) } ?: row
+        return source(lines.end(line))
+    }
+
+    override fun originalToTransformed(offset: Int): Int = projectedToTransformed(projected(offset))
+
+    fun projectedToTransformed(offset: Int): Int {
         val row = lines.lineOfOffset(offset)
         val index = sourceRows.binarySearch(row)
         if (index < 0) return starts[-index - 2]
@@ -144,14 +162,34 @@ internal class EditorViewport(
     override fun transformedToOriginal(offset: Int): Int {
         val found = starts.binarySearch(offset)
         val index = if (found >= 0) found else -found - 2
-        return lines.start(sourceRows[index]) + (offset - starts[index])
+        return source(lines.start(sourceRows[index]) + (offset - starts[index]))
+    }
+
+    // Split source decorations at folded ranges so generated labels stay unstyled.
+    inline fun forEachVisibleRange(
+        start: Int,
+        end: Int,
+        visit: (Int, Int) -> Unit,
+    ) {
+        var from = originalToTransformed(start)
+        for (fold in projection?.folds.orEmpty()) {
+            if (fold.start >= end) break
+            if (fold.end <= start) continue
+            val to = originalToTransformed(fold.start)
+            if (from < to) visit(from, to)
+            from = originalToTransformed(fold.end)
+        }
+        val to = originalToTransformed(end)
+        if (from < to) visit(from, to)
     }
 
     fun mapSpans(spans: List<AnnotatedString.Range<SpanStyle>>): List<AnnotatedString.Range<SpanStyle>> =
-        spans.mapNotNull { span ->
-            val from = originalToTransformed(span.start)
-            val to = originalToTransformed(span.end)
-            if (from < to) AnnotatedString.Range(span.item, from, to) else null
+        buildList {
+            for (span in spans) {
+                forEachVisibleRange(span.start, span.end) { from, to ->
+                    add(AnnotatedString.Range(span.item, from, to))
+                }
+            }
         }
 }
 

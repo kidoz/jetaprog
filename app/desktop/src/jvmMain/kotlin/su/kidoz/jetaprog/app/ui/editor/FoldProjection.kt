@@ -29,6 +29,7 @@ internal class FoldProjection(
             }
         }
     val text: String = if (segments.isEmpty()) source else project(AnnotatedString(source)).text
+    val visualIndex by lazy(LazyThreadSafetyMode.NONE) { if (folds.isEmpty()) index else EditorLineIndex(text) }
     val visualLines by lazy(LazyThreadSafetyMode.NONE) { text.lines() }
     val visibleSourceLines: List<Int> =
         if (folds.isEmpty()) {
