@@ -19,6 +19,30 @@ stdio and HTTP MCP settings, and support cancellation. They use the CLI's login.
 Versions checked include Claude Code 2.1.357, Codex CLI 0.180.0, Kimi Code
 2.10.2 and Grok 2.0.25. Available operations depend on the installed version.
 
+## Choose a model
+
+1. Select an agent. Click **Connect** if shown, or resume a saved chat.
+   You can choose a model before sending the first message.
+2. Click the model name in the header or open **Session settings** beside
+   Send and choose **Model**. Search by name, group or model ID. Matching
+   ignores case. Models with identical names show their IDs.
+3. Click a result or use the arrow keys and press Enter. Escape closes
+   the picker. The check mark identifies the current model. Selecting a
+   model leaves your draft in place.
+4. If the agent offers a reasoning or thinking level, reopen the picker
+   and click that setting above the search field. The available levels
+   depend on the confirmed model. Make changes between turns.
+
+JetaProg remembers your confirmed model choice separately for each agent
+in this project. New chats use it when the agent still lists it and has
+selected an initial model. Resuming a chat keeps the model the agent
+reports. Select **Default** where offered to follow the agent's default.
+
+The agent supplies the list. If the model control is missing, check that
+the session has connected and that the agent supports model selection.
+Claude's text-only profile omits it. For ZCode, see
+[When ZCode reports no models](#when-zcode-reports-no-models).
+
 ## Point the agent at a repository
 
 In a workspace with several repositories, type `@` in the Agent prompt to
