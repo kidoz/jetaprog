@@ -134,7 +134,7 @@ internal fun AgentContextInspectorContent(
                     HorizontalDivider(color = LocalIntelliJColors.current.divider)
                     val totalAttachments = state.composerAttachments.size + state.composerImages.size
                     ContextText("Attachments ($totalAttachments)", heading = true)
-                    if (totalAttachments == 0) ContextText("No files or selections attached.")
+                    if (totalAttachments == 0) ContextText("No attachments.")
                     for (attachment in state.composerAttachments) {
                         ContextAttachment(attachment, dispatch)
                     }
@@ -214,7 +214,9 @@ private fun ContextAttachment(
             )
         }
         ContextText(attachment.path)
-        if (attachment.excerpt == null) {
+        if (attachment.isDirectory) {
+            ContextText("Directory reference only. Folder contents are not embedded in the prompt.")
+        } else if (attachment.excerpt == null) {
             ContextText("File reference only. File contents are not embedded in the prompt.")
         } else {
             ContextText("Selected text snapshot")

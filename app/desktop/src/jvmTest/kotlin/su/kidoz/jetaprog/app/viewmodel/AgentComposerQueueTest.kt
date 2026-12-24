@@ -502,6 +502,7 @@ class AgentComposerQueueTest {
                     transportFactory = { agent },
                     checkout = AgentCheckout.WORKTREE,
                     editorContext = { editorSnippet("/wt", editor.value) },
+                    mentionDispatcher = mainDispatcher,
                     mentionSearch = { query ->
                         listOf(MentionMatch("Reader.kt", "/main/Reader.kt"), MentionMatch("Other.kt", "/wt/Other.kt"))
                             .filter { it.label.startsWith(query) }
@@ -529,7 +530,7 @@ class AgentComposerQueueTest {
                 vm.state.value.mentionFiles
                     .isEmpty(),
             )
-            assertEquals("No matching files in this checkout.", vm.state.value.mentionStatus)
+            assertEquals("No matching files or folders in this checkout.", vm.state.value.mentionStatus)
             vm.dispatch(AgentIntent.SetComposerInput("$FILE_TEST_PROMPT @Ot"))
             runCurrent()
             val file =
@@ -552,6 +553,78 @@ class AgentComposerQueueTest {
                 vm.state.value.composerAttachments
                     .single()
                     .path,
+            )
+        }
+
+    @Test
+    fun localReposAreAvailableBeforeTheFileIndexAndOldResultsCannotReplaceABrowse() =
+        runTest {
+            val indexed = CompletableDeferred<List<MentionMatch>>()
+            val vm = viewModel(HeldPromptTransport(holdFirstPrompt = false)) { indexed.await() }
+            coEvery { fileSystem.listDirectory("/proj") } returns
+                Result.success(listOf(FileEntry("billing", "/proj/billing", true, false, false, 0, 0, false)))
+            files["/proj/billing/Main.kt"] = "class Main"
+            vm.dispatch(AgentIntent.SetComposerInput("Fix @bill"))
+            runCurrent()
+            assertEquals(listOf(MentionMatch("billing/", "billing/")), vm.state.value.mentionFiles)
+            vm.dispatch(AgentIntent.SetComposerInput("Fix @billing/"))
+            runCurrent()
+            indexed.complete(listOf(MentionMatch("Bill.kt", "other/Bill.kt")))
+            runCurrent()
+            assertEquals(
+                listOf(MentionMatch("billing/", "billing/"), MentionMatch("Main.kt", "billing/Main.kt")),
+                vm.state.value.mentionFiles,
+            )
+        }
+
+    @Test
+    fun browsingAndAttachingARepoQueuesJustItsRelativePath() =
+        runTest {
+            val agent = HeldPromptTransport(holdFirstPrompt = true)
+            val searches = mutableListOf<String>()
+            val vm =
+                viewModel(agent) { query ->
+                    searches += query
+                    emptyList()
+                }
+            coEvery { fileSystem.listDirectory("/proj") } returns
+                Result.success(listOf(FileEntry("My Repo", "/proj/My Repo", true, false, false, 0, 0, false)))
+            vm.dispatch(AgentIntent.Send("First"))
+            runCurrent()
+            vm.dispatch(AgentIntent.SetComposerInput("Fix tests @"))
+            runCurrent()
+            assertEquals(
+                "My Repo/",
+                vm.state.value.mentionFiles
+                    .single()
+                    .path,
+            )
+            vm.dispatch(AgentIntent.SetComposerInput("Fix tests @My\\ Repo/"))
+            runCurrent()
+            val folder =
+                vm.state.value.mentionFiles
+                    .single()
+            assertEquals("My Repo/", folder.path)
+            assertTrue(searches.isEmpty())
+            vm.dispatch(AgentIntent.AttachMention(folder.path, folder.label))
+            runCurrent()
+            assertEquals("Fix tests", vm.state.value.composerInput)
+            assertTrue(
+                vm.state.value.composerAttachments
+                    .single()
+                    .isDirectory,
+            )
+            vm.dispatch(AgentIntent.Send("Fix tests"))
+            runCurrent()
+            agent.release.complete(Unit)
+            advanceUntilIdle()
+            assertEquals("Context:\nDirectory: My Repo/\n\nFix tests", agent.prompts.last())
+            assertEquals(
+                listOf("My Repo/"),
+                vm.state.value.turns
+                    .filterIsInstance<Turn.User>()
+                    .last()
+                    .context,
             )
         }
 
@@ -1089,6 +1162,7 @@ class AgentComposerQueueTest {
             fileSystem = fileSystem,
             transportFactory = { agent },
             editorContext = { EditorSnippet(label = "Reader.kt", path = "src/Reader.kt", selection = "val x = 1") },
+            mentionDispatcher = mainDispatcher,
             mentionSearch = search,
             javaContext = javaContext,
         ).also { viewModels += it }

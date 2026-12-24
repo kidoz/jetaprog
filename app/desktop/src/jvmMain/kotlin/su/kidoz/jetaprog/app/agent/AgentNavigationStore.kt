@@ -5,14 +5,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 
-/** An attached file or selection retained with an unsent prompt. */
+/** An attached path or selection retained with an unsent prompt. */
 @Serializable
 public data class AgentDraftAttachment(
     /** Chip label. */
     val label: String,
-    /** Workspace file path. */
+    /** Workspace path, with a trailing slash for directories. */
     val path: String,
-    /** Selected text snapshot, or null for a whole-file attachment. */
+    /** Selected text snapshot, or null for a path reference. */
     val excerpt: String? = null,
 )
 
@@ -21,7 +21,7 @@ public data class AgentDraftAttachment(
 public data class AgentDraft(
     /** Composer text. */
     val text: String = "",
-    /** Attached files and selections. */
+    /** Attached paths and selections. */
     val attachments: List<AgentDraftAttachment> = emptyList(),
     /** Caret or selection anchor in the draft, in UTF-16 offsets. */
     val selectionStart: Int = text.length,

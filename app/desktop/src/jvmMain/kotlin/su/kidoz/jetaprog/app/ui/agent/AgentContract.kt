@@ -230,18 +230,21 @@ internal fun slashCommandQuery(input: String): String? {
 }
 
 /**
- * A file or selection attached to the composer draft.
+ * A file, directory or selection attached to the composer draft.
  *
  * @property label Chip text, usually the file name.
- * @property path Workspace path included in the prompt the agent receives.
- * @property excerpt Selected text, or null when the attachment is the whole file.
+ * @property path Workspace path sent to the agent. Directory references end with a slash.
+ * @property excerpt Selected text, or null for a path reference.
  */
 @Immutable
 public data class ComposerAttachment(
     val label: String,
     val path: String,
     val excerpt: String? = null,
-)
+) {
+    /** Directory references keep their trailing slash through draft saves and queued turns. */
+    public val isDirectory: Boolean get() = excerpt == null && path.endsWith('/')
+}
 
 /** Chip text for [attachment], distinguishing a selection from the whole file. */
 internal fun chipLabel(attachment: ComposerAttachment): String =
@@ -269,10 +272,10 @@ public data class ComposerImageAttachment(
 )
 
 /**
- * One project file that matches the `@` token being typed.
+ * One project file or directory that matches the `@` token being typed.
  *
- * @property label File name shown in the mention menu.
- * @property path Path passed to [AgentIntent.AttachMention].
+ * @property label Name shown in the mention menu.
+ * @property path Checkout path. Directories use a relative path ending in a slash.
  */
 @Immutable
 public data class MentionMatch(
@@ -339,33 +342,38 @@ public enum class AgentStopState {
     DISCONNECTED,
 }
 
-/**
- * Returns the `@` query being typed, or null when the composer is not mentioning a file.
- *
- * The query is the last whitespace-delimited token when it starts with `@`.
- * A bare `@` yields an empty query. A trailing space closes the menu.
- */
-internal fun mentionQuery(input: String): String? {
-    if (input.isEmpty() || input.last().isWhitespace()) return null
-    val start = input.lastIndexOfAny(charArrayOf(' ', '\n', '\t')) + 1
-    val token = input.substring(start)
-    if (!token.startsWith("@")) return null
-    return token.removePrefix("@")
+/** Start of the trailing mention. Escaped spaces keep browsed folder names in one token. */
+private fun mentionStart(input: String): Int? {
+    var start = input.length
+    while (start > 0) {
+        val char = input[start - 1]
+        if (char.isWhitespace() && !(char == ' ' && input.getOrNull(start - 2) == '\\')) break
+        start--
+    }
+    return start.takeIf { input.getOrNull(it) == '@' }
 }
 
-/**
- * Removes the `@` token being typed so a chosen mention does not stay in the prompt.
- *
- * Text before that token is kept. When no mention is open, [input] is returned unchanged.
- */
+/** A bare `@` opens the checkout root. An unescaped trailing space closes the menu. */
+internal fun mentionQuery(input: String): String? =
+    mentionStart(input)?.let { input.substring(it + 1).replace("\\ ", " ") }
+
+/** Replace only the trailing mention, retaining the exact prompt prefix and line breaks. */
+internal fun browseMentionInput(
+    input: String,
+    directory: String,
+): String {
+    val start = mentionStart(input) ?: return input
+    return input.take(start) + "@" + directory.replace(" ", "\\ ")
+}
+
+/** Remove just the active mention when its context chip is attached. */
 internal fun withoutMentionToken(input: String): String {
-    if (mentionQuery(input) == null) return input
-    val start = input.lastIndexOfAny(charArrayOf(' ', '\n', '\t')) + 1
-    return input.substring(0, start).trimEnd(' ', '\t')
+    val start = mentionStart(input) ?: return input
+    return input.take(start).trimEnd(' ', '\t')
 }
 
 /**
- * Builds the ACP prompt, prepending attached files and selections so the agent can see them.
+ * Builds the ACP prompt, prepending attached paths and selections so the agent can see them.
  *
  * Chip labels stay on the user turn. This text is what `session/prompt` receives.
  */
@@ -382,7 +390,7 @@ internal fun promptWithContext(
             attachments.forEach { attachment ->
                 val excerpt = attachment.excerpt
                 if (excerpt == null) {
-                    append("File: ")
+                    append(if (attachment.isDirectory) "Directory: " else "File: ")
                     append(attachment.path)
                     append("\n\n")
                 } else {
@@ -717,9 +725,9 @@ public data class AgentSwitchPrompt(
  * @property docked Whether the surface is docked beside the editor (vs full perspective).
  * @property error The most recent error message, if any.
  * @property composerInput The current text in the composer input field.
- * @property composerAttachments Files and selections chips above the composer.
+ * @property composerAttachments Path and selection chips above the composer.
  * @property queuedPrompts Follow-ups in delivery order, each retaining its attached context.
- * @property mentionFiles Project files matching the `@` token being typed.
+ * @property mentionFiles Files and directories matching the `@` token being typed.
  * @property restoration The outcome or progress of restoring a saved conversation.
  * @property activeRecordId Id of the conversation open in this surface, when one has been claimed.
  *   The session list uses it to overlay live status and diff counts.
@@ -795,7 +803,7 @@ public data class AgentUiState(
     /** Delivery is paused after Stop, failure, or an explicit pause. */
     val queuePaused: Boolean = false,
     val mentionFiles: List<MentionMatch> = emptyList(),
-    /** Search progress or an explanation when no file can be selected. */
+    /** Search progress or an explanation when no path can be selected. */
     val mentionStatus: String? = null,
     /** Whether this checkout can use the current editor file or selection. */
     val editorAvailability: AgentEditorAvailability = AgentEditorAvailability.NONE,
@@ -1380,7 +1388,7 @@ public sealed interface AgentIntent {
     public data object AttachCurrentSelection : AgentIntent
 
     /**
-     * Attach the project file chosen from the `@` menu.
+     * Attach the file or directory chosen from the `@` menu.
      *
      * @property path Workspace path included in the prompt.
      * @property label Chip text, usually the file name.

@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.viewmodel
 import androidx.compose.ui.text.TextRange
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -241,6 +242,7 @@ import su.kidoz.jetaprog.app.ui.agent.parseWorktreeCommand
 import su.kidoz.jetaprog.app.ui.agent.persistedGoal
 import su.kidoz.jetaprog.app.ui.agent.promptWithContext
 import su.kidoz.jetaprog.app.ui.agent.promptWithInstructions
+import su.kidoz.jetaprog.app.ui.agent.relativeCheckoutPath
 import su.kidoz.jetaprog.app.ui.agent.restoredGoal
 import su.kidoz.jetaprog.app.ui.agent.restoredGoalNotice
 import su.kidoz.jetaprog.app.ui.agent.reviewFeedbackPrompt
@@ -281,7 +283,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   IDE's own tools; returns null when the server is not running.
  * @param transportFactory launches the configured agent transport; injectable for protocol testing.
  * @param editorContext reads the active editor file and selection when the user attaches context.
- * @param mentionSearch finds project files for an `@` query. Blank queries are not passed.
+ * @param mentionSearch Finds project-wide file matches for a non-empty name without path separators.
+ * @param mentionDispatcher Runs directory listings, path resolution and file searches off the UI thread.
  * @param openInIdeDiff opens an absolute project path in the version-control diff viewer.
  * @param openInEditor opens an absolute project path in the code editor, optionally at a one-based line.
  * @param isEditorDirty reports an unsaved editor buffer for an absolute path. Those files are skipped
@@ -342,6 +345,7 @@ public class AgentSessionViewModel(
     private val mcpConnections: McpConnections? = null,
     private val awaitJavaBuildLevel: suspend (String) -> LanguageLevel? = { javaBuildLevel(it) },
     private val historyProcesses: ProcessExecutor? = null,
+    private val mentionDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : Disposable,
     AcpClientHandler {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -1822,7 +1826,7 @@ public class AgentSessionViewModel(
     private suspend fun readProjectInstructions(): String? = loadProjectInstructions(fileSystem, projectPath).text
 
     private suspend fun javaContextFor(attachments: List<ComposerAttachment>): String? {
-        val files = attachments.mapNotNull { resolvedPath(it.path) }
+        val files = attachments.filterNot { it.isDirectory }.mapNotNull { resolvedPath(it.path) }
         if (attachments.isNotEmpty() && files.isEmpty()) return null
         return javaContext(files)
     }
@@ -3004,43 +3008,67 @@ public class AgentSessionViewModel(
                 mentionStatus =
                     when {
                         !textChanged -> st.mentionStatus
-                        query.isNullOrEmpty() -> null
-                        else -> "Searching files…"
+                        query == null -> null
+                        else -> "Searching files and folders…"
                     },
             )
         }
         rememberDraft()
-        if (!textChanged) return
+        if (textChanged) searchMentions(query)
+    }
+
+    private fun searchMentions(query: String?) {
         mentionSearchJob?.cancel()
         val generation = ++mentionGeneration
-        if (query.isNullOrEmpty()) return
+        if (query == null) return
         mentionSearchJob =
             scope.launch {
-                val matches =
-                    try {
-                        mentionSearch(query)
-                            .filter { resolvedPath(it.path) != null }
-                            .distinctBy { it.path }
-                            .take(MENTION_RESULT_LIMIT)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
+                val local = mentionResults { browseMentions(query, fileSystem, pathGuard) }
+                if (generation != mentionGeneration || mentionQuery(_state.value.composerInput) != query) return@launch
+                val searchFiles = query.isNotEmpty() && '/' !in query
+                // A cold project index can be slow. Make matching repositories immediately navigable.
+                if (searchFiles && !local.isNullOrEmpty()) {
+                    _state.update { it.copy(mentionFiles = local, mentionStatus = null) }
+                }
+                val files =
+                    if (searchFiles) {
+                        mentionResults {
+                            mentionSearch(query)
+                                .filter { resolvedPath(it.path) != null }
+                                .take(MENTION_RESULT_LIMIT)
+                        }
+                    } else {
+                        emptyList()
                     }
                 if (generation != mentionGeneration || mentionQuery(_state.value.composerInput) != query) return@launch
+                val matches =
+                    if (files.isNullOrEmpty()) {
+                        local.orEmpty()
+                    } else {
+                        (local.orEmpty() + files).distinctBy { relativeCheckoutPath(projectPath, it.path) ?: it.path }
+                    }
                 _state.update { st ->
                     st.copy(
-                        mentionFiles = matches.orEmpty(),
+                        mentionFiles = matches,
                         mentionStatus =
                             when {
-                                matches == null -> "File search failed. Try again."
-                                matches.isEmpty() -> "No matching files in this checkout."
-                                else -> null
+                                matches.isNotEmpty() -> null
+                                local == null || files == null -> "Could not search this checkout."
+                                else -> "No matching files or folders in this checkout."
                             },
                     )
                 }
             }
     }
+
+    private suspend fun mentionResults(search: suspend () -> List<MentionMatch>): List<MentionMatch>? =
+        try {
+            withContext(mentionDispatcher) { search() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
 
     /** Observe only changes affecting the menu. Read the actual snippet again on attachment. */
     internal fun observeEditorAvailability(editor: StateFlow<EditorState>) {
@@ -3102,7 +3130,7 @@ public class AgentSessionViewModel(
         label: String,
     ) {
         if (path.isBlank() || resolvedPath(path) == null) {
-            _state.update { it.copy(mentionStatus = "Choose a file in this checkout.") }
+            _state.update { it.copy(mentionStatus = "Choose a file or folder in this checkout.") }
             return
         }
         acceptAttachment(
@@ -3265,7 +3293,6 @@ public class AgentSessionViewModel(
     }
 
     private fun applyDraft(draft: AgentDraft) {
-        mentionGeneration++
         _state.update {
             it.copy(
                 composerInput = draft.text,
@@ -3294,6 +3321,7 @@ public class AgentSessionViewModel(
                 mentionStatus = null,
             )
         }
+        searchMentions(mentionQuery(draft.text))
     }
 
     private suspend fun saveNavigation() {

@@ -111,6 +111,25 @@ class AgentSessionSurfaceUiTest {
     }
 
     @Test
+    fun enterDoesNotSubmitAPartialPathWhileBrowsing() {
+        val state =
+            AgentUiState(
+                connection = AgentConnection.CONNECTED,
+                composerInput = "Fix @billing/",
+                mentionStatus = "Searching files and folders…",
+                editorAvailability = AgentEditorAvailability.FILE,
+            )
+        val pending = composerKeys(state) { pressKey(Key.Enter) }
+        assertTrue(pending.none { it is AgentIntent.Send || it == AgentIntent.AttachCurrentFile })
+        val dismissed =
+            composerKeys(state) {
+                pressKey(Key.Escape)
+                pressKey(Key.Enter)
+            }
+        assertTrue(AgentIntent.Send("Fix @billing/") in dismissed)
+    }
+
+    @Test
     fun mentionMenuAttachmentsAndQueueAreShownAndRemovable() {
         for (dark in listOf(true, false)) {
             val intents = mutableListOf<AgentIntent>()

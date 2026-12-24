@@ -8,6 +8,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -126,7 +127,7 @@ class AgentRedesignUiTest {
                     }
                 }
             }
-            // Add context menu exposes Current file and Mention file (@).
+            // Add context menu exposes the current file and path browser.
             onNodeWithContentDescription("Add context").assertIsDisplayed().performClick()
             onNodeWithText("Current file").assertIsDisplayed().performClick()
             assertTrue(AgentIntent.AttachCurrentFile in intents)
@@ -144,7 +145,8 @@ class AgentRedesignUiTest {
             // Typing @ opens mention menu; Tab accepts highlighted row.
             runOnIdle { state.value = state.value.copy(composerInput = "@Rea") }
             prompt.performKeyInput { pressKey(Key.DirectionDown) }
-            prompt.performKeyInput { pressKey(Key.DirectionDown) }
+            onNodeWithText("Current file").assertIsSelected()
+            prompt.performKeyInput { pressKey(Key.DirectionUp) }
             prompt.performKeyInput { pressKey(Key.Tab) }
             assertTrue(AgentIntent.AttachMention(path = "src/Reader.kt", label = "Reader.kt") in intents)
         }

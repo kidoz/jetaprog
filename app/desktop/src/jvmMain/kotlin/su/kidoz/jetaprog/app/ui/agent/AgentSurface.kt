@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -96,7 +98,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -131,6 +132,7 @@ import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.popupChrome
+import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
 import su.kidoz.jetaprog.app.ui.dialogs.DialogOverlay
 import su.kidoz.jetaprog.app.ui.panels.FileBadge
@@ -1906,17 +1908,20 @@ private fun AgentComposer(
     }
     val mention = mentionQuery(input)
     val suggestions =
-        remember(input, state.commands, state.mentionFiles, state.editorAvailability) {
+        remember(input, state.composerInput, state.commands, state.mentionFiles, state.editorAvailability) {
             composerSuggestions(input, state)
         }
     val activeMenuCount = suggestions.size
-    var menuIndex by remember(input, suggestions) { mutableStateOf(0) }
-    var menuNavigated by remember(input, suggestions) { mutableStateOf(false) }
+    // A project-wide file search may finish after the user has highlighted a local folder.
+    var highlighted by remember(input) { mutableStateOf<ComposerSuggestion?>(null) }
+    val menuIndex = remember(highlighted, suggestions) { suggestions.indexOf(highlighted).coerceAtLeast(0) }
+    val choice = suggestions.getOrNull(menuIndex)
     var menuDismissedFor by remember { mutableStateOf<String?>(null) }
     val menuOpen = menuDismissedFor != input && (mention != null || suggestions.isNotEmpty())
     val hasChoices = menuOpen && activeMenuCount > 0
-    val applyMenuSelection: (Int) -> Unit = { idx ->
-        suggestions.getOrNull(idx)?.let { dispatch(it.intent) }
+    val applyMenuSelection: (AgentIntent) -> Unit = { intent ->
+        dispatch(intent)
+        promptFocus.requestFocus()
     }
     val composerScope = rememberCoroutineScope()
     val hasSendableContent = editor.value.text.isNotBlank() || state.composerImages.isNotEmpty()
@@ -1964,13 +1969,8 @@ private fun AgentComposer(
                 ComposerSuggestions(
                     suggestions = suggestions,
                     highlightedIndex = menuIndex,
-                    message =
-                        when {
-                            mention == null -> null
-                            mention.isEmpty() -> "Type a file name to search this checkout."
-                            else -> state.mentionStatus
-                        },
-                    dispatch = dispatch,
+                    message = if (mention == null) null else state.mentionStatus,
+                    dispatch = applyMenuSelection,
                     modifier = Modifier.weight(1f, fill = false).heightIn(max = this@BoxWithConstraints.maxHeight / 2),
                 )
             }
@@ -1982,7 +1982,7 @@ private fun AgentComposer(
                                 state.connection == AgentConnection.CONNECTING -> "Connecting… You can keep typing."
                                 queueing -> "Queue a follow-up…"
                                 state.turns.isEmpty() -> "Describe your task…"
-                                else -> "Ask a follow-up, @ for files, / for commands"
+                                else -> "Ask a follow-up, @ for files and folders, / for commands"
                             },
                         color = colors.textMuted,
                         fontSize = 14.sp,
@@ -2036,28 +2036,32 @@ private fun AgentComposer(
 
                                     hasChoices && event.key == Key.DirectionDown -> {
                                         if (event.type == KeyEventType.KeyDown) {
-                                            menuIndex = (menuIndex + 1) % activeMenuCount
-                                            menuNavigated = true
+                                            highlighted = suggestions[(menuIndex + 1) % activeMenuCount]
                                         }
                                         true
                                     }
 
                                     hasChoices && event.key == Key.DirectionUp -> {
                                         if (event.type == KeyEventType.KeyDown) {
-                                            menuIndex = (menuIndex - 1 + activeMenuCount) % activeMenuCount
-                                            menuNavigated = true
+                                            val previous = (menuIndex - 1 + activeMenuCount) % activeMenuCount
+                                            highlighted = suggestions[previous]
                                         }
                                         true
                                     }
 
-                                    hasChoices && event.key == Key.Tab && !event.isShiftPressed -> {
-                                        if (event.type == KeyEventType.KeyDown) applyMenuSelection(menuIndex)
+                                    menuOpen && event.key == Key.Tab && !event.isShiftPressed -> {
+                                        if (event.type == KeyEventType.KeyDown && choice != null) {
+                                            applyMenuSelection(choice.intent)
+                                        }
                                         true
                                     }
 
-                                    menuOpen && menuNavigated && event.key == Key.Enter && !event.isShiftPressed &&
+                                    menuOpen && (highlighted != null || mention != null) &&
+                                        event.key == Key.Enter && !event.isShiftPressed &&
                                         !event.isCtrlPressed && !event.isMetaPressed -> {
-                                        if (event.type == KeyEventType.KeyDown) applyMenuSelection(menuIndex)
+                                        if (event.type == KeyEventType.KeyDown && choice != null) {
+                                            applyMenuSelection(choice.intent)
+                                        }
                                         true
                                     }
 
@@ -2162,7 +2166,7 @@ private fun AgentComposer(
                         input = input,
                         imageAttachmentsSupported = state.imageAttachmentsSupported,
                         workspacePath = state.workspacePath,
-                        dispatch = dispatch,
+                        dispatch = applyMenuSelection,
                     )
                     ContextTriggerChip(
                         compact = compactOptions || (hasConfig && !wideComposer),
@@ -2311,7 +2315,7 @@ private fun AddContextMenuButton(
                     dispatch(AgentIntent.SetComposerInput(next))
                 },
             ) {
-                Text("Mention file (@)", color = colors.textPrimary, fontSize = 12.sp)
+                Text("Mention file or folder (@)", color = colors.textPrimary, fontSize = 12.sp)
             }
             if (imageAttachmentsSupported) {
                 PopupListRow(
@@ -2405,6 +2409,7 @@ private data class ComposerSuggestion(
     val title: String,
     val detail: String?,
     val intent: AgentIntent,
+    val folder: Boolean = false,
 )
 
 private fun editorSuggestions(availability: AgentEditorAvailability): List<ComposerSuggestion> =
@@ -2421,17 +2426,45 @@ private fun composerSuggestions(
     input: String,
     state: AgentUiState,
 ): List<ComposerSuggestion> {
-    if (mentionQuery(input) != null) {
-        return editorSuggestions(state.editorAvailability) +
-            state.mentionFiles.map { file ->
-                ComposerSuggestion(file.label, file.path, AgentIntent.AttachMention(file.path, file.label))
-            }
+    val mention = mentionQuery(input)
+    if (mention != null) {
+        if (input != state.composerInput) return emptyList()
+        return mentionSuggestions(input, mention, state)
     }
     val query = slashCommandQuery(input) ?: return emptyList()
     return slashCommands(state.commands)
         .filter { it.name.startsWith(query, ignoreCase = true) }
         .map { ComposerSuggestion("/${it.name}", it.description, AgentIntent.SetComposerInput("/${it.name} ")) }
 }
+
+private fun mentionSuggestions(
+    input: String,
+    query: String,
+    state: AgentUiState,
+): List<ComposerSuggestion> =
+    buildList {
+        for (match in state.mentionFiles) {
+            val attach = AgentIntent.AttachMention(match.path, match.label)
+            when {
+                !match.path.endsWith('/') -> {
+                    add(ComposerSuggestion(match.label, match.path, attach))
+                }
+
+                match.path == query -> {
+                    add(ComposerSuggestion("Attach this folder", match.path, attach, folder = true))
+                    val parent = query.take(query.lastIndexOf('/', query.lastIndex - 1) + 1)
+                    val up = AgentIntent.SetComposerInput(browseMentionInput(input, parent))
+                    add(ComposerSuggestion("Parent folder", parent.ifEmpty { "/" }, up, folder = true))
+                }
+
+                else -> {
+                    val open = AgentIntent.SetComposerInput(browseMentionInput(input, match.path))
+                    add(ComposerSuggestion(match.label, "Browse", open, folder = true))
+                }
+            }
+        }
+        if ('/' !in query && state.mentionFiles.isNotEmpty()) addAll(editorSuggestions(state.editorAvailability))
+    }
 
 @Composable
 private fun ComposerSuggestions(
@@ -2443,29 +2476,23 @@ private fun ComposerSuggestions(
 ) {
     val colors = LocalIntelliJColors.current
     val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
-    val scroll = rememberScrollState()
+    val list = rememberLazyListState()
     val height = Dimensions.popupRowHeightCompact.dp
-    val rowPixels = with(LocalDensity.current) { height.roundToPx() }
-    // Focus stays in the input, so keyboard navigation must also move the scroll viewport.
-    LaunchedEffect(highlightedIndex, scroll.viewportSize, rowPixels, suggestions) {
-        val top = highlightedIndex * rowPixels
-        val bottom = top + rowPixels
-        when {
-            top < scroll.value -> scroll.scrollTo(top)
-            bottom > scroll.value + scroll.viewportSize -> scroll.scrollTo(bottom - scroll.viewportSize)
-        }
+    LaunchedEffect(highlightedIndex, suggestions) {
+        if (suggestions.isNotEmpty()) list.revealSelection(highlightedIndex)
     }
-    Column(
+    LazyColumn(
+        state = list,
         modifier =
             modifier
                 .fillMaxWidth()
                 .clip(shape)
                 .background(colors.surfaceElevated)
                 .border(Dimensions.dividerThickness.dp, colors.border, shape)
-                .heightIn(max = Dimensions.popupListMaxHeight.dp)
-                .verticalScroll(scroll),
+                .heightIn(max = Dimensions.popupListMaxHeight.dp),
     ) {
-        suggestions.forEachIndexed { index, suggestion ->
+        items(suggestions.size) { index ->
+            val suggestion = suggestions[index]
             PopupListRow(
                 selected = index == highlightedIndex,
                 modifier = Modifier.semantics { selected = index == highlightedIndex },
@@ -2473,7 +2500,11 @@ private fun ComposerSuggestions(
                 onClick = { dispatch(suggestion.intent) },
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             ) {
-                if (suggestion.intent is AgentIntent.AttachMention) FileBadge(suggestion.title)
+                if (suggestion.folder) {
+                    MentionFolderIcon()
+                } else if (suggestion.intent is AgentIntent.AttachMention) {
+                    FileBadge(suggestion.title)
+                }
                 Text(
                     text = suggestion.title,
                     color = colors.textPrimary,
@@ -2493,10 +2524,27 @@ private fun ComposerSuggestions(
                 }
             }
         }
-        message?.let {
-            Text(it, color = colors.textSecondary, fontSize = 11.sp, modifier = Modifier.padding(Spacing.sm.dp))
+        if (message != null) {
+            item {
+                Text(
+                    message,
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(Spacing.sm.dp),
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun MentionFolderIcon() {
+    Icon(
+        Icons.Default.Folder,
+        contentDescription = null,
+        tint = LocalIntelliJColors.current.iconFolder,
+        modifier = Modifier.size(Dimensions.iconMd.dp),
+    )
 }
 
 @Composable
@@ -2605,7 +2653,7 @@ private fun AttachmentChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
     ) {
-        FileBadge(attachment.label)
+        if (attachment.isDirectory) MentionFolderIcon() else FileBadge(attachment.label)
         Text(name, color = LocalIntelliJColors.current.textSecondary, fontSize = 11.sp, maxLines = 1)
         Box(
             modifier =

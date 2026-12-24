@@ -131,6 +131,56 @@ class AgentDockUiTest {
         }
 
     @Test
+    fun mentionsBrowseFoldersAndAttachWithoutSending() {
+        for (dark in listOf(true, false)) {
+            val repos = (10..22).map { MentionMatch("Repo $it/", "Repo $it/") }
+            val repo = repos.last()
+            val nested = MentionMatch("src/", "Repo 22/src/")
+            val state = mutableStateOf(dock.copy(composerInput = "Fix @", mentionFiles = repos))
+            val intents = mutableListOf<AgentIntent>()
+            runComposeUiTest {
+                setContent {
+                    JetaProgTheme(darkTheme = dark) {
+                        Box(Modifier.size(264.dp, 480.dp)) {
+                            AgentSurfaceContent(
+                                state.value,
+                                dispatch = { intent ->
+                                    intents += intent
+                                    if (intent is AgentIntent.SetComposerInput) {
+                                        val matches =
+                                            when (intent.text) {
+                                                "Fix @Repo\\ 22/" -> listOf(repo, nested)
+                                                "Fix @Repo\\ 22/src/" -> listOf(MentionMatch(nested.path, nested.path))
+                                                else -> repos
+                                            }
+                                        state.value =
+                                            state.value.copy(composerInput = intent.text, mentionFiles = matches)
+                                    }
+                                },
+                                showRail = false,
+                            )
+                        }
+                    }
+                }
+                val prompt = onNodeWithContentDescription("Agent prompt")
+                prompt.performClick().performKeyInput { pressKey(Key.DirectionUp) }
+                onNodeWithText("Repo 22/").assertIsDisplayed().assertIsSelected()
+                prompt.performKeyInput { pressKey(Key.Tab) }
+                assertEquals(AgentIntent.SetComposerInput("Fix @Repo\\ 22/"), intents.last())
+                onNodeWithText("Attach this folder").assertIsDisplayed().assertIsSelected()
+                onRoot().saveUiArtifacts("agent-folder-mention-${if (dark) "dark" else "light"}")
+                onNodeWithText("src/").performClick()
+                assertEquals(AgentIntent.SetComposerInput("Fix @Repo\\ 22/src/"), intents.last())
+                onNodeWithText("Parent folder").performClick()
+                assertEquals(AgentIntent.SetComposerInput("Fix @Repo\\ 22/"), intents.last())
+                prompt.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+                assertEquals(AgentIntent.AttachMention(repo.path, repo.path), intents.last())
+                assertEquals(4, intents.size)
+            }
+        }
+    }
+
+    @Test
     fun starterFocusesDraftAndUnavailableEditorActionsDoNotInterceptFileSelection() =
         runComposeUiTest {
             val state = mutableStateOf(dock)
