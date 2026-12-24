@@ -92,7 +92,7 @@ internal object BuiltinLanguageDefinitions {
             ),
             LanguageDefinition(
                 id = LanguageId.DOTPROLOG,
-                extensions = listOf("pl", "dpli"),
+                extensions = listOf("pl", "dpli", "dplmap"),
                 aliases = listOf("DotProlog", "Prolog"),
                 lexerId = "dotprolog",
             ),

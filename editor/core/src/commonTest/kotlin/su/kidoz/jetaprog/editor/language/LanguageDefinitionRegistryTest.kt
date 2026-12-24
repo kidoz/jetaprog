@@ -119,6 +119,7 @@ class LanguageDefinitionRegistryTest {
     fun detectsDotPrologFiles() {
         assertEquals(LanguageId.DOTPROLOG, LanguageDefinitionRegistry.detect("pricing.pl"))
         assertEquals(LanguageId.DOTPROLOG, LanguageDefinitionRegistry.detect("pricing.dpli"))
+        assertEquals(LanguageId.DOTPROLOG, LanguageDefinitionRegistry.detect("models.DPLMAP"))
         assertEquals(LanguageId.MSBUILD, LanguageDefinitionRegistry.detect("Pricing.dplproj"))
     }
 

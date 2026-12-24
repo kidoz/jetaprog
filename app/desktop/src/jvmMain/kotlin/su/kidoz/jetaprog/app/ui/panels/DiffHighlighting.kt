@@ -58,6 +58,9 @@ private val EXTENSION_LANGUAGE_IDS: Map<String, String> =
         "html" to "xml",
         "prolog" to "dotprolog",
         "pl" to "dotprolog",
+        "dpli" to "dotprolog",
+        "dplmap" to "dotprolog",
+        "dplproj" to "msbuild",
     )
 
 /**
