@@ -773,6 +773,8 @@ public data class AgentUiState(
         ),
     /** Session-only opt-in that auto-approves all agent tool calls, fs callbacks, and MCP actions. */
     val fullAccess: Boolean = false,
+    /** A session has been created or resumed on the connected transport. */
+    val sessionReady: Boolean = false,
     /** Null selects legacy model/mode controls; an empty list is authoritative. */
     val configOptions: List<AgentConfigOption>? = null,
     /** Identifier of the configuration request awaiting confirmation. */

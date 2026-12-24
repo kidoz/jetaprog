@@ -162,6 +162,8 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
             ProjectOpeningSample()
         }
 
+        GallerySection("Agent · Model and reasoning") { AgentConfigSpecimen() }
+
         GallerySection("Agent · Questions and review feedback") {
             AgentCommunicationSpecimen()
         }

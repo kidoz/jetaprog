@@ -108,11 +108,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -131,7 +128,6 @@ import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.focusOutline
-import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
 import su.kidoz.jetaprog.app.ui.dialogs.DialogOverlay
@@ -376,6 +372,7 @@ internal fun AgentSurfaceContent(
                                 null
                             },
                             state.worktreeNotice?.takeIf { it.isNotBlank() },
+                            state.modelGuidance(),
                             state.agentNotice?.takeIf { it.isNotBlank() },
                         )
                     if (reviewing) {
@@ -658,7 +655,13 @@ private fun AgentHeader(
     val docked = layoutDocked ?: state.docked
     val title = state.telemetry.title?.takeIf { it.isNotBlank() } ?: "Agent"
     val usageLabel = formatCompactUsage(state.telemetry)
-    val modelName = activeModelLabel(state)
+    val model = state.modelOption()
+    val canConnect =
+        state.connection == AgentConnection.DISCONNECTED ||
+            (
+                state.connection == AgentConnection.CONNECTED && !state.sessionReady && state.restoration == null &&
+                    model == null && state.configOptions == null && state.turns.isEmpty()
+            )
 
     BoxWithConstraints(
         modifier = Modifier.fillMaxWidth().onSizeChanged { headerHeightPx = it.height },
@@ -666,7 +669,7 @@ private fun AgentHeader(
         val compact = maxWidth < HEADER_COMPACT_BREAKPOINT.dp
         val showOverflowInCompact = maxWidth >= HEADER_OVERFLOW_MIN_WIDTH.dp
         val hideTitle =
-            maxWidth < Dimensions.toolWindowDefaultWidth.dp && state.connection == AgentConnection.DISCONNECTED
+            maxWidth < Dimensions.toolWindowDefaultWidth.dp && canConnect
         Column(modifier = Modifier.fillMaxWidth().background(colors.background)) {
             Row(
                 modifier =
@@ -696,9 +699,7 @@ private fun AgentHeader(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                if (state.connection == AgentConnection.DISCONNECTED &&
-                    state.restoration != SessionRestoration.Pending
-                ) {
+                if (canConnect && state.restoration != SessionRestoration.Pending) {
                     StatusChip(
                         text = "Connect",
                         modifier =
@@ -716,8 +717,8 @@ private fun AgentHeader(
                             maxLines = 1,
                         )
                     }
-                    if (modelName != null) {
-                        ModelChip(modelName)
+                    if (model != null) {
+                        ModelChip(state, model, dispatch)
                     }
                     if (usageLabel != null) {
                         StatusChip(
@@ -762,7 +763,7 @@ private fun AgentHeader(
                     })
                 }
             }
-            val hasCompactChips = checkoutLabel != null || modelName != null || usageLabel != null
+            val hasCompactChips = checkoutLabel != null || model != null || usageLabel != null
             if (compact && hasCompactChips) {
                 Row(
                     modifier =
@@ -777,8 +778,8 @@ private fun AgentHeader(
                     if (checkoutLabel != null && onSwitchCheckout != null) {
                         CheckoutChip(checkoutLabel, onSwitchCheckout)
                     }
-                    if (modelName != null) {
-                        ModelChip(modelName)
+                    if (model != null) {
+                        ModelChip(state, model, dispatch)
                     }
                     if (usageLabel != null) {
                         StatusChip(
@@ -889,15 +890,6 @@ private fun connectionStatusWord(connection: AgentConnection): String =
         AgentConnection.DISCONNECTED -> "idle"
     }
 
-private fun activeModelLabel(state: AgentUiState): String? {
-    val config = state.configOptions?.firstOrNull { it.category == "model" && it.booleanValue == null }
-    return if (state.configOptions != null) {
-        config?.displayValue()
-    } else {
-        state.model?.shortName
-    }
-}
-
 @Composable
 private fun CheckoutChip(
     label: String,
@@ -921,33 +913,58 @@ private fun CheckoutChip(
 }
 
 @Composable
-private fun ModelChip(name: String) {
+private fun ModelChip(
+    state: AgentUiState,
+    model: AgentConfigOption,
+    dispatch: (AgentIntent) -> Unit,
+    header: Boolean = true,
+) {
+    val name = if (state.configOptions == null) state.model?.shortName ?: model.displayValue() else model.displayValue()
     val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
-    Row(
-        modifier =
-            Modifier
-                .widthIn(max = MODEL_CHIP_MAX_WIDTH.dp)
-                .clip(shape)
-                .background(LocalIntelliJColors.current.surface)
-                .border(1.dp, LocalIntelliJColors.current.agentCardBorder, shape)
-                .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp + 2.dp),
-    ) {
-        GradientDot()
-        Text(
-            name,
-            color = LocalIntelliJColors.current.textPrimary,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+    val colors = LocalIntelliJColors.current
+    val enabled = state.connection == AgentConnection.CONNECTED && state.changingConfigId == null && !state.isStreaming
+    var open by remember(state.workspacePath, state.agent?.id, state.activeRecordId, model.id) { mutableStateOf(false) }
+    var height by remember { mutableStateOf(0) }
+    LaunchedEffect(enabled) { if (!enabled) open = false }
+    Box(Modifier.onSizeChanged { height = it.height }) {
+        Row(
+            modifier =
+                Modifier
+                    .widthIn(max = MODEL_CHIP_MAX_WIDTH.dp)
+                    .heightIn(min = Dimensions.popupRowHeightCompact.dp)
+                    .agentFocusRing(shape)
+                    .clip(shape)
+                    .background(if (header) colors.surface else colors.background)
+                    .border(Dimensions.dividerThickness.dp, colors.agentCardBorder, shape)
+                    .semantics {
+                        contentDescription = if (header) "Choose model: $name" else "Model: $name"
+                        stateDescription = if (open) "Expanded" else "Collapsed"
+                    }.clickable(enabled = enabled, role = Role.DropdownList) { open = true }
+                    .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            Box(Modifier.size(Spacing.sm.dp).clip(CircleShape).background(agentGradient()))
+            Text(
+                name,
+                modifier = Modifier.weight(1f, fill = false),
+                color = colors.textPrimary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(Dimensions.iconSm.dp), tint = colors.textMuted)
+        }
+        if (open && enabled) {
+            AgentModelPopup(
+                model = model,
+                options = state.configOptions,
+                offsetY = height,
+                dispatch = dispatch,
+                dismiss = { open = false },
+            )
+        }
     }
-}
-
-@Composable
-private fun GradientDot(diameter: Int = 8) {
-    Box(modifier = Modifier.size(diameter.dp).clip(CircleShape).background(agentGradient()))
 }
 
 @Composable
@@ -1891,7 +1908,7 @@ private fun AgentComposer(
     editor.synchronize(state.composerInput, selection, state.composerEditId)
     val input = editor.value.text
     val ready =
-        state.connection != AgentConnection.CONNECTING &&
+        state.connection != AgentConnection.CONNECTING && state.changingConfigId == null &&
             state.restoration != SessionRestoration.Loading && state.restoration != SessionRestoration.Pending
     val queueing = state.isStreaming || state.queuedPrompts.isNotEmpty()
     var focused by remember { mutableStateOf(false) }
@@ -2182,6 +2199,7 @@ private fun AgentComposer(
                     androidx.compose.runtime.key(state.workspacePath, state.activeRecordId) {
                         AgentConfigMenu(
                             options = state.configOptions.orEmpty(),
+                            streaming = state.isStreaming,
                             enabled = state.changingConfigId == null && state.connection == AgentConnection.CONNECTED,
                             dispatch = dispatch,
                         )
@@ -2254,7 +2272,7 @@ private fun ComposerPickers(
         ModePickerChip(state, dispatch)
     }
     if (state.configOptions == null && state.availableModels.isNotEmpty()) {
-        ModelPickerChip(state, dispatch)
+        state.modelOption()?.let { ModelChip(state, it, dispatch, header = false) }
     }
 }
 
@@ -2833,79 +2851,6 @@ private fun ModePickerChip(
                     },
                 ) {
                     Text(option.name, color = LocalIntelliJColors.current.textPrimary, fontSize = 12.sp)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModelPickerChip(
-    state: AgentUiState,
-    dispatch: (AgentIntent) -> Unit,
-) {
-    val model = state.model ?: return
-    var open by remember { mutableStateOf(false) }
-    var anchorHeightPx by remember { mutableStateOf(0) }
-    Box(modifier = Modifier.onSizeChanged { anchorHeightPx = it.height }) {
-        val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
-        Row(
-            modifier =
-                Modifier
-                    .heightIn(min = Dimensions.popupRowHeightCompact.dp)
-                    .agentFocusRing(shape)
-                    .clip(shape)
-                    .background(LocalIntelliJColors.current.background)
-                    .border(1.dp, LocalIntelliJColors.current.agentCardBorder, shape)
-                    .semantics {
-                        contentDescription = "Model: ${model.shortName}"
-                        stateDescription = if (open) "Expanded" else "Collapsed"
-                    }.clickable(role = Role.DropdownList) { open = true }
-                    .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp + 2.dp),
-        ) {
-            GradientDot(diameter = 7)
-            Text(model.shortName, color = LocalIntelliJColors.current.textPrimary, fontSize = 11.sp)
-            Icon(
-                Icons.Default.KeyboardArrowDown,
-                contentDescription = null,
-                tint = LocalIntelliJColors.current.textMuted,
-                modifier = Modifier.size(Dimensions.iconSm.dp),
-            )
-        }
-        if (open) {
-            Popup(
-                alignment = Alignment.TopStart,
-                offset = IntOffset(0, anchorHeightPx),
-                onDismissRequest = { open = false },
-                properties = PopupProperties(focusable = true),
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .width(Dimensions.menuWidth.dp)
-                            .popupChrome(Dimensions.cornerRadius.dp)
-                            .heightIn(max = Dimensions.popupListMaxHeight.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(vertical = Spacing.xs.dp),
-                ) {
-                    state.availableModels.forEach { option ->
-                        PopupListRow(
-                            selected = option.id == model.id,
-                            height = Dimensions.popupRowHeightCompact.dp,
-                            onClick = {
-                                dispatch(AgentIntent.SetModel(option.id))
-                                open = false
-                            },
-                        ) {
-                            Text(
-                                option.displayName,
-                                color = LocalIntelliJColors.current.textPrimary,
-                                fontSize = 12.sp,
-                            )
-                        }
-                    }
                 }
             }
         }

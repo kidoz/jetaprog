@@ -111,12 +111,17 @@ internal fun AgentConfigMenu(
     enabled: Boolean,
     dispatch: (AgentIntent) -> Unit,
     modifier: Modifier = Modifier,
+    streaming: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
     var selectedId by remember { mutableStateOf<String?>(null) }
     var anchorHeight by remember { mutableStateOf(0) }
     val selected = options.firstOrNull { it.id == selectedId }
-    LaunchedEffect(enabled) { if (!enabled) open = false }
+    val selectingModel = selected?.category == "model" && selected.booleanValue == null
+    val betweenTurns = selected?.category == "model" || selected?.category == "thought_level"
+    LaunchedEffect(enabled, streaming, betweenTurns) {
+        if (!enabled || (streaming && betweenTurns)) open = false
+    }
     Box(modifier.onSizeChanged { anchorHeight = it.height }) {
         IconButton(
             onClick = {
@@ -136,6 +141,17 @@ internal fun AgentConfigMenu(
                 modifier = Modifier.size(Dimensions.iconMd.dp),
             )
         }
+        if (selectingModel && open && enabled && !streaming) {
+            AgentModelPopup(
+                model = selected,
+                options = options,
+                offsetY = anchorHeight,
+                dispatch = dispatch,
+                dismiss = { open = false },
+                back = { selectedId = null },
+            )
+            return@Box
+        }
         PopupChromeMenu(expanded = open && enabled, onDismissRequest = { open = false }, offsetY = anchorHeight) {
             if (selected == null) {
                 Text(
@@ -144,12 +160,13 @@ internal fun AgentConfigMenu(
                     modifier = Modifier.padding(Spacing.sm.dp),
                 )
                 options.forEach { option ->
-                    val current = option.displayValue()
+                    val busy = streaming && option.category in setOf("model", "thought_level")
+                    val current = if (busy) "Available between turns" else option.displayValue()
                     PopupListRow(
                         selected = false,
                         height = (Dimensions.popupRowHeight + Dimensions.popupRowHeightCompact).dp,
                         modifier = Modifier.semantics { contentDescription = "${option.name}: $current" },
-                        onClick = { selectedId = option.id },
+                        onClick = { if (!busy) selectedId = option.id },
                     ) {
                         Column {
                             Text(option.name, color = LocalIntelliJColors.current.textPrimary, fontSize = 12.sp)
@@ -207,7 +224,7 @@ internal fun AgentConfigMenu(
 }
 
 @Composable
-private fun AgentConfigChoices(
+internal fun AgentConfigChoices(
     option: AgentConfigOption,
     select: (String) -> Unit,
 ) {

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -88,6 +89,105 @@ class AgentConfigOptionsUiTest {
                     intents.filterIsInstance<AgentIntent.SetBooleanConfigOption>().last(),
                 )
             }
+        }
+    }
+
+    @Test
+    fun headerFiltersLargeCatalogByNameGroupAndIdWithoutChangingTheDraft() {
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                val choices =
+                    List(60) { index ->
+                        val name = if (index in 10..11) "Shared" else "Model $index"
+                        AgentConfigValue("team/$index", name, group = if (index < 12) "Local" else "Cloud")
+                    }
+                val model = AgentConfigOption("engine", "Model", "team/58", choices, category = "model")
+                val effort =
+                    AgentConfigOption(
+                        "thinking",
+                        "Reasoning",
+                        "low",
+                        listOf(AgentConfigValue("low", "Low"), AgentConfigValue("high", "High")),
+                        category = "thought_level",
+                    )
+                val state =
+                    mutableStateOf(
+                        AgentUiState(
+                            connection = AgentConnection.CONNECTED,
+                            sessionReady = true,
+                            configOptions = listOf(model, effort),
+                            composerInput = "Keep this draft",
+                        ),
+                    )
+                val intents = mutableListOf<AgentIntent>()
+                setContent {
+                    JetaProgTheme(darkTheme = dark) {
+                        Box(Modifier.size(264.dp, 650.dp)) {
+                            AgentSurfaceContent(state.value, { intents += it }, showRail = false)
+                        }
+                    }
+                }
+                val header = onNodeWithContentDescription("Choose model: Model 58")
+                header.performClick()
+                val search = onNodeWithContentDescription("Search models")
+                search.assertIsDisplayed()
+                onNodeWithContentDescription("Current model").assertIsDisplayed()
+                onAllNodes(isRoot())[1].saveUiArtifacts("agent-model-search-$dark")
+                search.performTextReplacement("missing")
+                onNodeWithText("No matching models").assertIsDisplayed()
+                search.performKeyInput { pressKey(Key.Enter) }
+                search.performTextReplacement("LOCAL")
+                onNodeWithText("Model 0").assertIsDisplayed()
+                search.performTextReplacement("TEAM/11")
+                onNodeWithText("team/11").assertIsDisplayed()
+                onNodeWithText("team/10").assertDoesNotExist()
+                search.performTextReplacement("shared")
+                onNodeWithText("team/10").assertIsDisplayed()
+                onAllNodes(isRoot())[1].saveUiArtifacts("agent-model-filter-$dark")
+                search.performKeyInput {
+                    pressKey(Key.DirectionDown)
+                    pressKey(Key.Enter)
+                }
+                assertEquals(
+                    listOf(AgentIntent.SetConfigOption("engine", "team/11")),
+                    intents.filterIsInstance<AgentIntent.SetConfigOption>(),
+                )
+                header.performClick()
+                onNodeWithText("Reasoning: Low").performClick()
+                onNodeWithText("High").performClick()
+                assertEquals(AgentIntent.SetConfigOption("thinking", "high"), intents.last())
+                runOnIdle { state.value = state.value.copy(configOptions = listOf(model)) }
+                header.performClick()
+                onNodeWithText("Reasoning: Low").assertDoesNotExist()
+                search.performKeyInput { pressKey(Key.Escape) }
+                search.assertDoesNotExist()
+                onNodeWithText("Keep this draft").assertIsDisplayed()
+                assertTrue(intents.none { it is AgentIntent.Send })
+                runOnIdle { state.value = state.value.copy(isStreaming = true) }
+                header.assertIsNotEnabled()
+            }
+        }
+    }
+
+    @Test
+    fun emptyZCodeSessionExplainsSetupAndNewChatOffersConnection() {
+        runComposeUiTest {
+            val state =
+                mutableStateOf(
+                    AgentUiState(connection = AgentConnection.CONNECTED, agent = AgentOption("zcode", "ZCode")),
+                )
+            setContent { JetaProgTheme { AgentSurfaceContent(state.value, {}, showRail = false) } }
+            onNodeWithText("Connect").assertIsDisplayed()
+            runOnIdle { state.value = state.value.copy(sessionReady = true) }
+            onNodeWithText("Connect").assertDoesNotExist()
+            onNodeWithText("In ZCode", substring = true).assertIsDisplayed()
+            runOnIdle {
+                val choices = listOf(AgentConfigValue("team/text", "Text"))
+                val option = AgentConfigOption("model", "Model", "", choices, category = "model")
+                state.value = state.value.copy(configOptions = listOf(option))
+            }
+            onNodeWithText("In ZCode", substring = true).assertDoesNotExist()
+            onNodeWithContentDescription("Choose model: No model selected").assertIsDisplayed()
         }
     }
 

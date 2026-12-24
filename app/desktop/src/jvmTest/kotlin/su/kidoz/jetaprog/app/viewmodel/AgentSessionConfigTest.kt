@@ -20,6 +20,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import su.kidoz.jetaprog.acp.protocol.AcpConnection
 import su.kidoz.jetaprog.acp.protocol.AcpTransport
 import su.kidoz.jetaprog.app.agent.AgentHistoryStore
+import su.kidoz.jetaprog.app.agent.AgentLaunch
+import su.kidoz.jetaprog.app.agent.AgentPrefsStore
 import su.kidoz.jetaprog.app.agent.AgentSessionRecord
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
@@ -195,6 +197,100 @@ class AgentSessionConfigTest {
             vm.dispatch(AgentIntent.SetConfigOption("engine", "invented"))
             runCurrent()
             assertEquals(count, agent.requests.size)
+        }
+
+    @Test
+    fun confirmedChoicesApplyOnlyToFreshSessionsOfTheSameAgent() =
+        runTest {
+            val store = AgentPrefsStore(fileSystem, "/project")
+            val first = model(ConfigAgent())
+            first.dispatch(AgentIntent.EnsureConnected)
+            runCurrent()
+            first.dispatch(AgentIntent.SetConfigOption("engine", "deep"))
+            runCurrent()
+            assertEquals(mapOf("claude" to "deep"), store.load().configModelIds)
+
+            val other = ConfigAgent()
+            val grok =
+                AgentSessionViewModel(
+                    "/project",
+                    fileSystem,
+                    transportFactory = { other },
+                    discoverAgents = { listOf(AgentLaunch("grok", "Grok", listOf("grok"))) },
+                ).also { models += it }
+            grok.dispatch(AgentIntent.EnsureConnected)
+            runCurrent()
+            assertNull(other.pending)
+            grok.dispatch(AgentIntent.SetConfigOption("engine", "fast"))
+            runCurrent()
+            assertEquals(mapOf("claude" to "deep", "grok" to "fast"), store.load().configModelIds)
+
+            val peer = ConfigAgent()
+            val fresh = model(peer)
+            fresh.dispatch(AgentIntent.EnsureConnected)
+            runCurrent()
+            assertTrue(fresh.state.value.sessionReady)
+            assertEquals(
+                "deep",
+                fresh.state.value.configOptions
+                    ?.first()
+                    ?.currentValue,
+            )
+            assertEquals(
+                "engine",
+                peer.requests
+                    .last()
+                    .getValue("params")
+                    .jsonObject["configId"]
+                    ?.jsonPrimitive
+                    ?.content,
+            )
+            fresh.dispatch(AgentIntent.NewChat)
+            runCurrent()
+            assertFalse(fresh.state.value.sessionReady)
+            peer.pending = null
+            AgentHistoryStore(fileSystem, "/project").save(AgentSessionRecord(id = "saved", agentSessionId = "s1"))
+            fresh.dispatch(AgentIntent.RestoreSession("saved"))
+            runCurrent()
+            assertTrue(fresh.state.value.sessionReady)
+            assertEquals(
+                "fast",
+                fresh.state.value.configOptions
+                    ?.first()
+                    ?.currentValue,
+            )
+            assertNull(peer.pending)
+        }
+
+    @Test
+    fun unavailableAndUnconfirmedPreferencesNeverReplaceTheReportedModel() =
+        runTest {
+            val store = AgentPrefsStore(fileSystem, "/project")
+            val peer = ConfigAgent().also { it.reject = true }
+            val vm = model(peer)
+            vm.dispatch(AgentIntent.EnsureConnected)
+            runCurrent()
+            vm.dispatch(AgentIntent.SetConfigOption("engine", "deep"))
+            runCurrent()
+            assertTrue(store.load().configModelIds.isEmpty())
+            peer.reject = false
+            peer.responseConfig = CONFIG
+            vm.dispatch(AgentIntent.SetConfigOption("engine", "deep"))
+            runCurrent()
+            assertTrue(store.load().configModelIds.isEmpty())
+
+            store.save(store.load().copy(configModelIds = mapOf("claude" to "retired")))
+            val next = ConfigAgent()
+            val fresh = model(next)
+            fresh.dispatch(AgentIntent.EnsureConnected)
+            runCurrent()
+            assertNull(next.pending)
+            assertEquals(
+                "fast",
+                fresh.state.value.configOptions
+                    ?.first()
+                    ?.currentValue,
+            )
         }
 
     @Test

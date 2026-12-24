@@ -484,6 +484,9 @@ public class AgentSessionViewModel(
     /** The model last chosen for each agent id. */
     private val modelIds = mutableMapOf<String, String>()
 
+    // Keep confirmed ACP choices separate from legacy preferences imported from checkout files.
+    private val configModelIds = mutableMapOf<String, String>()
+
     /** The single model from a preference file written before per-agent models. */
     private var legacyModelId: String? = null
 
@@ -511,6 +514,7 @@ public class AgentSessionViewModel(
             val prefs = prefsStore.load()
             legacyModelId = prefs.modelId
             modelIds.putAll(prefs.modelIds)
+            configModelIds.putAll(prefs.configModelIds)
             val legacyOwner = prefs.agentId?.takeIf { it.isNotBlank() } ?: CLAUDE_AGENT_ID
             val legacyModel = prefs.modelId
             if (legacyModel != null) modelIds.putIfAbsent(legacyOwner, legacyModel)
@@ -1607,6 +1611,7 @@ public class AgentSessionViewModel(
                 applyConfig =
                     session.configOptions == null,
             )
+            _state.update { it.copy(sessionReady = true) }
             applyPreferredModel(acpClient, session.sessionId)
             if (_state.value.effectiveFullAccess) {
                 bridgeFullAccessToAgent()
@@ -1885,6 +1890,7 @@ public class AgentSessionViewModel(
             val activeSession = ensureSession(acpClient) ?: return null
             if (!canDeliverQueued(queuedId, expectedQueueVersion)) return null
             if (!captureWorkspaceBaseline() || !canDeliverQueued(queuedId, expectedQueueVersion)) return null
+            if (_state.value.changingConfigId != null) return null
             val generation = ++turnGeneration
             if (clearComposer) mentionGeneration++
             val userId = nextId("usr")
@@ -3882,7 +3888,7 @@ public class AgentSessionViewModel(
             applyConfig =
                 loaded.configOptions == null,
         )
-        _state.update { it.copy(restoration = SessionRestoration.Resumed, error = null) }
+        _state.update { it.copy(restoration = SessionRestoration.Resumed, error = null, sessionReady = true) }
         if (_state.value.effectiveFullAccess) {
             bridgeFullAccessToAgent()
         }
@@ -5443,6 +5449,7 @@ public class AgentSessionViewModel(
                 docked = st.docked,
                 agentId = chosenAgentId,
                 modelIds = modelIds.toMap(),
+                configModelIds = configModelIds.toMap(),
                 taskPanelVisible = st.taskPanelVisible,
             ),
         )
@@ -5491,10 +5498,12 @@ public class AgentSessionViewModel(
         val generation = surfaceGeneration
         try {
             val option = _state.value.configOptions?.firstOrNull { it.id == configId } ?: return
+            val isModel = option.category == "model" && value.isString
+            if (_state.value.isStreaming && (isModel || option.category == "thought_level")) return
             if (value.isString) {
-                if (option.booleanValue != null || option.currentValue == value.content ||
-                    option.values.none { it.value == value.content }
-                ) {
+                if (option.booleanValue != null || option.values.none { it.value == value.content }) return
+                if (option.currentValue == value.content) {
+                    if (isModel) rememberConfigModel(value.content)
                     return
                 }
             } else {
@@ -5527,6 +5536,13 @@ public class AgentSessionViewModel(
                 } else if (revision == configRevision) {
                     applySessionConfig(response.configOptions)
                 }
+                if (isModel && response != null &&
+                    _state.value.configOptions?.any {
+                        it.id == configId && it.category == "model" && it.currentValue == value.content
+                    } == true
+                ) {
+                    rememberConfigModel(value.content)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -5550,6 +5566,7 @@ public class AgentSessionViewModel(
      * An id the agent did not advertise is ignored.
      */
     private suspend fun setModel(modelId: String) {
+        if (_state.value.isStreaming) return
         if (_state.value.configOptions != null) {
             _state.value.configOptions
                 ?.firstOrNull { it.category == "model" && it.booleanValue == null }
@@ -5760,12 +5777,25 @@ public class AgentSessionViewModel(
         _state.update { it.copy(availableModels = options, model = current) }
     }
 
-    /** Selects the persisted model when the agent offers it. */
+    private suspend fun rememberConfigModel(value: String) {
+        if (value.isBlank() || configModelIds[activeLaunch.id] == value) return
+        configModelIds[activeLaunch.id] = value
+        persist()
+    }
+
+    /** Only new sessions use a preference. A resumed conversation owns its model. */
     private suspend fun applyPreferredModel(
         acpClient: AcpClient,
         activeSession: String,
     ) {
-        if (_state.value.configOptions != null) return
+        _state.value.configOptions?.let { options ->
+            val model = options.firstOrNull { it.category == "model" && it.booleanValue == null } ?: return
+            val preferred = configModelIds[activeLaunch.id] ?: return
+            if (model.currentValue.isNotBlank() && model.currentValue != preferred) {
+                setConfigOption(model.id, preferred)
+            }
+            return
+        }
         val preferred = modelIds[activeLaunch.id] ?: return
         val option = _state.value.availableModels.firstOrNull { it.id == preferred } ?: return
         if (_state.value.model?.id == preferred) return
@@ -5808,6 +5838,7 @@ public class AgentSessionViewModel(
                         ?.promptCapabilities
                         ?.image == true,
                 configOptions = null,
+                sessionReady = false,
                 telemetry = AgentSessionTelemetry(),
                 changingConfigId = null,
                 configError = null,

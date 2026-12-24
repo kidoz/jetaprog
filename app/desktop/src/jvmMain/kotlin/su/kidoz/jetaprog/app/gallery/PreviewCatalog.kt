@@ -22,6 +22,10 @@ import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.agent.AgentSessionStatus
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutSummary
+import su.kidoz.jetaprog.app.ui.agent.AgentConfigMenu
+import su.kidoz.jetaprog.app.ui.agent.AgentConfigOption
+import su.kidoz.jetaprog.app.ui.agent.AgentConfigValue
+import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionTabs
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
@@ -356,36 +360,27 @@ private fun AgentTaskPanelPreview() {
 @Preview
 @Composable
 private fun AgentConfigOptionsPreview() {
-    var value by remember { mutableStateOf("balanced") }
-    var autoCompact by remember { mutableStateOf(false) }
-    JetaProgTheme {
-        su.kidoz.jetaprog.app.ui.agent.AgentConfigMenu(
-            options =
-                listOf(
-                    su.kidoz.jetaprog.app.ui.agent.AgentConfigOption(
-                        id = "reasoning",
-                        name = "Reasoning",
-                        currentValue = value,
-                        values =
-                            listOf(
-                                su.kidoz.jetaprog.app.ui.agent
-                                    .AgentConfigValue("balanced", "Balanced"),
-                                su.kidoz.jetaprog.app.ui.agent
-                                    .AgentConfigValue("deep", "Deep", "More detailed analysis"),
-                            ),
-                        description = "Choose the session reasoning level",
-                    ),
-                ),
-            enabled = true,
-            dispatch = {
-                when (it) {
-                    is su.kidoz.jetaprog.app.ui.agent.AgentIntent.SetConfigOption -> value = it.value
-                    is su.kidoz.jetaprog.app.ui.agent.AgentIntent.SetBooleanConfigOption -> autoCompact = it.value
-                    else -> Unit
-                }
-            },
-        )
-    }
+    JetaProgTheme { AgentConfigSpecimen() }
+}
+
+@Composable
+internal fun AgentConfigSpecimen() {
+    var model by remember { mutableStateOf("deep") }
+    var effort by remember { mutableStateOf("balanced") }
+    val options =
+        buildList {
+            val models = listOf(AgentConfigValue("fast", "Fast"), AgentConfigValue("deep", "Deep"))
+            add(AgentConfigOption("engine", "Model", model, models, category = "model"))
+            if (model == "deep") {
+                val levels = listOf(AgentConfigValue("balanced", "Balanced"), AgentConfigValue("high", "High"))
+                add(AgentConfigOption("effort", "Reasoning", effort, levels, category = "thought_level"))
+            }
+        }
+    AgentConfigMenu(options, enabled = true, dispatch = { intent ->
+        if (intent is AgentIntent.SetConfigOption) {
+            if (intent.configId == "engine") model = intent.value else effort = intent.value
+        }
+    })
 }
 
 @Suppress("UnusedPrivateMember")
