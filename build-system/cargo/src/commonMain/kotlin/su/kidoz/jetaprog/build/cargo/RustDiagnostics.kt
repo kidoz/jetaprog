@@ -23,7 +23,10 @@ public class RustDiagnostics {
         val (path, row, column) = location.matchEntire(text)?.destructured ?: return null
         val (severity, code, message) = previous.destructured
         return RustDiagnostic(
-            severity, code.ifBlank { null }, message, path,
+            severity,
+            code.ifBlank { null },
+            message,
+            path,
             row.toIntOrNull()?.takeIf { it > 0 } ?: return null,
             column.toIntOrNull()?.takeIf { it > 0 } ?: return null,
         )

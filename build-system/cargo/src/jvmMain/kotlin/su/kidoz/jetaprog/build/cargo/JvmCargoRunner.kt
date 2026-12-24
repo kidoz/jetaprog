@@ -1,14 +1,18 @@
 package su.kidoz.jetaprog.build.cargo
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onCompletion
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.platform.process.ProcessOutput
 import su.kidoz.jetaprog.platform.process.RunningProcess
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 private val logger = KotlinLogging.logger {}
 
@@ -19,10 +23,10 @@ public class JvmCargoRunner(
     private val processExecutor: ProcessExecutor,
     private val cargoCommand: String = "cargo",
 ) : CargoRunner {
-    private var runningProcess: RunningProcess? = null
+    private val processes = ConcurrentHashMap.newKeySet<RunningProcess>()
 
     override val isRunning: Boolean
-        get() = runningProcess?.isAlive == true
+        get() = processes.any { it.isAlive }
 
     override suspend fun build(
         project: CargoProject,
@@ -167,8 +171,7 @@ public class JvmCargoRunner(
     ): Result<Flow<CargoOutput>> =
         runCommand(project) {
             add("add")
-            add(crate)
-            version?.let { add("--vers=$it") }
+            add(if (version == null) crate else "$crate@$version")
             if (features.isNotEmpty()) add("--features=${features.joinToString(",")}")
             if (dev) add("--dev")
             if (build) add("--build")
@@ -208,9 +211,9 @@ public class JvmCargoRunner(
         edition: String,
         vcs: String,
     ): Result<Flow<CargoOutput>> =
-        runCommandWithPath(path) {
+        runCommandWithPath(File(path).absoluteFile.parent) {
             add("new")
-            add(path)
+            add(File(path).absolutePath)
             name?.let { add("--name=$it") }
             if (lib) add("--lib")
             add("--edition=$edition")
@@ -247,8 +250,8 @@ public class JvmCargoRunner(
     ): Result<Flow<CargoOutput>> =
         runCommand(project) {
             add("tree")
-            packageName?.let { add("--package=$it") }
-            if (invert) add("--invert")
+            if (!invert) packageName?.let { add("--package=$it") }
+            if (invert) add("--invert=${requireNotNull(packageName) { "Select a package to invert." }}")
             if (duplicates) add("--duplicates")
         }
 
@@ -275,8 +278,7 @@ public class JvmCargoRunner(
         }
 
     override fun cancel() {
-        runningProcess?.kill()
-        runningProcess = null
+        processes.forEach { it.kill() }
     }
 
     private suspend fun runCommand(
@@ -300,27 +302,40 @@ public class JvmCargoRunner(
                 )
 
             val process = processExecutor.start(config).getOrThrow()
-            runningProcess = process
+            processes.add(process)
 
             flow {
                 emit(CargoOutput.CommandStarted(cargoCommand, args.drop(1)))
 
                 val startTime = System.currentTimeMillis()
+                val diagnostics = RustDiagnostics()
+                var heading: CargoOutput? = null
 
                 process.output.collect { output ->
                     when (output) {
                         is ProcessOutput.Stdout -> {
-                            val parsed = parseOutputLine(output.line)
-                            emit(parsed)
+                            emit(
+                                if (args[1] == "test" ||
+                                    args[1] == "bench"
+                                ) {
+                                    parseOutputLine(output.line)
+                                } else {
+                                    CargoOutput.Stdout(output.line)
+                                },
+                            )
                         }
 
                         is ProcessOutput.Stderr -> {
+                            val diagnostic = diagnostics.accept(output.line)
+                            val previous = heading
+                            if (previous != null) emit(diagnostic?.toOutput() ?: previous)
                             val parsed = parseStderrLine(output.line)
-                            emit(parsed)
+                            heading = parsed.takeIf { it is CargoOutput.Error || it is CargoOutput.Warning }
+                            if (heading == null) emit(parsed)
                         }
 
                         is ProcessOutput.Exited -> {
-                            runningProcess = null
+                            heading?.let { emit(it) }
                             val duration = System.currentTimeMillis() - startTime
                             emit(
                                 CargoOutput.CommandCompleted(
@@ -332,25 +347,23 @@ public class JvmCargoRunner(
                         }
                     }
                 }
+            }.onCompletion {
+                processes.remove(process)
+                if (process.isAlive) process.kill()
             }
+        }.onFailure { if (it is CancellationException) throw it }
+
+    private fun RustDiagnostic.toOutput(): CargoOutput {
+        val start = TextPosition(line - 1, column - 1)
+        val range = TextRange(start, TextPosition(line - 1, column))
+        return if (severity == "error") {
+            CargoOutput.Error(message, path, range, code)
+        } else {
+            CargoOutput.Warning(message, path, range, code)
         }
+    }
 
     private fun parseOutputLine(line: String): CargoOutput {
-        // Parse Cargo's structured output
-        val compilingPattern = Regex("""^\s*Compiling\s+(\S+)\s+v([^\s]+)(?:\s+\((.+)\))?""")
-        val checkingPattern = Regex("""^\s*Checking\s+(\S+)\s+v([^\s]+)""")
-        val downloadingPattern = Regex("""^\s*Downloading\s+(\S+)\s+v([^\s]+)""")
-        val downloadedPattern = Regex("""^\s*Downloaded\s+(\S+)\s+v([^\s]+)""")
-        val runningPattern = Regex("""^\s*Running\s+(.+)""")
-        val documentingPattern = Regex("""^\s*Documenting\s+(\S+)""")
-        val freshPattern = Regex("""^\s*Fresh\s+(\S+)\s+v([^\s]+)""")
-        val finishedPattern = Regex("""^\s*Finished\s+`?(\S+)`?\s+.*""")
-        val testResultPattern = Regex("""^test\s+(.+)\s+\.\.\.\s+(ok|FAILED|ignored)""")
-        val testSummaryPattern =
-            Regex("""^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored;.*""")
-        val addingPattern = Regex("""^\s*Adding\s+(\S+)\s+v([^\s]+)""")
-        val removingPattern = Regex("""^\s*Removing\s+(\S+)""")
-
         compilingPattern.matchEntire(line)?.let { match ->
             return CargoOutput.Compiling(
                 crateName = match.groupValues[1],
@@ -415,9 +428,9 @@ public class JvmCargoRunner(
                 passed = match.groupValues[1].toIntOrNull() ?: 0,
                 failed = match.groupValues[2].toIntOrNull() ?: 0,
                 ignored = match.groupValues[3].toIntOrNull() ?: 0,
-                measured = 0,
-                filteredOut = 0,
-                duration = 0,
+                measured = match.groupValues[4].toIntOrNull() ?: 0,
+                filteredOut = match.groupValues[5].toIntOrNull() ?: 0,
+                duration = ((match.groupValues[6].toDoubleOrNull() ?: 0.0) * 1000).toLong(),
             )
         }
 
@@ -436,11 +449,6 @@ public class JvmCargoRunner(
     }
 
     private fun parseStderrLine(line: String): CargoOutput {
-        // Parse error/warning output
-        val errorPattern = Regex("""^error(?:\[([^\]]+)\])?: (.+)""")
-        val warningPattern = Regex("""^warning(?:\[([^\]]+)\])?: (.+)""")
-        val locationPattern = Regex("""^\s*-->\s*([^:]+):(\d+):(\d+)""")
-
         errorPattern.matchEntire(line)?.let { match ->
             return CargoOutput.Error(
                 message = match.groupValues[2],
@@ -455,22 +463,28 @@ public class JvmCargoRunner(
             )
         }
 
-        locationPattern.matchEntire(line)?.let { match ->
-            val lineNum = match.groupValues[2].toIntOrNull() ?: 0
-            val col = match.groupValues[3].toIntOrNull() ?: 0
-            return CargoOutput.Stderr(line)
-        }
-
-        return CargoOutput.Stderr(line)
+        val progress = parseOutputLine(line)
+        return if (progress is CargoOutput.Stdout) CargoOutput.Stderr(line) else progress
     }
 
-    @Suppress("UnusedPrivateMember")
-    private fun parseLocation(
-        file: String,
-        lineNum: Int,
-        col: Int,
-    ): Pair<String, TextRange> {
-        val position = TextPosition(lineNum - 1, col - 1)
-        return file to TextRange(position, position)
+    private companion object {
+        val compilingPattern = Regex("""^\s*Compiling\s+(\S+)\s+v([^\s]+)(?:\s+\((.+)\))?""")
+        val checkingPattern = Regex("""^\s*Checking\s+(\S+)\s+v([^\s]+)(?:\s+.*)?""")
+        val downloadingPattern = Regex("""^\s*Downloading\s+(\S+)\s+v([^\s]+)(?:\s+.*)?""")
+        val downloadedPattern = Regex("""^\s*Downloaded\s+(\S+)\s+v([^\s]+)(?:\s+.*)?""")
+        val runningPattern = Regex("""^\s*Running\s+(.+)""")
+        val documentingPattern = Regex("""^\s*Documenting\s+(\S+)""")
+        val freshPattern = Regex("""^\s*Fresh\s+(\S+)\s+v([^\s]+)(?:\s+.*)?""")
+        val finishedPattern = Regex("""^\s*Finished\s+`?([^`\s]+)`?\s+.*""")
+        val testResultPattern = Regex("""^test\s+(.+)\s+\.\.\.\s+(ok|FAILED|ignored)""")
+        val testSummaryPattern =
+            Regex(
+                """^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out; finished in ([0-9.]+)s.*""",
+            )
+        val addingPattern = Regex("""^\s*Adding\s+(\S+)\s+v([^\s]+)(?:\s+.*)?""")
+        val removingPattern = Regex("""^\s*Removing\s+(\S+)""")
+
+        val errorPattern = Regex("""^error(?:\[([^\]]+)\])?: (.+)""")
+        val warningPattern = Regex("""^warning(?:\[([^\]]+)\])?: (.+)""")
     }
 }
