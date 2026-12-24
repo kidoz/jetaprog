@@ -55,8 +55,9 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeymapManager
 import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
@@ -116,13 +117,47 @@ internal fun DesktopWindows(
         }
         onDispose { desktop?.setQuitHandler(null) }
     }
-    if (windows.open.isEmpty()) LaunchedEffect(Unit) { onLastClose() }
     val entries = windowEntries(windows.open)
     if (DefaultKeymap.isMac && entries.isNotEmpty()) DockMenu(windows, entries)
+    WindowLifecycle(windows, onLastClose) { projectWindow, windowState ->
+        // Quit can continue in another window after this one leaves the composition.
+        IdeWindow(projectWindow, windowState, desktopScope, entries)
+    }
+}
+
+/** Window disposal and the last-close effect share the desktop composition and its lifetime. */
+@Composable
+internal fun WindowLifecycle(
+    windows: ProjectWindows,
+    onLastClose: () -> Unit,
+    content: @Composable (ProjectWindows.ProjectWindow, WindowState) -> Unit,
+) {
+    // Only shutdown work belongs here. Session cancellation can itself need the AWT event thread.
+    val cleanup = rememberCoroutineScope()
     windows.open.forEach { projectWindow ->
         key(projectWindow) {
-            // Quit can continue in another window after this one leaves the composition.
-            IdeWindow(projectWindow, desktopScope, entries)
+            val app = projectWindow.app
+            val store = app.windowStateStore
+            // Restore before the window is shown so it doesn't jump on the first frame.
+            val restored = remember { if (windows.open.size == 1) restoreMainWindowBounds(store) else null }
+            val state = rememberMainWindowState(restored)
+            DisposableEffect(projectWindow) {
+                onDispose {
+                    projectWindow.focus = {}
+                    cleanup.launch { app.shutdown() }
+                }
+            }
+            PersistWindowState(state, restored, store, cleanup)
+            content(projectWindow, state)
+        }
+    }
+    if (windows.open.isEmpty()) {
+        LaunchedEffect(Unit) {
+            // Compose disposes the removed windows before starting this effect.
+            cleanup.coroutineContext.job.children
+                .toList()
+                .joinAll()
+            onLastClose()
         }
     }
 }
@@ -130,16 +165,13 @@ internal fun DesktopWindows(
 @Composable
 private fun IdeWindow(
     projectWindow: ProjectWindows.ProjectWindow,
+    windowState: WindowState,
     transitionScope: CoroutineScope,
     entries: List<WindowEntry>,
 ) {
     val lastWindow = entries.size == 1
     val app = projectWindow.app
     val modals = remember { ModalFocusStack() }
-    // Read before the first frame: the window is sized before it is shown, so restoring
-    // the bounds later would make it jump.
-    val restoredBounds = remember { if (lastWindow) restoreMainWindowBounds(app.windowStateStore) else null }
-    val windowState = rememberMainWindowState(restoredBounds)
     val iconPainter = rememberJetaProgIcon()
 
     val pendingTransition by app.pendingProjectTransition.collectAsState()
@@ -184,16 +216,6 @@ private fun IdeWindow(
             }
             projectWindow.initialize()
         }
-
-        // Clean shutdown on window close
-        DisposableEffect(Unit) {
-            onDispose {
-                projectWindow.focus = {}
-                runBlocking { app.shutdown() }
-            }
-        }
-
-        PersistWindowState(windowState, restoredBounds, app.windowStateStore)
 
         val displayDensity = LocalDensity.current
         CompositionLocalProvider(
@@ -301,6 +323,7 @@ internal fun PersistWindowState(
     windowState: WindowState,
     restored: WindowBounds?,
     store: WindowStateStore,
+    cleanup: CoroutineScope,
 ) {
     val tracker = remember { FloatingBoundsTracker(restored) }
 
@@ -312,7 +335,7 @@ internal fun PersistWindowState(
     DisposableEffect(Unit) {
         onDispose {
             // The settled write is cancelled with the effect above, so record the final state here.
-            tracker.record(windowObservationOf(windowState))?.let { bounds -> runBlocking { store.save(bounds) } }
+            tracker.record(windowObservationOf(windowState))?.let { bounds -> cleanup.launch { store.save(bounds) } }
         }
     }
 }

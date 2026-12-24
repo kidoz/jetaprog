@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -15,7 +16,6 @@ import su.kidoz.jetaprog.settings.window.WindowBounds
 import su.kidoz.jetaprog.settings.window.WindowStateStore
 import java.nio.file.Files
 import kotlin.test.Test
-import kotlin.test.assertEquals
 
 /**
  * Drives the effect that keeps the stored window state current. The [WindowState] is moved the
@@ -33,8 +33,9 @@ class MainWindowPersistenceUiTest {
             val windowState = WindowState()
             var open by mutableStateOf(true)
             setContent {
+                val cleanup = rememberCoroutineScope()
                 if (open) {
-                    PersistWindowState(windowState, restored = null, store = store)
+                    PersistWindowState(windowState, restored = null, store = store, cleanup = cleanup)
                 }
             }
 
@@ -59,7 +60,7 @@ class MainWindowPersistenceUiTest {
             open = false
             waitForIdle()
 
-            assertEquals(WindowBounds(30, 40, 1000, 700), stored.load())
+            waitUntil(timeoutMillis = TIMEOUT_MILLIS) { stored.load() == WindowBounds(30, 40, 1000, 700) }
         }
 
     /** Lets the time the window needs to settle pass, and the effect run. */
