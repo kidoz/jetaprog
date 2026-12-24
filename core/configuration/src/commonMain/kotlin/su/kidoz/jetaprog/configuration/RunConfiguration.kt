@@ -405,6 +405,9 @@ public sealed interface ConfigurationSettings {
         val environment: Map<String, String> = emptyMap(),
         /** Working directory. */
         val workingDirectory: String? = null,
+        /** Package owning the binary or example. */
+        @SerialName("package_")
+        val packageName: String? = null,
     ) : ConfigurationSettings
 
     /**
@@ -432,6 +435,10 @@ public sealed interface ConfigurationSettings {
         val environment: Map<String, String> = emptyMap(),
         /** Working directory. */
         val workingDirectory: String? = null,
+        /** Named integration test target, distinct from a test name filter. */
+        val integrationTest: String? = null,
+        /** Features enabled for the test build. */
+        val features: List<String> = emptyList(),
     ) : ConfigurationSettings
 
     /**
@@ -453,6 +460,8 @@ public sealed interface ConfigurationSettings {
         val environment: Map<String, String> = emptyMap(),
         /** Working directory. */
         val workingDirectory: String? = null,
+        /** Features enabled for linting. */
+        val features: List<String> = emptyList(),
     ) : ConfigurationSettings
 
     /**

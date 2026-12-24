@@ -10,6 +10,7 @@ kotlin {
                 api(project(":core:common"))
                 api(project(":core:platform"))
                 api(projects.buildSystem.python)
+                api(projects.buildSystem.cargo)
                 api(projects.buildSystem.maven)
                 api(projects.buildSystem.dotnet)
                 implementation(projects.buildSystem.cmake)

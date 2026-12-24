@@ -257,80 +257,20 @@ public class ConfigurationDiscovery(
         project: DetectedProject,
         existingNames: Set<String>,
     ): List<RunConfiguration> {
-        val configs = mutableListOf<RunConfiguration>()
-        val baseName = project.projectName ?: "Cargo"
-
-        // Create cargo build configuration
-        val buildName = "$baseName Build"
-        if (buildName !in existingNames) {
-            configs.add(
-                RunConfiguration(
-                    id = ConfigurationId.generate(),
-                    name = buildName,
-                    type = ConfigurationType.CARGO_BUILD,
-                    isTemporary = false,
-                    settings =
-                        ConfigurationSettings.CargoBuild(
-                            workingDirectory = project.rootPath,
-                        ),
-                ),
-            )
-        }
-
-        // Create cargo run configuration if there's a binary target
-        if (project.mainEntry != null) {
-            val runName = "$baseName Run"
-            if (runName !in existingNames) {
-                configs.add(
-                    RunConfiguration(
-                        id = ConfigurationId.generate(),
-                        name = runName,
-                        type = ConfigurationType.CARGO_RUN,
-                        isTemporary = false,
-                        settings =
-                            ConfigurationSettings.CargoRun(
-                                workingDirectory = project.rootPath,
-                            ),
-                    ),
-                )
+        val base = project.projectName ?: "Cargo"
+        return buildList {
+            fun target(action: String, type: ConfigurationType, settings: ConfigurationSettings) {
+                val name = "$base $action"
+                if (name !in existingNames) add(RunConfiguration(ConfigurationId("cargo:$name"), name, type, settings = settings))
             }
+            val directory = project.rootPath
+            target("Build", ConfigurationType.CARGO_BUILD, ConfigurationSettings.CargoBuild(workingDirectory = directory))
+            project.mainEntry?.let {
+                target("Run", ConfigurationType.CARGO_RUN, ConfigurationSettings.CargoRun(bin = it, workingDirectory = directory))
+            }
+            target("Test", ConfigurationType.CARGO_TEST, ConfigurationSettings.CargoTest(workingDirectory = directory))
+            target("Clippy", ConfigurationType.CARGO_CLIPPY, ConfigurationSettings.CargoClippy(workingDirectory = directory))
         }
-
-        // Create cargo test configuration
-        val testName = "$baseName Test"
-        if (testName !in existingNames) {
-            configs.add(
-                RunConfiguration(
-                    id = ConfigurationId.generate(),
-                    name = testName,
-                    type = ConfigurationType.CARGO_TEST,
-                    isTemporary = true,
-                    settings =
-                        ConfigurationSettings.CargoTest(
-                            workingDirectory = project.rootPath,
-                        ),
-                ),
-            )
-        }
-
-        // Create cargo clippy configuration
-        val clippyName = "$baseName Clippy"
-        if (clippyName !in existingNames) {
-            configs.add(
-                RunConfiguration(
-                    id = ConfigurationId.generate(),
-                    name = clippyName,
-                    type = ConfigurationType.CARGO_CLIPPY,
-                    isTemporary = true,
-                    settings =
-                        ConfigurationSettings.CargoClippy(
-                            workingDirectory = project.rootPath,
-                        ),
-                ),
-            )
-        }
-
-        return configs
     }
 
     private fun createGoConfigurations(

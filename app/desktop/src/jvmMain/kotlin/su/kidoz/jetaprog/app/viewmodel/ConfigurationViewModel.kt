@@ -130,6 +130,13 @@ public class ConfigurationViewModel internal constructor(
 
     override suspend fun handleIntent(intent: ConfigurationIntent) {
         when (intent) {
+            is ConfigurationIntent.RefreshCargo -> {
+                val next = configurationManager.refreshCargo(intent.targets)
+                updateState {
+                    copy(configurations = next.configurations, activeConfigurationId = next.activeConfigurationId)
+                }
+            }
+
             ConfigurationIntent.RefreshDotNet -> {
                 refreshDotNet()
             }
@@ -1882,9 +1889,13 @@ public class ConfigurationViewModel internal constructor(
                 includePython = false,
             )
 
+        val cargo = discoveredConfigs.filter { it.id.value.startsWith("cargo:") }
+        if (cargo.isNotEmpty()) {
+            configurationManager.refreshCargo(cargo)
+        }
         // Add all discovered configurations
         for (config in discoveredConfigs) {
-            if (!config.id.value.startsWith("python:") && !config.id.value.startsWith("dotnet:")) {
+            if (config !in cargo && !config.id.value.startsWith("python:") && !config.id.value.startsWith("dotnet:")) {
                 configurationManager.addConfiguration(config)
             }
         }

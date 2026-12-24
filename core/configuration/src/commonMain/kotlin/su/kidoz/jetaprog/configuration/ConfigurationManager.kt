@@ -13,16 +13,19 @@ public class ConfigurationManager(
     private var projectPath: String = ""
 
     /** Rebuilds the transient Python entries while preserving saved and user-edited targets. */
-    public fun refreshPython(targets: List<RunConfiguration>): ConfigurationState = refreshTargets(targets, false)
+    public fun refreshPython(targets: List<RunConfiguration>): ConfigurationState = refreshTargets(targets, "python:")
 
     /** Replace generated .NET entries without changing edited configurations or other languages. */
-    public fun refreshDotNet(targets: List<RunConfiguration>): ConfigurationState = refreshTargets(targets, true)
+    public fun refreshDotNet(targets: List<RunConfiguration>): ConfigurationState = refreshTargets(targets, "dotnet:")
+
+    /** Replace Cargo targets without deleting saved edits or other generated configurations. */
+    public fun refreshCargo(targets: List<RunConfiguration>): ConfigurationState = refreshTargets(targets, "cargo:")
 
     private fun refreshTargets(
         targets: List<RunConfiguration>,
-        dotNet: Boolean,
+        prefix: String,
     ): ConfigurationState {
-        val replacing = generated.filter { it.value.startsWith("dotnet:") == dotNet }.toSet()
+        val replacing = generated.filter { it.value.startsWith(prefix) }.toSet()
         val saved = state.configurations.filterNot { it.id in replacing }
         val fresh = targets.filter { target -> saved.none { it.id == target.id || it.name == target.name } }
         generated = (generated - replacing) + fresh.map { it.id }
@@ -30,8 +33,9 @@ public class ConfigurationManager(
         val previous = state.activeConfigurationId
         val active = previous?.takeIf { id -> all.any { it.id == id } }
         val fallback =
-            if (dotNet && (previous in replacing || (previous == null && saved.isEmpty()))) {
-                fresh.firstOrNull { it.type == ConfigurationType.DOTNET_RUN } ?: fresh.firstOrNull()
+            if (prefix != "python:" && (previous in replacing || (previous == null && saved.isEmpty()))) {
+                val preferred = if (prefix == "cargo:") ConfigurationType.CARGO_RUN else ConfigurationType.DOTNET_RUN
+                fresh.firstOrNull { it.type == preferred } ?: fresh.firstOrNull()
             } else {
                 null
             }
