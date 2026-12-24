@@ -486,15 +486,15 @@ private fun RunConfiguration.subtitle(): String? =
         }
 
         is ConfigurationSettings.CargoBuild -> {
-            s.packageName ?: s.profile.displayName
+            if (s.checkOnly) "check" else s.packageName ?: s.profile.displayName
         }
 
         is ConfigurationSettings.CargoRun -> {
-            s.bin ?: s.profile.displayName
+            s.bin ?: s.example ?: s.packageName ?: s.profile.displayName
         }
 
         is ConfigurationSettings.CargoTest -> {
-            s.testName ?: "all tests"
+            s.testName ?: s.integrationTest ?: s.bin ?: s.packageName ?: "all tests"
         }
 
         is ConfigurationSettings.CargoClippy -> {

@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app
 
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.RunConfiguration
+import su.kidoz.jetaprog.configuration.execution.cargoProblem
 import su.kidoz.jetaprog.configuration.pythonProblem
 import su.kidoz.jetaprog.configuration.tomcatProblem
 
@@ -12,7 +13,7 @@ internal val RunConfiguration.launchProblem: String?
 internal val RunConfiguration.validationProblem: String?
     get() =
         (settings as? ConfigurationSettings.Application)?.pathProblem ?: settings.pythonProblem
-            ?: settings.tomcatProblem()
+            ?: settings.cargoProblem ?: settings.tomcatProblem()
 
 internal fun RunConfiguration.nameProblem(configurations: List<RunConfiguration>): String? =
     when {

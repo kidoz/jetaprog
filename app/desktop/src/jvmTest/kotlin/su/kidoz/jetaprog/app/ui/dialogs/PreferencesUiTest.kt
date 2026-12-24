@@ -286,6 +286,47 @@ class PreferencesUiTest {
         }
 
     @Test
+    fun cargoRunEditsPackagesAndQuotedArgumentsInBothThemes() =
+        runComposeUiTest {
+            val dark = mutableStateOf(true)
+            val current =
+                sample.copy(
+                    type = ConfigurationType.CARGO_RUN,
+                    settings = ConfigurationSettings.CargoRun(bin = "tool"),
+                )
+            val saved = mutableListOf<ConfigurationSettings>()
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    configuration(current, onSave = { draft, _ -> saved.add(draft.settings) })
+                }
+            }
+            onNodeWithContentDescription("Package:").performTextReplacement("tools")
+            val example = onNodeWithContentDescription("Example:")
+            example.performTextReplacement("demo")
+            onNodeWithText("Apply").assertIsNotEnabled()
+            example.performTextReplacement("")
+            onNodeWithContentDescription("Program arguments:").performTextReplacement("--name \"two words\"")
+            onNodeWithContentDescription("Features:").performTextReplacement("fast trace")
+            val dialog =
+                onNode(isRoot() and hasAnyDescendant(hasText("Run/Debug Configurations")), useUnmergedTree = true)
+            dialog.saveUiArtifacts("cargo-dark")
+            runOnIdle { dark.value = false }
+            dialog.saveUiArtifacts("cargo-light")
+            onNodeWithText("Apply").performClick()
+            runOnIdle {
+                assertEquals(
+                    ConfigurationSettings.CargoRun(
+                        bin = "tool",
+                        packageName = "tools",
+                        programArguments = listOf("--name", "two words"),
+                        features = listOf("fast", "trace"),
+                    ),
+                    saved.single(),
+                )
+            }
+        }
+
+    @Test
     fun cancellationPreservesEditsAndDeletionNeedsConfirmation() =
         runComposeUiTest {
             val deletes = mutableListOf<ConfigurationId>()

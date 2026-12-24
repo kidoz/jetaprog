@@ -1032,7 +1032,7 @@ private fun configurationTarget(settings: ConfigurationSettings): String =
         }
 
         is ConfigurationSettings.CargoTest -> {
-            settings.testName ?: settings.packageName ?: "test"
+            settings.testName ?: settings.integrationTest ?: settings.bin ?: settings.packageName ?: "test"
         }
 
         is ConfigurationSettings.CargoClippy -> {

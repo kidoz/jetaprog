@@ -99,6 +99,7 @@ import su.kidoz.jetaprog.configuration.NodePackageManager
 import su.kidoz.jetaprog.configuration.PoetryCommand
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.configuration.UvCommand
+import su.kidoz.jetaprog.configuration.execution.cargoProblem
 import su.kidoz.jetaprog.configuration.pythonProblem
 import su.kidoz.jetaprog.configuration.tomcatProblem
 
@@ -1117,9 +1118,10 @@ private fun CompoundSettingsEditor(
 }
 
 @Composable
-private fun PythonArguments(
+private fun QuotedArguments(
     arguments: List<String>,
     problem: String?,
+    label: String = "Arguments",
     onChange: (List<String>) -> Unit,
 ) {
     var draft by remember { mutableStateOf(renderPythonArguments(arguments)) }
@@ -1129,7 +1131,7 @@ private fun PythonArguments(
             draft = it
             onChange(parsePythonArguments(it))
         },
-        label = "Arguments",
+        label = label,
         error = problem,
         placeholder = "Quote arguments containing spaces",
         modifier = Modifier.fillMaxWidth(),
@@ -1158,7 +1160,7 @@ private fun PythonSettingsEditor(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        PythonArguments(settings.scriptArguments, settings.pythonProblem) {
+        QuotedArguments(settings.scriptArguments, settings.pythonProblem) {
             onSettingsChange(settings.copy(scriptArguments = it))
         }
 
@@ -1212,7 +1214,7 @@ private fun PoetrySettingsEditor(
             label = "Command",
             modifier = Modifier.fillMaxWidth(),
         )
-        PythonArguments(settings.arguments, settings.pythonProblem) {
+        QuotedArguments(settings.arguments, settings.pythonProblem) {
             onSettingsChange(settings.copy(arguments = it))
         }
 
@@ -1240,7 +1242,7 @@ private fun UvSettingsEditor(
             label = "Command",
             modifier = Modifier.fillMaxWidth(),
         )
-        PythonArguments(settings.arguments, settings.pythonProblem) {
+        QuotedArguments(settings.arguments, settings.pythonProblem) {
             onSettingsChange(settings.copy(arguments = it))
         }
 
@@ -2071,6 +2073,11 @@ private fun CargoSettingsEditor(
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
         when (settings) {
             is ConfigurationSettings.CargoBuild -> {
+                IntelliJCheckbox(
+                    checked = settings.checkOnly,
+                    onCheckedChange = { onSettingsChange(settings.copy(checkOnly = it)) },
+                    label = "Check only (cargo check)",
+                )
                 IntelliJDropdown(
                     selectedItem = settings.profile,
                     items = CargoProfileType.entries.toList(),
@@ -2086,20 +2093,22 @@ private fun CargoSettingsEditor(
                     placeholder = "Host target by default",
                     modifier = Modifier.fillMaxWidth(),
                 )
+                IntelliJCheckbox(
+                    checked = settings.workspace,
+                    onCheckedChange = { onSettingsChange(settings.copy(workspace = it, packageName = null)) },
+                    label = "All workspace members",
+                )
                 IntelliJTextField(
                     value = settings.packageName ?: "",
+                    enabled = !settings.workspace,
                     onValueChange = { onSettingsChange(settings.copy(packageName = it.ifBlank { null })) },
                     label = "Package:",
-                    placeholder = "Whole workspace by default",
+                    placeholder = "Cargo default members",
                     modifier = Modifier.fillMaxWidth(),
                 )
-                IntelliJTextField(
-                    value = settings.features.joinToString(" "),
-                    onValueChange = { onSettingsChange(settings.copy(features = parseArguments(it))) },
-                    label = "Features:",
-                    placeholder = "serde tokio/rt",
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                QuotedArguments(settings.features, null, "Features:") {
+                    onSettingsChange(settings.copy(features = it))
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.lg.dp)) {
                     IntelliJCheckbox(
                         checked = settings.allFeatures,
@@ -2124,6 +2133,13 @@ private fun CargoSettingsEditor(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 IntelliJTextField(
+                    value = settings.packageName.orEmpty(),
+                    onValueChange = { onSettingsChange(settings.copy(packageName = it.ifBlank { null })) },
+                    label = "Package:",
+                    placeholder = "Default workspace member",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                IntelliJTextField(
                     value = settings.bin ?: "",
                     onValueChange = { onSettingsChange(settings.copy(bin = it.ifBlank { null })) },
                     label = "Binary:",
@@ -2134,22 +2150,16 @@ private fun CargoSettingsEditor(
                     value = settings.example ?: "",
                     onValueChange = { onSettingsChange(settings.copy(example = it.ifBlank { null })) },
                     label = "Example:",
+                    error = settings.cargoProblem,
                     placeholder = "Run an example instead of a binary",
                     modifier = Modifier.fillMaxWidth(),
                 )
-                IntelliJTextField(
-                    value = settings.programArguments.joinToString(" "),
-                    onValueChange = { onSettingsChange(settings.copy(programArguments = parseArguments(it))) },
-                    label = "Program arguments:",
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                IntelliJTextField(
-                    value = settings.features.joinToString(" "),
-                    onValueChange = { onSettingsChange(settings.copy(features = parseArguments(it))) },
-                    label = "Features:",
-                    placeholder = "serde tokio/rt",
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                QuotedArguments(settings.programArguments, null, "Program arguments:") {
+                    onSettingsChange(settings.copy(programArguments = it))
+                }
+                QuotedArguments(settings.features, null, "Features:") {
+                    onSettingsChange(settings.copy(features = it))
+                }
             }
 
             is ConfigurationSettings.CargoTest -> {
@@ -2168,19 +2178,40 @@ private fun CargoSettingsEditor(
                     itemToString = { it.displayName },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                IntelliJCheckbox(
+                    checked = settings.workspace,
+                    onCheckedChange = { onSettingsChange(settings.copy(workspace = it, packageName = null)) },
+                    label = "All workspace members",
+                )
                 IntelliJTextField(
                     value = settings.packageName ?: "",
+                    enabled = !settings.workspace,
                     onValueChange = { onSettingsChange(settings.copy(packageName = it.ifBlank { null })) },
                     label = "Package:",
-                    placeholder = "Whole workspace by default",
+                    placeholder = "Cargo default members",
                     modifier = Modifier.fillMaxWidth(),
                 )
                 IntelliJTextField(
-                    value = settings.testArguments.joinToString(" "),
-                    onValueChange = { onSettingsChange(settings.copy(testArguments = parseArguments(it))) },
-                    label = "Test arguments:",
+                    value = settings.bin.orEmpty(),
+                    onValueChange = { onSettingsChange(settings.copy(bin = it.ifBlank { null })) },
+                    label = "Binary test target:",
+                    placeholder = "Unit tests in one binary",
                     modifier = Modifier.fillMaxWidth(),
                 )
+                IntelliJTextField(
+                    value = settings.integrationTest.orEmpty(),
+                    onValueChange = { onSettingsChange(settings.copy(integrationTest = it.ifBlank { null })) },
+                    label = "Integration test target:",
+                    error = settings.cargoProblem,
+                    placeholder = "Name of a test under tests/",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                QuotedArguments(settings.features, null, "Features:") {
+                    onSettingsChange(settings.copy(features = it))
+                }
+                QuotedArguments(settings.testArguments, null, "Test arguments:") {
+                    onSettingsChange(settings.copy(testArguments = it))
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.lg.dp)) {
                     IntelliJCheckbox(
                         checked = settings.lib,
@@ -2201,6 +2232,9 @@ private fun CargoSettingsEditor(
             }
 
             is ConfigurationSettings.CargoClippy -> {
+                QuotedArguments(settings.features, null, "Features:") {
+                    onSettingsChange(settings.copy(features = it))
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
                     IntelliJCheckbox(
                         checked = settings.fix,
@@ -2218,11 +2252,17 @@ private fun CargoSettingsEditor(
                         label = "Treat warnings as errors",
                     )
                 }
+                IntelliJCheckbox(
+                    checked = settings.workspace,
+                    onCheckedChange = { onSettingsChange(settings.copy(workspace = it, packageName = null)) },
+                    label = "All workspace members",
+                )
                 IntelliJTextField(
                     value = settings.packageName ?: "",
+                    enabled = !settings.workspace,
                     onValueChange = { onSettingsChange(settings.copy(packageName = it.ifBlank { null })) },
                     label = "Package:",
-                    placeholder = "Whole workspace by default",
+                    placeholder = "Cargo default members",
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
