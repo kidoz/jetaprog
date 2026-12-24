@@ -448,7 +448,7 @@ public class ProjectCreator(
             [package]
             name = "${config.name}"
             version = "0.1.0"
-            edition = "2021"
+            edition = "${if (config.sdkVersion.startsWith("1.83")) "2021" else "2024"}"
             authors = []
             description = "A Rust project"
 
@@ -469,7 +469,7 @@ public class ProjectCreator(
         )
 
         // rust-toolchain.toml (optional, for specifying Rust version)
-        val rustVersion = config.sdkVersion.ifEmpty { "1.83" }
+        val rustVersion = config.sdkVersion.ifEmpty { "stable" }
         writeFile(
             "$projectPath/rust-toolchain.toml",
             """
@@ -943,7 +943,6 @@ public class ProjectCreator(
                     """
                     # Rust/Cargo
                     /target/
-                    Cargo.lock
 
                     # IDE
                     .idea/

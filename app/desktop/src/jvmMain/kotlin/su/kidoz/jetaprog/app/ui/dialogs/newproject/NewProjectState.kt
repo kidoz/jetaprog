@@ -52,7 +52,7 @@ public data class NewProjectState(
             when (language) {
                 ProjectLanguage.KOTLIN -> ProjectTemplateVersions.supportedKotlinVersions
                 ProjectLanguage.JAVA -> ProjectTemplateVersions.supportedJavaVersions
-                ProjectLanguage.RUST -> listOf("1.83", "1.82", "1.81", "1.80")
+                ProjectLanguage.RUST -> listOf("stable", "beta", "nightly", "1.85.0", "1.83.0")
                 ProjectLanguage.C -> listOf("C23", "C17", "C11", "C99")
                 ProjectLanguage.CPP -> listOf("C++23", "C++20", "C++17", "C++26")
                 ProjectLanguage.VALA -> listOf("0.56", "0.54", "0.52", "0.48")
