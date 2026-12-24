@@ -10,6 +10,7 @@ editing a small Kotlin file and checking the saved result.
 - [Initialize repositories, browse history, merge and rebase Git branches](how-to/git-history.md)
 - [Change the editor font, spacing or ligatures](how-to/change-editor-font.md)
 - [Choose when the editor saves files](how-to/autosave.md)
+- [Edit Kubernetes manifests and Terraform modules](how-to/kubernetes-terraform.md)
 - [Open Java library and framework declarations](how-to/java-library-navigation.md)
 - [Refresh code navigation and search results](how-to/rebuild-project-indexes.md)
 - [Change keyboard shortcuts and presets](how-to/change-keymap.md)

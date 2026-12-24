@@ -63,8 +63,10 @@ inspired by the power of JetBrains IntelliJ IDEA and the extensibility of VS Cod
 ### Language intelligence
 - LSP client with a hybrid model: fast in-process providers with LSP fallback
 - Bundled language plugins: **Kotlin, Java (+Spring and Micronaut), Python, Rust, Vala, Go,
-  JavaScript/TypeScript, C/C++ (clangd), .NET (Roslyn), just** — with framework
+  JavaScript/TypeScript, C/C++ (clangd), .NET (Roslyn), Terraform, just** — with framework
   sub-plugins for Spring Boot, Kotlin Multiplatform, Entity Framework Core, and DotProlog
+- [Kubernetes and Terraform](docs/how-to/kubernetes-terraform.md) editing with native YAML and HCL
+  highlighting, offline schema checks, contextual completion and optional Terraform tools.
 - Native JSON highlighting and syntax checks. The editor flags the first error on open
   and save. Set `"lintOnType": true` in `.jetaprog/lint.json` for checks while typing.
   Formatting leaves invalid JSON unchanged.
