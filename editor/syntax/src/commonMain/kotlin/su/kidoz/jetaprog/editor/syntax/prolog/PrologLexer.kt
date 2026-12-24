@@ -7,7 +7,7 @@ import su.kidoz.jetaprog.editor.syntax.TokenList
 import su.kidoz.jetaprog.editor.syntax.TokenType
 
 /**
- * Lexer for Prolog source files as used by DotProlog (`.pl` programs and `.dpli` contracts).
+ * Lexer for Prolog source files as used by DotProlog (`.pl` programs and `.dpli` contracts and `.dplmap` mappings).
  *
  * Covers ISO Prolog lexical syntax: `%` line comments, `/* ... */` block comments, quoted
  * atoms, double-quoted strings, `0'c` character codes, integers with radix prefixes,
@@ -37,6 +37,37 @@ public class PrologLexer : Lexer {
                 "initialization",
                 "include",
                 "ensure_loaded",
+                "clr_module",
+                "clr_namespace",
+                "clr_import",
+                "clr_export",
+                "clr_record",
+            )
+
+        val MODES = setOf("in", "out")
+        val DETERMINISM = setOf("det", "semidet", "multi", "nondet")
+        val CLR_TYPES =
+            setOf(
+                "atom",
+                "string",
+                "integer",
+                "int32",
+                "sbyte",
+                "byte",
+                "int16",
+                "uint16",
+                "uint32",
+                "uint64",
+                "single",
+                "decimal",
+                "guid",
+                "date_only",
+                "time_only",
+                "date_time_offset",
+                "time_span",
+                "float",
+                "boolean",
+                "term",
             )
 
         val CONSTANTS = setOf("true", "false", "fail")
@@ -361,11 +392,15 @@ public class PrologLexer : Lexer {
         }
 
         val word = text.substring(pos, pos + length)
+        val call = text.getOrNull(pos + length) == '('
         val type =
             when {
                 word in KEYWORDS -> TokenType.KEYWORD
                 word in CONSTANTS -> TokenType.CONSTANT
-                pos + length < text.length && text[pos + length] == '(' -> TokenType.FUNCTION
+                call && word in MODES -> TokenType.MODIFIER
+                call -> TokenType.FUNCTION
+                word in DETERMINISM -> TokenType.MODIFIER
+                word in CLR_TYPES -> TokenType.TYPE
                 else -> TokenType.IDENTIFIER
             }
 

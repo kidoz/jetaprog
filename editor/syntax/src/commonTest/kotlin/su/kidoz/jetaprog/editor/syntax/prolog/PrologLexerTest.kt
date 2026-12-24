@@ -112,10 +112,13 @@ class PrologLexerTest {
     }
 
     @Test
-    fun highlightsClrContractDirectivesAsFunctions() {
+    fun highlightsClrContractsAndRecordFields() {
         val source = ":- clr_export(discount/3, det, [in(price, float), out(result, float)])."
-        assertEquals(TokenType.FUNCTION, typeOf(source, "clr_export"))
-        assertEquals(TokenType.FUNCTION, typeOf(source, "in"))
+        assertEquals(TokenType.KEYWORD, typeOf(source, "clr_export"))
+        assertEquals(TokenType.MODIFIER, typeOf(source, "in"))
+        assertEquals(TokenType.TYPE, typeOf(source, "float"))
+        assertEquals(TokenType.KEYWORD, typeOf(":- clr_record(item, 'Item', item, []).", "clr_record"))
+        assertEquals(TokenType.FUNCTION, typeOf("integer(X).", "integer"))
     }
 
     @Test
