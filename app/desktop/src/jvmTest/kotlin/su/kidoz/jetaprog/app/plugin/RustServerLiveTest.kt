@@ -1,13 +1,42 @@
 package su.kidoz.jetaprog.app.plugin
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.JetaProgApplication
 import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.WorkspaceTrust
+import su.kidoz.jetaprog.app.adapter.SnapshotTextDocument
+import su.kidoz.jetaprog.app.project.ProjectConfig
+import su.kidoz.jetaprog.app.project.ProjectCreator
+import su.kidoz.jetaprog.app.project.RustCargoTemplate
+import su.kidoz.jetaprog.build.cargo.CargoMetadata
 import su.kidoz.jetaprog.common.fileUri
+import su.kidoz.jetaprog.configuration.ConfigurationSettings
+import su.kidoz.jetaprog.configuration.RunConfiguration
+import su.kidoz.jetaprog.configuration.discovery.configurations
+import su.kidoz.jetaprog.configuration.execution.CompilerDiagnostic
+import su.kidoz.jetaprog.configuration.execution.ExecutionOrchestrator
+import su.kidoz.jetaprog.configuration.execution.ExecutionOutput
+import su.kidoz.jetaprog.configuration.execution.ExecutionResult
+import su.kidoz.jetaprog.configuration.execution.prepareCargoDebug
+import su.kidoz.jetaprog.dap.service.DebugService
+import su.kidoz.jetaprog.dap.service.DebugState
+import su.kidoz.jetaprog.dap.service.DotNetBreakpoints
+import su.kidoz.jetaprog.dap.service.UserBreakpoint
+import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.state.EditorIntent
+import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
+import su.kidoz.jetaprog.platform.process.CommandResolver
+import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
+import su.kidoz.jetaprog.plugins.api.services.FormattingOptions
 import su.kidoz.jetaprog.plugins.rust.RustPlugin
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
@@ -18,6 +47,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -45,6 +75,7 @@ class RustServerLiveTest {
                 val other = crate(workspace, "other")
                 val policy = AllSettings(performance = PerformanceSettings(pluginIdleSeconds = 1))
                 JvmSettingsStorage().save(SettingsScope.WORKSPACE, policy, root.path).getOrThrow()
+                WorkspaceTrust(root.path, { true }).allow()
                 app.openProject(root.path)
                 val session = assertNotNull(app.session.value)
                 val manifest = first.parentFile.parentFile.resolve("Cargo.toml")
@@ -56,6 +87,33 @@ class RustServerLiveTest {
                 assertTrue(report.servers.isEmpty())
                 val output = withTimeout(30_000) { session.commandService.executeCommand("cargo.check").toString() }
                 assertTrue("Command SUCCESS" in output && "first" in output && "second" !in output, output)
+                assertTrue(
+                    session.pluginReports
+                        .first()
+                        .servers
+                        .isEmpty(),
+                )
+
+                val imported = session.commandService.executeCommand("cargo.refresh").toString()
+                assertTrue("first" in imported && "second" in imported && "other" !in imported, imported)
+                val targets = session.configurationViewModel.state.value.configurations
+                assertTrue(targets.any { (it.settings as? ConfigurationSettings.CargoBuild)?.packageName == "second" })
+                assertTrue(
+                    session.pluginReports
+                        .first()
+                        .servers
+                        .isEmpty(),
+                )
+
+                val added = session.commandService.executeCommand("cargo.add", "second").toString()
+                assertTrue("Command SUCCESS" in added && "../second" in manifest.readText(), added)
+                val removed = session.commandService.executeCommand("cargo.remove", "second").toString()
+                assertTrue("Command SUCCESS" in removed && "../second" !in manifest.readText(), removed)
+
+                val snapshot = SnapshotTextDocument.of(first.path, LanguageId.RUST, "fn demo(){let x=2;}")
+                val edits = registry.provideFormatting(snapshot, FormattingOptions())
+                assertTrue(edits.single().newText.contains("let x = 2;"))
+                assertTrue("demo" !in first.readText())
                 assertTrue(
                     session.pluginReports
                         .first()
@@ -100,6 +158,170 @@ class RustServerLiveTest {
                 root.deleteRecursively()
             }
         }
+
+    @Test
+    fun trustedWorkspaceImportsAndPublishesChecksWithoutOpeningRustSource() =
+        runBlocking {
+            val root = Files.createTempDirectory("rust auto import ").toRealPath().toFile()
+            val app = JetaProgApplication(mcpPort = 0)
+            try {
+                root.resolve("Cargo.toml").writeText("[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n")
+                val source = crate(root, "first")
+                crate(root, "second")
+                WorkspaceTrust(root.path, { true }).allow()
+                app.openProject(root.path)
+                val session = assertNotNull(app.session.value)
+                val state =
+                    withTimeout(15_000) {
+                        session.configurationViewModel.state.first { state ->
+                            state.configurations.any { it.name == "second Check" }
+                        }
+                    }
+                assertTrue(
+                    state.configurations.any { (it.settings as? ConfigurationSettings.CargoBuild)?.workspace == true },
+                )
+                assertFalse(
+                    session.pluginReports
+                        .first()
+                        .plugins
+                        .single { it.id == RustPlugin.descriptor().id }
+                        .active,
+                )
+                for (command in listOf("fmt", "fmtCheck", "tree", "fetch", "test", "doc")) {
+                    val output =
+                        withTimeout(30_000) { session.commandService.executeCommand("cargo.$command").toString() }
+                    assertTrue("Command SUCCESS" in output, output)
+                }
+                val diagnostic = CompletableDeferred<String>()
+                val registration =
+                    session.languageRegistry.onDiagnostics { origin, uri, items ->
+                        if (origin == "build" && uri == fileUri(source.path) && items.isNotEmpty()) {
+                            diagnostic.complete(items.first().message)
+                        }
+                    }
+                try {
+                    source.writeText("pub fn broken() -> u32 { false }\n")
+                    val output = session.commandService.executeCommand("cargo.check").toString()
+                    assertTrue("Command FAILED" in output, output)
+                    assertTrue("E0308" in withTimeout(5000) { diagnostic.await() })
+                    assertTrue(
+                        session.pluginReports
+                            .first()
+                            .servers
+                            .isEmpty(),
+                    )
+                } finally {
+                    registration.dispose()
+                }
+            } finally {
+                app.shutdown()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun generatedProjectRunsTestsDebugsAndReportsCompilerErrors() =
+        runBlocking {
+            val root = Files.createTempDirectory("cargo build ").toRealPath().toFile()
+            val executor = JvmProcessExecutor()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val problems = mutableListOf<CompilerDiagnostic>()
+            val runner = ExecutionOrchestrator(executor, scope, onBuildDiagnostic = { problems.add(it) })
+            try {
+                val config =
+                    ProjectConfig(
+                        name = "demo-app",
+                        location = root.path,
+                        template = RustCargoTemplate,
+                        packageName = "",
+                        initGit = false,
+                        createReadme = false,
+                    )
+                val project = File(ProjectCreator(JvmFileSystem(), executor).createProject(config).getOrThrow())
+                val source = project.resolve("src/main.rs")
+                val tests = project.resolve("tests").apply { mkdir() }
+                tests.resolve("smoke.rs").writeText("#[test]\nfn smoke() { assert_eq!(2 + 2, 4); }\n")
+                project
+                    .resolve("examples")
+                    .apply { mkdir() }
+                    .resolve("hello.rs")
+                    .writeText("fn main() {}\n")
+                project
+                    .resolve(
+                        "Cargo.toml",
+                    ).appendText(
+                        "\n[features]\nextra = []\n[[example]]\nname = \"hello\"\nrequired-features = [\"extra\"]\n",
+                    )
+                val targets = CargoMetadata.load(executor, project.path).configurations(root.path)
+
+                suspend fun execute(
+                    name: String,
+                    success: Boolean = true,
+                ): List<String> {
+                    val lines = mutableListOf<String>()
+                    val job =
+                        runner.execute(targets.single { it.name.endsWith(name) }, root.path) {
+                            if (it is ExecutionOutput.Stdout) lines.add(it.line)
+                            if (it is ExecutionOutput.Stderr) lines.add(it.line)
+                        }
+                    val result = withTimeout(60_000) { job.result.filterNotNull().first() }
+                    assertEquals(success, result is ExecutionResult.Success, "$result $lines")
+                    return lines
+                }
+                assertTrue(execute("demo-app Run").contains("Hello, demo-app!"))
+                execute("demo-app Check")
+                execute("Example hello")
+                assertTrue(execute("Test smoke").any { "test smoke ... ok" in it })
+                execute("Clippy")
+                val test = targets.single { it.name.endsWith("Test smoke") }
+                val harness = executor.prepareCargoDebug(test.settings, root.path).getOrThrow()
+                assertTrue(File(harness.executablePath).isFile)
+                val binary = targets.single { it.name.endsWith("demo-app Run") }
+                val settings = assertIs<ConfigurationSettings.CargoRun>(binary.settings)
+                val custom = settings.copy(environment = mapOf("CARGO_TARGET_DIR" to root.resolve("custom path").path))
+                val prepared = executor.prepareCargoDebug(custom, root.path).getOrThrow()
+                assertTrue("custom path" in prepared.executablePath && File(prepared.executablePath).isFile)
+                if (CommandResolver.find("lldb-dap") != null) {
+                    debugBinary(scope, binary.copy(settings = custom), root, source)
+                }
+                source.writeText("fn main() { let n: u32 = false; }\n")
+                execute("demo-app Build", success = false)
+                assertTrue(
+                    problems.any { it.filePath == source.path && it.line == 1 && "E0308" in it.message },
+                    problems.toString(),
+                )
+            } finally {
+                runner.dispose()
+                scope.cancel()
+                root.deleteRecursively()
+            }
+        }
+
+    private suspend fun debugBinary(
+        scope: CoroutineScope,
+        binary: RunConfiguration,
+        root: File,
+        source: File,
+    ) {
+        val service =
+            DebugService(
+                JvmProcessExecutor(),
+                scope,
+                dotNetBreakpoints = { DotNetBreakpoints(listOf(UserBreakpoint(source.path, 2))) },
+            )
+        try {
+            withTimeout(30_000) {
+                val session = service.startDebugSession(binary, root.path).getOrThrow()
+                val state = session.state.first { it == DebugState.PAUSED || it == DebugState.STOPPED }
+                assertEquals(DebugState.PAUSED, state, session.output.value.toString())
+                println("RUST_DEBUG paused at ${source.path}:2")
+                session.continueExecution().getOrThrow()
+                session.state.first { it == DebugState.STOPPED }
+            }
+        } finally {
+            service.stopAllSessions()
+        }
+    }
 
     private fun crate(
         workspace: File,

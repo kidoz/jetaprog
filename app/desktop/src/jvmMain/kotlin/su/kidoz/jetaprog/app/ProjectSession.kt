@@ -156,6 +156,7 @@ import su.kidoz.jetaprog.app.viewmodel.attentionSessions
 import su.kidoz.jetaprog.app.viewmodel.debuggerFeature
 import su.kidoz.jetaprog.app.viewmodel.editorSnippet
 import su.kidoz.jetaprog.app.viewmodel.repositoryRelativePath
+import su.kidoz.jetaprog.build.cargo.CargoMetadata
 import su.kidoz.jetaprog.build.dotnet.DotNetTestDebugger
 import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.execution.JvmGradleExecutionService
@@ -180,6 +181,7 @@ import su.kidoz.jetaprog.configuration.discovery.ConfigurationDiscovery
 import su.kidoz.jetaprog.configuration.discovery.NativeDiscoverySettings
 import su.kidoz.jetaprog.configuration.discovery.NativeTargetCatalog
 import su.kidoz.jetaprog.configuration.discovery.ProjectDetector
+import su.kidoz.jetaprog.configuration.discovery.configurations
 import su.kidoz.jetaprog.configuration.execution.ExecutionOrchestrator
 import su.kidoz.jetaprog.configuration.execution.NativeBuildToolPaths
 import su.kidoz.jetaprog.configuration.tomcatDeployments
@@ -202,6 +204,7 @@ import su.kidoz.jetaprog.editor.navigation.index.csharpSymbols
 import su.kidoz.jetaprog.editor.navigation.index.goSymbols
 import su.kidoz.jetaprog.editor.navigation.index.javaSymbols
 import su.kidoz.jetaprog.editor.navigation.index.prologSymbols
+import su.kidoz.jetaprog.editor.navigation.index.rustSymbols
 import su.kidoz.jetaprog.editor.navigation.index.sqlSymbols
 import su.kidoz.jetaprog.editor.navigation.index.typeScriptSymbols
 import su.kidoz.jetaprog.editor.quickfix.AutoImportProvider
@@ -557,6 +560,7 @@ public class ProjectSession(
             register(javaSymbols)
             register(typeScriptSymbols)
             register(goSymbols)
+            register(rustSymbols)
             register(csharpSymbols)
             register(sqlSymbols)
             register(prologSymbols)
@@ -1080,7 +1084,22 @@ public class ProjectSession(
             },
             BundledPlugin(PyprojectPlugin.descriptor()) { PyprojectPlugin() },
             BundledPlugin(RustPlugin.descriptor()) {
-                RustPlugin(startProjectServers = { rustServers.start(sessionScope, workspaceTrust::awaitTrusted) })
+                RustPlugin(
+                    startProjectServers = { rustServers.start(sessionScope, workspaceTrust::awaitTrusted) },
+                    processExecutor = processes,
+                    saveBeforeLaunch = ::saveBeforeLaunch,
+                    importWorkspace = ::importCargoWorkspace,
+                    clearDiagnostics = { nativeBuildDiagnostics.clearAll() },
+                    reportDiagnostic = { problem ->
+                        nativeBuildDiagnostics.report(
+                            problem.path,
+                            problem.line,
+                            problem.column,
+                            problem.severity,
+                            listOfNotNull(problem.code, problem.message).joinToString(" "),
+                        )
+                    },
+                )
             },
             BundledPlugin(ValaPlugin.descriptor()) {
                 ValaPlugin(startProjectServers = { valaServers.start(sessionScope, workspaceTrust::awaitTrusted) })
@@ -1727,6 +1746,24 @@ public class ProjectSession(
         configurationViewModel.dispatch(ConfigurationIntent.RefreshPython)
     }
 
+    private val cargoRefresh = Channel<Unit>(Channel.CONFLATED)
+
+    private suspend fun refreshCargoTargets() {
+        if (!fileSystem.exists("$projectPath/Cargo.toml")) return
+        try {
+            importCargoWorkspace(CargoMetadata.load(processes, projectPath))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Keep the last usable targets during edits. Explicit refresh surfaces Cargo's diagnostic.
+        }
+    }
+
+    private suspend fun importCargoWorkspace(metadata: CargoMetadata) {
+        val targets = withContext(Dispatchers.IO) { metadata.configurations(projectPath) }
+        configurationViewModel.perform(ConfigurationIntent.RefreshCargo(targets))
+    }
+
     private val projectDetector: ProjectDetector =
         ProjectDetector(fileSystem, pythonFactory = { pythonEnvironments.projects }) { dotNet.state.value }
 
@@ -1944,6 +1981,19 @@ public class ProjectSession(
         projectPlugins.features.value = features
         configurationViewModel.dispatch(ConfigurationIntent.Initialize(projectPath))
         val disabled = settingsService.plugins.map { it.disabledPlugins }.distinctUntilChanged()
+        sessionScope.launch {
+            combine(workspaceTrust.state, disabled) { trust, ids ->
+                trust == TrustDecision.TRUSTED && RustPlugin.descriptor().id !in ids
+            }.distinctUntilChanged().collectLatest { enabled ->
+                if (enabled) {
+                    refreshCargoTargets()
+                    cargoRefresh.receiveAsFlow().collectLatest {
+                        delay(PROJECT_WATCH_REFRESH_DEBOUNCE_MS)
+                        refreshCargoTargets()
+                    }
+                }
+            }
+        }
         prologServerJob =
             prologServers.start(
                 sessionScope,
@@ -2236,8 +2286,11 @@ public class ProjectSession(
             ) {
                 goServers.refresh()
             }
-            if (changed.name == "Cargo.toml" && "rust" in languageRegistry.openDocuments.value.values) {
-                rustServers.refresh()
+            if (changed.name == "Cargo.toml") {
+                if ("rust" in languageRegistry.openDocuments.value.values) rustServers.refresh()
+                cargoRefresh.trySend(Unit)
+            } else if (changed.extension == "rs" && event.type != FileSystemEventType.MODIFIED) {
+                cargoRefresh.trySend(Unit)
             }
             if (changed.name in JavaScriptProjects.markers &&
                 languageRegistry.openDocuments.value.values
