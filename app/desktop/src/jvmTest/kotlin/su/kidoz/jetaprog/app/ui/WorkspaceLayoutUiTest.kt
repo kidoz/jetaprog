@@ -33,6 +33,51 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class WorkspaceLayoutUiTest {
     @Test
+    fun branchSelectorMovesToTheStatusBarOnlyWhenItCannotFitInTheToolbar() =
+        runDesktopComposeUiTest(1280, 800) {
+            val profile = Files.createTempDirectory("branch-layout-user").toFile()
+            val previousHome = System.setProperty("user.home", profile.path)
+            val window = ProjectWindows().open.single()
+            val root = Files.createTempDirectory("branch-layout").toRealPath().toFile()
+            val width = mutableStateOf(1280)
+            val dark = mutableStateOf(true)
+            try {
+                check(ProcessBuilder("git", "init", "-q", "-b", "main", root.path).start().waitFor() == 0)
+                root.resolve("notes.txt").writeText("Local edit")
+                runBlocking {
+                    window.initialize()
+                    window.requestOpen(root.path)
+                }
+                setContent {
+                    Box(Modifier.size(width.value.dp, 800.dp).testTag("workspace")) {
+                        JetaProgTheme(darkTheme = dark.value) { MainScreen(window) }
+                    }
+                }
+                waitUntil(timeoutMillis = 10000) { onAllNodesWithText("Trust").fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithText("Trust").performClick()
+                waitUntil(timeoutMillis = 10000) { onAllNodesWithText("1 change").fetchSemanticsNodes().isNotEmpty() }
+                for (darkTheme in listOf(true, false)) {
+                    dark.value = darkTheme
+                    for (windowWidth in listOf(1280, 400, 1280)) {
+                        width.value = windowWidth
+                        waitForIdle()
+                        onNodeWithText("1 change").assertIsDisplayed()
+                        val selector = onNodeWithContentDescription("Branch: main").assertIsDisplayed()
+                        val bounds = selector.fetchSemanticsNode().boundsInRoot
+                        val workspace = onNodeWithTag("workspace").fetchSemanticsNode().boundsInRoot
+                        assertEquals(windowWidth == 1280, bounds.center.y < workspace.center.y)
+                        onNodeWithTag("workspace").saveUiArtifacts("branch-layout-$windowWidth-$darkTheme")
+                    }
+                }
+            } finally {
+                runBlocking { window.app.shutdown() }
+                System.setProperty("user.home", previousHome)
+                profile.deleteRecursively()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
     fun historySearchKeepsItsQueryAcrossBottomTabSwitches() =
         runDesktopComposeUiTest(1280, 800) {
             val profile = Files.createTempDirectory("history-layout-user").toFile()

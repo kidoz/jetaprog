@@ -139,9 +139,7 @@ public fun IntelliJStatusBar(
                     )
                 }
 
-                if (branchSelector != null && (medium || !isDirty)) {
-                    branchSelector()
-                } else if (branchSelector == null) {
+                if (branchSelector == null) {
                     gitBranch?.let { branch ->
                         StatusBarItem(
                             icon = Icons.Default.AccountTree,
@@ -162,6 +160,7 @@ public fun IntelliJStatusBar(
                         onClick = onBranchClick,
                     )
                 }
+                branchSelector?.invoke()
             }
 
             // ---- Center group: problems ----

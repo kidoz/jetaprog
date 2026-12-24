@@ -71,7 +71,8 @@ can only create a new branch and disables force pushing.
 
 ## Switch Git branches
 
-Click the branch name in the toolbar or status bar. Expand **Local** or
+Click the branch name in the toolbar. If the toolbar is hidden or too narrow,
+look for the branch name in the status bar. Expand **Local** or
 **Remote**, then expand folders to follow a branch name such as
 `feature/DEV-0000/consul`. The current branch has a check mark. Search
 matches the full name and opens matching folders. Clear the search to

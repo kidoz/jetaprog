@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -858,6 +859,7 @@ private fun MainScreenContent(
     val mirrorLayout = if (viewingWorktree) session.agentSessionViewModel::dispatch else null
 
     val panelOnly = shortWorkspace && selectedBottomTab != null
+    var toolbarFitsBranch by remember { mutableStateOf(true) }
     if (selectedActivityItem == ActivityBarItem.DEBUG || selectedBottomTab == BottomTab.DEBUGGER ||
         showBreakpointsDialog
     ) {
@@ -1654,6 +1656,7 @@ private fun MainScreenContent(
                     },
                     branchName = gitState.branch.takeIf { activeGit != null },
                     branches = selectorBranches,
+                    onBranchSpaceChange = { toolbarFitsBranch = it },
                     ahead = gitState.ahead,
                     behind = gitState.behind,
                     isGitBusy = gitState.isBusy,
@@ -3022,8 +3025,8 @@ private fun MainScreenContent(
                 onBuildClick = openBuildTab,
                 onChangesClick = showChanges,
                 branchSelector = {
-                    if (activeGit != null) {
-                        gitState.branch?.let { branch ->
+                    if ((panelOnly || !toolbarFitsBranch) && activeGit != null) {
+                        gitState.branch?.takeIf { it.isNotBlank() }?.let { branch ->
                             BranchSelector(
                                 branchName = branch,
                                 branches = selectorBranches,
@@ -3360,7 +3363,6 @@ private fun WorkspaceStatusBar(
 ) {
     val editorState = editor.value
     IntelliJStatusBar(
-        gitBranch = gitState.branch,
         lineEnding =
             if (showingEditor && editorState.activeDocumentUri != null) {
                 remember(lineCache, editorState.content) { lineCache.index(editorState.content).lineEnding }
@@ -4030,6 +4032,7 @@ internal fun MainToolbar(
     onStopConfiguration: () -> Unit,
     onEditConfigurations: () -> Unit,
     onCreateRecommended: () -> Unit,
+    onBranchSpaceChange: (Boolean) -> Unit = {},
     shortcut: (String) -> String? = { null },
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -4053,6 +4056,7 @@ internal fun MainToolbar(
                 BoxWithConstraints(Modifier.weight(1f)) {
                     val showBranch = maxWidth >= Dimensions.toolbarBranchWidth.dp + Dimensions.toolbarHistoryWidth.dp
                     val showActions = maxWidth >= Dimensions.toolbarGitActionsWidth.dp
+                    SideEffect { onBranchSpaceChange(showBranch) }
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
