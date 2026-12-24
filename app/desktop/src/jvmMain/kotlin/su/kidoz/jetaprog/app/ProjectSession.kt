@@ -68,6 +68,7 @@ import su.kidoz.jetaprog.app.keymap.DoubleShiftGesture
 import su.kidoz.jetaprog.app.keymap.IdeActions
 import su.kidoz.jetaprog.app.keymap.KeymapManager
 import su.kidoz.jetaprog.app.keymap.NavigationActions
+import su.kidoz.jetaprog.app.keymap.ToolWindowActions
 import su.kidoz.jetaprog.app.library.LibraryIntent
 import su.kidoz.jetaprog.app.library.LibraryStore
 import su.kidoz.jetaprog.app.library.LibraryViewModel
@@ -87,6 +88,9 @@ import su.kidoz.jetaprog.app.navigation.monitorIndexPressure
 import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.notification.NotificationCenterBridge
 import su.kidoz.jetaprog.app.plugin.ClangdServers
+import su.kidoz.jetaprog.app.plugin.DotPrologActions
+import su.kidoz.jetaprog.app.plugin.DotPrologServers
+import su.kidoz.jetaprog.app.plugin.DotPrologSnippets
 import su.kidoz.jetaprog.app.plugin.PYTHON_ID
 import su.kidoz.jetaprog.app.plugin.PluginDialogRequests
 import su.kidoz.jetaprog.app.plugin.ProjectFeatures
@@ -1008,7 +1012,9 @@ public class ProjectSession(
             BundledPlugin(EntityFrameworkPlugin.descriptor()) {
                 EntityFrameworkPlugin(dotNet.state, dotNetTools)
             },
-            BundledPlugin(DotPrologPlugin.descriptor()) { DotPrologPlugin(dotNet.state, dotNetTools) },
+            BundledPlugin(DotPrologPlugin.descriptor()) {
+                DotPrologPlugin(dotNet.state, processes, dotNetTools, prologActions::execute)
+            },
             BundledPlugin(GoPlugin.descriptor()) {
                 GoPlugin(startProjectServers = { goServers.start(sessionScope, workspaceTrust::awaitTrusted) })
             },
@@ -1485,6 +1491,30 @@ public class ProjectSession(
         )
     }
 
+    private val prologServers by lazy {
+        DotPrologServers(projectPath, languageRegistry, projectPlugins.idleMillis, dotNetLocator::resolve)
+    }
+    private var prologServerJob: Job? = null
+    private val prologActions by lazy {
+        DotPrologActions(
+            root = projectPath,
+            activePath = {
+                editorViewModel.state.value.activeDocumentUri
+                    ?.value
+                    ?.filePath()
+            },
+            workspace = dotNet.state,
+            tools = dotNetTools,
+            save = ::saveBeforeLaunch,
+            terminal = {
+                terminalViewModel.dispatch(it)
+                _ideActionRequests.tryEmit(ToolWindowActions.TERMINAL)
+            },
+            debug = { configurationViewModel.dispatch(ConfigurationIntent.EditorTarget(it, true)) },
+            restart = prologServers::restart,
+        )
+    }
+
     private val goServers: ProjectLanguageServers<GoRoots> by lazy {
         goServers(projectPath, languageRegistry, projectPlugins.idleMillis)
     }
@@ -1861,6 +1891,7 @@ public class ProjectSession(
         val performance = settingsService.settings.map { it.performance }.distinctUntilChanged()
         sessionScope.launch { performance.collect(::configureUnloading) }
         languageRegistry.registerGitignoreCompletion(projectPath, fileSystem)
+        languageRegistry.registerCompletionProvider("dotprolog", DotPrologSnippets)
         for (language in listOf("yaml", "json")) {
             languageRegistry.registerCompletionProvider(language, manifestCompletion, triggerCharacters = setOf(':'))
         }
@@ -1913,6 +1944,14 @@ public class ProjectSession(
         projectPlugins.features.value = features
         configurationViewModel.dispatch(ConfigurationIntent.Initialize(projectPath))
         val disabled = settingsService.plugins.map { it.disabledPlugins }.distinctUntilChanged()
+        prologServerJob =
+            prologServers.start(
+                sessionScope,
+                dotNet.state,
+                settingsService.languages.map { it.dotNet },
+                disabled,
+                workspaceTrust::awaitTrusted,
+            )
         projectPlugins.start(
             sessionScope,
             languageRegistry.openDocuments,
@@ -2162,6 +2201,9 @@ public class ProjectSession(
                 kotlinIndex.rescan()
                 workspaceIndex.rescan()
                 agentSessionViewModel.invalidateCheckEvidence()
+            }
+            if (!event.isDirectory || event.type == FileSystemEventType.RESCAN) {
+                prologServers.changed(event.path, event.type)
             }
             if (!event.isDirectory) dotNet.fileChanged(event.path, event.type == FileSystemEventType.MODIFIED)
             if (!event.isDirectory && isCheckInput(projectPath, event.path)) {
@@ -2554,6 +2596,7 @@ public class ProjectSession(
         executionOrchestrator.dispose()
         if (saveWorkspace) saveWorkspaceState()
         pluginRefreshJob?.cancelAndJoin()
+        prologServerJob?.cancelAndJoin()
         projectPlugins.stop()
         pluginManager.shutdown()
         embeddedServerRegistry.shutdownAll()

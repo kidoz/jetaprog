@@ -24,8 +24,7 @@ import kotlin.test.assertTrue
 /**
  * Go to Declaration on a Prolog call goes through the whole production chain:
  * generic index → Kotlin layer → default service (no server, no providers) and
- * back to the index fallback. Prolog has no language server, so this is the
- * only path that can answer.
+ * back to the index fallback when dotprolog-lsp is unavailable.
  */
 class PrologNavigationChainTest {
     private lateinit var projectDir: File
