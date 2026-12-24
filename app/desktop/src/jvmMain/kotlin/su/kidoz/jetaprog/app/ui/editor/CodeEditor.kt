@@ -48,6 +48,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -1100,12 +1101,13 @@ public fun CodeEditor(
                     )
                 }
 
-                // Editor content area
+                // Highlights and guides scroll by offset outside the text field's own clip.
                 Box(
                     modifier =
                         Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .clipToBounds()
                             .pointerInput(uri, charWidthPx, lineHeightPxF, wordWrapEnabled, localHover) {
                                 // Track the mouse to request hover info for the symbol under it
                                 var lastHoverPosition: TextPosition? = null

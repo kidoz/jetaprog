@@ -1,14 +1,17 @@
 package su.kidoz.jetaprog.app.ui.editor
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -17,6 +20,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -35,6 +39,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.ui.WorkspaceViewportHost
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.IntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.cursor.Cursor
@@ -190,6 +195,36 @@ class CodeEditorScrollUiTest {
             mainClock.advanceTimeBy(100)
             assertEquals(0f, field.scrollOffset())
             assertEquals(TextRange(down.start, 0), selection())
+        }
+
+    @Test
+    fun scrollingPastMatchingBracesKeepsHighlightsOutOfTheHeader() =
+        runComposeUiTest {
+            val state = EditorState(content = "{\n    work()\n}\n$content", cursor = Cursor(TextPosition(2, 0)))
+            val header = IntelliJColors.surface
+            val headerHeight = 100
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    Box(Modifier.size(400.dp).background(header).padding(top = headerHeight.dp)) {
+                        CodeEditor(state = state, onContentChange = {}, modifier = Modifier.fillMaxSize())
+                    }
+                }
+            }
+
+            val field = onNode(hasSetTextAction())
+            val before = onRoot().captureToImage().toPixelMap()
+            val opening = headerHeight + yForLine(0).toInt()
+            val closing = headerHeight + yForLine(2).toInt()
+            assertTrue((0 until 400).any { before[it, opening] == IntelliJColors.accentSubtle })
+            assertEquals(IntelliJColors.editorCurrentLine, before[300, closing])
+
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 84f).let { } }
+            assertEquals(84f, field.scrollOffset())
+            onRoot().saveUiArtifacts("editor-scrolled-past-braces")
+            val after = onRoot().captureToImage().toPixelMap()
+            for (y in 0 until headerHeight) {
+                assertTrue((0 until 400).all { after[it, y] == header }, "Editor painted over header at y=$y")
+            }
         }
 
     @Test
