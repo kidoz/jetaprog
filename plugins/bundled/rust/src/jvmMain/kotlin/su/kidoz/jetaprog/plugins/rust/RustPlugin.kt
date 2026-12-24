@@ -6,22 +6,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.build.cargo.CargoMetadata
 import su.kidoz.jetaprog.build.cargo.CargoOutput
 import su.kidoz.jetaprog.build.cargo.CargoProfile
 import su.kidoz.jetaprog.build.cargo.CargoProject
 import su.kidoz.jetaprog.build.cargo.CargoRunner
 import su.kidoz.jetaprog.build.cargo.JvmCargoRunner
+import su.kidoz.jetaprog.build.cargo.RustDiagnostic
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
+import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.plugins.api.BasePlugin
 import su.kidoz.jetaprog.plugins.api.CommandContribution
 import su.kidoz.jetaprog.plugins.api.Contributions
 import su.kidoz.jetaprog.plugins.api.LanguageContribution
 import su.kidoz.jetaprog.plugins.api.PluginManifest
 import su.kidoz.jetaprog.plugins.api.language.DocumentSelector
+import su.kidoz.jetaprog.plugins.api.services.InputBoxOptions
 import su.kidoz.jetaprog.plugins.api.services.LanguageClient
 import su.kidoz.jetaprog.plugins.api.services.LanguageConfiguration
 import su.kidoz.jetaprog.plugins.api.services.LanguageServerConfig
@@ -44,10 +47,14 @@ private val logger = KotlinLogging.logger {}
  */
 public class RustPlugin(
     private val startProjectServers: (() -> Job)? = null,
+    private val processExecutor: ProcessExecutor = JvmProcessExecutor(),
+    private val saveBeforeLaunch: suspend () -> Boolean = { true },
+    private val importWorkspace: suspend (CargoMetadata) -> Unit = {},
+    private val clearDiagnostics: () -> Unit = {},
+    private val reportDiagnostic: (RustDiagnostic) -> Unit = {},
 ) : BasePlugin(
         manifest = descriptor(),
     ) {
-    private val processExecutor = JvmProcessExecutor()
     private var _cargoRunner: CargoRunner? = null
 
     /**
@@ -101,6 +108,12 @@ public class RustPlugin(
                 ),
             ).also { context.subscriptions.add(it) }
 
+        val selector = DocumentSelector(languages = listOf(LanguageId.RUST))
+        context.languages
+            .registerDocumentFormattingProvider(selector) { document, options ->
+                processExecutor.rustFormatting(workspacePath, document, options)
+            }.also { context.subscriptions.add(it) }
+
         registerCargoCommands()
         projectServers = startProjectServers?.invoke()
         if (projectServers == null && context.editor.activeEditor
@@ -147,6 +160,32 @@ public class RustPlugin(
     }
 
     private fun registerCargoCommands() {
+        context.commands
+            .registerCommand("cargo.refresh") {
+                val project = selectedProject() ?: return@registerCommand "No Cargo project found"
+                check(saveBeforeLaunch()) { "Cargo import cancelled." }
+                val metadata = CargoMetadata.load(processExecutor, project.rootPath)
+                importWorkspace(metadata)
+                metadata.crates.joinToString("\n") { member ->
+                    "${member.name} (Rust ${member.edition})  " +
+                        member.targets.joinToString { "${it.kind.firstOrNull()} ${it.name}" }
+                }
+            }.also { context.subscriptions.add(it) }
+        register("cargo.add") { project, args ->
+            val spec = dependency(args, add = true) ?: return@register null
+            cargoRunner.add(project, spec.substringBefore('@'), version = spec.substringAfter('@', "").ifEmpty { null })
+        }
+        register("cargo.remove") { project, args ->
+            val name = dependency(args, add = false) ?: return@register null
+            cargoRunner.remove(project, name)
+        }
+        register("cargo.fetch") { project, _ -> cargoRunner.fetch(project) }
+        register("cargo.tree") { project, _ -> cargoRunner.tree(project) }
+        register(
+            "cargo.bench",
+        ) { project, args -> cargoRunner.bench(project, benchName = args.firstOrNull() as? String) }
+        register("cargo.update") { project, _ -> cargoRunner.update(project) }
+        register("cargo.fmtCheck") { project, _ -> cargoRunner.fmt(project, check = true) }
         register("cargo.build") { project, args ->
             val profile = if (args.firstOrNull() == "release") CargoProfile.RELEASE else CargoProfile.DEBUG
             cargoRunner.build(project, profile = profile)
@@ -164,18 +203,89 @@ public class RustPlugin(
         register("cargo.clean") { project, _ -> cargoRunner.clean(project) }
     }
 
+    private suspend fun dependency(
+        args: List<Any?>,
+        add: Boolean,
+    ): String? {
+        val options =
+            InputBoxOptions(
+                title = if (add) "Add Cargo dependency" else "Remove Cargo dependency",
+                prompt = if (add) "Crate name with an optional version" else "Dependency name in Cargo.toml",
+                placeHolder = if (add) "serde@1" else "serde",
+            )
+        val input =
+            (args.firstOrNull() as? String ?: context.notifications.showInputBox(options))?.trim() ?: return null
+        val valid = if (add) dependencySpec else dependencyName
+        require(valid.matches(input)) { "Enter a crate name${if (add) " or name@version" else ""}." }
+        return input
+    }
+
     private fun register(
         id: String,
-        run: suspend (CargoProject, List<Any?>) -> Result<Flow<CargoOutput>>,
+        run: suspend (CargoProject, List<Any?>) -> Result<Flow<CargoOutput>>?,
     ) {
         context.commands
             .registerCommand(id) { args ->
                 val project = selectedProject() ?: return@registerCommand "No Cargo project found"
-                run(project, args).fold(
-                    onSuccess = { it.toList().joinToString("\n", transform = ::formatCargoOutput) },
-                    onFailure = { "Command failed: ${it.message}" },
-                )
+                check(saveBeforeLaunch()) { "Cargo command cancelled." }
+                val output = StringBuilder()
+                if (id in compilerCommands) clearDiagnostics()
+                val events = run(project, args) ?: return@registerCommand "Cancelled"
+                events.getOrThrow().collect { event ->
+                    if (event is CargoOutput.Error || event is CargoOutput.Warning) {
+                        reportProblem(project.rootPath, event)
+                    }
+                    output.appendLine(formatCargoOutput(event))
+                    if (output.length > MAX_OUTPUT) output.delete(0, MAX_OUTPUT / 2)
+                }
+                output.toString().trimEnd()
             }.also { context.subscriptions.add(it) }
+    }
+
+    private suspend fun reportProblem(
+        directory: String,
+        event: CargoOutput,
+    ) {
+        val diagnostic =
+            when (event) {
+                is CargoOutput.Error -> {
+                    val point = event.range?.start ?: return
+                    RustDiagnostic(
+                        "error",
+                        event.code,
+                        event.message,
+                        event.file ?: return,
+                        point.line + 1,
+                        point.column + 1,
+                    )
+                }
+
+                is CargoOutput.Warning -> {
+                    val point = event.range?.start ?: return
+                    RustDiagnostic(
+                        "warning",
+                        event.code,
+                        event.message,
+                        event.file ?: return,
+                        point.line + 1,
+                        point.column + 1,
+                    )
+                }
+
+                else -> {
+                    return
+                }
+            }
+        val root = context.workspace.rootPath ?: return
+        val path =
+            withContext(Dispatchers.IO) {
+                val base = File(root).canonicalFile
+                generateSequence(File(directory).canonicalFile) { it.parentFile }
+                    .takeWhile { it.startsWith(base) }
+                    .map { it.resolve(diagnostic.path).canonicalFile }
+                    .firstOrNull { it.startsWith(base) && it.isFile }
+            }
+        if (path != null) reportDiagnostic(diagnostic.copy(path = path.path))
     }
 
     /**
@@ -349,8 +459,20 @@ public class RustPlugin(
     }
 
     public companion object {
+        private val dependencyName = Regex("[a-zA-Z0-9_][a-zA-Z0-9_-]*")
+        private val dependencySpec = Regex("${dependencyName.pattern}(@[a-zA-Z0-9.*^~+=<>,-]+)?")
+        private val compilerCommands = setOf("cargo.build", "cargo.check", "cargo.clippy", "cargo.run", "cargo.test")
+        private const val MAX_OUTPUT = 512 * 1024
         private val commands =
             listOf(
+                "cargo.refresh" to "Refresh Workspace Targets",
+                "cargo.add" to "Add Dependency",
+                "cargo.remove" to "Remove Dependency",
+                "cargo.fetch" to "Fetch Dependencies",
+                "cargo.tree" to "Show Dependency Tree",
+                "cargo.update" to "Update Dependencies",
+                "cargo.bench" to "Run Benchmarks",
+                "cargo.fmtCheck" to "Check Formatting",
                 "cargo.build" to "Build",
                 "cargo.run" to "Run",
                 "cargo.test" to "Test",
