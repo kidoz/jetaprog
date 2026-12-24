@@ -17,6 +17,7 @@ editing a small Kotlin file and checking the saved result.
 - [Run SQL and compare results](how-to/database-console.md)
 - [View images in editor tabs](how-to/view-images.md)
 - [Save scratches, notes and snippets](how-to/scratches-notes-snippets.md)
+- [Build, test and debug Rust with Cargo](how-to/rust-cargo.md)
 - [Choose a Python interpreter and run tests](../README.md#python-projects)
 - [Configure a .NET project for building and debugging](../README.md#net-and-c)
 - [Use C# and the .NET ecosystem](how-to/csharp-dotnet.md)
