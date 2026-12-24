@@ -33,7 +33,18 @@ class DotPrologPluginTest {
     @Test
     fun onlyDotPrologCommandsTriggerActivation() {
         val manifest = DotPrologPlugin.descriptor()
-        val ids = listOf("dotprolog.projects.list", "dotprolog.build", "dotprolog.run", "dotprolog.test")
+        val ids =
+            listOf("dotprolog.projects.list", "dotprolog.build", "dotprolog.run", "dotprolog.test") +
+                listOf(
+                    "dotprolog.restore",
+                    "dotprolog.publish",
+                    "dotprolog.runFile",
+                    "dotprolog.debugFile",
+                    "dotprolog.debugProject",
+                    "dotprolog.repl",
+                    "dotprolog.consult",
+                    "dotprolog.restartServer",
+                )
         assertEquals(ids, manifest.contributes.commands.map { it.command })
         assertEquals(ids.map { "onCommand:$it" }, manifest.activationEvents)
         assertEquals(
@@ -87,6 +98,11 @@ class DotPrologPluginTest {
                 workspace.value = solution.copy(startup = second)
                 assertEquals("ok", run(emptyList()))
                 assertEquals("ok", test(listOf("A.dplproj")))
+                workspace.value = solution.copy(startup = first, targets = listOf(first, second.copy(test = true)))
+                assertEquals("ok", test(emptyList()))
+                coVerify(exactly = 1) {
+                    runner.test(DotNetProject(rootPath = File(second.path).parent, projectPath = second.path))
+                }
                 workspace.value = solution.copy(targets = listOf(first))
                 assertEquals("Unknown DotProlog project: ${second.path}", run(listOf(second.path)))
                 assertEquals("A.dplproj: DotProlog.Sdk 1.0", list(emptyList()))
@@ -115,5 +131,6 @@ class DotPrologPluginTest {
         assertEquals("dotprolog", language.id)
         assertContains(language.extensions, ".pl")
         assertContains(language.extensions, ".dpli")
+        assertContains(language.extensions, ".dplmap")
     }
 }
