@@ -88,6 +88,8 @@ internal fun fileBadgeFor(
         LanguageId.HTML -> palette.fileIconMarkup to "<>"
         LanguageId.CSS -> palette.fileIconTypescript to "#"
         LanguageId.MARKDOWN -> palette.fileIconMarkdown to "Md"
+        LanguageId.TERRAFORM, LanguageId.TERRAFORM_VARS -> palette.fileIconGradle to "TF"
+        LanguageId.HCL -> palette.fileIconData to "H"
         LanguageId.YAML -> palette.fileIconMarkup to "Y"
         LanguageId.TOML -> palette.fileIconToml to "T"
         LanguageId.DOTENV -> palette.fileIconData to "E"

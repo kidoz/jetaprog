@@ -628,6 +628,10 @@ internal fun FileIconSamples() {
             "go.mod",
             "CMakeLists.txt",
             "data.json",
+            "pod.yaml",
+            "main.tf",
+            "dev.tfvars",
+            "config.hcl",
             ".gitignore",
             "README",
         )

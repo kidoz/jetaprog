@@ -53,6 +53,10 @@ class FileIconUiTest {
                 "query.sr.sql" to "SR",
                 "query.sql" to "SQL",
                 "build.gradle.kts" to "Gr",
+                "pod.yaml" to "Y",
+                "main.tf" to "TF",
+                "dev.auto.tfvars" to "TF",
+                ".terraform.lock.hcl" to "H",
                 "Dockerfile" to "D",
                 "ci/test.Dockerfile" to "D",
                 "GNUmakefile" to "M",
@@ -88,6 +92,8 @@ class FileIconUiTest {
                 }
             }
             onNodeWithText("lib.hpp").assertIsDisplayed()
+            onNodeWithText("main.tf").assertIsDisplayed()
+            onNodeWithText("config.hcl").assertIsDisplayed()
             onNodeWithTag("samples").saveUiArtifacts("file-icons-${if (dark) "dark" else "light"}")
         }
 }
