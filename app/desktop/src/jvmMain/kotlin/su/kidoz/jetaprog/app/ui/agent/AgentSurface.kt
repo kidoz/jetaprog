@@ -67,6 +67,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -96,6 +97,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -120,6 +122,7 @@ import su.kidoz.jetaprog.app.agent.formatImageByteSize
 import su.kidoz.jetaprog.app.agent.pickImageAttachmentFile
 import su.kidoz.jetaprog.app.agent.readClipboardImageAttachment
 import su.kidoz.jetaprog.app.agent.readImageAttachmentFile
+import su.kidoz.jetaprog.app.ui.ProjectUriHandler
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
@@ -951,7 +954,18 @@ private fun Conversation(
     dispatch: (AgentIntent) -> Unit,
     onAnnotateLine: (path: String, line: Int) -> Unit = { _, _ -> },
 ) {
-    RestoredConversationContent(state) { ConversationList(state, dispatch, onAnnotateLine) }
+    val handler = LocalUriHandler.current
+    val currentDispatch by rememberUpdatedState(dispatch)
+    val links =
+        remember(handler, state.workspacePath) {
+            val project = handler as? ProjectUriHandler ?: ProjectUriHandler(handler)
+            project.forAgent(state.workspacePath) { file, line ->
+                currentDispatch(AgentIntent.OpenFileLocation(file.path, line))
+            }
+        }
+    CompositionLocalProvider(LocalUriHandler provides links) {
+        RestoredConversationContent(state) { ConversationList(state, dispatch, onAnnotateLine) }
+    }
 }
 
 @Composable
