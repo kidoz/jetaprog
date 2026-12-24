@@ -2,6 +2,8 @@ package su.kidoz.jetaprog.editor.syntax
 
 import su.kidoz.jetaprog.editor.syntax.c.CLexer
 import su.kidoz.jetaprog.editor.syntax.cmake.CMakeLexer
+import su.kidoz.jetaprog.editor.syntax.config.HclLexer
+import su.kidoz.jetaprog.editor.syntax.config.YamlLexer
 import su.kidoz.jetaprog.editor.syntax.cpp.CppLexer
 import su.kidoz.jetaprog.editor.syntax.csharp.CSharpLexer
 import su.kidoz.jetaprog.editor.syntax.dockerfile.DockerfileLexer
@@ -31,6 +33,9 @@ import su.kidoz.jetaprog.editor.syntax.xml.XmlLexer
  * Registers every hand-written lexer bundled with the IDE into [LexerRegistry].
  */
 public object BuiltinLexers {
+    /** Shared HCL scanner for highlighting and native Terraform analysis. */
+    public val hcl: Lexer = HclLexer()
+
     /**
      * Registers all built-in lexers. Safe to call more than once.
      */
@@ -74,6 +79,8 @@ public object BuiltinLexers {
         LexerRegistry.register(JsonLexer())
         LexerRegistry.register(JsonLexer("slnf"))
         LexerRegistry.register(TomlLexer())
+        LexerRegistry.register(YamlLexer())
+        LexerRegistry.register(hcl)
         LexerRegistry.register(MarkdownLexer())
         LexerRegistry.register(PythonLexer())
         LexerRegistry.register(GitignoreLexer())

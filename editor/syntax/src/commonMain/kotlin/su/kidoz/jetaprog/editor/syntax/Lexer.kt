@@ -26,6 +26,10 @@ public data class LexerState(
     val makefile: MakefileState? = null,
     /** Dockerfile directives, continued instructions and pending here-documents. */
     val dockerfile: DockerfileState? = null,
+    /** YAML block scalar parent indentation and flow depth. */
+    val yamlBlock: Int? = null,
+    /** Template return points in HCL expressions. */
+    val hclTemplates: List<Int> = emptyList(),
 ) {
     public companion object {
         /** Initial lexer state. */

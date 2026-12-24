@@ -217,6 +217,25 @@ internal object BuiltinLanguageDefinitions {
                 id = LanguageId.YAML,
                 extensions = listOf("yaml", "yml"),
                 aliases = listOf("YAML"),
+                lexerId = "yaml",
+            ),
+            LanguageDefinition(
+                id = LanguageId.HCL,
+                extensions = listOf("hcl"),
+                aliases = listOf("HCL"),
+                lexerId = "hcl",
+            ),
+            LanguageDefinition(
+                id = LanguageId.TERRAFORM,
+                extensions = listOf("tf"),
+                aliases = listOf("Terraform"),
+                lexerId = "hcl",
+            ),
+            LanguageDefinition(
+                id = LanguageId.TERRAFORM_VARS,
+                extensions = listOf("tfvars"),
+                aliases = listOf("Terraform Variables"),
+                lexerId = "hcl",
             ),
             LanguageDefinition(
                 id = LanguageId.TOML,

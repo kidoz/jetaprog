@@ -68,6 +68,15 @@ public value class LanguageId(
         public val MARKDOWN: LanguageId = LanguageId("markdown")
         public val JSON: LanguageId = LanguageId("json")
         public val YAML: LanguageId = LanguageId("yaml")
+
+        /** Generic HashiCorp configuration. */
+        public val HCL: LanguageId = LanguageId("hcl")
+
+        /** Terraform module configuration. */
+        public val TERRAFORM: LanguageId = LanguageId("terraform")
+
+        /** Terraform input assignments. */
+        public val TERRAFORM_VARS: LanguageId = LanguageId("terraform-vars")
         public val TOML: LanguageId = LanguageId("toml")
         public val XML: LanguageId = LanguageId("xml")
         public val HTML: LanguageId = LanguageId("html")
@@ -114,6 +123,9 @@ public value class LanguageId(
                 "markdown" to "Markdown",
                 "json" to "JSON",
                 "yaml" to "YAML",
+                "hcl" to "HCL",
+                "terraform" to "Terraform",
+                "terraform-vars" to "Terraform Variables",
                 "toml" to "TOML",
                 "xml" to "XML",
                 "html" to "HTML",

@@ -7,6 +7,17 @@ import kotlin.test.assertNull
 
 class LanguageDefinitionRegistryTest {
     @Test
+    fun configurationDialectsKeepDistinctIdentities() {
+        assertEquals(LanguageId.TERRAFORM, LanguageDefinitionRegistry.detect("main.tf"))
+        assertEquals(LanguageId.TERRAFORM_VARS, LanguageDefinitionRegistry.detect("prod.auto.tfvars"))
+        assertEquals(LanguageId.HCL, LanguageDefinitionRegistry.detect(".terraform.lock.hcl"))
+        assertEquals(LanguageId.JSON, LanguageDefinitionRegistry.detect("main.tf.json"))
+        assertEquals(LanguageId.JSON, LanguageDefinitionRegistry.detect("vars.tfvars.json"))
+        assertEquals("yaml", LanguageDefinitionRegistry.lexerIdFor(LanguageId.YAML))
+        assertEquals("hcl", LanguageDefinitionRegistry.lexerIdFor(LanguageId.TERRAFORM_VARS))
+    }
+
+    @Test
     fun detectsLanguageByExtension() {
         assertEquals(LanguageId.KOTLIN, LanguageDefinitionRegistry.detect("Main.kt"))
         assertEquals(LanguageId.GO, LanguageDefinitionRegistry.detect("main.go"))
