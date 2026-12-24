@@ -76,7 +76,8 @@ public class MsBuildEvaluator(
                     framework?.let { add("-p:TargetFramework=$it") }
                     add("-getProperty:$PROPERTIES")
                     add(
-                        "-getItem:Compile,ProjectReference,PackageReference,PackageVersion,FrameworkReference,Reference",
+                        "-getItem:Compile,ProjectReference,PackageReference,PackageVersion" +
+                            ",FrameworkReference,Reference,PrologCompile,PrologContract,PrologMapping",
                     )
                     add("-getResultOutputFile:$result")
                 }
@@ -139,7 +140,7 @@ private class Evaluation(
         val sdk = if (properties.value("UsingMicrosoftNETSdkWeb").toBoolean()) "Microsoft.NET.Sdk.Web" else ""
         val policy = policy(project)
         val packages = packages(project, framework, policy)
-        val sources = items("Compile")
+        val sources = listOf("Compile", "PrologCompile", "PrologContract", "PrologMapping").flatMap(::items)
         val links =
             sources
                 .mapNotNull { item ->

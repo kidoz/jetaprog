@@ -107,7 +107,7 @@ internal actual fun passiveTargets(
     val parent = File(path).parentFile ?: File(".")
 
     fun fullPath(item: Element) = parent.resolve(item.getAttribute("Include").replace('\\', '/')).normalize().path
-    val sources = root.includes("Compile")
+    val sources = listOf("Compile", "PrologCompile", "PrologContract", "PrologMapping").flatMap { root.includes(it) }
     val links = sources.mapNotNull { item -> item.metadata("Link")?.let { fullPath(item) to it } }.toMap()
     val references = root.includes("ProjectReference").map(::fullPath)
     val frameworksUsed = root.includes("FrameworkReference").map { it.getAttribute("Include") }
@@ -119,7 +119,9 @@ internal actual fun passiveTargets(
             path = path,
             framework = framework,
             executable = isExecutable(value("OutputType"), sdk),
-            test = value("IsTestProject").toBoolean() || packages.any { it.id.equals("Microsoft.NET.Test.Sdk", true) },
+            test =
+                value("IsTestProject").toBoolean() || value("DotPrologTestProject").toBoolean() ||
+                    packages.any { it.id.equals("Microsoft.NET.Test.Sdk", true) },
             assembly = value("AssemblyName") ?: File(path).nameWithoutExtension,
             language =
                 value("LangVersion") ?: framework
