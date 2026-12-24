@@ -16,43 +16,40 @@ import kotlin.test.assertTrue
 
 class AgentDiscoveryTest {
     @Test
-    fun standaloneClaudeSupportsBundledAndInstalledCliWithoutNpx() {
-        val adapter = file("/tools", "claude-agent-acp")
-        val cli = file("/tools", "claude")
-        val files = mutableSetOf(adapter)
+    fun retiredAdapterOverridesCannotLaunchExternalToolsOrSwitchBackends() {
+        val bin = File("tools").absoluteFile
+        val files =
+            setOf("claude", "codex", "zcode", "claude-agent-acp", "zcode-acp-server", "node", "npx")
+                .map { bin.resolve(it).path }
+        val rows =
+            discoverAgentCatalog(
+                bin.path,
+                File.pathSeparator,
+                emptyList(),
+                files::contains,
+                zcodeBin = null,
+                claudeAdapter = "standalone",
+                codexAdapter = "npm",
+                zcodeAdapter = "bridge",
+            )
 
-        fun scan() = discoverAgentCatalog("/tools", ":", emptyList(), files::contains, null, "standalone", null).first()
-
-        assertEquals(listOf(adapter), scan().launch?.command)
-        assertTrue(scan().countsAsInstalled)
-        assertTrue(scan().launch!!.environment.isEmpty())
-        files.add(cli)
-        files.add(file("/tools", "npx"))
-        assertEquals(listOf(adapter), scan().launch?.command)
-        assertEquals(cli, scan().launch?.environment?.get("CLAUDE_CODE_EXECUTABLE"))
+        assertTrue(rows.installedLaunches().isEmpty())
+        assertTrue(rows.all { it.launch == null })
     }
 
     @Test
-    fun nativeAdapterSelectionIsDeterministicAndNeverDownloadsPackages() {
-        val files = mutableSetOf(file("/tools", "codex"), file("/tools", "claude"))
+    fun claudeAndCodexUseBuiltInAdaptersAndRejectNpmOverrides() {
+        val files = setOf(file("/tools", "codex"), file("/tools", "claude"))
 
         fun scan(
             claude: String?,
             codex: String?,
         ) = discoverAgentCatalog("/tools", ":", emptyList(), files::contains, null, claude, codex)
 
-        files.remove(file("/tools", "claude"))
-        files.add(file("/tools", "claude-agent-acp"))
-        assertNull(scan("text", null).first().launch)
-        assertNull(scan("native", null).first().launch)
-        files.remove(file("/tools", "claude-agent-acp"))
-        files.add(file("/tools", "claude"))
         val native = scan(null, null)[1].launch!!
         assertEquals("codex", native.id)
         assertEquals(AgentBackend.CODEX_APP_SERVER, native.backend)
         assertEquals(listOf(file("/tools", "codex")), native.command)
-        files.add(file("/tools", "npx"))
-        files.add(file("/tools", "claude-agent-acp"))
         assertEquals(AgentBackend.CLAUDE_NATIVE, scan("native", null).first().launch?.backend)
         val selected = scan("text", "native")
         assertEquals(AgentBackend.CLAUDE_TEXT, selected.first().launch?.backend)
@@ -80,8 +77,7 @@ class AgentDiscoveryTest {
     fun nativeClaudeIsFoundWhenTheDesktopPathOmitsTheUserBin() {
         val bin = File(System.getProperty("user.home"), ".local/bin").path
         val claude = file(bin, if (File.separatorChar == '\\') "claude.exe" else "claude")
-        val npx = file("/tools", "npx")
-        val files = setOf(claude, npx, file(bin, "kimi"))
+        val files = setOf(claude, file(bin, "kimi"))
         val rows = discoverAgentCatalog(path = "/tools", fileExists = files::contains, zcodeBin = null)
 
         val row = rows.first { it.id == "claude" }
@@ -97,7 +93,7 @@ class AgentDiscoveryTest {
     fun pathTakesPrecedenceOverTheUserBinForDiscoveryAndLaunch() {
         val bin = File(System.getProperty("user.home"), ".local/bin").path
         val cli = file("/tools", "claude")
-        val files = setOf(cli, file(bin, "claude"), file(bin, "npx"))
+        val files = setOf(cli, file(bin, "claude"))
         val launch = discoverInstalledAgents(path = "/tools", fileExists = files::contains, zcodeBin = null).single()
 
         assertEquals(listOf(cli), launch.command)
@@ -115,18 +111,18 @@ class AgentDiscoveryTest {
         val bin = createTempDirectory("agent-bin").toFile()
         try {
             val script = File(bin, "kimi")
-            script.writeText("#!/usr/bin/env test-agent-node\n")
+            script.writeText("#!/usr/bin/env test-interpreter\n")
             assertTrue(script.setExecutable(true))
-            val node = File(bin, "test-agent-node")
-            node.writeText("#!/bin/sh\necho ready\n")
-            assertTrue(node.setExecutable(true))
+            val interpreter = File(bin, "test-interpreter")
+            interpreter.writeText("#!/bin/sh\necho ready\n")
+            assertTrue(interpreter.setExecutable(true))
             val guiPath = "/usr/bin:/bin:/usr/sbin:/sbin"
             val program = script.absolutePath
             val config =
-                StdioAgentConfig(listOf(program, "acp"), environment = mapOf("CODEX_PATH" to "codex"))
+                StdioAgentConfig(listOf(program, "acp"), environment = mapOf("AGENT_MODE" to "test"))
                     .withAgentSearchPath(guiPath, listOf(bin.path, "/usr/bin"))
             assertEquals("$guiPath:${bin.path}", config.environment["PATH"])
-            assertEquals("codex", config.environment["CODEX_PATH"])
+            assertEquals("test", config.environment["AGENT_MODE"])
             assertEquals(listOf(script.absolutePath, "acp"), config.command)
             runBlocking {
                 val transport = StdioAcpTransport(config)
@@ -150,50 +146,39 @@ class AgentDiscoveryTest {
 
     @Test
     fun installedAgentsKeepTheRecipeOrderAndAbsolutePaths() {
+        val bin = File("provider tools").absolutePath
         val files =
             setOf(
-                file("/opt/bin", "npx"),
-                file("/opt/bin", "claude"),
-                file("/opt/bin", "codex"),
-                file("/opt/bin", "grok"),
-                file("/opt/bin", "kimi"),
-                file("/opt/bin", "node"),
-                File("/Applications/ZCode.app/Contents/Resources/config/provider/zcode-builtin.json").absolutePath,
-                "/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs",
+                file(bin, "claude"),
+                file(bin, "codex"),
+                file(bin, "grok"),
+                file(bin, "kimi"),
+                file(bin, "zcode"),
             )
+        val probes = mutableSetOf<String>()
         val found =
             discoverInstalledAgents(
-                path = "/opt/bin",
-                pathSeparator = ":",
+                path = bin,
+                pathSeparator = File.pathSeparator,
                 extraDirectories = listOf("/opt/homebrew/bin"),
-                fileExists = files::contains,
+                fileExists = { candidate ->
+                    probes.add(File(candidate).nameWithoutExtension)
+                    candidate in files
+                },
                 zcodeBin = null,
             )
 
+        val retired = setOf("npx", "node", "claude-agent-acp", "codex-acp", "zcode-acp-server")
+        assertEquals(emptySet(), probes.intersect(retired))
         assertEquals(listOf("claude", "codex", "grok", "kimi", "zcode"), found.map { it.id })
         assertEquals(AgentBackend.CLAUDE_NATIVE, found.first().backend)
         assertEquals(AgentBackend.CODEX_APP_SERVER, found[1].backend)
-        assertEquals(listOf(file("/opt/bin", "codex")), found[1].command)
-        assertEquals(listOf(file("/opt/bin", "grok"), "agent", "stdio"), found[2].command)
-        assertEquals(listOf(file("/opt/bin", "kimi"), "acp"), found[3].command)
+        assertEquals(listOf(file(bin, "codex")), found[1].command)
+        assertEquals(listOf(file(bin, "grok"), "agent", "stdio"), found[2].command)
+        assertEquals(listOf(file(bin, "kimi"), "acp"), found[3].command)
         assertEquals(AgentBackend.ZCODE_APP_SERVER, found[4].backend)
-        assertEquals(file("/opt/bin", "node"), found[4].command.first())
-        assertTrue(found[4].environment.getValue("ZCODE_BUILTIN_PROVIDER_CONFIG_FILE").endsWith("zcode-builtin.json"))
-    }
-
-    @Test
-    fun nativeClaudeDoesNotNeedNpx() {
-        val files = setOf(file("/opt/bin", "claude"), file("/opt/bin", "grok"))
-        val found =
-            discoverInstalledAgents(
-                path = "/opt/bin",
-                pathSeparator = ":",
-                extraDirectories = emptyList(),
-                fileExists = files::contains,
-                zcodeBin = null,
-            )
-
-        assertEquals(listOf("claude", "grok"), found.map { it.id })
+        assertEquals(listOf(file(bin, "zcode")), found[4].command)
+        assertTrue(found[4].environment.isEmpty())
     }
 
     @Test
@@ -216,38 +201,46 @@ class AgentDiscoveryTest {
 
     @Test
     fun explicitZCodePathsTakePriorityAndRequireMatchingRuntimeFiles() {
-        val custom = File("custom tools/zcode.cjs").absoluteFile
-        val node = file("/tools", "node")
-        val bridge = file("/tools", "zcode-acp-server")
-        val cli = file("/tools", "zcode")
-        val files = mutableSetOf(custom.path, bridge, cli)
+        val bin = File("tools").absolutePath
+        val executable = File("custom tools/zcode").absolutePath
+        val cli = file(bin, "zcode")
+        val files = setOf(executable, cli, "relative-cli")
 
         fun scan(
             path: String?,
             mode: String? = null,
-        ) = discoverAgentCatalog("/tools", ":", emptyList(), files::contains, path, zcodeAdapter = mode).last()
+        ) = zcodeCatalogEntry(path, mode, { name -> file(bin, name).takeIf(files::contains) }, files::contains)
+
         assertEquals(listOf(cli), scan(null).launch?.command)
         assertNull(scan("/missing").launch)
-        files.add("relative-cli")
         assertNull(scan("relative-cli").launch)
-        assertEquals(ZCODE_NODE_MISSING_DETAIL, scan(custom.path).detail)
-        files.add(node)
-        assertNull(scan(custom.path).launch)
-        files.add(custom.parentFile.resolve("provider/zcode-builtin.json").path)
-        assertEquals(listOf(node, custom.path), scan(custom.path).launch?.command)
-        assertEquals(listOf(bridge), scan(custom.path, "bridge").launch?.command)
+        assertEquals(listOf(executable), scan(executable).launch?.command)
+        assertNull(scan(executable, "desktop").launch)
+    }
+
+    @Test
+    fun standaloneZCodeScriptsAreDisabledEvenWhenNodeIsInstalled() {
+        val script = File("custom tools/zcode.cjs").absoluteFile
+        val files = setOf(script.path, script.parentFile.resolve("provider/zcode-builtin.json").path)
+        val row = zcodeCatalogEntry(script.path, null, { name -> file("/tools", name) }, files::contains)
+
+        assertNull(row.launch)
+        assertFalse(row.countsAsInstalled)
+        assertEquals(ZCODE_RUNTIME_MISSING_DETAIL, row.detail)
     }
 
     @Test
     fun aDesktopExecutableUsesItsSiblingCliAndProviderConfiguration() {
         val root = File("Program Files/ZCode").absoluteFile
-        val node = root.resolve("node.exe").path
+        val runtime = root.resolve("zcode.exe").path
+        val meta = root.resolve("resources/glm/.node-bundle-meta.json").path
         val bundle = root.resolve("resources/glm/zcode.cjs").path
         val config = root.resolve("resources/config/provider/zcode-builtin.json").path
-        val files = setOf(root.resolve("zcode.exe").path, node, bundle, config)
+        val files = setOf(runtime, meta, bundle, config)
         val rows = discoverAgentCatalog(root.path, File.pathSeparator, emptyList(), files::contains, null)
         val launch = requireNotNull(rows.last().launch)
-        assertEquals(listOf(node, bundle), launch.command)
+        assertEquals(listOf(runtime, bundle), launch.command)
+        assertEquals("1", launch.environment["ELECTRON_RUN_AS_NODE"])
         assertEquals(config, launch.environment["ZCODE_BUILTIN_PROVIDER_CONFIG_FILE"])
     }
 
@@ -346,13 +339,13 @@ class AgentDiscoveryTest {
         assertEquals("${file("/opt/bin", "grok")} agent stdio", rows[2].detail)
         assertTrue(rows[2].countsAsInstalled)
         assertEquals(KIMI_MISSING_DETAIL, rows[3].detail)
-        assertEquals(ZCODE_NODE_MISSING_DETAIL, rows[4].detail)
+        assertEquals(ZCODE_RUNTIME_MISSING_DETAIL, rows[4].detail)
         assertNull(rows[4].launch)
     }
 
     @Test
     fun aMissingClaudeRowIsDisabledEvenWithNpxInstalled() {
-        val files = setOf(file("/opt/bin", "npx"), file("/opt/bin", "codex"))
+        val files = setOf(file("/opt/bin", "npx"), file("/opt/bin", "claude-agent-acp"), file("/opt/bin", "codex"))
         val rows =
             discoverAgentCatalog(
                 path = "/opt/bin",

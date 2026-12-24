@@ -34,7 +34,7 @@ internal const val CODEX_MISSING_DETAIL = "codex was not found."
 internal const val GROK_MISSING_DETAIL = "grok was not found."
 internal const val KIMI_MISSING_DETAIL = "kimi was not found."
 internal const val ZCODE_APP_MISSING_DETAIL = "Install ZCode Desktop or set ZCODE_BIN to its CLI."
-internal const val ZCODE_NODE_MISSING_DETAIL = "Install ZCode Desktop or add Node.js to PATH for this script."
+internal const val ZCODE_RUNTIME_MISSING_DETAIL = "ZCode Desktop runtime not found. Check ZCODE_BIN."
 
 private val EXTRA_AGENT_DIRECTORIES =
     extraAgentDirectories(currentPlatform().type, System.getProperty("user.home"), System.getenv("APPDATA"))
@@ -71,7 +71,7 @@ public enum class AgentBackend {
  * @property id Stable id stored with the chat.
  * @property label Name shown on the agent chip.
  * @property command Program and arguments. Paths are absolute when discovery found them.
- * @property environment Variables for this process, such as the installed CLI the adapter should run.
+ * @property environment Variables for this process, such as the bundled ZCode provider configuration.
  * @property backend Protocol used to communicate with this executable.
  */
 public data class AgentLaunch(
@@ -191,7 +191,7 @@ internal fun discoverAgentCatalog(
     val grok = find("grok")
     val kimi = find("kimi")
     return listOf(
-        claudeCatalogEntry(claude, find("claude-agent-acp"), claudeAdapter),
+        claudeCatalogEntry(claude, claudeAdapter),
         if (codexAdapter.isNullOrBlank() || codexAdapter == "native") {
             embeddedEntry(CODEX_AGENT_ID, "Codex", codex, AgentBackend.CODEX_APP_SERVER, CODEX_MISSING_DETAIL)
         } else {
@@ -205,15 +205,8 @@ internal fun discoverAgentCatalog(
 
 private fun claudeCatalogEntry(
     claude: String?,
-    standalone: String?,
     preference: String?,
 ): AgentCatalogEntry {
-    if (preference == "standalone") {
-        if (standalone == null) return AgentCatalogEntry(CLAUDE_AGENT_ID, "Claude", "claude-agent-acp was not found.")
-        val env = claude?.let { mapOf("CLAUDE_CODE_EXECUTABLE" to it) }.orEmpty()
-        val launch = AgentLaunch(CLAUDE_AGENT_ID, "Claude", listOf(standalone), env)
-        return AgentCatalogEntry(launch.id, launch.label, standalone, launch, countsAsInstalled = true)
-    }
     val backend =
         when (preference) {
             null, "", "native" -> AgentBackend.CLAUDE_NATIVE

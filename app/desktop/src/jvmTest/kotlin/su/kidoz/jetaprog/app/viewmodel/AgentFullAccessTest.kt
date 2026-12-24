@@ -30,6 +30,7 @@ import su.kidoz.jetaprog.acp.protocol.ReadTextFileRequest
 import su.kidoz.jetaprog.acp.protocol.RequestPermissionRequest
 import su.kidoz.jetaprog.acp.protocol.ToolKind
 import su.kidoz.jetaprog.acp.protocol.WriteTextFileRequest
+import su.kidoz.jetaprog.app.agent.AgentBackend
 import su.kidoz.jetaprog.app.agent.AgentChoice
 import su.kidoz.jetaprog.app.agent.AgentLaunch
 import su.kidoz.jetaprog.app.agent.CODEX_AGENT_ID
@@ -279,7 +280,7 @@ class AgentFullAccessTest {
                     newSessionResult =
                         """{"sessionId":"s1","configOptions":[{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"agent","options":[{"value":"agent","name":"Auto review"},{"value":"agent-full-access","name":"Full access"}]},{"id":"collaboration_mode","name":"Collaboration mode","category":"collaboration_mode","type":"select","currentValue":"plan","options":[{"value":"default","name":"Default"},{"value":"plan","name":"Plan"}]}]}""",
                 )
-            val codex = AgentLaunch(id = CODEX_AGENT_ID, label = "Codex", command = listOf("codex-acp"))
+            val codex = AgentLaunch(CODEX_AGENT_ID, "Codex", listOf("codex"), backend = AgentBackend.CODEX_APP_SERVER)
             val viewModel =
                 AgentSessionViewModel(
                     projectPath = "/proj",
@@ -339,7 +340,7 @@ class AgentFullAccessTest {
                     newSessionResult =
                         """{"sessionId":"s1","configOptions":[{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"auto","options":[{"value":"auto","name":"Auto"},{"value":"agent-full-access","name":"Agent (full access)"}]}]}""",
                 )
-            val codex = AgentLaunch(id = CODEX_AGENT_ID, label = "Codex", command = listOf("codex-acp"))
+            val codex = AgentLaunch(CODEX_AGENT_ID, "Codex", listOf("codex"), backend = AgentBackend.CODEX_APP_SERVER)
             val viewModel =
                 AgentSessionViewModel(
                     projectPath = "/proj",

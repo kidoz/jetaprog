@@ -15,8 +15,8 @@ internal fun zcodeCatalogEntry(
 ): AgentCatalogEntry {
     fun missing(detail: String) = AgentCatalogEntry(ZCODE_AGENT_ID, "ZCode", detail)
     val desktopOnly = preference == "desktop"
-    if (!preference.isNullOrBlank() && preference !in setOf("native", "bridge", "desktop")) {
-        return missing("Unknown JETAPROG_ZCODE_ADAPTER.")
+    if (!preference.isNullOrBlank() && preference !in setOf("native", "desktop")) {
+        return missing("Unset JETAPROG_ZCODE_ADAPTER to use built-in ZCode.")
     }
     val cli =
         if (!explicitCli.isNullOrBlank()) {
@@ -31,19 +31,13 @@ internal fun zcodeCatalogEntry(
                 else -> path ?: installed
             } ?: return missing(ZCODE_APP_MISSING_DETAIL)
         }
-    if (preference == "bridge") {
-        val bridge = find("zcode-acp-server") ?: return missing("Unset JETAPROG_ZCODE_ADAPTER to use built-in ZCode.")
-        val launch = AgentLaunch(ZCODE_AGENT_ID, "ZCode", listOf(bridge), mapOf("ZCODE_BIN" to cli))
-        return AgentCatalogEntry(launch.id, launch.label, bridge, launch, countsAsInstalled = true)
-    }
     val entry = File(cli)
     val script = entry.extension.lowercase() in setOf("js", "cjs", "mjs")
-    val runtime = if (script) desktopRuntime(entry, exists) else null
-    if (desktopOnly && runtime == null) return missing("ZCode Desktop runtime not found. Check ZCODE_BIN.")
+    val runtime = desktopRuntime(entry, exists)
+    if (runtime == null && (desktopOnly || script)) return missing(ZCODE_RUNTIME_MISSING_DETAIL)
     val environment = mutableMapOf<String, String>()
     val command =
-        if (script) {
-            val executable = runtime ?: find("node") ?: return missing(ZCODE_NODE_MISSING_DETAIL)
+        if (runtime != null) {
             val directory = entry.absoluteFile.parentFile
             val config =
                 listOfNotNull(
@@ -52,8 +46,8 @@ internal fun zcodeCatalogEntry(
                 ).firstOrNull { exists(it.path) }
                     ?: return missing("ZCode provider configuration was not found beside the CLI.")
             environment[BUILTIN_CONFIG] = config.path
-            if (runtime != null) environment["ELECTRON_RUN_AS_NODE"] = "1"
-            listOf(executable, cli)
+            environment["ELECTRON_RUN_AS_NODE"] = "1"
+            listOf(runtime, cli)
         } else {
             listOf(cli)
         }

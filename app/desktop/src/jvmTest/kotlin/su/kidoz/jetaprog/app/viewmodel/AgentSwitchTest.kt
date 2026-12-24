@@ -29,7 +29,7 @@ import su.kidoz.jetaprog.app.agent.AgentLaunch
 import su.kidoz.jetaprog.app.agent.CLAUDE_MISSING_DETAIL
 import su.kidoz.jetaprog.app.agent.CODEX_MISSING_DETAIL
 import su.kidoz.jetaprog.app.agent.KIMI_MISSING_DETAIL
-import su.kidoz.jetaprog.app.agent.ZCODE_NODE_MISSING_DETAIL
+import su.kidoz.jetaprog.app.agent.ZCODE_RUNTIME_MISSING_DETAIL
 import su.kidoz.jetaprog.app.agent.projectUserData
 import su.kidoz.jetaprog.app.ui.agent.AgentConnection
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
@@ -631,7 +631,7 @@ class AgentSwitchTest {
             AgentCatalogEntry(
                 id = "zcode",
                 label = "ZCode",
-                detail = ZCODE_NODE_MISSING_DETAIL,
+                detail = ZCODE_RUNTIME_MISSING_DETAIL,
             ),
         )
 

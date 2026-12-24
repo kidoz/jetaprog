@@ -683,8 +683,8 @@ are willing to run.
 - Terminals, agents and plugins can execute commands independently. Review
   commands, environment variables and file locations before approving them.
   Project trust does not sandbox external programs.
-- The IDE launches pinned npm adapters from its own directory. The agent
-  session still uses the open project as its working directory.
+- JetaProg starts the selected provider in the open project directory.
+  The built-in ACP adapters run inside the IDE.
 - Enable mypy in your own analysis settings. The IDE ignores mypy enablement
   and arguments in the checkout. Its private settings are in `mypy.json`.
 - Agent permissions, conversation history and checkpoints live under the IDE user directory

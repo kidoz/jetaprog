@@ -4,9 +4,8 @@
 
 ### Added
 
-- Connect directly to Claude Code and Codex through built-in Kotlin ACP adapters
-  with streaming, tool approvals, model selection and session recovery. Installed
-  standalone Claude adapters and pinned npm alternatives remain available.
+- Connect to Claude Code, Codex and ZCode through built-in Kotlin ACP adapters
+  with streaming, tool approvals, model selection and session recovery.
   See [adapter setup](docs/how-to/acp-adapters.md).
 - Edit .NET projects, shared props, classic and XML solutions, and solution filters with
   syntax highlighting, inline checks, completion, hover help and navigation to referenced

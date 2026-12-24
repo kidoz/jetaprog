@@ -21,13 +21,15 @@ Versions checked include Claude Code 2.1.357, Codex CLI 0.180.0, Kimi Code
 
 ## Upgrading from external adapters
 
-Remove old `JETAPROG_CLAUDE_ADAPTER=npm` or `JETAPROG_CODEX_ADAPTER=npm`
-settings before starting JetaProg. These overrides disable the affected row
-until cleared. An installed `claude-agent-acp` no longer takes priority.
-To use it explicitly, set `JETAPROG_CLAUDE_ADAPTER=standalone`. For a legacy
-ZCode session that uses a bridge-specific ID, set `JETAPROG_ZCODE_ADAPTER=bridge`
-with `zcode-acp-server` already installed. Restart JetaProg after setting or
-clearing overrides. A missing provider leaves its saved transcript in History.
+Clear any of these retired settings and restart JetaProg. Each setting
+disables the corresponding agent until you clear it.
+
+- `JETAPROG_CLAUDE_ADAPTER=npm` or `JETAPROG_CLAUDE_ADAPTER=standalone`
+- `JETAPROG_CODEX_ADAPTER=npm`
+- `JETAPROG_ZCODE_ADAPTER=bridge`
+
+If a previous adapter used its own session IDs, the built-in adapter may
+be unable to resume a chat. You can still [continue from a saved transcript](#continue-from-a-saved-transcript).
 
 ## Kimi and Grok
 
@@ -71,12 +73,13 @@ Windows. These locations depend on the installer.
 
 | Setting | Effect |
 |---|---|
-| `ZCODE_BIN=/Applications/ZCode.app` | Use a particular app bundle. An absolute path to its executable, the CLI or `zcode.cjs` also works. |
+| `ZCODE_BIN=/Applications/ZCode.app` | Use a particular app bundle. You can also specify the absolute path to its executable, its bundled `zcode.cjs` or a separate `zcode` CLI executable. |
 | `JETAPROG_ZCODE_ADAPTER=desktop` | Require the Desktop runtime. |
 | `JETAPROG_ZCODE_ADAPTER=native` | Prefer the `zcode` command on `PATH` when `ZCODE_BIN` is unset. |
 
-Restart JetaProg after changing environment variables. A standalone JS entry
-needs Node.js and its matching provider configuration.
+If `ZCODE_BIN` points to a standalone JavaScript file, change it to the
+Desktop bundle or a CLI executable. Restart JetaProg after changing
+environment variables.
 
 ### When ZCode reports no models
 
