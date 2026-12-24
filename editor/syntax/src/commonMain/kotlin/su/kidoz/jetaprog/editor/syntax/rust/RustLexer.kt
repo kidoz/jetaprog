@@ -45,6 +45,8 @@ public class RustLexer : Lexer {
                 "Self",
                 "static",
                 "struct",
+                "union",
+                "gen",
                 "super",
                 "trait",
                 "true",
@@ -178,6 +180,8 @@ public class RustLexer : Lexer {
                 "$",
             )
 
+        val sortedOperators = OPERATORS.sortedByDescending { it.length }
+
         val BRACKETS = setOf('(', ')', '[', ']', '{', '}')
 
         val PUNCTUATION = setOf('.', ',', ';', ':')
@@ -261,11 +265,21 @@ public class RustLexer : Lexer {
                 consumeBlockComment(text, pos, line, state, baseOffset)
             }
 
+            text.startsWith("r#", pos) && text.getOrNull(pos + 2)?.let { it.isLetter() || it == '_' } == true -> {
+                val (_, next, size) = consumeIdentifier(text, pos + 2, line, baseOffset)
+                Triple(Token(TokenType.IDENTIFIER, baseOffset + pos, size + 2, line), next, size + 2)
+            }
+
             text.startsWith("r#", pos) || text.startsWith("r\"", pos) -> {
                 consumeRawString(text, pos, line, baseOffset)
             }
 
-            text.startsWith("b\"", pos) -> {
+            (char == 'b' || char == 'c') && (text.startsWith("r#", pos + 1) || text.startsWith("r\"", pos + 1)) -> {
+                val (token, next, size) = consumeRawString(text, pos + 1, line, baseOffset)
+                Triple(token.copy(start = baseOffset + pos, length = size + 1), next, size + 1)
+            }
+
+            text.startsWith("b\"", pos) || text.startsWith("c\"", pos) -> {
                 consumeByteString(text, pos, line, baseOffset)
             }
 
@@ -357,7 +371,7 @@ public class RustLexer : Lexer {
         baseOffset: Int,
     ): Triple<Token, LexerState, Int> {
         val isDoc = text.startsWith("/**", pos) || text.startsWith("/*!", pos)
-        var length = if (isDoc && !text.startsWith("/***", pos)) 3 else 2
+        var length = 2
         var depth = 1
 
         while (pos + length < text.length && depth > 0) {
@@ -546,7 +560,7 @@ public class RustLexer : Lexer {
     ): Triple<Token, LexerState, Int> {
         var length = 2
         if (pos + length < text.length && text[pos + length] == '\\') {
-            length += 2
+            length += minOf(2, text.length - pos - length)
         } else if (pos + length < text.length) {
             length++
         }
@@ -576,7 +590,7 @@ public class RustLexer : Lexer {
 
         var length = 1
         if (pos + length < text.length && text[pos + length] == '\\') {
-            length += 2
+            length += minOf(2, text.length - pos - length)
         } else if (pos + length < text.length) {
             length++
         }
@@ -670,7 +684,7 @@ public class RustLexer : Lexer {
             length = consumeDecimalNumber(text, pos)
         }
 
-        while ((pos + length < text.length) && (text[pos + length].isLetter() || text[pos + length] == '_')) {
+        while ((pos + length < text.length) && (text[pos + length].isLetterOrDigit() || text[pos + length] == '_')) {
             length++
         }
 
@@ -743,7 +757,7 @@ public class RustLexer : Lexer {
         state: LexerState,
         baseOffset: Int,
     ): Triple<Token, LexerState, Int> {
-        for (op in OPERATORS.sortedByDescending { it.length }) {
+        for (op in sortedOperators) {
             if (text.startsWith(op, pos)) {
                 return Triple(Token(TokenType.OPERATOR, baseOffset + pos, op.length, line), state, op.length)
             }
