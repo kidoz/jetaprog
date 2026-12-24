@@ -441,6 +441,9 @@ public class ProjectCreator(
         // Create directory structure
         createDirectory("$projectPath/src")
 
+        val rustVersion = config.sdkVersion.ifEmpty { "stable" }
+        val minor = rustVersion.removePrefix("1.").substringBefore('.').toIntOrNull()
+        val edition = if (minor != null && minor < 85) "2021" else "2024"
         // Cargo.toml
         writeFile(
             "$projectPath/Cargo.toml",
@@ -448,7 +451,7 @@ public class ProjectCreator(
             [package]
             name = "${config.name}"
             version = "0.1.0"
-            edition = "${if (config.sdkVersion.startsWith("1.83")) "2021" else "2024"}"
+            edition = "$edition"
             authors = []
             description = "A Rust project"
 
@@ -468,8 +471,7 @@ public class ProjectCreator(
             """.trimIndent(),
         )
 
-        // rust-toolchain.toml (optional, for specifying Rust version)
-        val rustVersion = config.sdkVersion.ifEmpty { "stable" }
+        // Keep Cargo and rust-analyzer on the toolchain selected in the wizard.
         writeFile(
             "$projectPath/rust-toolchain.toml",
             """
