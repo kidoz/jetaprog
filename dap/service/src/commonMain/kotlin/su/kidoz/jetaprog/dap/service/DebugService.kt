@@ -17,6 +17,7 @@ import su.kidoz.jetaprog.configuration.PYTHON_ENTRY_POINT
 import su.kidoz.jetaprog.configuration.RunConfiguration
 import su.kidoz.jetaprog.configuration.TomcatLocalSettings
 import su.kidoz.jetaprog.configuration.TomcatRemoteSettings
+import su.kidoz.jetaprog.configuration.execution.prepareCargoDebug
 import su.kidoz.jetaprog.configuration.launchEnvironment
 import su.kidoz.jetaprog.configuration.mavenLaunch
 import su.kidoz.jetaprog.dap.client.DapClient
@@ -101,6 +102,10 @@ public class DebugService(
         val settings = configuration.settings
         if (settings is ConfigurationSettings.Python && settings.attachPort != null) {
             return startPythonTcpAttach(configuration, settings)
+        }
+        if (settings is ConfigurationSettings.CargoRun || settings is ConfigurationSettings.CargoTest) {
+            val launch = processExecutor.prepareCargoDebug(settings, workspacePath).getOrElse { return Result.failure(it) }
+            return start(configuration, workspacePath, null, launch)
         }
         return start(configuration, workspacePath, null)
     }
@@ -218,6 +223,7 @@ public class DebugService(
         configuration: RunConfiguration,
         workspacePath: String,
         host: TestHost?,
+        cargoLaunch: ConfigurationSettings.Application? = null,
     ): Result<DebugSession> {
         check(!disposed) { "DebugService has been disposed" }
 
@@ -297,7 +303,8 @@ public class DebugService(
 
                     // Some adapters emit initialized early, others await configurationDone before responding.
                     if (host == null && attachPid == null) {
-                        val launchArgs = buildLaunchArgs(configuration, workspacePath).getOrThrow()
+                        val target = cargoLaunch?.let { configuration.copy(settings = it) } ?: configuration
+                        val launchArgs = buildLaunchArgs(target, workspacePath).getOrThrow()
                         client.launch(launchArgs, onSent = session::startEventListener).getOrThrow()
                     } else {
                         val args = AttachRequestArguments(processId = host?.pid ?: attachPid)
@@ -351,13 +358,6 @@ public class DebugService(
                 getPythonDebugAdapter(settings, workspacePath)
             }
 
-            is ConfigurationSettings.CargoRun,
-            is ConfigurationSettings.CargoBuild,
-            is ConfigurationSettings.CargoTest,
-            -> {
-                getRustDebugAdapter(workspacePath)
-            }
-
             is ConfigurationSettings.Gradle -> {
                 getJvmDebugAdapter(workspacePath)
             }
@@ -368,6 +368,8 @@ public class DebugService(
                 )
             }
 
+            is ConfigurationSettings.CargoRun,
+            is ConfigurationSettings.CargoTest,
             is ConfigurationSettings.Application,
             is ConfigurationSettings.CMakeBuild,
             is ConfigurationSettings.MesonRun,
@@ -434,12 +436,6 @@ public class DebugService(
             environment = settings.launchEnvironment(),
         )
 
-    private fun getRustDebugAdapter(workspacePath: String): DebugAdapterConfig =
-        DebugAdapterConfig(
-            command = listOf("codelldb", "--port", "0"),
-            workingDirectory = workspacePath,
-        )
-
     internal fun getDotNetDebugAdapter(
         settings: ConfigurationSettings.DotNetDebug,
         workspacePath: String,
@@ -485,13 +481,6 @@ public class DebugService(
                 "debugpy"
             }
 
-            is ConfigurationSettings.CargoRun,
-            is ConfigurationSettings.CargoBuild,
-            is ConfigurationSettings.CargoTest,
-            -> {
-                "codelldb"
-            }
-
             is ConfigurationSettings.DotNetDebug -> {
                 if (settings.dotPrologSource) "dotprolog" else "coreclr"
             }
@@ -500,6 +489,8 @@ public class DebugService(
                 "delve"
             }
 
+            is ConfigurationSettings.CargoRun,
+            is ConfigurationSettings.CargoTest,
             is ConfigurationSettings.Application,
             is ConfigurationSettings.CMakeBuild,
             is ConfigurationSettings.MesonRun,
@@ -545,18 +536,6 @@ public class DebugService(
 
             is ConfigurationSettings.Python -> {
                 Result.success(buildPythonLaunchArgs(settings, workspacePath))
-            }
-
-            is ConfigurationSettings.CargoRun -> {
-                Result.success(
-                    LaunchRequestArguments(
-                        program = "$workspacePath/target/debug/${configuration.name}",
-                        args = settings.programArguments,
-                        cwd = settings.workingDirectory ?: workspacePath,
-                        env = settings.environment,
-                        stopOnEntry = false,
-                    ),
-                )
             }
 
             is ConfigurationSettings.Application -> {
