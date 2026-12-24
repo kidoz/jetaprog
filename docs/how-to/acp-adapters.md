@@ -19,6 +19,21 @@ stdio and HTTP MCP settings, and support cancellation. They use the CLI's login.
 Versions checked include Claude Code 2.1.357, Codex CLI 0.180.0, Kimi Code
 2.10.2 and Grok 2.0.25. Available operations depend on the installed version.
 
+## Point the agent at a repository
+
+In a workspace with several repositories, type `@` in the Agent prompt to
+list the top-level folders and files. Type part of a name to filter the list.
+Click a folder or highlight it with the arrow keys and press Tab to open it.
+Choose **Attach this folder** to add it to the prompt, or **Parent folder**
+to go back up. You can also type a path such as `@services/billing/` directly.
+Enter accepts the highlighted choice. Escape closes the picker and keeps
+your typed text.
+
+The agent receives the checkout-relative directory path. Attaching a folder
+doesn't embed its contents, switch the working directory or limit which files
+the agent can access. For example, attach `services/billing/` and ask
+“Fix the failing tests in this repository.”
+
 ## Upgrading from external adapters
 
 Clear any of these retired settings and restart JetaProg. Each setting
