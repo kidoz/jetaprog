@@ -9,7 +9,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.common.Disposable
-import su.kidoz.jetaprog.configuration.CargoProfileType
+import su.kidoz.jetaprog.build.cargo.RustDiagnostics
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
 import su.kidoz.jetaprog.configuration.DockerBuildSettings
 import su.kidoz.jetaprog.configuration.DockerComposeSettings
@@ -205,6 +205,7 @@ public class ExecutionOrchestrator(
                 val processConfig =
                     buildProcessConfig(settings, workspacePath)
                         ?: return ExecutionResult.Failure("Unsupported configuration type")
+                if (processConfig.command.firstOrNull() == "cargo") onBuildStart("cargo")
                 executeProcessConfig(session, processConfig)
             }
         }
@@ -302,6 +303,7 @@ public class ExecutionOrchestrator(
             onSuccess = { process ->
                 activeProcesses[session.id] = process
                 val baseDir = processConfig.workingDirectory ?: ""
+                val rust = if (processConfig.command.firstOrNull() == "cargo") RustDiagnostics() else null
                 process.output.collect { output ->
                     if (session.isStopRequested) {
                         process.kill()
@@ -316,6 +318,15 @@ public class ExecutionOrchestrator(
 
                         is ProcessOutput.Stderr -> {
                             CompilerDiagnosticParser.parse(output.line, baseDir)?.let(onBuildDiagnostic)
+                            rust?.accept(output.line)?.let { diagnostic ->
+                                onBuildDiagnostic(
+                                    CompilerDiagnostic(
+                                        File(baseDir).resolve(diagnostic.path).normalize().absolutePath,
+                                        diagnostic.line, diagnostic.column, diagnostic.severity,
+                                        listOfNotNull(diagnostic.code, diagnostic.message).joinToString(" "),
+                                    ),
+                                )
+                            }
                             session.emitOutput(ExecutionOutput.Stderr(output.line))
                         }
 
@@ -363,13 +374,13 @@ public class ExecutionOrchestrator(
 
             is ConfigurationSettings.Uv -> buildUvConfig(settings, workspacePath)
 
-            is ConfigurationSettings.CargoBuild -> buildCargoBuildConfig(settings, workspacePath)
+            is ConfigurationSettings.CargoBuild -> settings.cargoProcess(workspacePath)
 
-            is ConfigurationSettings.CargoRun -> buildCargoRunConfig(settings, workspacePath)
+            is ConfigurationSettings.CargoRun -> settings.cargoProcess(workspacePath)
 
-            is ConfigurationSettings.CargoTest -> buildCargoTestConfig(settings, workspacePath)
+            is ConfigurationSettings.CargoTest -> settings.cargoProcess(workspacePath)
 
-            is ConfigurationSettings.CargoClippy -> buildCargoClippyConfig(settings, workspacePath)
+            is ConfigurationSettings.CargoClippy -> settings.cargoProcess(workspacePath)
 
             is ConfigurationSettings.Go -> buildGoConfig(settings, workspacePath)
 
@@ -567,106 +578,6 @@ public class ExecutionOrchestrator(
                     .split(" ")
                     .forEach { add(it) }
                 addAll(settings.arguments)
-            }
-
-        return ProcessConfig(
-            command = command,
-            workingDirectory = settings.workingDirectory ?: workspacePath,
-            environment = settings.environment,
-        )
-    }
-
-    private fun buildCargoBuildConfig(
-        settings: ConfigurationSettings.CargoBuild,
-        workspacePath: String,
-    ): ProcessConfig {
-        val command =
-            buildList {
-                add("cargo")
-                add("build")
-                if (settings.profile == CargoProfileType.RELEASE) add("--release")
-                settings.target?.let { add("--target=$it") }
-                if (settings.features.isNotEmpty()) add("--features=${settings.features.joinToString(",")}")
-                if (settings.allFeatures) add("--all-features")
-                if (settings.noDefaultFeatures) add("--no-default-features")
-                settings.packageName?.let { add("--package=$it") }
-            }
-
-        return ProcessConfig(
-            command = command,
-            workingDirectory = settings.workingDirectory ?: workspacePath,
-            environment = settings.environment,
-        )
-    }
-
-    private fun buildCargoRunConfig(
-        settings: ConfigurationSettings.CargoRun,
-        workspacePath: String,
-    ): ProcessConfig {
-        val command =
-            buildList {
-                add("cargo")
-                add("run")
-                if (settings.profile == CargoProfileType.RELEASE) add("--release")
-                settings.bin?.let { add("--bin=$it") }
-                settings.example?.let { add("--example=$it") }
-                if (settings.features.isNotEmpty()) add("--features=${settings.features.joinToString(",")}")
-                if (settings.programArguments.isNotEmpty()) {
-                    add("--")
-                    addAll(settings.programArguments)
-                }
-            }
-
-        return ProcessConfig(
-            command = command,
-            workingDirectory = settings.workingDirectory ?: workspacePath,
-            environment = settings.environment,
-        )
-    }
-
-    private fun buildCargoTestConfig(
-        settings: ConfigurationSettings.CargoTest,
-        workspacePath: String,
-    ): ProcessConfig {
-        val command =
-            buildList {
-                add("cargo")
-                add("test")
-                if (settings.profile == CargoProfileType.RELEASE) add("--release")
-                settings.packageName?.let { add("--package=$it") }
-                if (settings.lib) add("--lib")
-                if (settings.doc) add("--doc")
-                settings.testName?.let { add(it) }
-                if (settings.nocapture || settings.testArguments.isNotEmpty()) {
-                    add("--")
-                    if (settings.nocapture) add("--nocapture")
-                    addAll(settings.testArguments)
-                }
-            }
-
-        return ProcessConfig(
-            command = command,
-            workingDirectory = settings.workingDirectory ?: workspacePath,
-            environment = settings.environment,
-        )
-    }
-
-    private fun buildCargoClippyConfig(
-        settings: ConfigurationSettings.CargoClippy,
-        workspacePath: String,
-    ): ProcessConfig {
-        val command =
-            buildList {
-                add("cargo")
-                add("clippy")
-                if (settings.fix) add("--fix")
-                settings.packageName?.let { add("--package=$it") }
-                if (settings.allTargets) add("--all-targets")
-                if (settings.denyWarnings) {
-                    add("--")
-                    add("-D")
-                    add("warnings")
-                }
             }
 
         return ProcessConfig(
