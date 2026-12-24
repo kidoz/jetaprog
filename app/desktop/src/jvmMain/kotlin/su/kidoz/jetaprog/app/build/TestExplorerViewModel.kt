@@ -26,7 +26,7 @@ internal data class TestTarget(
 
 internal fun DotNetWorkspace.testTargets(): List<TestTarget> =
     targets
-        .filter { it.test && it.path.endsWith(".csproj", true) }
+        .filter { it.test && (it.path.endsWith(".csproj", true) || it.path.endsWith(".dplproj", true)) }
         .map { TestTarget(it.path, it.framework) }
         .distinct()
 

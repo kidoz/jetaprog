@@ -826,7 +826,10 @@ public class ExecutionOrchestrator(
             buildList {
                 add(host.cli)
                 add("test")
-                settings.targetPath?.let { add(it) }
+                settings.targetPath?.let {
+                    if (it.endsWith(".dplproj", true)) add("--project")
+                    add(it)
+                }
                 add("--configuration")
                 add(settings.configuration.value)
                 settings.targetFramework?.takeIf { it.isNotBlank() }?.let {

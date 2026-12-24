@@ -189,4 +189,66 @@ class DotNetTestClientTest {
             return file
         }
     }
+
+    @Test
+    fun dotPrologDetailedResultsKeepPredicateSelectorsAndFailureDetails() {
+        val output =
+            """
+            passed test_ok
+              from /tmp/Tests.dll (net10.0|arm64)
+            failed pricing:test_empty
+              missing price
+            Test run summary: Failed!
+              total: 2
+            """.trimIndent()
+        val tests = prologTestResults(output)
+        assertEquals(TestOutcome.PASSED, tests.first().outcome)
+        assertEquals(TestOutcome.FAILED, tests.last().outcome)
+        assertEquals(
+            "missing price",
+            tests
+                .last()
+                .cases
+                .single()
+                .details,
+        )
+        assertEquals(listOf("--filter-uid", "prolog:pricing:test_empty/0"), testFilter(listOf(tests.last()), true))
+        assertFailsWith<IllegalStateException> { prologTestResults(output.replace("total: 2", "total: 3")) }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "JETAPROG_DOTPROLOG_TESTS", matches = "1")
+    fun realPrologPredicatesAreIndividuallySelectable() =
+        runBlocking {
+            val root = Files.createTempDirectory("Prolog Tests ").toRealPath().toFile()
+            try {
+                root.resolve("global.json").writeText("""{"test":{"runner":"Microsoft.Testing.Platform"}}""")
+                root.resolve("tests.pl").writeText("test_ok :- true.\ntest_bad :- fail.\n")
+                val project = root.resolve("Tests.dplproj")
+                project.writeText(
+                    """
+                    <Project Sdk="Microsoft.NET.Sdk">
+                    <Sdk Name="DotProlog.Sdk" Version="0.16.1" />
+                    <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType>
+                    <DotPrologTestProject>true</DotPrologTestProject></PropertyGroup>
+                    <ItemGroup><PackageReference Include="DotProlog.Testing" Version="0.16.1" /></ItemGroup>
+                    </Project>
+                    """.trimIndent(),
+                )
+                val processes = JvmProcessExecutor()
+                val tools = DotNetToolchain()
+                val client = DotNetTestClient(processes, tools)
+                val model = MsBuildEvaluator(processes, tools).evaluate(DotNetWorkspace(entry = project.path))
+                val target = model.targets.single()
+                assertTrue(root.resolve("tests.pl").path in target.sources)
+                val tests = client.execute(project.path, target, DotNetTestRequest.Discover)
+                assertEquals(listOf("test_bad", "test_ok"), tests.map { it.name })
+                val all = client.execute(project.path, target, DotNetTestRequest.All)
+                assertEquals(listOf(TestOutcome.FAILED, TestOutcome.PASSED), all.map { it.outcome })
+                val selected = DotNetTestRequest.Selected(listOf(tests.last()))
+                assertEquals("test_ok", client.execute(project.path, target, selected).single().name)
+            } finally {
+                root.deleteRecursively()
+            }
+        }
 }

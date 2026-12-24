@@ -276,4 +276,12 @@ class TestExplorerViewModelTest {
                     .contains("Unknown.Passes"),
             )
         }
+
+    @Test
+    fun dotPrologTestProjectsAreSelectableAlongsideCSharp() {
+        val rules = suite.copy(path = "/repo/Rules.dplproj")
+        val model = workspace.copy(targets = listOf(app, suite, rules, rules, app.copy(path = "/repo/App.dplproj")))
+        val expected = listOf(TestTarget(suite.path, suite.framework), TestTarget(rules.path, rules.framework))
+        assertEquals(expected, model.testTargets())
+    }
 }

@@ -114,7 +114,7 @@ internal fun TestExplorer(
                 val message =
                     when {
                         workspace.loading -> "Syncing .NET…"
-                        workspace.entry == null -> "Open a C# project or solution."
+                        workspace.entry == null -> "Open a .NET project or solution."
                         workspace.problem != null -> workspace.problem.orEmpty()
                         !ready -> "Sync a trusted .NET workspace before discovering tests."
                         else -> "No test projects in the selected solution."

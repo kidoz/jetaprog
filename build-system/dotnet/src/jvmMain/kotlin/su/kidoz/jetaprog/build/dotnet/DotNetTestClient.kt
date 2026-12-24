@@ -27,7 +27,9 @@ public class DotNetTestClient(
     ): List<DotNetTest> =
         withContext(Dispatchers.IO) {
             val projectExt = target.path.substringAfterLast('.').lowercase()
-            require(target.test && projectExt in setOf("csproj", "vbproj", "fsproj")) { "Select a .NET test project." }
+            require(
+                target.test && projectExt in setOf("csproj", "vbproj", "fsproj", "dplproj"),
+            ) { "Select a .NET test project." }
             val root = File(entry).canonicalFile.parentFile
             val directory = Files.createTempDirectory("jetaprog-tests-").toRealPath().toFile()
             try {
@@ -75,6 +77,7 @@ public class DotNetTestClient(
     ): List<DotNetTest> {
         val structured = (target.sdkVersion?.substringBefore('.')?.toIntOrNull() ?: 0) >= JSON_DISCOVERY_SDK
         val debug = request is DotNetTestRequest.Selected && request.debug
+        val prolog = platform && target.path.endsWith(".dplproj", true)
         val args =
             buildList {
                 if (debug && platform) {
@@ -91,8 +94,13 @@ public class DotNetTestClient(
                     add("--list-tests")
                     if (structured) add("json")
                 } else {
-                    addAll(listOf("--results-directory", directory.path))
-                    if (platform) add("--report-trx") else addAll(listOf("--logger", "trx"))
+                    if (prolog) {
+                        // The DotProlog test template has no TRX reporter.
+                        addAll(listOf("--output", "Detailed"))
+                    } else {
+                        addAll(listOf("--results-directory", directory.path))
+                        if (platform) add("--report-trx") else addAll(listOf("--logger", "trx"))
+                    }
                     if (request is DotNetTestRequest.Selected) addAll(testFilter(request.tests, platform))
                 }
             }
@@ -106,8 +114,34 @@ public class DotNetTestClient(
             }
         if (request == DotNetTestRequest.Discover) {
             check(result.isSuccess) { result.errorText() }
-            return platformTests(result.stdout, structured)
+            val discovered = platformTests(result.stdout, structured)
+            if (!prolog || structured) return discovered
+            return discovered.map { it.copy(selector = prologSelector(it.name)) }
         }
+        val tests =
+            if (prolog) {
+                prologTestResults(result.stdout)
+            } else {
+                readReports(directory, platform, result)
+            }
+        val failureCode = if (platform) PLATFORM_TEST_FAILURE else VSTEST_FAILURE
+        check(result.isSuccess || (result.exitCode == failureCode && tests.any { it.outcome == TestOutcome.FAILED })) {
+            result.errorText()
+        }
+        if (request is DotNetTestRequest.Selected) {
+            val selected = request.tests.map { it.selector }.toSet()
+            check(tests.map { it.selector }.toSet() == selected) {
+                "The adapter returned a different set of tests. Discover tests again."
+            }
+        }
+        return tests
+    }
+
+    private fun readReports(
+        directory: File,
+        platform: Boolean,
+        result: ProcessResult,
+    ): List<DotNetTest> {
         val reports =
             Files.walk(directory.toPath()).use { paths ->
                 paths
@@ -118,21 +152,10 @@ public class DotNetTestClient(
                         ) && Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS)
                     }.toList()
             }
-        val tests = reports.flatMap { parseTestReport(Files.readString(it), platform) }
-        val failureCode = if (platform) PLATFORM_TEST_FAILURE else VSTEST_FAILURE
-        check(result.isSuccess || (result.exitCode == failureCode && tests.any { it.outcome == TestOutcome.FAILED })) {
-            result.errorText()
-        }
         check(reports.isNotEmpty()) {
             "No TRX report produced. Check the test adapter and TRX reporter.\n${result.errorText()}"
         }
-        if (request is DotNetTestRequest.Selected) {
-            val selected = request.tests.map { it.selector }.toSet()
-            check(tests.map { it.selector }.toSet() == selected) {
-                "The adapter returned a different set of tests. Discover tests again."
-            }
-        }
-        return tests
+        return reports.flatMap { parseTestReport(Files.readString(it), platform) }
     }
 
     private suspend fun invoke(

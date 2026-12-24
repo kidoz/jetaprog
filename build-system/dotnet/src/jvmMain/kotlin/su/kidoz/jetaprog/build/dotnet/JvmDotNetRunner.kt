@@ -83,7 +83,10 @@ public class JvmDotNetRunner(
     ): Result<Flow<DotNetOutput>> =
         runCommand(project.rootPath) {
             add("test")
-            project.targetPath?.let { add(it) }
+            project.targetPath?.let {
+                if (it.endsWith(".dplproj", true)) add("--project")
+                add(it)
+            }
             addConfiguration(configuration)
             filter?.let {
                 add("--filter")
