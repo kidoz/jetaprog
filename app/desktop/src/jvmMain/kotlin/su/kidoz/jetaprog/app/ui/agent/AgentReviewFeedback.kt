@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.LocalContentColor
@@ -39,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.agent.ReviewAnchor
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.panels.FileBadge
@@ -55,6 +58,9 @@ public data class ReviewComment(
     val lines: String,
     val text: String,
     val scope: ReviewScope,
+    val resolved: Boolean = false,
+    val anchor: ReviewAnchor? = null,
+    val needsRecheck: Boolean = false,
 )
 
 /** Renders a revision request as ordinary editable user text. */
@@ -62,17 +68,17 @@ internal fun reviewFeedbackPrompt(comments: List<ReviewComment>): String =
     buildString {
         append("Please revise the changes using this review feedback:\n")
         comments.forEachIndexed { index, comment ->
-            append("\n${index + 1}. ${comment.path}")
-            if (comment.lines.isNotBlank()) append(":${comment.lines}")
-            append(
-                if (comment.scope == ReviewScope.AGENT) {
-                    " (Agent changes)"
-                } else {
-                    " (Workspace changes; origin may be mixed)"
-                },
-            )
-            append("\n${comment.text.trim()}\n")
+            append("\n${index + 1}. ${comment.promptText()}\n")
         }
+    }
+
+internal fun ReviewComment.promptText(): String =
+    buildString {
+        append(path)
+        if (lines.isNotBlank()) append(":$lines")
+        append(if (scope == ReviewScope.AGENT) " (Agent changes)" else " (Workspace changes; origin may be mixed)")
+        if (scope == ReviewScope.WORKSPACE && anchor != null) append(" · ${anchor.side}")
+        append("\n${text.trim()}")
     }
 
 /** Accepts a one-based line or inclusive range; empty means the whole file. */
@@ -105,6 +111,7 @@ internal fun AgentReviewFeedback(
         lines = target.lines
         expanded = true
     }
+    val pending = state.pendingFeedback()
     val cardShape = RoundedCornerShape(Dimensions.cornerRadius.dp)
 
     CompositionLocalProvider(LocalContentColor provides colors.textPrimary) {
@@ -118,8 +125,23 @@ internal fun AgentReviewFeedback(
             verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         ) {
             DisclosureRow(
-                label = if (expanded) "Hide feedback" else "Review feedback (${state.reviewComments.size})",
-                summary = if (!expanded && state.reviewComments.isNotEmpty()) "Ready to preview" else null,
+                label =
+                    if (expanded) {
+                        "Hide feedback"
+                    } else {
+                        "Review feedback (${state.reviewComments.count {
+                            !it.resolved
+                        }})"
+                    },
+                summary =
+                    when {
+                        expanded -> null
+                        state.reviewComments.any { it.needsRecheck && !it.resolved } -> "Needs recheck"
+                        pending.isNotEmpty() -> "Ready to preview"
+                        state.reviewComments.any { !it.resolved } -> "In draft"
+                        state.reviewComments.isNotEmpty() -> "Resolved"
+                        else -> null
+                    },
                 expanded = expanded,
                 onToggle = { expanded = !expanded },
                 onClickLabel = "Show or hide review feedback",
@@ -127,7 +149,14 @@ internal fun AgentReviewFeedback(
             )
             if (expanded) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(
+                                max = Dimensions.popupCompletionMaxHeight.dp,
+                            ).verticalScroll(
+                                rememberScrollState(),
+                            ).padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
                     verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                 ) {
                     Text(
@@ -198,7 +227,7 @@ internal fun AgentReviewFeedback(
                         IntelliJButton(
                             "Preview in composer",
                             style = ButtonStyle.PRIMARY,
-                            enabled = state.reviewComments.isNotEmpty(),
+                            enabled = pending.isNotEmpty(),
                             onClick = { dispatch(AgentIntent.ComposeReviewFeedback) },
                         )
                     }
@@ -227,6 +256,44 @@ internal fun AgentReviewFeedback(
                                     fontWeight = FontWeight.Medium,
                                 )
                                 Text(item.text, color = colors.textPrimary, fontSize = 12.sp)
+                                val status =
+                                    when {
+                                        item.resolved -> "Resolved"
+                                        item.needsRecheck -> "Needs recheck"
+                                        item.inDraft(state.composerInput) -> "In draft"
+                                        else -> "Open"
+                                    }
+                                Text(
+                                    status + " · " + (item.anchor?.side ?: item.scope.name),
+                                    color = colors.textSecondary,
+                                )
+                                if (item.needsRecheck) {
+                                    item.anchor?.let { anchor ->
+                                        Text("Original lines ${anchor.lines}", color = colors.textSecondary)
+                                        Text(
+                                            anchor.context.joinToString("\n"),
+                                            color = colors.textPrimary,
+                                            fontFamily = JetaProgFonts.codeFont,
+                                        )
+                                    }
+                                    Text(
+                                        "Choose a file and new range above, then reattach.",
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
+                                    IntelliJButton(if (item.resolved) "Reopen" else "Resolve", onClick = {
+                                        dispatch(AgentIntent.ResolveNote(item.id, !item.resolved))
+                                    })
+                                    if (!item.resolved && item.scope == state.reviewScope && item.lines.isNotBlank()) {
+                                        IntelliJButton(
+                                            "Reattach",
+                                            enabled =
+                                                path in paths && lines.isNotBlank() && validReviewLines(lines),
+                                            onClick = { dispatch(AgentIntent.ReattachNote(item.id, path, lines)) },
+                                        )
+                                    }
+                                }
                             }
                             IconActionButton(
                                 icon = Icons.Default.Close,

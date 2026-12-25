@@ -23,6 +23,7 @@ import su.kidoz.jetaprog.app.agent.AgentSessionRecord
 import su.kidoz.jetaprog.app.agent.AgentTaskNavigation
 import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.AgentWorktreeLauncher
+import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.SessionRestoration
 import su.kidoz.jetaprog.app.ui.agent.Turn
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
@@ -61,6 +62,47 @@ class AgentSessionHostRestoreTest {
         Dispatchers.resetMain()
         directory.deleteRecursively()
     }
+
+    @Test
+    fun notesSurvivePreviewAndRestartWithoutSendingOrChangingAnotherCheckout() =
+        runTest {
+            val first = host(load = { Result.success(null) })
+            first.restore()
+            val main = first.main
+            main.dispatch(AgentIntent.AddReviewComment("A.kt", "", "Check EOF"))
+            advanceUntilIdle()
+            val note =
+                main.state.value.reviewComments
+                    .single()
+            main.dispatch(AgentIntent.ComposeReviewFeedback)
+            advanceUntilIdle()
+            assertTrue("Check EOF" in main.state.value.composerInput)
+            main.dispatch(AgentIntent.ResolveNote(note.id, true))
+            advanceUntilIdle()
+            first.attach(tree.copy(taskName = "Tests"), activate = false)
+            advanceUntilIdle()
+            assertSame(main, first.active.value)
+            assertTrue(
+                first.worktree.value!!
+                    .state.value.reviewComments
+                    .isEmpty(),
+            )
+            first.shutdown()
+            val second = host(load = { Result.success(null) })
+            second.restore()
+            advanceUntilIdle()
+            val restored = second.main.state.value
+            assertEquals(note.copy(resolved = true), restored.reviewComments.single())
+            assertTrue("Check EOF" in restored.composerInput)
+            second.main.dispatch(AgentIntent.ResolveNote(note.id, false))
+            advanceUntilIdle()
+            assertEquals(
+                note,
+                second.main.state.value.reviewComments
+                    .single(),
+            )
+            assertEquals(0, launches)
+        }
 
     @Test
     fun restorationSkipsKeptWorktreesUntilTheAgentWindowNeedsThem() =

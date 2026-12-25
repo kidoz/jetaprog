@@ -333,6 +333,16 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
                                     )
                             }
 
+                            is su.kidoz.jetaprog.app.ui.agent.AgentIntent.ResolveNote -> {
+                                galleryReview =
+                                    galleryReview.copy(
+                                        reviewComments =
+                                            galleryReview.reviewComments.map {
+                                                if (it.id == intent.id) it.copy(resolved = intent.resolved) else it
+                                            },
+                                    )
+                            }
+
                             is su.kidoz.jetaprog.app.ui.agent.AgentIntent.RemoveReviewComment -> {
                                 galleryReview =
                                     galleryReview.copy(

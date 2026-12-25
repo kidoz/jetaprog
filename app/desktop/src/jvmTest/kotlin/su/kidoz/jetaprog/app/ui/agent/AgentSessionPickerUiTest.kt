@@ -130,4 +130,25 @@ class AgentSessionPickerUiTest {
             assertEquals(AgentIntent.DraftCheckFix("record", "/repo", "turn", "tool", 4, true), intents.single())
         }
 
+    @Test
+    fun resolvedFeedbackCanBeReopened() =
+        runComposeUiTest {
+            val item = ReviewComment("n", "A.kt", "", "Handle EOF", ReviewScope.AGENT)
+            val state = mutableStateOf(AgentUiState(reviewComments = listOf(item)))
+            setContent {
+                JetaProgTheme {
+                    AgentReviewFeedback(state.value, listOf("A.kt"), { intent ->
+                        if (intent is AgentIntent.ResolveNote) {
+                            state.value =
+                                state.value.copy(reviewComments = listOf(item.copy(resolved = intent.resolved)))
+                        }
+                    })
+                }
+            }
+            onNodeWithText("Review feedback (1)").performClick()
+            onNodeWithText("Resolve").performScrollTo().performClick()
+            onNodeWithText("Reopen").performScrollTo().performClick()
+            onNodeWithText("Resolve").performScrollTo().assertIsDisplayed()
+            onRoot().saveUiArtifacts("review-checklist")
+        }
 }

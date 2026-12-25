@@ -217,9 +217,11 @@ import su.kidoz.jetaprog.app.ui.agent.WORKTREE_ALREADY_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.WORKTREE_OPENING_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.WORKTREE_UNAVAILABLE_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.WorkspaceReviewState
+import su.kidoz.jetaprog.app.ui.agent.attachNote
 import su.kidoz.jetaprog.app.ui.agent.bringableRelativePaths
 import su.kidoz.jetaprog.app.ui.agent.chipLabel
 import su.kidoz.jetaprog.app.ui.agent.commandExitCode
+import su.kidoz.jetaprog.app.ui.agent.composeFeedback
 import su.kidoz.jetaprog.app.ui.agent.draftCheckFix
 import su.kidoz.jetaprog.app.ui.agent.elapsedMillis
 import su.kidoz.jetaprog.app.ui.agent.goalCheckLabel
@@ -240,14 +242,15 @@ import su.kidoz.jetaprog.app.ui.agent.mentionQuery
 import su.kidoz.jetaprog.app.ui.agent.parseBringCommand
 import su.kidoz.jetaprog.app.ui.agent.parseGoalCommand
 import su.kidoz.jetaprog.app.ui.agent.parseReviewCommand
+import su.kidoz.jetaprog.app.ui.agent.parseReviewLineRange
 import su.kidoz.jetaprog.app.ui.agent.parseWorktreeCommand
 import su.kidoz.jetaprog.app.ui.agent.persistedGoal
 import su.kidoz.jetaprog.app.ui.agent.promptWithContext
 import su.kidoz.jetaprog.app.ui.agent.promptWithInstructions
+import su.kidoz.jetaprog.app.ui.agent.recheckNotes
 import su.kidoz.jetaprog.app.ui.agent.relativeCheckoutPath
 import su.kidoz.jetaprog.app.ui.agent.restoredGoal
 import su.kidoz.jetaprog.app.ui.agent.restoredGoalNotice
-import su.kidoz.jetaprog.app.ui.agent.reviewFeedbackPrompt
 import su.kidoz.jetaprog.app.ui.agent.reviewFiles
 import su.kidoz.jetaprog.app.ui.agent.sessionTitle
 import su.kidoz.jetaprog.app.ui.agent.summarizeSession
@@ -809,12 +812,14 @@ public class AgentSessionViewModel(
                         it.copy(
                             reviewComments =
                                 it.reviewComments +
-                                    ReviewComment(
-                                        UUID.randomUUID().toString(),
-                                        intent.path,
-                                        intent.lines,
-                                        intent.text.trim(),
-                                        it.reviewScope,
+                                    it.attachNote(
+                                        ReviewComment(
+                                            UUID.randomUUID().toString(),
+                                            intent.path,
+                                            intent.lines,
+                                            intent.text.trim(),
+                                            it.reviewScope,
+                                        ),
                                     ),
                         )
                     }
@@ -836,20 +841,43 @@ public class AgentSessionViewModel(
             }
 
             AgentIntent.ComposeReviewFeedback -> {
-                val comments = _state.value.reviewComments
-                if (comments.isNotEmpty()) {
-                    _state.update {
-                        it.copy(
-                            composerInput =
-                                listOf(it.composerInput, reviewFeedbackPrompt(comments))
-                                    .filter { text -> text.isNotBlank() }
-                                    .joinToString("\n\n"),
-                            reviewComments = emptyList(),
-                            reviewVisible = false,
-                        )
-                    }
-                    rememberDraft()
+                _state.update { it.composeFeedback() }
+                rememberDraft()
+            }
+
+            is AgentIntent.ResolveNote -> {
+                _state.update { state ->
+                    state.copy(
+                        reviewComments =
+                            state.reviewComments.map {
+                                if (it.id == intent.id) {
+                                    it.copy(resolved = intent.resolved)
+                                } else {
+                                    it
+                                }
+                            },
+                    )
                 }
+                rememberDraft()
+            }
+
+            is AgentIntent.ReattachNote -> {
+                _state.update { state ->
+                    state.copy(
+                        reviewComments =
+                            state.reviewComments.map { note ->
+                                if (note.id == intent.id && note.scope == state.reviewScope &&
+                                    parseReviewLineRange(intent.lines) != null
+                                ) {
+                                    val updated = state.attachNote(note.copy(path = intent.path, lines = intent.lines))
+                                    if (updated.needsRecheck) note.copy(needsRecheck = true) else updated
+                                } else {
+                                    note
+                                }
+                            },
+                    )
+                }
+                rememberDraft()
             }
 
             is AgentIntent.OpenDiff -> {
@@ -2436,6 +2464,7 @@ public class AgentSessionViewModel(
                 composerInput = if (clearComposer) "" else it.composerInput,
             )
         }
+        _state.update { it.recheckNotes(ReviewScope.AGENT) }
         if (_state.value.reviewScope == ReviewScope.WORKSPACE) refreshWorkspaceReview()
     }
 
@@ -2516,6 +2545,8 @@ public class AgentSessionViewModel(
                     ),
             )
         }
+        _state.update { it.recheckNotes(ReviewScope.WORKSPACE, path) }
+        rememberDraft()
     }
 
     private fun <T> unavailableWorkspaceReview(): Result<T> =
@@ -3329,7 +3360,15 @@ public class AgentSessionViewModel(
                 checkDrafts = state.checkDrafts.filter { it.heading in state.composerInput },
                 reviewComments =
                     state.reviewComments.map {
-                        AgentDraftReviewComment(it.id, it.path, it.lines, it.text, it.scope == ReviewScope.WORKSPACE)
+                        AgentDraftReviewComment(
+                            it.id,
+                            it.path,
+                            it.lines,
+                            it.text,
+                            it.scope == ReviewScope.WORKSPACE,
+                            it.resolved,
+                            it.anchor,
+                        )
                     },
                 selectionEnd =
                     state.composerSelection.takeIf { state.composerSelectionText == state.composerInput }?.end
@@ -3384,6 +3423,9 @@ public class AgentSessionViewModel(
                             it.lines,
                             it.text,
                             if (it.workspace) ReviewScope.WORKSPACE else ReviewScope.AGENT,
+                            resolved = it.resolved,
+                            anchor = it.anchor,
+                            needsRecheck = it.lines.isNotBlank(),
                         )
                     },
                 mentionFiles = emptyList(),
@@ -3994,7 +4036,19 @@ public class AgentSessionViewModel(
 
     /** Invalidates command evidence when an agent, editor, or external process changes the workspace. */
     public fun invalidateCheckEvidence() {
-        _state.update { it.copy(workspaceRevision = it.workspaceRevision + 1) }
+        _state.update { state ->
+            state.copy(
+                workspaceRevision = state.workspaceRevision + 1,
+                reviewComments =
+                    state.reviewComments.map {
+                        if (it.lines.isBlank()) {
+                            it
+                        } else {
+                            it.copy(needsRecheck = true)
+                        }
+                    },
+            )
+        }
     }
 
     /** Marks unsaved editor content that cannot have been checked by a disk-based command. */

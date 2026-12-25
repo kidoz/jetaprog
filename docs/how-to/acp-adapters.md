@@ -50,6 +50,18 @@ request** appends the command and available exit information to this session's
 draft. Review the text before sending. If the files have changed or a newer
 attempt has replaced the failure, use the latest result.
 
+### Keep a review checklist
+
+Open **Review feedback** in Review. Add a file or line comment and choose
+**Preview in composer**. The notes stay in the conversation. Resolve each
+one after checking the next revision or reopen it for another pass. Resolving
+a note leaves the file and its Keep or Revert decision unchanged.
+
+For a workspace note, open the file's refreshed diff to check its location.
+If the original lines are missing or ambiguous, the note shows **Needs recheck**.
+Select the file and enter the new line range above the note, then choose
+**Reattach**. Recheck any text already copied to the composer before sending.
+
 ## Choose a model
 
 1. Select an agent. Click **Connect** if shown, or resume a saved chat.

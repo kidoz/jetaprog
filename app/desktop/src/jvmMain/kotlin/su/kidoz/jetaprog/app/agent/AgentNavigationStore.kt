@@ -49,6 +49,16 @@ public data class AgentDraftReviewComment(
     val lines: String,
     val text: String,
     val workspace: Boolean = false,
+    val resolved: Boolean = false,
+    val anchor: ReviewAnchor? = null,
+)
+
+/** Original after-side text for rechecking a line note after another revision. */
+@Serializable
+public data class ReviewAnchor(
+    val side: String,
+    val lines: String,
+    val context: List<String>,
 )
 
 /** A durable reading position; message identity takes priority over its fallback index. */

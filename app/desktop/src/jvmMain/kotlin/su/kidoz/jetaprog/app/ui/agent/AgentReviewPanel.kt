@@ -513,7 +513,14 @@ private fun WorkspaceReview(
             }
             items(review.files, key = { it.path }) { file ->
                 val commentCount =
-                    state.reviewComments.count { sameReviewPath(it.path, file.path, state.workspacePath) }
+                    state.reviewComments.count {
+                        !it.resolved &&
+                            sameReviewPath(
+                                it.path,
+                                file.path,
+                                state.workspacePath,
+                            )
+                    }
                 WorkspaceFileRow(
                     file = file,
                     origin = workspaceChangeOrigin(file, review.preExistingPaths, agentPaths),
@@ -671,13 +678,17 @@ private fun WorkspacePreview(
     val annotatableLines = remember(parsedLines) { parsedLines.mapNotNull { it.newLine }.distinct().sorted() }
     val fileComments =
         remember(comments, path, workspacePath) {
-            comments.filter { sameReviewPath(it.path, path, workspacePath) }
+            comments.filter {
+                it.scope == ReviewScope.WORKSPACE && !it.resolved && !it.needsRecheck &&
+                    sameReviewPath(it.path, path, workspacePath)
+            }
         }
     val lineCommentCounts =
-        remember(fileComments) {
+        remember(fileComments, parsedLines) {
             buildMap<Int, Int> {
                 fileComments.forEach { item ->
-                    parseReviewLineRange(item.lines)?.forEach { lineNumber ->
+                    val range = parseReviewLineRange(item.lines)
+                    range?.takeIf { it.last - it.first < parsedLines.size }?.forEach { lineNumber ->
                         put(lineNumber, (get(lineNumber) ?: 0) + 1)
                     }
                 }
@@ -793,7 +804,7 @@ private fun WorkspacePreview(
                     anchorLine = null
                     endLine = null
                 },
-                showPreviewCta = comments.isNotEmpty(),
+                showPreviewCta = comments.any { !it.needsRecheck && !it.resolved },
                 onPreviewInComposer = { dispatch(AgentIntent.ComposeReviewFeedback) },
             )
         }

@@ -47,7 +47,15 @@ class AgentNavigationStoreTest {
                                     selectionEnd = 2,
                                     reviewComments =
                                         listOf(
-                                            AgentDraftReviewComment("r", "Reader.kt", "12-18", "Handle EOF", true),
+                                            AgentDraftReviewComment(
+                                                "r",
+                                                "Reader.kt",
+                                                "12",
+                                                "Handle EOF",
+                                                true,
+                                                resolved = true,
+                                                anchor = ReviewAnchor("Index", "12", listOf("return input")),
+                                            ),
                                         ),
                                 ),
                                 AgentConversationView("turn", 4, 27, false),

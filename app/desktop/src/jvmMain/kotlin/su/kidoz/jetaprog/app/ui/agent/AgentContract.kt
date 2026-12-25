@@ -851,7 +851,7 @@ public data class AgentUiState(
     val revealChecks: Boolean = false,
     /** Local command evidence referenced in the composer. */
     val checkDrafts: List<CheckDraft> = emptyList(),
-    /** Unsent review feedback for this conversation. */
+    /** Open and resolved notes for the current conversation. */
     val reviewComments: List<ReviewComment> = emptyList(),
     /** Which review source is currently selected. */
     val reviewScope: ReviewScope = ReviewScope.AGENT,
@@ -1511,7 +1511,20 @@ public sealed interface AgentIntent {
         val includeOutput: Boolean,
     ) : AgentIntent
 
-    /** Remove one unsent review comment. */
+    /** Change only the review checklist, leaving the diff and composer untouched. */
+    public data class ResolveNote(
+        val id: String,
+        val resolved: Boolean,
+    ) : AgentIntent
+
+    /** Bind a note to the newly selected file and after-side lines. */
+    public data class ReattachNote(
+        val id: String,
+        val path: String,
+        val lines: String,
+    ) : AgentIntent
+
+    /** Remove a review comment. */
     public data class RemoveReviewComment(
         val id: String,
     ) : AgentIntent
