@@ -4057,45 +4057,47 @@ internal fun MainToolbar(
                     val showBranch = maxWidth >= Dimensions.toolbarBranchWidth.dp + Dimensions.toolbarHistoryWidth.dp
                     val showActions = maxWidth >= Dimensions.toolbarGitActionsWidth.dp
                     SideEffect { onBranchSpaceChange(showBranch) }
+                    val showNavigation = maxWidth >= (Dimensions.compactActionSize * 2 + Spacing.xs).dp
                     Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.ChevronLeft,
-                            contentDescription = "Navigate back",
-                            tint =
-                                if (canGoBack) {
-                                    LocalIntelliJColors.current.iconDefault
-                                } else {
-                                    LocalIntelliJColors.current.textDisabled
-                                },
-                            modifier =
-                                Modifier
-                                    .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
-                                    .focusOutline()
-                                    .clickable(enabled = canGoBack, onClick = onNavigateBack)
-                                    .size(Dimensions.compactActionSize.dp)
-                                    .padding(Spacing.xs.dp),
-                        )
-                        Icon(
-                            imageVector = Icons.Filled.ChevronRight,
-                            contentDescription = "Navigate forward",
-                            tint =
-                                if (canGoForward) {
-                                    LocalIntelliJColors.current.iconDefault
-                                } else {
-                                    LocalIntelliJColors.current.textDisabled
-                                },
-                            modifier =
-                                Modifier
-                                    .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
-                                    .focusOutline()
-                                    .clickable(enabled = canGoForward, onClick = onNavigateForward)
-                                    .size(Dimensions.compactActionSize.dp)
-                                    .padding(Spacing.xs.dp),
-                        )
+                        if (showNavigation) {
+                            Icon(
+                                imageVector = Icons.Filled.ChevronLeft,
+                                contentDescription = "Navigate back",
+                                tint =
+                                    if (canGoBack) {
+                                        LocalIntelliJColors.current.iconDefault
+                                    } else {
+                                        LocalIntelliJColors.current.textDisabled
+                                    },
+                                modifier =
+                                    Modifier
+                                        .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
+                                        .focusOutline()
+                                        .clickable(enabled = canGoBack, onClick = onNavigateBack)
+                                        .size(Dimensions.compactActionSize.dp)
+                                        .padding(Spacing.xs.dp),
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.ChevronRight,
+                                contentDescription = "Navigate forward",
+                                tint =
+                                    if (canGoForward) {
+                                        LocalIntelliJColors.current.iconDefault
+                                    } else {
+                                        LocalIntelliJColors.current.textDisabled
+                                    },
+                                modifier =
+                                    Modifier
+                                        .clip(RoundedCornerShape(Dimensions.cornerRadius.dp))
+                                        .focusOutline()
+                                        .clickable(enabled = canGoForward, onClick = onNavigateForward)
+                                        .size(Dimensions.compactActionSize.dp)
+                                        .padding(Spacing.xs.dp),
+                            )
+                        }
                         if (!compact || (showBranch && !branchName.isNullOrBlank())) ToolbarDivider()
                         if (!compact) {
                             ToolbarChip(
