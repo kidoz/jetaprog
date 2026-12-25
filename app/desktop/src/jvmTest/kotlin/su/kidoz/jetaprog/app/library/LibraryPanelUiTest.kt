@@ -3,12 +3,14 @@ package su.kidoz.jetaprog.app.library
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.waitUntilExactlyOneExists
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.editor.syntax.BuiltinLexers
@@ -52,6 +54,7 @@ class LibraryPanelUiTest {
                 }
             }
             onNodeWithText("Preview").performClick()
+            waitUntilExactlyOneExists(hasText("Release"), 5_000)
             onNodeWithText("Release").assertIsDisplayed()
             onRoot().saveUiArtifacts("library-dark")
             onNodeWithText("Edit").performClick()

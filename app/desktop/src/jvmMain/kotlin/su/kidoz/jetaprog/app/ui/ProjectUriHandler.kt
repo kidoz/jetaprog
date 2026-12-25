@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.ui
 
 import androidx.compose.ui.platform.UriHandler
+import su.kidoz.jetaprog.app.image.isImageFile
 import java.io.File
 import java.net.URI
 
@@ -42,6 +43,16 @@ internal class ProjectUriHandler(
             else -> blocked()
         }
     }
+
+    /** Resolve passive preview images without opening a link or contacting an external host. */
+    fun previewImage(source: String): File? =
+        runCatching {
+            val uri = URI(source.replace(" ", "%20"))
+            if (uri.scheme != null || uri.rawAuthority != null) return null
+            val project = root?.toPath()?.toRealPath() ?: return null
+            val file = local(uri, uri.path)?.toPath()?.toRealPath() ?: return null
+            file.toFile().takeIf { file.startsWith(project) && isImageFile(it.name) }
+        }.getOrNull()
 
     private fun openLocal(uri: URI) {
         val path = uri.path ?: return blocked()

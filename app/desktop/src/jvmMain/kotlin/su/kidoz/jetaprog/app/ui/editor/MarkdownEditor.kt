@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.VerticalSplit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -176,10 +177,9 @@ public fun MarkdownEditor(
                                 .fillMaxHeight()
                                 .background(LocalIntelliJColors.current.background),
                     ) {
-                        MarkdownPreview(
-                            content = content,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        key(document) {
+                            MarkdownPreview(content = content, modifier = Modifier.fillMaxSize())
+                        }
                     }
                 }
             }
