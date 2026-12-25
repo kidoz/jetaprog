@@ -62,6 +62,8 @@ import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeymapManager
 import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
 import su.kidoz.jetaprog.app.keymap.ShortcutSequence
+import su.kidoz.jetaprog.app.mcp.MCP_STDIO_FLAG
+import su.kidoz.jetaprog.app.mcp.runMcpBridge
 import su.kidoz.jetaprog.app.ui.LocalSystemAttention
 import su.kidoz.jetaprog.app.ui.MainScreen
 import su.kidoz.jetaprog.app.ui.OpenProjectDialog
@@ -90,11 +92,16 @@ import kotlin.math.roundToInt
 /**
  * Main entry point for the JetaProg IDE desktop application.
  */
-public fun main(): Unit =
+public fun main(args: Array<String>) {
+    if (args.firstOrNull() == MCP_STDIO_FLAG) {
+        runMcpBridge(args.getOrNull(1) ?: ".")
+        return
+    }
     application {
         val windows = remember { ProjectWindows() }
         DesktopWindows(windows, onLastClose = ::exitApplication)
     }
+}
 
 @Composable
 internal fun DesktopWindows(
