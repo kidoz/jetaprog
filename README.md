@@ -154,10 +154,15 @@ A suffix like `:42:7` jumps to line 42, column 7. If an agent prints only a file
 use the same modified click to search the project. Choose a path if several files match.
 Ordinary clicks still reach interactive programs such as Codex.
 
-**Codex image previews** — Choose **Codex** from the arrow beside **+** to start a new session with
-inline previews. The profile appears when JetaProg finds the Codex executable on its terminal PATH.
-In an existing macOS or Linux shell, launch a new session with `TERM_PROGRAM=JetaProg-kitty-graphics codex`.
-JetaProg renders Codex's Kitty PNG previews; Sixel and other image protocols are not supported.
+**Codex** — Choose **Codex** from the arrow beside **+** when the executable is on the terminal PATH.
+The built-in profile passes `--no-daemon` so the session runs without the shared Codex background server.
+This keeps a new server from leaving JetaProg marked “Running in Background” in the macOS Dock after quit.
+Saved profiles keep their arguments. To update an existing Codex profile, add `--no-daemon` on its own
+line in **Shell arguments**. This option leaves any running server and its other sessions alone.
+
+From a regular shell, run `codex --no-daemon`. For inline image previews on macOS or Linux, run
+`TERM_PROGRAM=JetaProg-kitty-graphics codex --no-daemon`. The built-in profile enables Kitty PNG
+previews automatically. Sixel and other image protocols are unsupported.
 
 - Enter one argument per line. A path containing spaces needs no surrounding quotes.
 - Leave the starting directory blank for the project root, enter a relative or absolute path, or use `~` for home.

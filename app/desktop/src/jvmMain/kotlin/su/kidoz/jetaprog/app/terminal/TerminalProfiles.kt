@@ -49,6 +49,8 @@ internal fun codexTerminalProfile(environment: Map<String, String>): TerminalPro
         id = "codex",
         name = "Codex",
         executable = executable.path,
+        // A shared server can outlive the terminal and keep JetaProg in the macOS Dock.
+        arguments = "--no-daemon",
         environment = "TERM_PROGRAM=JetaProg-kitty-graphics",
     )
 }

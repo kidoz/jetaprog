@@ -26,7 +26,7 @@ class TerminalProfilesTest {
     }
 
     @Test
-    fun codexProfileAdvertisesGraphicsOnlyForTheDetectedExecutable() {
+    fun detectedCodexProfileEnablesGraphicsAndSkipsTheSharedDaemon() {
         val dir = Files.createTempDirectory("terminal profile").toFile()
         val name = if (TerminalProcessConfiguration.isWindows()) "codex.exe" else "codex"
         val file = File(dir, name)
@@ -37,10 +37,11 @@ class TerminalProfilesTest {
             file.setExecutable(true)
             val profile = checkNotNull(codexTerminalProfile(environment))
             assertEquals(file.path, profile.executable)
+            assertEquals("--no-daemon", profile.arguments)
             val launch = TerminalProcessConfiguration.environment(environment, overrides = profile.environment)
             assertEquals("JetaProg-kitty-graphics", launch["TERM_PROGRAM"])
             assertEquals("JetaProg", TerminalProcessConfiguration.environment(environment)["TERM_PROGRAM"])
-            val custom = profile.copy(environment = "TERM_PROGRAM=custom")
+            val custom = profile.copy(arguments = "--no-alt-screen", environment = "TERM_PROGRAM=custom")
             val profiles = TerminalSettings().withProfile(custom).availableProfiles(listOf(profile))
             assertEquals(custom, profiles.single { it.id == profile.id })
         } finally {
