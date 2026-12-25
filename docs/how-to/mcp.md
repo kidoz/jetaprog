@@ -34,6 +34,42 @@ for the enabled catalog. Modern discovery, lists and resource reads return
 Use `server/discover` for modern health checks. The IDE's connection test
 uses the legacy ping.
 
+## Set up the project's `.mcp.json`
+
+After the embedded server starts, JetaProg checks `.mcp.json` in the
+project root. Choose **Create** for a missing file, **Add** for a missing
+`jetaprog` entry or **Update** for a stale connection. **Not now** leaves
+the file alone. The check runs again when you reopen the project or
+restart the server. It never starts commands from the file.
+
+- **stdio** is the recommended option for local clients such as
+  [Claude Code](https://code.claude.com/docs/en/mcp). Start the client
+  in the project root and approve the JetaProg executable when prompted.
+  The client launches the packaged IDE with `--mcp-stdio` in the background.
+  Keep the project open in the IDE. The bridge reads the current address
+  and token from private storage for each request. After a restart, retry
+  interrupted requests and reopen subscriptions. The executable path is
+  specific to your machine.
+- **HTTP** is available even when JetaProg runs from Gradle without a
+  packaged launcher. Use a client that expands `Bearer ${JETA_TOKEN}` in
+  HTTP headers. Set `JETA_TOKEN` in that client's environment to the token
+  from the private file shown under **Settings → Tools → MCP Servers**.
+  Refresh the variable after reopening the project. If the port changes,
+  accept the update and reload the client.
+
+Both options preserve other servers and tool filters. Changing transports
+replaces connection fields, including old headers and command arguments.
+The IDE reformats the JSON on save. It skips malformed files, duplicate
+keys, symbolic links and files over 256 KiB. If the file changes while
+the prompt is open, review the edits and reopen the project to check again.
+
+[Codex](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) uses
+`.codex/config.toml` in a trusted project. To use the bridge there,
+set `command` to the absolute JetaProg executable path from the stdio
+entry and `args = ["--mcp-stdio"]` under `[mcp_servers.jetaprog]`.
+For clients that launch in a different directory, pass the absolute
+project root as the second argument. Verify the target with `project_info`.
+
 ## Connect a local coding agent
 
 Use the client running on the same machine as the IDE. If JetaProg already
@@ -41,7 +77,7 @@ sent its server to the agent over ACP, check the agent's tool list before
 adding another entry. A remote runner's loopback address points to that
 runner.
 
-For a separate client, open the private file shown in **Settings → Tools**.
+For a direct HTTP connection, open the private file shown in **Settings → Tools**.
 The entry under `mcpServers.jetaprog` contains the current URL and
 `Authorization` header. Keep both together for the same project. Avoid
 putting a token in a shell command, a shared config or a chat message.
