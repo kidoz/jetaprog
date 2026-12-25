@@ -2965,8 +2965,8 @@ private fun FullAccessConfirmDialog(
                 Spacer(Modifier.height(Spacing.sm.dp))
                 Text(
                     text =
-                        "All agent tool calls (file reads, edits, shell commands, web/MCP tools) and " +
-                            "IDE MCP actions will run without prompting for this session. Supported agents " +
+                        "Tools and IDE MCP actions run without asking until you turn this off or close the project. " +
+                            "This includes file reads, edits, shell commands and web requests. Supported agents " +
                             "are also switched to their native full-access mode while enabled.",
                     color = colors.textSecondary,
                     fontSize = 13.sp,
@@ -2975,7 +2975,7 @@ private fun FullAccessConfirmDialog(
                 Text(
                     text =
                         "Unsaved editor protection, workspace file guards, Plan mode, and agent questions " +
-                            "remain active. Full access resets when the project closes.",
+                            "remain active.",
                     color = colors.textMuted,
                     fontSize = 12.sp,
                 )
