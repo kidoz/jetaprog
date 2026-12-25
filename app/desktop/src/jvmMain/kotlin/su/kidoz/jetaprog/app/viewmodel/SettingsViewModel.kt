@@ -50,12 +50,12 @@ public class SettingsViewModel(
                 handleShow()
             }
 
-            SettingsIntent.ShowTerminal -> {
+            SettingsIntent.ShowTerminal, SettingsIntent.ShowMcp -> {
                 updateState {
                     copy(
                         isVisible = true,
                         selectedCategory = SettingsCategory.TOOLS,
-                        selectedSubItem = "Terminal",
+                        selectedSubItem = if (intent == SettingsIntent.ShowMcp) "MCP Servers" else "Terminal",
                         searchQuery = "",
                     )
                 }

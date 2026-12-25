@@ -26,10 +26,14 @@ import su.kidoz.jetaprog.app.mcp.McpApprovalRequests
 import su.kidoz.jetaprog.app.mcp.McpEditHistory
 import su.kidoz.jetaprog.app.mcp.McpSensitiveAction
 import su.kidoz.jetaprog.app.mcp.registerIdeTools
+import su.kidoz.jetaprog.app.notification.Notification
+import su.kidoz.jetaprog.app.notification.NotificationAction
 import su.kidoz.jetaprog.app.notification.NotificationCenter
+import su.kidoz.jetaprog.app.notification.NotificationSeverity
 import su.kidoz.jetaprog.app.plugin.PluginDialogRequests
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.dialogs.filepicker.FilePickerViewModel
+import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.app.ui.welcome.ProjectOpening
 import su.kidoz.jetaprog.app.ui.welcome.ProjectOpeningStage
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeIntent
@@ -346,7 +350,19 @@ public class JetaProgApplication(
                             reason.message
                         }
                     val title = if (server.running) "MCP client config unavailable" else "MCP integration unavailable"
-                    notificationCenter.warning(title = title, message = message)
+                    notificationCenter.push(
+                        Notification(
+                            severity = NotificationSeverity.WARNING,
+                            title = title,
+                            message = message,
+                            actions =
+                                listOf(
+                                    NotificationAction("MCP settings") {
+                                        settingsViewModel.dispatch(SettingsIntent.ShowMcp)
+                                    },
+                                ),
+                        ),
+                    )
                 }
                 _session.value = newSession
                 checkProjectMcp(newSession)

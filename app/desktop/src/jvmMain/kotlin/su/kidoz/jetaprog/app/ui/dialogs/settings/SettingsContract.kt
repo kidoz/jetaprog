@@ -181,6 +181,9 @@ public sealed interface SettingsIntent : Intent {
 
     public data object ShowTerminal : SettingsIntent
 
+    /** Open the Tools page containing the embedded server status and retry action. */
+    public data object ShowMcp : SettingsIntent
+
     public data class SetTerminal(
         val settings: TerminalSettings,
     ) : SettingsIntent
