@@ -21,6 +21,8 @@ public data class AgentCheckoutState(
     val worktrees: List<AgentWorktree> = emptyList(),
     /** Path of the active linked checkout, or null when main is active. */
     val activeWorktreePath: String? = null,
+    /** Local labels for kept folders. They never authorize opening a checkout. */
+    val keptTaskNames: Map<String, String> = emptyMap(),
 ) {
     /** All linked worktrees, combining [worktrees] and legacy [worktree] without duplicates. */
     public fun allWorktrees(): List<AgentWorktree> = (worktrees + listOfNotNull(worktree)).distinctBy { it.path }
@@ -57,7 +59,7 @@ internal class AgentCheckoutStore(
                 ) { "Saved checkout tabs belong to another project location." }
                 val candidates = saved.state.allWorktrees()
                 if (candidates.isEmpty()) {
-                    Result.success(AgentCheckoutState())
+                    Result.success(AgentCheckoutState(keptTaskNames = saved.state.keptTaskNames))
                 } else {
                     val validated = mutableListOf<AgentWorktree>()
                     var repository: CheckoutRepository? = null
@@ -89,6 +91,7 @@ internal class AgentCheckoutStore(
                             worktreeActive = activePath != null && activePath == validated.firstOrNull()?.path,
                             worktrees = validated,
                             activeWorktreePath = activePath,
+                            keptTaskNames = saved.state.keptTaskNames,
                         ),
                     )
                 }
@@ -165,7 +168,7 @@ internal class AgentCheckoutStore(
         check(repository.common == commonDirectory(target)) { "Saved worktree now belongs to another repository." }
         val branch =
             fields.firstOrNull { it.startsWith("branch ") }?.removePrefix("branch refs/heads/") ?: "detached HEAD"
-        return AgentWorktree(target, branch)
+        return tree.copy(path = target, branch = branch)
     }
 
     private suspend fun git(

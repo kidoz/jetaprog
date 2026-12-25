@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
@@ -89,6 +90,8 @@ public data class AgentCheckoutSummary(
     val activitySummary: String? = null,
     /** Whether the session holds something the user has not seen yet, which highlights its tab. */
     val unseen: Boolean = false,
+    /** Optional local worktree label. */
+    val taskName: String? = null,
 ) {
     /** Whether the user has an approval, question, or failure waiting in this checkout. */
     public val needsAttention: Boolean
@@ -201,6 +204,8 @@ public data class AgentWorkspaceSwitcherActions(
     val onCloseWorktree: ((String) -> Unit)? = null,
     val onCycleSession: ((Boolean) -> Unit)? = null,
     val sessionShortcuts: AgentSessionShortcutHints? = null,
+    /** Create immediately from HEAD. */
+    val onQuickCreate: (() -> Unit)? = null,
     val onReopenWorktree: ((String) -> Unit)? = null,
 )
 
@@ -214,6 +219,7 @@ public fun checkoutSummary(
     state: AgentUiState,
     active: Boolean,
     branch: String? = null,
+    taskName: String? = null,
     unseen: Boolean = false,
 ): AgentCheckoutSummary {
     val attention = agentAttention(state.turns, state.isStreaming, state.error, state.interrupted)
@@ -262,6 +268,7 @@ public fun checkoutSummary(
         waitingForInput = waitingForInput,
         isRunning = state.isStreaming,
         activitySummary = activitySummary,
+        taskName = taskName,
         unseen = unseen,
     )
 }
@@ -416,7 +423,9 @@ private fun CheckoutSwitcherCard(
                 modifier = Modifier.size(Dimensions.iconSm.dp),
             )
             Text(
-                text = summary.label,
+                text = summary.taskName ?: summary.label,
+                modifier = Modifier.widthIn(max = Dimensions.searchEverywhereWidth.dp),
+                overflow = TextOverflow.Ellipsis,
                 color = colors.textPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,

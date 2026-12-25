@@ -147,6 +147,65 @@ class AgentCheckoutStoreTest {
             assertTrue(store.load().isFailure)
         }
 
+    @Test
+    fun namedWorktreeUsesThePreviewedCommitAndRestoresItsLabel() =
+        runTest {
+            initializePair()
+            val launcher = GitAgentWorktreeLauncher(executor, JvmFileSystem()) { "testtask" }
+            main.resolve("after.txt").writeText("main only")
+            git(main, "add", "after.txt")
+            git(
+                main,
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=t@example.org",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "later",
+            )
+            val plan = launcher.prepare(main.path).getOrThrow()
+            val tree = launcher.createNamed(main.path, plan, "refs/heads/task", "  Tax rules  ").getOrThrow()
+            assertEquals("Tax rules", tree.taskName)
+            assertEquals("jetaprog/testtask", tree.branch)
+            assertFalse(File(tree.path, "after.txt").exists())
+            store.save(AgentCheckoutState(worktrees = listOf(tree)))
+            assertEquals(
+                tree,
+                store
+                    .load()
+                    .getOrThrow()
+                    ?.allWorktrees()
+                    ?.single(),
+            )
+        }
+
+    @Test
+    fun movingBaseRefInvalidatesPreviewBeforeCreation() =
+        runTest {
+            initializePair()
+            val launcher = GitAgentWorktreeLauncher(executor, JvmFileSystem())
+            val plan = launcher.prepare(main.path).getOrThrow()
+            git(
+                main,
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=t@example.org",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "advance",
+            )
+            assertTrue(launcher.createNamed(main.path, plan, "HEAD", "New task").isFailure)
+            assertFalse(File(plan.tree.path).exists())
+            assertTrue(launcher.createNamed(main.path, plan, "refs/remotes/origin/main", "other").isFailure)
+        }
+
     private suspend fun initializePair() {
         git(main, "init", "-b", "main")
         git(

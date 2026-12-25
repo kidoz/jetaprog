@@ -19,6 +19,18 @@ stdio and HTTP MCP settings, and support cancellation. They use the CLI's login.
 Versions checked include Claude Code 2.1.357, Codex CLI 0.180.0, Kimi Code
 2.10.2 and Grok 2.0.25. Available operations depend on the installed version.
 
+### Start a separate Git worktree
+
+Select **New worktree session** in the Agent tab strip. Give the task an optional
+local name and select HEAD or a local branch. Check the starting commit,
+generated branch, destination and ignored-file count, then choose **Create
+worktree**. The label stays local. Git uses the generated branch name.
+If the base changes during setup, refresh the preview and check it again.
+
+For immediate creation from HEAD, right-click a tab and choose **Quick worktree
+from HEAD**, or use `/worktree` from Main. A worktree separates files but does
+not restrict what an agent's commands can access.
+
 ## Choose a model
 
 1. Select an agent. Click **Connect** if shown, or resume a saved chat.

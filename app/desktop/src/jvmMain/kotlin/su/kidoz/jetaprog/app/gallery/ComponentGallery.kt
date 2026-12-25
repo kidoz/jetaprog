@@ -529,6 +529,7 @@ private fun SessionTabsSpecimen() {
                 label = "Worktree",
                 branch = "jetaprog/a1b2c3d4",
                 path = runningPath,
+                taskName = "Check parser",
                 active = activePath == runningPath,
                 status = AgentSessionStatus.RUNNING,
                 statusLabel = "Running",

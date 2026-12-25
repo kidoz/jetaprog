@@ -416,7 +416,8 @@ internal fun AgentSessionHost.attentionSessions(scope: CoroutineScope): StateFlo
     val mainSession = attentionSession(main, AgentCheckout.MAIN, branch = null)
     return worktrees
         .map { trees ->
-            listOf(mainSession) + trees.map { attentionSession(it.session, AgentCheckout.WORKTREE, it.tree.branch) }
+            listOf(mainSession) +
+                trees.map { attentionSession(it.session, AgentCheckout.WORKTREE, it.tree.branch, it.tree.taskName) }
         }.stateIn(scope, SharingStarted.Eagerly, listOf(mainSession))
 }
 
@@ -424,6 +425,7 @@ private fun attentionSession(
     session: AgentSessionViewModel,
     checkout: AgentCheckout,
     branch: String?,
+    taskName: String? = null,
 ): AgentAttentionSession {
     val path = session.state.value.workspacePath
     return AgentAttentionSession(
@@ -433,6 +435,7 @@ private fun attentionSession(
                 AgentCheckoutSummary(
                     checkout = checkout,
                     label = if (checkout == AgentCheckout.MAIN) "Main" else "Worktree",
+                    taskName = taskName,
                     branch = branch,
                     path = path,
                 ),

@@ -1356,7 +1356,7 @@ public class ProjectSession(
     private val agentChoice: AgentChoice = AgentChoice()
 
     /** Creates each linked worktree, and looks after it once its session ends. */
-    private val worktreeLauncher: GitAgentWorktreeLauncher = GitAgentWorktreeLauncher(processes, fileSystem)
+    internal val worktreeLauncher: GitAgentWorktreeLauncher = GitAgentWorktreeLauncher(processes, fileSystem)
 
     /**
      * MCP approvals are held only while this project is open.

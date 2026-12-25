@@ -120,6 +120,7 @@ import su.kidoz.jetaprog.app.ui.agent.AgentSessionShortcutHints
 import su.kidoz.jetaprog.app.ui.agent.AgentToolWindow
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
+import su.kidoz.jetaprog.app.ui.agent.NewWorktreeDialog
 import su.kidoz.jetaprog.app.ui.agent.WorktreeCloseDialog
 import su.kidoz.jetaprog.app.ui.agent.checkoutSummary
 import su.kidoz.jetaprog.app.ui.agent.dockAgentToToolWindow
@@ -954,6 +955,7 @@ private fun MainScreenContent(
                 scope = coroutineScope,
             )
         }
+    var creatingWorktree by remember(session) { mutableStateOf(false) }
     val agentUnseen by agentAttention.unseen.collectAsState()
     val agentWindowShown = !panelOnly && selectedActivityItem == ActivityBarItem.AGENT
     // A session owns one checkout for its lifetime. Reading the path does not require the transcript.
@@ -1798,6 +1800,7 @@ private fun MainScreenContent(
                                         checkout = AgentCheckout.WORKTREE,
                                         state = wtState,
                                         active = agentViewModel === entry.session,
+                                        taskName = entry.tree.taskName,
                                         branch = entry.tree.branch,
                                         unseen = wtState.workspacePath in agentUnseen.paths,
                                     )
@@ -1831,7 +1834,8 @@ private fun MainScreenContent(
                             onSelectWorktree = { path ->
                                 session.agentSessionHost.showWorktree(path)
                             },
-                            onCreateWorktree = {
+                            onCreateWorktree = { creatingWorktree = true },
+                            onQuickCreate = {
                                 session.agentSessionHost.main.dispatch(AgentIntent.OpenWorktree)
                             },
                             onBringChanges = {
@@ -3176,6 +3180,20 @@ private fun MainScreenContent(
                             save()
                         }
                     },
+            )
+        }
+
+        if (creatingWorktree) {
+            val host = session.agentSessionHost
+            val original = remember(host) { host.active.value }
+            NewWorktreeDialog(
+                prepare = { session.worktreeLauncher.prepare(session.projectPath) },
+                create = { plan, ref, name ->
+                    session.worktreeLauncher
+                        .createNamed(session.projectPath, plan, ref, name)
+                        .onSuccess { host.attach(it, activate = original === host.active.value) }
+                },
+                onDismiss = { creatingWorktree = false },
             )
         }
 

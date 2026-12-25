@@ -90,6 +90,7 @@ private val KEPT_WORKTREES_BUTTON_WIDTH = (Dimensions.toolbarIcon + Spacing.xs).
  */
 internal fun agentSessionTabLabel(session: AgentCheckoutSummary): String {
     if (session.checkout == AgentCheckout.MAIN) return session.label
+    session.taskName?.takeIf { it.isNotBlank() }?.let { return it }
     val fromBranch = session.branch?.substringAfterLast(CREATED_WORKTREE_BRANCH_PREFIX)
     val fromPath = session.path.substringAfterLast('/')
     return fromBranch?.takeIf { it.isNotBlank() } ?: fromPath.takeIf { it.isNotBlank() } ?: session.label
@@ -168,6 +169,9 @@ private fun sessionTabMenuItems(
     val severalOpen = switcher.sessions.size > 1
     val hints = actions.sessionShortcuts
     return listOfNotNull(
+        actions.onQuickCreate?.let { create ->
+            IdeContextMenuItem("Quick worktree from HEAD", onClick = create, enabled = switcher.isGitRepository)
+        },
         // A worktree whose turn ended with files, while Main is idle too.
         session.takeIf(switcher::canBring)?.let { finished ->
             IdeContextMenuItem(
@@ -270,7 +274,13 @@ internal fun AgentSessionTabs(
 ) {
     val colors = LocalIntelliJColors.current
     val sessions = switcher.sessions
-    val labels = sessions.map(::agentSessionTabLabel)
+    val names = sessions.map(::agentSessionTabLabel)
+    val duplicates = names.groupingBy { it }.eachCount()
+    val labels =
+        sessions.mapIndexed { index, session ->
+            val name = names[index]
+            if (session.taskName != null && duplicates.getValue(name) > 1) "${session.branch} · $name" else name
+        }
     val labelWidths = sessionLabelWidths(labels)
     val widths =
         labelWidths.mapIndexed { index, text ->

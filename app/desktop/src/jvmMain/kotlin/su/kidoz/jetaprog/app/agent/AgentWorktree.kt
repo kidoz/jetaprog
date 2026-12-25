@@ -12,6 +12,8 @@ import kotlinx.serialization.Serializable
 public data class AgentWorktree(
     val path: String,
     val branch: String,
+    /** Local label independent of the Git branch. */
+    val taskName: String? = null,
 )
 
 /** Which checkout an agent session is editing. */

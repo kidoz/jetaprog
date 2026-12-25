@@ -107,6 +107,7 @@ public class AgentSessionHost(
     private val saveMutex = Mutex()
     private var restoreJob: Deferred<Unit>? = null
     private var revision = 0L
+    private val keptNames = mutableMapOf<String, String>()
     private var keptRequest = 0L
     private var changed = false
     private var closed = false
@@ -158,6 +159,7 @@ public class AgentSessionHost(
                                 )
                                 return@async
                             } ?: return@async
+                        keptNames.putAll(saved.keptTaskNames)
                         val restoredTrees = saved.allWorktrees()
                         if (restoredTrees.isEmpty()) return@async
                         val opened = mutableListOf<AgentWorktreeSession>()
@@ -194,7 +196,10 @@ public class AgentSessionHost(
      *
      * If a session for [tree.path] is already open, switches to it; otherwise creates and attaches a new session.
      */
-    public fun attach(tree: AgentWorktree) {
+    public fun attach(
+        tree: AgentWorktree,
+        activate: Boolean = true,
+    ) {
         if (closed) return
         revision++
         val existing = worktreeEntries.firstOrNull { it.tree.path == tree.path }
@@ -203,7 +208,8 @@ public class AgentSessionHost(
                 worktreeEntries += it
                 publishWorktrees()
             }
-        show(entry.session)
+        keptNames.remove(samePath(tree.path))
+        if (activate) show(entry.session)
         persistTabs()
         scope.launch { refreshKept() }
     }
@@ -298,13 +304,17 @@ public class AgentSessionHost(
         val kept =
             listed
                 .filter { samePath(it.path) !in open }
-                .map { AgentKeptWorktree(it, leftoversOf(it)?.files) }
+                .map {
+                    val tree = it.copy(taskName = keptNames[samePath(it.path)] ?: it.taskName)
+                    AgentKeptWorktree(tree, leftoversOf(tree)?.files)
+                }
         if (!closed && request == keptRequest) keptFlow.value = kept
     }
 
     /** Detaches the session of [entry] and ends it, leaving its folder as it is. */
     private suspend fun endSession(entry: AgentWorktreeSession) {
         revision++
+        entry.tree.taskName?.let { keptNames[samePath(entry.tree.path)] = it }
         worktreeEntries.remove(entry)
         publishWorktrees()
         if (activeFlow.value === entry.session) {
@@ -372,6 +382,7 @@ public class AgentSessionHost(
             removal.getOrElse { error ->
                 return WorktreeClose.Kept(error.message ?: "The folder could not be removed.")
             }
+        if (keptNames.remove(samePath(entry.tree.path)) != null) persistTabs()
         return WorktreeClose.Removed(branchKept = entry.tree.branch.takeIf { !branchRemoved })
     }
 
@@ -441,6 +452,7 @@ public class AgentSessionHost(
             worktreeActive = activeEntry != null && activeEntry.tree.path == trees.firstOrNull()?.path,
             worktrees = trees,
             activeWorktreePath = activeEntry?.tree?.path,
+            keptTaskNames = keptNames.toMap(),
         )
     }
 

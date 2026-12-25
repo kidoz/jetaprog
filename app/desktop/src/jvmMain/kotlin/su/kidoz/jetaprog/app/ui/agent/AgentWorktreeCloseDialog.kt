@@ -42,6 +42,7 @@ internal fun worktreeName(tree: AgentWorktree): String =
             checkout = AgentCheckout.WORKTREE,
             label = "Worktree",
             branch = tree.branch,
+            taskName = tree.taskName,
             path = tree.path,
         ),
     )

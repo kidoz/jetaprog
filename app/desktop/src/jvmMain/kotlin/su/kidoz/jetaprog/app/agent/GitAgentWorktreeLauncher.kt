@@ -1,8 +1,12 @@
 package su.kidoz.jetaprog.app.agent
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.platform.process.ProcessResult
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.UUID
 
 /**
@@ -35,6 +39,45 @@ public class GitAgentWorktreeLauncher(
             repositoryRoot(projectPath).getOrElse { error ->
                 return Result.failure(error)
             }
+        return createAt(projectPath, root, "HEAD", null, null)
+    }
+
+    /** Snapshot only local refs and the exact ignored-file list before asking for a name. */
+    internal suspend fun prepare(projectPath: String): Result<WorktreePlan> =
+        repositoryRoot(projectPath).mapCatching { root ->
+            val tree = destination(root).getOrThrow()
+            val heads = git(root, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/").getOrThrow()
+            if (!heads.isSuccess) throw gitFailure(heads, "Could not read local branches.")
+            val head = git(root, "rev-parse", "--verify", "HEAD").getOrThrow()
+            check(head.isSuccess) { "Commit the first revision before creating a worktree." }
+            val bases =
+                buildMap {
+                    put("HEAD", head.stdout.trim())
+                    heads.stdout.lineSequence().filter { it.startsWith("refs/heads/") }.forEach {
+                        put(it.substringBefore(' '), it.substringAfter(' '))
+                    }
+                }
+            WorktreePlan(root, tree, bases, includedFiles(root).getOrThrow())
+        }
+
+    internal suspend fun createNamed(
+        projectPath: String,
+        plan: WorktreePlan,
+        ref: String,
+        name: String,
+    ): Result<AgentWorktree> {
+        val commit = plan.bases[ref] ?: return Result.failure(IllegalArgumentException("Select a local branch."))
+        val root = repositoryRoot(projectPath).getOrElse { return Result.failure(it) }
+        val current = git(root, "rev-parse", "--verify", ref).getOrElse { return Result.failure(it) }
+        val files = includedFiles(root).getOrElse { return Result.failure(it) }
+        if (root != plan.root || !current.isSuccess || current.stdout.trim() != commit || files != plan.included) {
+            return Result.failure(IllegalStateException("Base or included files changed. Refresh the preview."))
+        }
+        val tree = plan.tree.copy(taskName = name.trim().ifBlank { null })
+        return createAt(projectPath, root, commit, tree, files)
+    }
+
+    private fun destination(root: String): Result<AgentWorktree> {
         val name = root.substringAfterLast('/')
         if (name.isBlank()) return Result.failure(IllegalStateException(WORKTREE_NOT_GIT_NOTICE))
         val parent = root.substringBeforeLast('/')
@@ -45,17 +88,28 @@ public class GitAgentWorktreeLauncher(
             return Result.failure(IllegalStateException("The worktree must stay outside the main checkout."))
         }
         val branch = CREATED_WORKTREE_BRANCH_PREFIX + id
+        return Result.success(AgentWorktree(path, branch))
+    }
+
+    private suspend fun createAt(
+        projectPath: String,
+        root: String,
+        base: String,
+        preview: AgentWorktree?,
+        included: List<String>?,
+    ): Result<AgentWorktree> {
+        val tree = preview ?: destination(root).getOrElse { return Result.failure(it) }
+        val directory = tree.path.substringBeforeLast('/')
         fileSystem.createDirectory(directory).getOrElse { error -> return Result.failure(error) }
         val added =
-            git(root, "worktree", "add", "-b", branch, path, "HEAD").getOrElse { error ->
+            git(root, "worktree", "add", "-b", tree.branch, tree.path, base).getOrElse { error ->
                 return Result.failure(error)
             }
         if (!added.isSuccess) {
             val message = added.stderr.lineSequence().firstOrNull { it.isNotBlank() } ?: "Could not create a worktree."
             return Result.failure(IllegalStateException(message))
         }
-        val tree = AgentWorktree(path = path, branch = branch)
-        copyIncludedFiles(root, path).getOrElse { error ->
+        copyIncludedFiles(root, tree.path, included).getOrElse { error ->
             // Nothing half-made stays behind.
             remove(projectPath, tree)
             return Result.failure(error)
@@ -140,17 +194,9 @@ public class GitAgentWorktreeLauncher(
         return Result.success(topLevel.stdout.trim().replace('\\', '/'))
     }
 
-    /**
-     * Copies into the new checkout at [worktree] the ignored files of the repository [root]
-     * that [WORKTREE_INCLUDE_FILE] names. Git picks the files, so its matching rules apply and
-     * a tracked file is never copied.
-     */
-    private suspend fun copyIncludedFiles(
-        root: String,
-        worktree: String,
-    ): Result<Unit> {
+    private suspend fun includedFiles(root: String): Result<List<String>> {
         val listing = "$root/$WORKTREE_INCLUDE_FILE"
-        if (!fileSystem.exists(listing)) return Result.success(Unit)
+        if (!fileSystem.exists(listing)) return Result.success(emptyList())
         val text =
             fileSystem.readText(listing).getOrElse { error ->
                 return Result.failure(IllegalStateException("Could not read $WORKTREE_INCLUDE_FILE.", error))
@@ -160,7 +206,7 @@ public class GitAgentWorktreeLauncher(
                 .lines()
                 .map(String::trim)
                 .filter { it.isNotEmpty() && !it.startsWith("#") }
-        if (paths.isEmpty()) return Result.success(Unit)
+        if (paths.isEmpty()) return Result.success(emptyList())
         val listed =
             processExecutor
                 .execute(
@@ -170,9 +216,21 @@ public class GitAgentWorktreeLauncher(
                     return Result.failure(error)
                 }
         if (!listed.isSuccess) return Result.failure(gitFailure(listed, "Could not read $WORKTREE_INCLUDE_FILE."))
+        return Result.success(listed.stdout.split('\u0000').filter { it.isNotBlank() })
+    }
+
+    private suspend fun copyIncludedFiles(
+        root: String,
+        worktree: String,
+        included: List<String>?,
+    ): Result<Unit> {
+        val files = included ?: includedFiles(root).getOrElse { return Result.failure(it) }
         val made = mutableSetOf<String>()
-        for (relative in listed.stdout.split('\u0000').filter { it.isNotBlank() }) {
+        for (relative in files) {
             val target = "$worktree/$relative"
+            if (included != null && (fileSystem.exists(target) || !safeDestination(worktree, relative))) {
+                return Result.failure(IllegalStateException("Cannot overwrite $relative in the selected base."))
+            }
             val parent =
                 fileSystem.parent(target) ?: return Result.failure(IllegalStateException("$relative is not a file."))
             if (made.add(parent)) fileSystem.createDirectory(parent).getOrElse { error -> return Result.failure(error) }
@@ -182,6 +240,19 @@ public class GitAgentWorktreeLauncher(
         }
         return Result.success(Unit)
     }
+
+    private suspend fun safeDestination(
+        worktree: String,
+        relative: String,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            val root = Path.of(worktree)
+            val target = root.resolve(relative).normalize()
+            target.startsWith(root) &&
+                generateSequence(target) { it.parent }
+                    .takeWhile { it != root }
+                    .none { Files.isSymbolicLink(it) }
+        }
 
     /** Whether the files at [first] and [second] have the same bytes, or are both missing. */
     private suspend fun sameFile(
@@ -248,3 +319,10 @@ internal fun linkedWorktrees(listing: String): List<AgentWorktree> =
                 null
             }
         }.toList()
+
+internal data class WorktreePlan(
+    val root: String,
+    val tree: AgentWorktree,
+    val bases: Map<String, String>,
+    val included: List<String>,
+)
