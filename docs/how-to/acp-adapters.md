@@ -31,6 +31,14 @@ For immediate creation from HEAD, right-click a tab and choose **Quick worktree
 from HEAD**, or use `/worktree` from Main. A worktree separates files but does
 not restrict what an agent's commands can access.
 
+### Follow up on a failure
+
+Expand **Checks** and inspect the failed command. Choose **Include output
+excerpt** if you want to share the displayed tail of the output. **Draft fix
+request** appends the command and available exit information to this session's
+draft. Review the text before sending. If the files have changed or a newer
+attempt has replaced the failure, use the latest result.
+
 ## Choose a model
 
 1. Select an agent. Click **Connect** if shown, or resume a saved chat.

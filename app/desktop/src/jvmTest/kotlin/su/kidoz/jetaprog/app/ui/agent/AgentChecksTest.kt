@@ -76,6 +76,32 @@ class AgentChecksTest {
         assertEquals("Running", checkSummary(listOf(other, passed.copy(status = CheckStatus.RUNNING))))
     }
 
+    @Test
+    fun failedCheckDraftIsLocalEditableAndBoundToTheAttempt() {
+        val tool = command(1).copy(command = "test", result = "sensitive output")
+        val state =
+            AgentUiState(
+                workspacePath = "/repo",
+                activeRecordId = "a",
+                turns = turns(tool),
+                composerInput = "Keep this",
+            )
+        val intent = AgentIntent.DraftCheckFix("a", "/repo", "turn", "run", 0, false)
+        val drafted = state.draftCheckFix(intent)
+        assertEquals(true, drafted.composerInput.startsWith("Keep this"))
+        assertEquals(true, "Exit code 1" in drafted.composerInput)
+        assertFalse("sensitive" in drafted.composerInput)
+        assertEquals(drafted, drafted.draftCheckFix(intent))
+        assertEquals(true, "sensitive" in state.draftCheckFix(intent.copy(includeOutput = true)).composerInput)
+        assertEquals("Keep this", state.draftCheckFix(intent.copy(owner = "b")).composerInput)
+        assertEquals("Keep this", state.draftCheckFix(intent.copy(workspace = "/another")).composerInput)
+        assertEquals("Keep this", state.copy(hasUnsavedEdits = true).draftCheckFix(intent).composerInput)
+        val rerun = state.copy(turns = turns(tool, tool.copy(id = "new", exitCode = 0)))
+        assertEquals("Keep this", rerun.draftCheckFix(intent).composerInput)
+        assertEquals(true, drafted.hasOutdatedCheckDraft(agentChecks(rerun.turns, 0, false)))
+        assertEquals(state.turns, drafted.turns)
+    }
+
     private fun check(
         tool: Block.Tool,
         revision: Long = 0,

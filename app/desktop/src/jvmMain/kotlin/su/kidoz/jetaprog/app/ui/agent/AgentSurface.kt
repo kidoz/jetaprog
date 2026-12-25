@@ -468,6 +468,12 @@ internal fun AgentSurfaceContent(
                 AgentChecksSection(
                     checks = checks,
                     workspace = workspace,
+                    owner = state.activeRecordId,
+                    dispatch = {
+                        expandedPanel = null
+                        returnToPrompt = true
+                        dispatch(it)
+                    },
                     expanded = expandedPanel == TaskPanel.CHECKS,
                     onExpandedChange = { expandedPanel = if (it) TaskPanel.CHECKS else null },
                     detailMaxHeight = detailMaxHeight,
@@ -510,6 +516,9 @@ internal fun AgentSurfaceContent(
                 requestExpanded = !shortPanel && expandedPanel == TaskPanel.APPROVAL,
                 onRequestExpandedChange = { expandedPanel = if (it) TaskPanel.APPROVAL else null },
             )
+            if (state.hasOutdatedCheckDraft(checks)) {
+                AgentStatusMessage("Draft references an outdated check. Review before sending.", isError = true)
+            }
             state.configError?.let { AgentStatusMessage(it, isError = true) }
             AgentComposer(
                 state,

@@ -6,6 +6,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runComposeUiTest
 import su.kidoz.jetaprog.app.agent.AgentWorktree
@@ -38,6 +39,39 @@ class AgentSessionPickerUiTest {
             assertTrue(calls.isEmpty())
             onNodeWithText("Create worktree").performClick()
             runOnIdle { assertEquals(listOf("HEAD Fix taxes"), calls) }
+        }
+
+    @Test
+    fun fixUsesTheDisplayedAttemptAndOnlyExplicitlyIncludesOutput() =
+        runComposeUiTest {
+            val tool =
+                Block.Tool(
+                    "tool",
+                    "Tests",
+                    "execute",
+                    "test",
+                    ToolStatus.OK,
+                    "failure",
+                    false,
+                    exitCode = 1,
+                    checkRevision = 4,
+                )
+            val intents = mutableListOf<AgentIntent>()
+            setContent {
+                JetaProgTheme {
+                    AgentChecksSection(
+                        listOf(AgentCheck(tool, CheckStatus.FAILED, "turn")),
+                        "/repo",
+                        expanded = true,
+                        owner = "record",
+                        dispatch = { intents += it },
+                    )
+                }
+            }
+            onNodeWithText("Include output excerpt").performScrollTo().performClick()
+            onNodeWithText("Draft fix request").performScrollTo().performClick()
+            onRoot().saveUiArtifacts("draft-fix")
+            assertEquals(AgentIntent.DraftCheckFix("record", "/repo", "turn", "tool", 4, true), intents.single())
         }
 
 }

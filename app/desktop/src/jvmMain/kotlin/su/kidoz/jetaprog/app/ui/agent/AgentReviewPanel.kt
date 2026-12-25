@@ -141,7 +141,7 @@ internal fun AgentReviewPanel(
                         colors.textSecondary,
                     )
                 }
-                AgentChecksSection(checks, state.workspacePath)
+                AgentChecksSection(checks, state.workspacePath, owner = state.activeRecordId, dispatch = dispatch)
             }
             val ordered =
                 files.sortedWith(
@@ -166,7 +166,13 @@ internal fun AgentReviewPanel(
                 onKeepHunk = { path, hunkIndex -> dispatch(AgentIntent.KeepReviewHunk(path, hunkIndex)) },
                 onRevertHunk = { path, hunkIndex -> dispatch(AgentIntent.RevertReviewHunk(path, hunkIndex)) },
                 verification = {
-                    AgentChecksSection(checks, state.workspacePath, showOutputLabel = true)
+                    AgentChecksSection(
+                        checks,
+                        state.workspacePath,
+                        owner = state.activeRecordId,
+                        dispatch = dispatch,
+                        showOutputLabel = true,
+                    )
                     ReviewEvidence(state, checks, dispatch)
                     if (!state.isStreaming) ReviewBatchActions(ordered, dispatch)
                 },

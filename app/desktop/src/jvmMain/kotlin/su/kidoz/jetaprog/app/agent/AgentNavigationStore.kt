@@ -29,6 +29,16 @@ public data class AgentDraft(
     val selectionEnd: Int = selectionStart,
     /** Collected review feedback, restored without sending it. */
     val reviewComments: List<AgentDraftReviewComment> = emptyList(),
+    /** Evidence associated with a draft, rechecked when reopened. */
+    val checkDrafts: List<CheckDraft> = emptyList(),
+)
+
+/** Identifies one failed command referenced by an editable draft. */
+@Serializable
+public data class CheckDraft(
+    val turnId: String,
+    val toolId: String,
+    val heading: String,
 )
 
 /** Durable review feedback kept with its conversation draft. */

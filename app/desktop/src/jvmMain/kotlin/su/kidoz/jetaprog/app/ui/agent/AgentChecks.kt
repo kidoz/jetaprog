@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import su.kidoz.jetaprog.app.agent.CheckDraft
 
 /** Evidence state of a command; tool completion alone does not establish process success. */
 internal enum class CheckStatus(
@@ -91,7 +92,7 @@ internal fun summaryCheck(checks: List<AgentCheck>): AgentCheck? =
     checks
         .asReversed()
         .asSequence()
-        .distinctBy { it.tool.command ?: "${it.turnId}:${it.tool.id}" }
+        .distinctBy { it.attemptKey() }
         .minByOrNull { checkPriority.indexOf(it.status) }
 
 /** Explanation displayed with the original command output. */
@@ -132,3 +133,59 @@ internal fun isCheckInput(
 }
 
 private val CHECK_OUTPUT_DIRECTORIES = setOf(".git", ".gradle", ".jetaprog", "build", "out", "target", "node_modules")
+
+private const val CHECK_EXCERPT_LENGTH = 600
+
+internal fun AgentCheck.failureExcerpt(): String =
+    tool.result
+        .orEmpty()
+        .trim()
+        .takeLast(CHECK_EXCERPT_LENGTH)
+
+private fun AgentCheck.attemptKey(): String =
+    tool.command?.takeIf(String::isNotBlank) ?: tool.args.ifBlank { "$turnId:${tool.id}" }
+
+internal fun latestFailures(checks: List<AgentCheck>): List<AgentCheck> =
+    checks
+        .asReversed()
+        .distinctBy { it.attemptKey() }
+        .filter { it.status == CheckStatus.FAILED }
+
+internal fun AgentUiState.failedChecks(): List<AgentCheck> =
+    latestFailures(agentChecks(turns, workspaceRevision, isStreaming, hasUnsavedEdits))
+
+internal fun AgentUiState.hasOutdatedCheckDraft(checks: List<AgentCheck>): Boolean =
+    checkDrafts.any { draft ->
+        draft.heading in composerInput &&
+            latestFailures(checks).none { it.turnId == draft.turnId && it.tool.id == draft.toolId }
+    }
+
+internal fun AgentUiState.draftCheckFix(request: AgentIntent.DraftCheckFix): AgentUiState {
+    if (workspacePath != request.workspace ||
+        activeRecordId != request.owner
+    ) {
+        return copy(agentNotice = "Session changed. Reopen the original check.")
+    }
+    val check =
+        failedChecks().singleOrNull {
+            it.turnId == request.turnId && it.tool.id == request.toolId && it.tool.checkRevision == request.revision
+        } ?: return copy(agentNotice = "Check changed. Review the latest attempt.")
+    val command = check.tool.command ?: check.tool.args
+    val heading = "Investigate the failed command in $workspacePath: $command"
+    val draft = CheckDraft(check.turnId, check.tool.id, heading)
+    val existing = checkDrafts.filter { it.heading in composerInput }
+    if (draft in existing) return copy(reviewVisible = false)
+    val body =
+        buildString {
+            append(heading)
+            check.tool.exitCode?.let { append("\nExit code $it") }
+            val excerpt = check.failureExcerpt()
+            if (request.includeOutput && excerpt.isNotEmpty()) append("\nOutput excerpt:\n$excerpt")
+            append("\nExplain the cause, fix the problem and rerun the check.")
+        }
+    return copy(
+        composerInput = listOf(composerInput, body).filter(String::isNotBlank).joinToString("\n\n"),
+        checkDrafts = existing + draft,
+        reviewVisible = false,
+    )
+}

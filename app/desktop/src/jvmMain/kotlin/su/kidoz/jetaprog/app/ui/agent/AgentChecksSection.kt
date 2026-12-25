@@ -44,6 +44,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -123,6 +124,8 @@ internal fun AgentChecksSection(
     onExpandedChange: ((Boolean) -> Unit)? = null,
     detailMaxHeight: Dp = Dimensions.popupCompletionMaxHeight.dp,
     showOutputLabel: Boolean = false,
+    owner: String? = null,
+    dispatch: ((AgentIntent) -> Unit)? = null,
 ) {
     var localExpanded by remember { mutableStateOf(false) }
     val showingDetails = expanded ?: localExpanded
@@ -216,7 +219,28 @@ internal fun AgentChecksSection(
                         } else {
                             attempts
                         }
-                    items(ordered, key = { "${it.turnId}:${it.tool.id}" }) { check -> CheckEvidence(check) }
+                    val failures = latestFailures(checks)
+                    items(ordered, key = { "${it.turnId}:${it.tool.id}" }) { check ->
+                        CheckEvidence(check)
+                        if (check.status == CheckStatus.FAILED && dispatch != null) {
+                            if (check in failures) {
+                                CheckFixAction(check) { include ->
+                                    dispatch(
+                                        AgentIntent.DraftCheckFix(
+                                            owner,
+                                            workspace,
+                                            check.turnId,
+                                            check.tool.id,
+                                            check.tool.checkRevision,
+                                            include,
+                                        ),
+                                    )
+                                }
+                            } else {
+                                Text("A newer attempt supersedes this result.", color = colors.textSecondary)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -304,4 +328,20 @@ private fun workspaceLabel(
     val tail = suffix(low)
     val separator = tail.indexOfAny(charArrayOf('/', '\\'))
     return "…" + if (separator >= 0 && separator < tail.lastIndex) tail.substring(separator) else tail
+}
+
+@Composable
+private fun CheckFixAction(
+    check: AgentCheck,
+    insert: (Boolean) -> Unit,
+) {
+    var include by remember(check) { mutableStateOf(false) }
+    val excerpt = check.failureExcerpt()
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
+        if (excerpt.isNotBlank()) {
+            IntelliJButton(if (include) "Omit output" else "Include output excerpt", onClick = { include = !include })
+            if (include) CodeBlock(text = excerpt, tint = null)
+        }
+        IntelliJButton("Draft fix request", onClick = { insert(include) })
+    }
 }

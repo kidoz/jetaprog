@@ -220,6 +220,7 @@ import su.kidoz.jetaprog.app.ui.agent.WorkspaceReviewState
 import su.kidoz.jetaprog.app.ui.agent.bringableRelativePaths
 import su.kidoz.jetaprog.app.ui.agent.chipLabel
 import su.kidoz.jetaprog.app.ui.agent.commandExitCode
+import su.kidoz.jetaprog.app.ui.agent.draftCheckFix
 import su.kidoz.jetaprog.app.ui.agent.elapsedMillis
 import su.kidoz.jetaprog.app.ui.agent.goalCheckLabel
 import su.kidoz.jetaprog.app.ui.agent.goalCheckPrompt
@@ -786,6 +787,11 @@ public class AgentSessionViewModel(
 
             is AgentIntent.ResolveQuestion -> {
                 resolveQuestion(intent.id, intent.action)
+            }
+
+            is AgentIntent.DraftCheckFix -> {
+                _state.update { it.draftCheckFix(intent) }
+                rememberDraft()
             }
 
             is AgentIntent.AddReviewComment -> {
@@ -1369,6 +1375,7 @@ public class AgentSessionViewModel(
                 goal = null,
                 goalNotice = null,
                 reviewVisible = false,
+                checkDrafts = emptyList(),
                 reviewComments = emptyList(),
                 reviewNotice = null,
                 agentNotice = null,
@@ -3309,6 +3316,7 @@ public class AgentSessionViewModel(
                 selectionStart =
                     state.composerSelection.takeIf { state.composerSelectionText == state.composerInput }?.start
                         ?: state.composerInput.length,
+                checkDrafts = state.checkDrafts.filter { it.heading in state.composerInput },
                 reviewComments =
                     state.reviewComments.map {
                         AgentDraftReviewComment(it.id, it.path, it.lines, it.text, it.scope == ReviewScope.WORKSPACE)
@@ -3357,6 +3365,7 @@ public class AgentSessionViewModel(
                         ComposerAttachment(item.label, item.path, item.excerpt)
                     },
                 composerImages = emptyList(),
+                checkDrafts = draft.checkDrafts,
                 reviewComments =
                     draft.reviewComments.map {
                         ReviewComment(
@@ -3496,6 +3505,7 @@ public class AgentSessionViewModel(
                 goal = null,
                 goalNotice = null,
                 reviewVisible = false,
+                checkDrafts = emptyList(),
                 reviewComments = emptyList(),
                 reviewNotice = null,
             )
@@ -3765,6 +3775,7 @@ public class AgentSessionViewModel(
                 goal = null,
                 goalNotice = null,
                 reviewVisible = false,
+                checkDrafts = emptyList(),
                 reviewComments = emptyList(),
                 reviewNotice = null,
             )
@@ -3863,6 +3874,7 @@ public class AgentSessionViewModel(
                 goal = record.goal?.let(::restoredGoal),
                 goalNotice = restoredGoalNotice(record.goal),
                 reviewVisible = false,
+                checkDrafts = emptyList(),
                 reviewComments = emptyList(),
                 reviewNotice = null,
             )

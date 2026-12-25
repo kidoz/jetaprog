@@ -6,6 +6,7 @@ import su.kidoz.jetaprog.app.agent.AgentConversationView
 import su.kidoz.jetaprog.app.agent.AgentGoal
 import su.kidoz.jetaprog.app.agent.AgentNavigationState
 import su.kidoz.jetaprog.app.agent.AgentSessionRecord
+import su.kidoz.jetaprog.app.agent.CheckDraft
 
 /** Lifecycle of the connection to the backing ACP agent. */
 public enum class AgentConnection {
@@ -846,6 +847,8 @@ public data class AgentUiState(
     val reviewVisible: Boolean = false,
     /** File chosen in the task panel or conversation, shown first on entry to review. */
     val reviewTarget: String? = null,
+    /** Local command evidence referenced in the composer. */
+    val checkDrafts: List<CheckDraft> = emptyList(),
     /** Unsent review feedback for this conversation. */
     val reviewComments: List<ReviewComment> = emptyList(),
     /** Which review source is currently selected. */
@@ -1489,6 +1492,16 @@ public sealed interface AgentIntent {
         val path: String,
         val lines: String,
         val text: String,
+    ) : AgentIntent
+
+    /** Prepare a local failed command for review without sending anything. */
+    public data class DraftCheckFix(
+        val owner: String?,
+        val workspace: String,
+        val turnId: String,
+        val toolId: String,
+        val revision: Long?,
+        val includeOutput: Boolean,
     ) : AgentIntent
 
     /** Remove one unsent review comment. */
