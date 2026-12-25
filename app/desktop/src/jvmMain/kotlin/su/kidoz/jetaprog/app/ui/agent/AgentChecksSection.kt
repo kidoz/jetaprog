@@ -3,7 +3,6 @@ package su.kidoz.jetaprog.app.ui.agent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -25,6 +23,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,9 +40,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -55,6 +56,7 @@ import java.time.Instant
 internal fun AgentWorkspaceContext(workspace: String) {
     val colors = LocalIntelliJColors.current
     val resolved = workspace.ifBlank { "Workspace unavailable" }
+    var showPath by remember(workspace) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth().background(colors.surface)) {
         Row(
             modifier =
@@ -71,19 +73,40 @@ internal fun AgentWorkspaceContext(workspace: String) {
                 tint = if (workspace.isBlank()) colors.textMuted else colors.iconFolder,
                 modifier = Modifier.size(Dimensions.iconSm.dp),
             )
-            SelectionContainer(Modifier.weight(1f)) {
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val style = LocalTextStyle.current.copy(fontFamily = JetaProgFonts.codeFont, fontSize = 11.sp)
+                val measure = rememberTextMeasurer()
+                val width = constraints.maxWidth
+                val label =
+                    remember(resolved, width, measure, style) {
+                        workspaceLabel(resolved) { measure.measure(it, style, softWrap = false).size.width <= width }
+                    }
                 Text(
-                    resolved,
+                    label,
                     modifier =
                         Modifier
-                            .horizontalScroll(rememberScrollState(Int.MAX_VALUE))
-                            .semantics { contentDescription = "Active workspace" },
-                    fontSize = 11.sp,
-                    fontFamily = JetaProgFonts.codeFont,
+                            .fillMaxWidth()
+                            .agentFocusRing(RoundedCornerShape(Dimensions.cornerRadius.dp))
+                            .semantics { contentDescription = "Active workspace" }
+                            .clickable(enabled = workspace.isNotBlank(), onClickLabel = "Show full path") {
+                                showPath = true
+                            },
+                    style = style,
                     color = if (workspace.isBlank()) colors.textMuted else colors.textSecondary,
                     maxLines = 1,
                     softWrap = false,
                 )
+                PopupChromeMenu(showPath, { showPath = false }) {
+                    SelectionContainer {
+                        Text(
+                            resolved,
+                            modifier = Modifier.padding(Spacing.sm.dp),
+                            color = colors.textPrimary,
+                            fontFamily = JetaProgFonts.codeFont,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
             }
         }
         Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
@@ -262,4 +285,23 @@ private fun CheckEvidence(check: AgentCheck) {
             }
         }
     }
+}
+
+/** Keep the checkout visible on desktop runtimes that only support trailing ellipses. */
+private fun workspaceLabel(
+    path: String,
+    fits: (String) -> Boolean,
+): String {
+    if (fits(path)) return path
+    var low = 0
+    var high = path.codePointCount(0, path.length)
+
+    fun suffix(count: Int) = path.substring(path.offsetByCodePoints(path.length, -count))
+    while (low < high) {
+        val count = (low + high + 1) / 2
+        if (fits("…" + suffix(count))) low = count else high = count - 1
+    }
+    val tail = suffix(low)
+    val separator = tail.indexOfAny(charArrayOf('/', '\\'))
+    return "…" + if (separator >= 0 && separator < tail.lastIndex) tail.substring(separator) else tail
 }

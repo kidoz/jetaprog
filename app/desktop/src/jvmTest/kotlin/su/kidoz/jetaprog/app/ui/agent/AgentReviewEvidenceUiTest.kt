@@ -86,6 +86,19 @@ class AgentReviewEvidenceUiTest {
     }
 
     @Test
+    fun narrowWorkspaceShowsCheckoutAndOpensTheFullPath() =
+        runComposeUiTest {
+            val path = "/projects/worktrees/a-very-long-parent-directory/parser-fix"
+            setContent {
+                JetaProgTheme {
+                    Box(Modifier.size(200.dp, 140.dp)) { AgentWorkspaceContext(path) }
+                }
+            }
+            onNodeWithContentDescription("Active workspace").assertTextEquals("…/parser-fix").performClick()
+            onNodeWithText(path).assertIsDisplayed()
+        }
+
+    @Test
     fun missingWorkspaceNeverUsesTheOtherCheckoutAsItsIdentity() =
         runComposeUiTest {
             setContent {
