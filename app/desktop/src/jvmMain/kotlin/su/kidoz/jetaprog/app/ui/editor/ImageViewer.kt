@@ -260,7 +260,7 @@ internal fun ImageAction(
 }
 
 @Composable
-private fun ImageCanvas(
+internal fun ImageCanvas(
     image: ImagePreview,
     name: String,
     view: ImageViewport,

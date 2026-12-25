@@ -35,6 +35,18 @@ Click the image to give it keyboard focus.
 Switching tabs preserves zoom, position and the checkerboard setting. Reopening
 a project restores its image tabs with the default view.
 
+## Compare images in Git
+
+Select a changed raster image in **Version Control**. A staged change compares
+HEAD with the index. An unstaged change compares the index with the file on
+disk. In Git history, the comparison uses the selected commit and its first
+parent. Added and deleted images show only the available version.
+
+Each pane shows the dimensions and file size. Use **1:1** or the zoom controls
+to compare at the same scale. **Fit** fits each image to its pane. Narrow
+windows stack the two versions. The pair shares a 32 MiB file budget and a
+32-million-pixel decoding budget.
+
 ## Read-only images
 
 The viewer opens JPEG (`.jpg` and `.jpeg`), PNG, ICO, BMP, GIF and WebP files.

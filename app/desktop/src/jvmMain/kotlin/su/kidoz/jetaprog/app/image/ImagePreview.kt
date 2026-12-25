@@ -13,8 +13,8 @@ import org.jetbrains.skia.EncodedOrigin
 import java.nio.file.Files
 import java.nio.file.Path
 
-private const val MAX_BYTES = 32 * 1024 * 1024
-private const val MAX_PIXELS = 32_000_000L
+internal const val MAX_BYTES = 32 * 1024 * 1024
+internal const val MAX_PIXELS = 32_000_000L
 private const val MAX_SIDE = 32_768
 
 private val formats =
@@ -82,6 +82,7 @@ private fun readImageBytes(target: Path): ByteArray {
 internal fun decodeImage(
     bytes: ByteArray,
     pngPixelLimit: Long? = null,
+    pixelBudget: Long = MAX_PIXELS,
 ): ImagePreview =
     Data.makeFromBytes(bytes).use { data ->
         Codec.makeFromData(data).use { codec ->
@@ -91,6 +92,9 @@ internal fun decodeImage(
             val height = codec.height
             if (width !in 1..MAX_SIDE || height !in 1..MAX_SIDE || width.toLong() * height > MAX_PIXELS) {
                 throw ImagePreviewException("Image exceeds 32 megapixels or 32,768 pixels per side.")
+            }
+            if (width.toLong() * height > pixelBudget) {
+                throw ImagePreviewException("Combined image size exceeds 32 megapixels.")
             }
             if (pngPixelLimit != null &&
                 (format != EncodedImageFormat.PNG || width.toLong() * height > pngPixelLimit)

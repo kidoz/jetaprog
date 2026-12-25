@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.app.image.isImageFile
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.vcs.DefaultGitService
 import su.kidoz.jetaprog.vcs.GitBranch
@@ -112,6 +113,8 @@ public data class VcsState(
     val system: VcsSystem = VcsSystem.GIT,
     /** Local root included in confirmations. */
     val repositoryPath: String = "",
+    /** Invalidates binary previews even when Git reports the same path again. */
+    val imageRevision: Long = 0,
     /** Outgoing commits awaiting a separate user confirmation. */
     val pushPreview: GitPushPreview? = null,
     /** Pending Git rebase preview. */
@@ -428,6 +431,20 @@ public class GitViewModel(
     override fun select(change: GitChange) {
         diffJob?.cancel()
         val request = ++diffRequest
+        if (isImageFile(change.path)) {
+            _state.update {
+                it.copy(
+                    selected = change,
+                    selectedCommitFile = null,
+                    diff = "",
+                    isDiffLoading = false,
+                    isDiffLoaded = true,
+                    imageRevision = it.imageRevision + 1,
+                    error = null,
+                )
+            }
+            return
+        }
         val preservePreview = _state.value.selected == change && _state.value.selectedCommitFile == null
         _state.update {
             it.copy(
@@ -511,6 +528,21 @@ public class GitViewModel(
     ) {
         diffJob?.cancel()
         val request = ++diffRequest
+        if (isImageFile(file.path)) {
+            _state.update {
+                it.copy(
+                    selected = null,
+                    selectedCommit = commit,
+                    selectedCommitFile = file,
+                    diff = "",
+                    isDiffLoading = false,
+                    isDiffLoaded = true,
+                    imageRevision = it.imageRevision + 1,
+                    error = null,
+                )
+            }
+            return
+        }
         _state.update {
             it.copy(
                 selected = null,

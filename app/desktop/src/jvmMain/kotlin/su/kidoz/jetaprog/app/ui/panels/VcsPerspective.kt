@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.image.imageComparison
 import su.kidoz.jetaprog.app.ui.WorkspaceViewports
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
@@ -173,8 +174,10 @@ public fun VcsMainArea(
     val revision = if (state.selected == null) state.selectedCommit?.hash else null
     val diffKey = target?.let { WorkspaceViewports.DiffKey(it.path, state.selected?.staged, revision, rootLabel) }
     val prepared = rememberDiffReview(if (target != null) state.diff else "")
+    val image = state.imageComparison()
     val editing =
         diffEditor?.takeIf {
+            if (image != null) return@takeIf false
             val change = state.selected ?: return@takeIf false
             if (change.staged || change.type == VcsChangeType.DELETED || change.path != it.relativePath) {
                 return@takeIf false
@@ -216,7 +219,7 @@ public fun VcsMainArea(
             diffCount = blocks.size,
             currentDiff = navigation.current + 1,
             viewMode = viewMode,
-            showViewModeToggle = !singlePaneNewFile,
+            showViewModeToggle = !singlePaneNewFile && image?.sides?.size != 1,
             onPrevDiff = { scope.launch { navigation.move(-1) } },
             onNextDiff = { scope.launch { navigation.move(1) } },
             onToggleViewMode = { viewports.unifiedDiff = !unified },
@@ -233,6 +236,10 @@ public fun VcsMainArea(
             Text(it, color = LocalIntelliJColors.current.error, modifier = Modifier.padding(Spacing.sm.dp))
         }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (image != null) {
+                ImageDiff(image, state.imageRevision, unified)
+                return@Box
+            }
             DiffBody(
                 editing = editing,
                 review = review,

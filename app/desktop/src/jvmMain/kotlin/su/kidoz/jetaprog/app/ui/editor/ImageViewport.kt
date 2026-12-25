@@ -11,14 +11,20 @@ import kotlin.math.min
 import kotlin.math.round
 
 /** Per-tab presentation state, in device pixels. No decoded image survives a tab switch. */
-internal class ImageViewport {
+internal class ImageViewport(
+    private val controls: ImageControls = ImageControls(),
+) {
     var frame by mutableStateOf(Size.Zero)
         private set
     private var source by mutableStateOf(Size.Zero)
-    private var manualZoom by mutableStateOf<Float?>(null)
-    var checkerboard by mutableStateOf(true)
-    var pan by mutableStateOf(Offset.Zero)
-        private set
+    private var manualZoom by controls.zoom
+    var checkerboard by controls.grid
+    private var offset by mutableStateOf(Offset.Zero)
+    var pan: Offset
+        get() = bounded(offset)
+        private set(value) {
+            offset = value
+        }
 
     private val fit: Float
         get() =
@@ -73,4 +79,10 @@ internal class ImageViewport {
         val y = max(0f, (source.height * zoom - frame.height) / 2)
         return Offset(offset.x.coerceIn(-x, x), offset.y.coerceIn(-y, y))
     }
+}
+
+/** Comparison panes share explicit magnification and grid while retaining independent dimensions. */
+internal class ImageControls {
+    val zoom = mutableStateOf<Float?>(null)
+    val grid = mutableStateOf(true)
 }
