@@ -58,6 +58,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -352,7 +353,7 @@ private fun IntelliJTab(
                 GitChangeType.MODIFIED -> palette.info
                 GitChangeType.DELETED -> palette.error
                 GitChangeType.RENAMED, GitChangeType.COPIED -> palette.warning
-                GitChangeType.UNTRACKED -> palette.vcsUntracked
+                GitChangeType.UNTRACKED -> palette.textPrimary
                 GitChangeType.CONFLICTED -> palette.error
                 else -> if (isHovered) palette.textPrimary else palette.textSecondary
             }
@@ -364,7 +365,9 @@ private fun IntelliJTab(
                 .fillMaxHeight()
                 .semantics {
                     selected = isActive
-                    if (tab.replacementPreview != null) {
+                    if (gitStatus == GitChangeType.UNTRACKED && tab.replacementPreview == null) {
+                        stateDescription = if (tab.isDirty) "Untracked, unsaved changes" else "Untracked"
+                    } else if (tab.replacementPreview != null) {
                         stateDescription =
                             if (tab.isDirty) "Replacement preview, unsaved changes" else "Replacement preview"
                     } else if (tab.isDirty) {
@@ -403,6 +406,8 @@ private fun IntelliJTab(
             } else {
                 FileIcon(fileName = tab.name)
             }
+
+            if (gitStatus == GitChangeType.UNTRACKED) UntrackedMarker()
 
             // File name
             Text(
@@ -468,6 +473,19 @@ internal fun CloseButton(
             contentDescription = label,
             tint = if (isHovered) LocalIntelliJColors.current.error else LocalIntelliJColors.current.textSecondary,
             modifier = Modifier.size(Dimensions.iconXs.dp),
+        )
+    }
+}
+
+@Composable
+internal fun UntrackedMarker() {
+    ToolWindowTooltip("Untracked file") {
+        Text(
+            text = "U",
+            modifier = Modifier.clearAndSetSemantics {},
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = LocalIntelliJColors.current.textPrimary,
         )
     }
 }
