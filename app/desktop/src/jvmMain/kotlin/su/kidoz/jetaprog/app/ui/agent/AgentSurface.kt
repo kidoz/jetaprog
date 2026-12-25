@@ -656,6 +656,7 @@ private fun AgentHeader(
     val title = state.telemetry.title?.takeIf { it.isNotBlank() } ?: "Agent"
     val usageLabel = formatCompactUsage(state.telemetry)
     val model = state.modelOption()
+    val reasoning = state.configOptions?.reasoningOption()
     val canConnect =
         state.connection == AgentConnection.DISCONNECTED ||
             (
@@ -667,6 +668,7 @@ private fun AgentHeader(
         modifier = Modifier.fillMaxWidth().onSizeChanged { headerHeightPx = it.height },
     ) {
         val compact = maxWidth < HEADER_COMPACT_BREAKPOINT.dp
+        val separatePickers = compact || (reasoning != null && maxWidth < Dimensions.agentInspectorBreakpoint.dp)
         val showOverflowInCompact = maxWidth >= HEADER_OVERFLOW_MIN_WIDTH.dp
         val hideTitle =
             maxWidth < Dimensions.toolWindowDefaultWidth.dp && canConnect
@@ -708,18 +710,19 @@ private fun AgentHeader(
                             },
                     )
                 }
-                if (!compact) {
-                    if (state.connection == AgentConnection.CONNECTING || state.connection == AgentConnection.ERROR) {
-                        Text(
-                            text = connectionStatusWord(state.connection),
-                            color = subtitleColor(state),
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                        )
-                    }
-                    if (model != null) {
-                        ModelChip(state, model, dispatch)
-                    }
+                val showStatus =
+                    state.connection == AgentConnection.CONNECTING || state.connection == AgentConnection.ERROR
+                if (!compact && showStatus) {
+                    Text(
+                        text = connectionStatusWord(state.connection),
+                        color = subtitleColor(state),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                    )
+                }
+                if (!separatePickers) {
+                    if (model != null) SessionPickerChip(state, model, dispatch)
+                    if (reasoning != null) SessionPickerChip(state, reasoning, dispatch)
                     if (usageLabel != null) {
                         StatusChip(
                             text = usageLabel,
@@ -731,6 +734,8 @@ private fun AgentHeader(
                     if (checkoutLabel != null && onSwitchCheckout != null) {
                         CheckoutChip(checkoutLabel, onSwitchCheckout)
                     }
+                }
+                if (!compact) {
                     IconActionButton(Icons.AutoMirrored.Filled.CompareArrows, "Review changes", {
                         dispatch(AgentIntent.ShowReview)
                     })
@@ -763,8 +768,9 @@ private fun AgentHeader(
                     })
                 }
             }
-            val hasCompactChips = checkoutLabel != null || model != null || usageLabel != null
-            if (compact && hasCompactChips) {
+            val hasCompactChips = checkoutLabel != null || model != null || reasoning != null || usageLabel != null
+            if (separatePickers && hasCompactChips) {
+                val headerWidth = this@BoxWithConstraints.maxWidth
                 Row(
                     modifier =
                         Modifier
@@ -775,11 +781,27 @@ private fun AgentHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
                 ) {
+                    // Keep the current level visible beside even a long model name before scrolling.
+                    Row(
+                        Modifier.widthIn(max = (headerWidth - Spacing.sm.dp * 2).coerceAtLeast(Spacing.sm.dp)),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (model != null) {
+                            SessionPickerChip(state, model, dispatch, modifier = Modifier.weight(1f, fill = false))
+                        }
+                        if (reasoning != null) {
+                            SessionPickerChip(
+                                state,
+                                reasoning,
+                                dispatch,
+                                modifier = Modifier.widthIn(max = headerWidth / 2),
+                                compact = headerWidth < Dimensions.projectPanelWidth.dp,
+                            )
+                        }
+                    }
                     if (checkoutLabel != null && onSwitchCheckout != null) {
                         CheckoutChip(checkoutLabel, onSwitchCheckout)
-                    }
-                    if (model != null) {
-                        ModelChip(state, model, dispatch)
                     }
                     if (usageLabel != null) {
                         StatusChip(
@@ -913,20 +935,34 @@ private fun CheckoutChip(
 }
 
 @Composable
-private fun ModelChip(
+private fun SessionPickerChip(
     state: AgentUiState,
-    model: AgentConfigOption,
+    option: AgentConfigOption,
     dispatch: (AgentIntent) -> Unit,
+    modifier: Modifier = Modifier,
     header: Boolean = true,
+    compact: Boolean = false,
 ) {
-    val name = if (state.configOptions == null) state.model?.shortName ?: model.displayValue() else model.displayValue()
+    val reasoning = option.category == "thought_level"
+    val legacyName = if (state.configOptions == null) state.model?.shortName else null
+    val name = legacyName ?: option.displayValue()
+    val label =
+        when {
+            !reasoning -> name
+            name.isBlank() -> "Reasoning"
+            compact -> name.removePrefix("${option.name} ")
+            name.startsWith("${option.name} ") -> name
+            else -> "Effort: $name"
+        }
     val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
     val colors = LocalIntelliJColors.current
     val enabled = state.connection == AgentConnection.CONNECTED && state.changingConfigId == null && !state.isStreaming
-    var open by remember(state.workspacePath, state.agent?.id, state.activeRecordId, model.id) { mutableStateOf(false) }
+    var open by remember(state.workspacePath, state.agent?.id, state.activeRecordId, option.id, option.currentValue) {
+        mutableStateOf(false)
+    }
     var height by remember { mutableStateOf(0) }
     LaunchedEffect(enabled) { if (!enabled) open = false }
-    Box(Modifier.onSizeChanged { height = it.height }) {
+    Box(modifier.onSizeChanged { height = it.height }) {
         Row(
             modifier =
                 Modifier
@@ -937,27 +973,40 @@ private fun ModelChip(
                     .background(if (header) colors.surface else colors.background)
                     .border(Dimensions.dividerThickness.dp, colors.agentCardBorder, shape)
                     .semantics {
-                        contentDescription = if (header) "Choose model: $name" else "Model: $name"
+                        contentDescription =
+                            when {
+                                reasoning -> "Choose reasoning level: $name"
+                                header -> "Choose model: $name"
+                                else -> "Model: $name"
+                            }
                         stateDescription = if (open) "Expanded" else "Collapsed"
                     }.clickable(enabled = enabled, role = Role.DropdownList) { open = true }
-                    .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+                    .padding(horizontal = if (compact) Spacing.xs.dp else Spacing.sm.dp, vertical = Spacing.xs.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         ) {
-            Box(Modifier.size(Spacing.sm.dp).clip(CircleShape).background(agentGradient()))
+            if (!reasoning) Box(Modifier.size(Spacing.sm.dp).clip(CircleShape).background(agentGradient()))
             Text(
-                name,
+                label,
                 modifier = Modifier.weight(1f, fill = false),
-                color = colors.textPrimary,
+                color = if (reasoning) colors.agentEffortText else colors.textPrimary,
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(Dimensions.iconSm.dp), tint = colors.textMuted)
         }
-        if (open && enabled) {
+        if (reasoning) {
+            PopupChromeMenu(expanded = open && enabled, onDismissRequest = { open = false }, offsetY = height) {
+                Text(option.name, color = colors.textPrimary, modifier = Modifier.padding(Spacing.sm.dp))
+                AgentConfigChoices(option) { value ->
+                    open = false
+                    dispatch(AgentIntent.SetConfigOption(option.id, value))
+                }
+            }
+        } else if (open && enabled) {
             AgentModelPopup(
-                model = model,
+                model = option,
                 options = state.configOptions,
                 offsetY = height,
                 dispatch = dispatch,
@@ -2272,7 +2321,7 @@ private fun ComposerPickers(
         ModePickerChip(state, dispatch)
     }
     if (state.configOptions == null && state.availableModels.isNotEmpty()) {
-        state.modelOption()?.let { ModelChip(state, it, dispatch, header = false) }
+        state.modelOption()?.let { SessionPickerChip(state, it, dispatch, header = false) }
     }
 }
 

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -166,6 +167,104 @@ class AgentConfigOptionsUiTest {
                 runOnIdle { state.value = state.value.copy(isStreaming = true) }
                 header.assertIsNotEnabled()
             }
+        }
+    }
+
+    @Test
+    fun reasoningPickerUsesTheProvidersLevelAndWaitsForConfirmationInBothThemes() {
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                val width = mutableStateOf(264.dp)
+                val modelName = "Long model name for the narrow dock"
+                val model =
+                    AgentConfigOption(
+                        "engine",
+                        "Model",
+                        "a",
+                        listOf(AgentConfigValue("a", modelName)),
+                        category = "model",
+                    )
+                val level =
+                    AgentConfigOption(
+                        "reasoning_effort",
+                        "Reasoning Effort",
+                        "high",
+                        listOf(AgentConfigValue("high", "High"), AgentConfigValue("xhigh", "Extra High")),
+                        category = "thought_level",
+                    )
+                val state =
+                    mutableStateOf(
+                        AgentUiState(
+                            connection = AgentConnection.CONNECTED,
+                            sessionReady = true,
+                            configOptions = listOf(model, level),
+                            composerInput = "Draft text",
+                        ),
+                    )
+                val intents = mutableListOf<AgentIntent>()
+                setContent {
+                    JetaProgTheme(darkTheme = dark) {
+                        Box(Modifier.size(width.value, 500.dp)) {
+                            AgentSurfaceContent(state.value, { intents += it }, showRail = false)
+                        }
+                    }
+                }
+                onNodeWithContentDescription("Choose model: $modelName").assertIsDisplayed()
+                val picker = onNodeWithContentDescription("Choose reasoning level: High")
+                picker.assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+                picker.performKeyInput { pressKey(Key.Enter) }
+                onNodeWithText("High").assertIsSelected()
+                onAllNodes(isRoot())[1].saveUiArtifacts("agent-reasoning-menu-$dark")
+                onNodeWithText("Extra High").performClick()
+                assertEquals(AgentIntent.SetConfigOption("reasoning_effort", "xhigh"), intents.last())
+                runOnIdle { state.value = state.value.copy(changingConfigId = level.id) }
+                picker.assertIsNotEnabled()
+                runOnIdle {
+                    state.value =
+                        state.value.copy(
+                            changingConfigId = null,
+                            configOptions = listOf(model, level.copy(currentValue = "xhigh")),
+                        )
+                }
+                val confirmed = onNodeWithContentDescription("Choose reasoning level: Extra High")
+                confirmed.assertIsDisplayed()
+                onAllNodes(isRoot())[0].saveUiArtifacts("agent-reasoning-header-$dark")
+                for (size in listOf(180, 800)) {
+                    runOnIdle { width.value = size.dp }
+                    confirmed.assertIsDisplayed()
+                    onNodeWithContentDescription("Choose model: $modelName").assertIsDisplayed()
+                    onNodeWithContentDescription("New chat").assertIsDisplayed()
+                    onAllNodes(isRoot())[0].saveUiArtifacts("agent-reasoning-$size-$dark")
+                }
+                confirmed.performClick()
+                runOnIdle { state.value = state.value.copy(isStreaming = true) }
+                confirmed.assertIsNotEnabled()
+                onNodeWithText("Reasoning Effort").assertDoesNotExist()
+                runOnIdle { state.value = state.value.copy(isStreaming = false, configOptions = listOf(model)) }
+                confirmed.assertDoesNotExist()
+                onNodeWithText("Draft text").assertIsDisplayed()
+                assertTrue(intents.none { it is AgentIntent.Send })
+            }
+        }
+    }
+
+    @Test
+    fun reasoningDoesNotRequireAModelPicker() {
+        runComposeUiTest {
+            val intents = mutableListOf<AgentIntent>()
+            val level =
+                AgentConfigOption(
+                    "thinking",
+                    "Thinking",
+                    "high",
+                    listOf(AgentConfigValue("high", "Thinking High"), AgentConfigValue("low", "Thinking Low")),
+                    category = "thought_level",
+                )
+            val state = AgentUiState(connection = AgentConnection.CONNECTED, configOptions = listOf(level))
+            setContent { JetaProgTheme { AgentSurfaceContent(state, { intents += it }, showRail = false) } }
+            onNodeWithContentDescription("Choose reasoning level: Thinking High").performClick()
+            onNodeWithText("Thinking Low").performClick()
+            assertEquals(AgentIntent.SetConfigOption("thinking", "low"), intents.last())
         }
     }
 

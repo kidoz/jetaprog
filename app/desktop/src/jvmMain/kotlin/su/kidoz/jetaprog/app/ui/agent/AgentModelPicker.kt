@@ -60,6 +60,10 @@ internal fun AgentUiState.modelOption(): AgentConfigOption? {
     )
 }
 
+/** Claude, Codex and ZCode use effort, Grok uses reasoning_effort and Kimi uses thinking. */
+internal fun List<AgentConfigOption>.reasoningOption(): AgentConfigOption? =
+    firstOrNull { it.category == "thought_level" && it.booleanValue == null && it.values.isNotEmpty() }
+
 private const val EMPTY_MODELS = "No models available. Check the agent's sign-in and model settings, then reconnect."
 
 internal fun AgentUiState.modelGuidance(): String? {
@@ -82,10 +86,7 @@ internal fun AgentModelPopup(
     dismiss: () -> Unit,
     back: (() -> Unit)? = null,
 ) {
-    val effort =
-        options?.firstOrNull {
-            it.category == "thought_level" && it.booleanValue == null && it.values.isNotEmpty()
-        }
+    val effort = options?.reasoningOption()
     var showEffort by remember(model.currentValue, effort?.id) { mutableStateOf(false) }
     Popup(
         offset = IntOffset(0, offsetY),

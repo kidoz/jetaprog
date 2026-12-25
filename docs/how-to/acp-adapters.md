@@ -29,9 +29,6 @@ Versions checked include Claude Code 2.1.357, Codex CLI 0.180.0, Kimi Code
 3. Click a result or use the arrow keys and press Enter. Escape closes
    the picker. The check mark identifies the current model. Selecting a
    model leaves your draft in place.
-4. If the agent offers a reasoning or thinking level, reopen the picker
-   and click that setting above the search field. The available levels
-   depend on the confirmed model. Make changes between turns.
 
 JetaProg remembers your confirmed model choice separately for each agent
 in this project. New chats use it when the agent still lists it and has
@@ -42,6 +39,17 @@ The agent supplies the list. If the model control is missing, check that
 the session has connected and that the agent supports model selection.
 Claude's text-only profile omits it. For ZCode, see
 [When ZCode reports no models](#when-zcode-reports-no-models).
+
+## Choose a reasoning level
+
+After connecting, click **Effort** beside the model in the Agent header.
+Kimi shows **Thinking**. In the narrowest docks, only the current level
+appears. Choose a level before your first message or between turns.
+The header updates when the agent confirms the change. Your draft stays in place.
+
+Claude Code, Codex, Grok, Kimi and ZCode supply their own choices. If the
+selected model offers no levels, the picker disappears. You can also change
+the level in **Session settings** or above the search field in the model picker.
 
 ## Point the agent at a repository
 
