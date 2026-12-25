@@ -6,12 +6,14 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.unit.sp
 import org.junit.jupiter.api.Test
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.folding.DependencyFolding
 import su.kidoz.jetaprog.lsp.protocol.LspInlayHint
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class InlayHintsProjectionTest {
@@ -61,6 +63,32 @@ class InlayHintsProjectionTest {
         }
         assertEquals(paramOffset, mapping.transformedToOriginal(transformed.text.text.indexOf("x: 1") + 1))
         assertTrue(transformed.text.spanStyles.any { it.item.fontWeight == FontWeight.Bold })
+    }
+
+    @Test
+    fun hintsFollowTheirSourceLinesAcrossPagesWithoutSplittingParagraphs() {
+        val text = "auto value = 1;\n".repeat(6_500)
+        val lines = EditorLineIndex(text)
+        val hints = listOf(EditorInlayHint(lines.start(247) + 10, ": A"), EditorInlayHint(lines.start(886) + 10, ": B"))
+        for ((row, label) in listOf(247 to ": A", 886 to ": B")) {
+            val pages = assertNotNull(editorParagraphs(lines, requiredEditorRows(row..row + 32, 0), 21.sp))
+            val base = pages.highlight(emptyList())
+            val display =
+                buildInlayTransformedText(
+                    base,
+                    assertNotNull(pages.viewport),
+                    hints,
+                    lineStartOffsets(text),
+                    (0 until lines.lineCount).toSet(),
+                    SpanStyle(),
+                )
+            assertEquals(base.length + label.length, display.text.length)
+            assertEquals(base.paragraphStyles.size, display.text.paragraphStyles.size)
+            val offset = lines.start(row) + 10
+            val start = display.offsetMapping.originalToTransformed(offset)
+            assertEquals(label, display.text.text.substring(start, start + label.length))
+            assertEquals(offset, display.offsetMapping.transformedToOriginal(start + 1))
+        }
     }
 
     @Test

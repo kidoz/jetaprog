@@ -45,6 +45,7 @@ internal class EditorViewport(
     private val last = lines.lineCount - 1
     private val starts: IntArray
     private val sourceRows: IntArray
+    private val retained: BitSet
     val length: Int
     private val gapHeights = mutableMapOf<Int, Int>()
     val gaps: Map<Int, Int> get() = gapHeights
@@ -53,7 +54,7 @@ internal class EditorViewport(
     init {
         // Preserve the words just beyond each page. Word navigation may cross a long
         // run of blank lines before the next layout can reveal the destination.
-        val retained = if (wraps == null) requireNotNull(lines.viewportWidths).clone() as BitSet else BitSet()
+        retained = if (wraps == null) requireNotNull(lines.viewportWidths).clone() as BitSet else BitSet()
         retained[0] = true
         for (window in windows) {
             val from = window.first.coerceIn(0, last)
@@ -142,6 +143,9 @@ internal class EditorViewport(
     val rowCount: Int get() = wraps?.size ?: lines.lineCount
 
     fun row(offset: Int): Int = wraps?.row(offset) ?: lines.lineOfOffset(projected(offset))
+
+    // A spacer has an offset for navigation, but no source text to decorate.
+    fun retainsSourceLine(offset: Int): Boolean = retained[lines.lineOfOffset(projected(offset))]
 
     fun rowStart(row: Int): Int = wraps?.start(row) ?: source(lines.start(row))
 

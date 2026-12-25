@@ -884,12 +884,9 @@ public fun CodeEditor(
         }
     }
     val inlaySpanStyle =
-        remember(palette, textStyle) {
-            SpanStyle(
-                color = palette.inlayHintText,
-                background = palette.inlayHintBackground,
-                fontSize = textStyle.fontSize * INLAY_FONT_SCALE,
-            )
+        remember(palette) {
+            // Mixing font sizes can increase Skia's line height and shift later rows away from the gutter.
+            SpanStyle(color = palette.inlayHintText, background = palette.inlayHintBackground)
         }
     val inlayLineOffsets = remember(textFieldValue.text) { lineStartOffsets(textFieldValue.text) }
     val inlayVisibleLines = remember(projection) { projection.visibleSourceLines.toSet() }
@@ -2442,9 +2439,6 @@ private const val SELECTION_OVERLAY_ALPHA = 0.55f
 
 /** Glyph run measured to derive a fractional character advance. */
 private const val CHAR_WIDTH_SAMPLE = 64
-
-/** Inline inlay hints render slightly smaller than source code. */
-private const val INLAY_FONT_SCALE = 0.92f
 
 /**
  * Extract the identifier prefix at the given cursor position.

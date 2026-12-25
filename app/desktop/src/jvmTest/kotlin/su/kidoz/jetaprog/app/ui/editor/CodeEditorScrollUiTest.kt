@@ -429,6 +429,37 @@ class CodeEditorScrollUiTest {
         }
 
     @Test
+    fun hintsArrivingAfterScrollingKeepSourceRowsAlignedWithTheGutter() =
+        runComposeUiTest {
+            val header = (1..85).joinToString("") { "#include \"header$it.hpp\"\n" }
+            val text = header + "auto& value = live.value;\n".repeat(6_500)
+            val lines = EditorLineIndex(text)
+            val state = EditorState(content = text, languageId = LanguageId.CPP)
+            val hints = mutableStateOf(emptyList<EditorInlayHint>())
+            setContent {
+                JetaProgTheme { CodeEditor(state = state, onContentChange = {}, inlayHints = hints.value) }
+            }
+            val field = onNode(hasSetTextAction())
+            val axis = field.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            val height = axis.maxValue()
+            val top = 780 * 21f
+            field.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, top).let { } }
+            runOnIdle {
+                hints.value =
+                    (85 until lines.lineCount - 1 step 2).map { EditorInlayHint(lines.start(it) + 11, ": int &") }
+            }
+            val row = 780 + 84 + 5
+            onNodeWithText((row + 1).toString()).assertIsDisplayed()
+            assertEquals(top, axis.value())
+            assertEquals(height, axis.maxValue())
+            field.performMouseInput { click(Offset(right - 40f, yForLine(5))) }
+            assertEquals(
+                TextRange(lines.end(row)),
+                field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
+            )
+        }
+
+    @Test
     fun scrollingPastCollapsedIncludesKeepsGutterClicksAndEditsOnSourceLines() =
         runComposeUiTest {
             val header = (1..85).joinToString("") { "#include \"header$it.hpp\"\n" }

@@ -78,7 +78,7 @@ internal fun buildInlayTransformedText(
     val insertions = sortedInsertions(baseText, baseMapping, hints, lineOffsets, visibleSourceLines, hiddenRanges)
     if (insertions.isEmpty()) return TransformedText(baseText, baseMapping)
 
-    val projected =
+    val inline =
         buildAnnotatedString {
             var cursor = 0
             for (insertion in insertions) {
@@ -90,7 +90,16 @@ internal fun buildInlayTransformedText(
             }
             append(baseText.subSequence(cursor, baseText.length))
         }
-    return TransformedText(projected, InlayOffsetMapping(baseMapping, insertions, baseText.length, projected.length))
+    val mapping = InlayOffsetMapping(baseMapping, insertions, baseText.length, inline.length)
+    if (baseText.paragraphStyles.isEmpty()) return TransformedText(inline, mapping)
+
+    // Slicing an annotated paragraph at a hint would introduce new paragraph breaks.
+    // Move the original boundaries intact, including the tall spacers between pages.
+    val paragraphs =
+        baseText.paragraphStyles.map { range ->
+            range.copy(start = mapping.baseToTransformed(range.start), end = mapping.baseToTransformed(range.end))
+        }
+    return TransformedText(AnnotatedString(inline.text, inline.spanStyles, paragraphs), mapping)
 }
 
 internal class HintInsertion(
@@ -112,6 +121,9 @@ private fun sortedInsertions(
             if (hint.sourceOffset < 0 || hint.label.isEmpty() || hiddenRanges.any { hint.sourceOffset in it }) {
                 return@mapNotNull null
             }
+            if (baseMapping is EditorViewport && !baseMapping.retainsSourceLine(hint.sourceOffset)) {
+                return@mapNotNull null
+            }
             val binary = lineOffsets.binarySearch(hint.sourceOffset)
             val line = (if (binary >= 0) binary else -binary - 2).coerceIn(0, lastLine)
             if (line !in visibleSourceLines) return@mapNotNull null
@@ -126,8 +138,9 @@ internal class InlayOffsetMapping(
     private val baseLength: Int,
     private val finalLength: Int,
 ) : OffsetMapping {
-    override fun originalToTransformed(offset: Int): Int {
-        val mapped = base.originalToTransformed(offset)
+    override fun originalToTransformed(offset: Int): Int = baseToTransformed(base.originalToTransformed(offset))
+
+    fun baseToTransformed(mapped: Int): Int {
         var shift = 0
         for (insertion in insertions) {
             if (insertion.baseOffset < mapped) shift += insertion.text.length else break
