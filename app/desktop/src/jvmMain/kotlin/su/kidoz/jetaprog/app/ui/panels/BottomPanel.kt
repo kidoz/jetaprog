@@ -1,8 +1,6 @@
 package su.kidoz.jetaprog.app.ui.panels
 
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -18,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,6 +26,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Storage
@@ -36,25 +34,40 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.components.HorizontalDragHandle
+import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
+import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
+import su.kidoz.jetaprog.app.ui.components.PopupListRow
+import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.focusOutline
-import su.kidoz.jetaprog.app.ui.components.revealSelectedTab
 import su.kidoz.jetaprog.app.ui.components.workspacePanelSize
 import su.kidoz.jetaprog.app.ui.components.workspaceResize
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -195,88 +208,8 @@ public fun BottomPanel(
                         .background(LocalIntelliJColors.current.surface),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val tabScroll = rememberScrollState()
-                Row(Modifier.weight(1f).horizontalScroll(tabScroll)) {
-                    BottomTabItem(
-                        scroll = tabScroll,
-                        icon = Icons.Filled.Terminal,
-                        label = "Terminal",
-                        selected = selectedTab == BottomTab.TERMINAL,
-                        onClick = { onSelectTab(BottomTab.TERMINAL) },
-                    )
-                    BottomTabItem(
-                        scroll = tabScroll,
-                        icon = Icons.Filled.AccountTree,
-                        label = "History",
-                        selected = selectedTab == BottomTab.VCS,
-                        onClick = { onSelectTab(BottomTab.VCS) },
-                    )
-                    BottomTabItem(
-                        scroll = tabScroll,
-                        icon = Icons.Filled.PlayArrow,
-                        label = "Run",
-                        selected = selectedTab == BottomTab.RUN,
-                        onClick = { onSelectTab(BottomTab.RUN) },
-                    )
-                    BottomTabItem(
-                        scroll = tabScroll,
-                        icon = Icons.Filled.Build,
-                        label = "Build",
-                        selected = selectedTab == BottomTab.BUILD,
-                        onClick = { onSelectTab(BottomTab.BUILD) },
-                    )
-                    BottomTabItem(
-                        scroll = tabScroll,
-                        icon = Icons.Filled.Science,
-                        label = "Tests",
-                        selected = selectedTab == BottomTab.TESTS,
-                        badgeCount = failedTestsCount,
-                        badgeColor = LocalIntelliJColors.current.error,
-                        onClick = { onSelectTab(BottomTab.TESTS) },
-                    )
-                    BottomTabItem(
-                        scroll = tabScroll,
-                        icon = Icons.Filled.Code,
-                        label = "Python",
-                        selected = selectedTab == BottomTab.PYTHON,
-                        onClick = { onSelectTab(BottomTab.PYTHON) },
-                    )
-                    BottomTabItem(
-                        scroll = tabScroll,
-                        icon = Icons.Filled.Layers,
-                        label = ".NET",
-                        selected = selectedTab == BottomTab.DOTNET,
-                        onClick = { onSelectTab(BottomTab.DOTNET) },
-                    )
-                    BottomTabItem(
-                        scroll = tabScroll,
-                        icon = Icons.Filled.Warning,
-                        label = "Problems",
-                        selected = selectedTab == BottomTab.PROBLEMS,
-                        badgeCount = problemsCount,
-                        onClick = { onSelectTab(BottomTab.PROBLEMS) },
-                    )
-                    BottomTabItem(
-                        scroll = tabScroll,
-                        icon = Icons.Filled.BugReport,
-                        label = "Debugger",
-                        selected = selectedTab == BottomTab.DEBUGGER,
-                        onClick = { onSelectTab(BottomTab.DEBUGGER) },
-                    )
-                    BottomTabItem(
-                        scroll = tabScroll,
-                        icon = Icons.Filled.EditNote,
-                        label = "Scratches & Notes",
-                        selected = selectedTab == BottomTab.LIBRARY,
-                        onClick = { onSelectTab(BottomTab.LIBRARY) },
-                    )
-                    BottomTabItem(
-                        scroll = tabScroll,
-                        icon = Icons.Filled.Storage,
-                        label = "Query Results",
-                        selected = selectedTab == BottomTab.DATABASE,
-                        onClick = { onSelectTab(BottomTab.DATABASE) },
-                    )
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    BottomTools(selectedTab, onSelectTab, problemsCount, failedTestsCount, constraints.maxWidth)
                 }
                 IconButton(
                     onClick = onClose,
@@ -299,9 +232,161 @@ public fun BottomPanel(
     }
 }
 
+private data class BottomTool(
+    val tab: BottomTab,
+    val label: String,
+    val icon: ImageVector,
+    val count: Int = 0,
+)
+
+@Composable
+private fun BottomTools(
+    active: BottomTab,
+    select: (BottomTab) -> Unit,
+    problems: Int,
+    failed: Int,
+    available: Int,
+) {
+    val tools =
+        remember(problems, failed) {
+            listOf(
+                BottomTool(BottomTab.TERMINAL, "Terminal", Icons.Filled.Terminal),
+                BottomTool(BottomTab.VCS, "History", Icons.Filled.AccountTree),
+                BottomTool(BottomTab.RUN, "Run", Icons.Filled.PlayArrow),
+                BottomTool(BottomTab.BUILD, "Build", Icons.Filled.Build),
+                BottomTool(BottomTab.TESTS, "Tests", Icons.Filled.Science, failed),
+                BottomTool(BottomTab.PROBLEMS, "Problems", Icons.Filled.Warning, problems),
+                BottomTool(BottomTab.DEBUGGER, "Debugger", Icons.Filled.BugReport),
+                BottomTool(BottomTab.PYTHON, "Python", Icons.Filled.Code),
+                BottomTool(BottomTab.DOTNET, ".NET", Icons.Filled.Layers),
+                BottomTool(BottomTab.LIBRARY, "Scratches & Notes", Icons.Filled.EditNote),
+                BottomTool(BottomTab.DATABASE, "Query Results", Icons.Filled.Storage),
+            )
+        }
+    val measure = rememberTextMeasurer(cacheSize = tools.size + 3)
+    val style = LocalTextStyle.current
+    val density = LocalDensity.current
+    val visible =
+        remember(tools, available, active, measure, style, density) {
+            with(density) {
+                fun numberWidth(count: Int) =
+                    measure
+                        .measure(
+                            count.toString(),
+                            style.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                        ).size.width
+                val gap = Spacing.sm.dp.roundToPx()
+                val base = Spacing.md.dp.roundToPx() * 2 + Dimensions.iconMd.dp.roundToPx() + gap
+                val widths =
+                    tools.associateWith {
+                        val badge = if (it.count > 0) gap + Spacing.xs.dp.roundToPx() * 2 + numberWidth(it.count) else 0
+                        base + measure.measure(it.label, style.copy(fontSize = 12.sp)).size.width + badge
+                    }
+                val total = problems + failed
+                val overflow = Dimensions.tabHeight.dp.roundToPx() + if (total > 0) numberWidth(total) + gap else 0
+                var free = available - if (widths.values.sum() > available) overflow else 0
+                val selected = tools.first { it.tab == active }
+                free -= widths.getValue(selected)
+                tools.filter {
+                    val width = widths.getValue(it)
+                    if (it != selected && free >= width) {
+                        free -= width
+                        true
+                    } else {
+                        it == selected
+                    }
+                }
+            }
+        }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f, fill = false)) {
+            visible.forEach { tool ->
+                key(tool.tab) {
+                    BottomTabItem(
+                        icon = tool.icon,
+                        label = tool.label,
+                        selected = active == tool.tab,
+                        onClick = { select(tool.tab) },
+                        badgeCount = tool.count,
+                        badgeColor =
+                            if (tool.tab ==
+                                BottomTab.TESTS
+                            ) {
+                                LocalIntelliJColors.current.error
+                            } else {
+                                LocalIntelliJColors.current.warning
+                            },
+                    )
+                }
+            }
+        }
+        if (visible.size < tools.size) ToolOverflow(tools - visible.toSet(), select)
+    }
+}
+
+@Composable
+private fun ToolOverflow(
+    hidden: List<BottomTool>,
+    select: (BottomTab) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val count = hidden.sumOf { it.count }
+    val colors = LocalIntelliJColors.current
+    val hint = hidden.filter { it.count > 0 }.joinToString { "${it.label} (${it.count})" }
+    Box {
+        ToolWindowTooltip(if (hint.isEmpty()) "More tools" else "More tools · $hint") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { expanded = true }, modifier = Modifier.size(Dimensions.tabHeight.dp)) {
+                    Icon(Icons.Filled.MoreHoriz, "More tools", tint = colors.textPrimary)
+                }
+                if (count > 0) {
+                    Text(
+                        count.toString(),
+                        color = colors.warning,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+        PopupChromeMenu(expanded, { expanded = false }, alignment = Alignment.TopEnd) {
+            var query by remember { mutableStateOf("") }
+            val focus = remember { FocusRequester() }
+            val matches = hidden.filter { it.label.contains(query.trim(), ignoreCase = true) }
+
+            fun choose(tool: BottomTool) {
+                expanded = false
+                select(tool.tab)
+            }
+            IntelliJTextField(
+                query,
+                { query = it },
+                placeholder = "Find a tool",
+                inputModifier =
+                    Modifier.focusRequester(focus).onPreviewKeyEvent {
+                        if (it.type == KeyEventType.KeyDown && it.key == Key.Enter) {
+                            matches.firstOrNull()?.let(::choose)
+                            true
+                        } else {
+                            false
+                        }
+                    },
+            )
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            if (matches.isEmpty()) Text("No matching tools", color = colors.textSecondary)
+            matches.forEach { tool ->
+                PopupListRow(false, { choose(tool) }, horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                    Icon(tool.icon, null, Modifier.size(Dimensions.iconMd.dp), tint = colors.textSecondary)
+                    Text(tool.label, color = colors.textPrimary, fontSize = 12.sp)
+                    if (tool.count > 0) Text(tool.count.toString(), color = colors.warning, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun BottomTabItem(
-    scroll: ScrollState,
     icon: ImageVector,
     label: String,
     selected: Boolean,
@@ -316,7 +401,6 @@ private fun BottomTabItem(
     Box(
         modifier =
             Modifier
-                .revealSelectedTab(scroll, selected)
                 .focusOutline()
                 .fillMaxHeightTabStrip()
                 .width(IntrinsicSize.Max)
@@ -339,26 +423,27 @@ private fun BottomTabItem(
         Row(
             modifier = Modifier.padding(horizontal = Spacing.md.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp - 1.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (!selected && badgeCount > 0) badgeColor else labelColor,
-                modifier = Modifier.size(15.dp),
+                modifier = Modifier.size(Dimensions.iconMd.dp),
             )
             Text(
                 text = label,
                 color = labelColor,
                 fontSize = 12.sp,
+                maxLines = 1,
             )
             if (badgeCount > 0) {
                 Box(
                     modifier =
                         Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(Spacing.sm.dp))
                             .background(badgeColor)
-                            .padding(horizontal = 5.dp),
+                            .padding(horizontal = Spacing.xs.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(

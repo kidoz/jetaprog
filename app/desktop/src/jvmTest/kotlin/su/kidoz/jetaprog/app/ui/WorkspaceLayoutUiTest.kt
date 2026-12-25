@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -16,13 +17,17 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.app.ProjectWindows
+import su.kidoz.jetaprog.app.ui.panels.BottomPanel
+import su.kidoz.jetaprog.app.ui.panels.BottomTab
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import java.nio.file.Files
@@ -32,6 +37,37 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class WorkspaceLayoutUiTest {
+    @Test
+    fun overflowKeepsTheSelectedToolVisibleAndFindsHiddenToolsByKeyboard() =
+        runDesktopComposeUiTest(900, 600) {
+            val width = mutableStateOf(300)
+            val active = mutableStateOf(BottomTab.TERMINAL)
+            setContent {
+                JetaProgTheme {
+                    Box(Modifier.size(width.value.dp, 540.dp)) {
+                        BottomPanel(
+                            selectedTab = active.value,
+                            problemsCount = 37,
+                            failedTestsCount = 5,
+                            onSelectTab = { active.value = it },
+                            onClose = {},
+                        ) {}
+                    }
+                }
+            }
+            onNodeWithText("Terminal").assertIsSelected().assertIsDisplayed()
+            onNodeWithText("42").assertIsDisplayed()
+            onNodeWithContentDescription("More tools").performClick()
+            onNode(hasSetTextAction()).assertIsFocused().performTextInput("query")
+            onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
+            onNodeWithText("Query Results").assertIsSelected().assertIsDisplayed()
+            runOnIdle { width.value = 860 }
+            onNodeWithText("Query Results").assertIsSelected().assertIsDisplayed()
+            onNodeWithText("37").assertIsDisplayed()
+            onNodeWithText("Terminal").performClick()
+            onNodeWithText("Terminal").assertIsSelected().assertIsDisplayed()
+        }
+
     @Test
     fun branchSelectorMovesToTheStatusBarOnlyWhenItCannotFitInTheToolbar() =
         runDesktopComposeUiTest(1280, 800) {
