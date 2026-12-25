@@ -48,7 +48,7 @@ class AgentChecksSectionUiTest {
                 }
             }
             onNodeWithText("Checks").assertIsDisplayed().performClick()
-            onNodeWithText("Passed · Gradle tests").assertIsDisplayed()
+            onNodeWithText("Command passed · Gradle tests").assertIsDisplayed()
             onNodeWithText("./gradlew test").assertIsDisplayed()
             onNodeWithText("BUILD SUCCESSFUL").assertIsDisplayed()
             onRoot().saveUiArtifacts(if (dark) "agent-checks-dark" else "agent-checks-light")

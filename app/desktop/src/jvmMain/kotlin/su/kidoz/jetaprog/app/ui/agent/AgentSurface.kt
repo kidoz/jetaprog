@@ -488,6 +488,13 @@ internal fun AgentSurfaceContent(
                 attention,
                 dispatch,
                 reviewVisible = reviewing,
+                reviewEvidence =
+                    when (val status = summaryCheck(checks)?.status) {
+                        null -> "Checks not run"
+                        CheckStatus.PASSED -> status.label
+                        else -> "Checks " + status.label.lowercase()
+                    },
+                showPreview = this@BoxWithConstraints.maxHeight >= Dimensions.agentBusyMinHeight.dp,
                 presence = state.presence,
                 stopState = state.stopState,
                 waitingForInput = state.questions.isNotEmpty(),
@@ -1763,8 +1770,7 @@ private fun BlockView(
         is Block.Diff -> {
             ProposedDiffCard(
                 block = block,
-                onAccept = { dispatch(AgentIntent.AcceptDiff(block.id)) },
-                onReject = { dispatch(AgentIntent.RejectDiff(block.id)) },
+                onReview = { dispatch(AgentIntent.ReviewPath(block.absolutePath.ifBlank { block.fileName })) },
                 onOpen = { dispatch(AgentIntent.OpenDiff(block.id)) },
                 onAnnotateLine = { line -> onAnnotateLine(block.absolutePath, line) },
             )

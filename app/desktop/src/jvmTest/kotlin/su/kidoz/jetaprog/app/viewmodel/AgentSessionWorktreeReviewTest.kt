@@ -45,6 +45,7 @@ import su.kidoz.jetaprog.app.ui.agent.ReviewScope
 import su.kidoz.jetaprog.app.ui.agent.Turn
 import su.kidoz.jetaprog.app.ui.agent.WORKTREE_ALREADY_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.WORKTREE_UNAVAILABLE_NOTICE
+import su.kidoz.jetaprog.app.ui.agent.reviewFiles
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import kotlin.test.AfterTest
@@ -514,6 +515,37 @@ class AgentSessionWorktreeReviewTest {
         }
 
     @Test
+    fun batchRevertRejectsStalePreviewAndReportsExternalEdits() =
+        runTest {
+            val reader = "/proj/src/Reader.kt"
+            val writer = "/proj/src/Writer.kt"
+            files[reader] = "original"
+            files[writer] = "old"
+            val main = model()
+            main.importBroughtChanges(
+                listOf(
+                    AgentBroughtChange("src/Reader.kt", true, "one"),
+                    AgentBroughtChange("src/Writer.kt", true, "two"),
+                ),
+            )
+            main.dispatch(AgentIntent.ReviewPath(writer))
+            runCurrent()
+            assertEquals(writer, main.state.value.reviewTarget)
+            val pending = reviewFiles(main.state.value.turns).associate { it.key to it.pendingBlockIds }
+            main.dispatch(AgentIntent.DecideReviewedFiles(pending - writer, keep = false))
+            runCurrent()
+            assertEquals("one", files[reader])
+            assertEquals("two", files[writer])
+            files[writer] = "human"
+            main.dispatch(AgentIntent.DecideReviewedFiles(pending, keep = false))
+            runCurrent()
+            assertEquals("original", files[reader])
+            assertEquals("human", files[writer])
+            assertEquals("Reverted 1 of 2 files · 1 pending", main.state.value.reviewNotice)
+            assertTrue(writer in main.state.value.reviewConflicts)
+        }
+
+    @Test
     fun revertPreservesLaterHumanEditsAndUnsavedBuffers() =
         runTest {
             val path = "/proj/src/Reader.kt"
@@ -543,6 +575,13 @@ class AgentSessionWorktreeReviewTest {
             )
 
             dirty = false
+            main.dispatch(AgentIntent.RecheckRevert(path))
+            runCurrent()
+            assertEquals("agent", files[path])
+            assertTrue(
+                main.state.value.reviewConflicts
+                    .isEmpty(),
+            )
             main.dispatch(AgentIntent.DismissReviewFile(path))
             runCurrent()
             assertEquals("original", files[path])

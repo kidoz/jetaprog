@@ -143,8 +143,13 @@ internal fun AgentReviewPanel(
                 }
                 AgentChecksSection(checks, state.workspacePath)
             }
+            val ordered =
+                files.sortedWith(
+                    compareBy<ReviewFile> { it.pendingBlockIds.isEmpty() }.thenBy { it.key != state.reviewTarget },
+                )
             ReviewCard(
-                files = files,
+                files = ordered,
+                onRecheck = { dispatch(AgentIntent.RecheckRevert(it)) },
                 onAccept = { dispatch(AgentIntent.AcceptReviewFile(it)) },
                 onDismiss = { dispatch(AgentIntent.DismissReviewFile(it)) },
                 onClose = { dispatch(AgentIntent.HideReview) },
@@ -160,7 +165,11 @@ internal fun AgentReviewPanel(
                 fileHunks = state.reviewFileHunks,
                 onKeepHunk = { path, hunkIndex -> dispatch(AgentIntent.KeepReviewHunk(path, hunkIndex)) },
                 onRevertHunk = { path, hunkIndex -> dispatch(AgentIntent.RevertReviewHunk(path, hunkIndex)) },
-                verification = { AgentChecksSection(checks, state.workspacePath) },
+                verification = {
+                    AgentChecksSection(checks, state.workspacePath, showOutputLabel = true)
+                    ReviewEvidence(state, checks, dispatch)
+                    if (!state.isStreaming) ReviewBatchActions(ordered, dispatch)
+                },
             )
         } else {
             WorkspaceReview(state, dispatch, files, Modifier.weight(1f, fill = false))
@@ -1134,3 +1143,94 @@ private fun gitStatusLabel(code: Char): String =
         'T' -> "type changed"
         else -> "unknown ($code)"
     }
+
+/** The summary and the draft always refer to the same attempt, including after a rerun. */
+@Composable
+private fun ReviewEvidence(
+    state: AgentUiState,
+    checks: List<AgentCheck>,
+    dispatch: (AgentIntent) -> Unit,
+) {
+    val evidence = remember(checks) { summaryCheck(checks) } ?: return
+    val command = evidence.tool.command?.takeIf { it.isNotBlank() } ?: return
+    val colors = LocalIntelliJColors.current
+    Text(
+        command,
+        color = colors.textPrimary,
+        fontFamily = JetaProgFonts.codeFont,
+        style = MaterialTheme.typography.bodySmall,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+    if (!state.isStreaming &&
+        evidence.status in listOf(CheckStatus.STALE, CheckStatus.FAILED, CheckStatus.UNVERIFIED)
+    ) {
+        IntelliJButton("Draft rerun request", onClick = {
+            val prefix =
+                state.composerInput
+                    .takeIf { it.isNotBlank() }
+                    ?.plus("\n")
+                    .orEmpty()
+            dispatch(
+                AgentIntent.SetComposerInput("${prefix}Please rerun this command and report the result:\n$command"),
+            )
+            dispatch(AgentIntent.HideReview)
+        })
+    }
+}
+
+/** Preview exact paths before a batch decision. Any change in scope cancels the preview. */
+@Composable
+private fun ReviewBatchActions(
+    files: List<ReviewFile>,
+    dispatch: (AgentIntent) -> Unit,
+) {
+    val pending = files.filter { it.pendingBlockIds.isNotEmpty() }
+    if (pending.size < 2) return
+    val colors = LocalIntelliJColors.current
+    var keep by remember(pending) { mutableStateOf<Boolean?>(null) }
+    val decision = keep
+    if (decision == null) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            IntelliJButton("Keep ${pending.size} files…", onClick = { keep = true })
+            if (pending.none { it.conflict != null }) {
+                IntelliJButton("Revert ${pending.size} files…", onClick = { keep = false })
+            }
+        }
+        return
+    }
+    Text(
+        if (decision) {
+            "Mark all pending edits in these files reviewed. No files will be written."
+        } else {
+            "Restore all pending edits in these files. Newly created files may be deleted. Conflicts will be skipped."
+        },
+        color = if (decision) colors.textPrimary else colors.warning,
+        style = MaterialTheme.typography.bodySmall,
+    )
+    SelectionContainer {
+        Text(
+            pending.joinToString("\n") { it.key },
+            color = colors.textPrimary,
+            fontFamily = JetaProgFonts.codeFont,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        IntelliJButton("Cancel", onClick = { keep = null })
+        IntelliJButton(
+            if (decision) "Confirm keep" else "Confirm revert",
+            style = if (decision) ButtonStyle.PRIMARY else ButtonStyle.DANGER,
+            onClick = {
+                keep = null
+                dispatch(AgentIntent.DecideReviewedFiles(pending.associate { it.key to it.pendingBlockIds }, decision))
+            },
+        )
+    }
+}

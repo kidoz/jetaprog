@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -65,6 +66,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -320,15 +323,14 @@ internal fun CodeBlock(
 }
 
 /**
- * A proposed-diff card with a short hunk, accept/reject actions, and a link to the IDE diff.
+ * A short preview linking to the file in review and the IDE diff.
  *
  * The hunk is capped, so [onOpen] is how a large change is reviewed.
  */
 @Composable
 internal fun ProposedDiffCard(
     block: Block.Diff,
-    onAccept: () -> Unit,
-    onReject: () -> Unit,
+    onReview: () -> Unit,
     onOpen: () -> Unit,
     onAnnotateLine: ((Int) -> Unit)? = null,
 ) {
@@ -418,20 +420,11 @@ internal fun ProposedDiffCard(
         ) {
             if (block.decision == DiffDecision.PROPOSED) {
                 PillButton(
-                    "Keep file",
-                    Icons.Default.Check,
-                    LocalIntelliJColors.current.diffAcceptBackground,
-                    Color.White,
-                    onAccept,
-                )
-                PillButton(
-                    text = "Revert file",
-                    icon = Icons.Default.Close,
-                    background = LocalIntelliJColors.current.buttonBackground,
-                    foreground = LocalIntelliJColors.current.textPrimary,
-                    onClick = onReject,
-                    iconTint = LocalIntelliJColors.current.diffRemovedText,
-                    bordered = true,
+                    "Review file",
+                    null,
+                    LocalIntelliJColors.current.buttonPrimaryBackground,
+                    LocalIntelliJColors.current.buttonPrimaryForeground,
+                    onReview,
                 )
             }
             Spacer(Modifier.weight(1f))
@@ -981,6 +974,7 @@ internal fun ReviewCard(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     onOpen: ((String) -> Unit)? = null,
+    onRecheck: ((String) -> Unit)? = null,
     verification: (@Composable () -> Unit)? = null,
     showHeader: Boolean = true,
     fileHunks: Map<String, List<AgentReviewHunk>> = emptyMap(),
@@ -1039,114 +1033,144 @@ internal fun ReviewCard(
             style = MaterialTheme.typography.bodySmall,
         )
         verification?.invoke()
+        // Move to a neutral heading after resolving a file, never to a destructive action.
+        val pending = files.filter { it.pendingBlockIds.isNotEmpty() }.map { it.key }
+        var previous by remember { mutableStateOf(pending) }
+        val next = remember { FocusRequester() }
+        LaunchedEffect(pending) {
+            if (pending.isNotEmpty() && previous.any { it !in pending }) next.requestFocus()
+            previous = pending
+        }
         files.forEach { file ->
-            val fileShape = RoundedCornerShape(Dimensions.cornerRadius.dp)
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(fileShape)
-                        .background(colors.surface)
-                        .border(Dimensions.dividerThickness.dp, colors.divider, fileShape)
-                        .padding(Spacing.sm.dp),
-                verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-                ) {
-                    FileBadge(file.fileName)
-                    Text(
-                        text = file.fileName,
-                        color = colors.textPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (file.added != null && file.removed != null) {
-                        val delta = sessionDiffCountLabel(file.added, file.removed)
-                        if (delta == null) {
-                            Text("No net change", color = colors.textMuted, fontSize = 11.sp)
-                        } else {
-                            Text(
-                                text = coloredDiffCountText(file.added, file.removed),
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                            )
-                        }
-                    } else {
-                        Text("Net diff unavailable", color = colors.textMuted, fontSize = 11.sp)
-                    }
-                }
-                if (file.pathLabel.isNotBlank() && file.pathLabel != ".") {
-                    Text(
-                        text = file.pathLabel,
-                        color = colors.textMuted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                file.conflict?.let { notice ->
-                    Text(
-                        text = notice,
-                        color = colors.warning,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+            androidx.compose.runtime.key(file.key) {
+                val fileShape = RoundedCornerShape(Dimensions.cornerRadius.dp)
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(fileShape)
+                            .background(colors.surface)
+                            .border(Dimensions.dividerThickness.dp, colors.divider, fileShape)
+                            .padding(Spacing.sm.dp),
                     verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
                 ) {
-                    onOpen?.let { open ->
-                        PillButton(
-                            text = "Open file",
-                            icon = Icons.AutoMirrored.Filled.OpenInNew,
-                            background = colors.buttonBackground,
-                            foreground = colors.textPrimary,
-                            onClick = { open(file.key) },
-                            bordered = true,
+                    val heading =
+                        if (file.key == pending.firstOrNull()) {
+                            Modifier.focusRequester(next).agentFocusRing(fileShape).focusable()
+                        } else {
+                            Modifier
+                        }
+                    Row(
+                        modifier = heading.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                    ) {
+                        FileBadge(file.fileName)
+                        Text(
+                            text = file.fileName,
+                            color = colors.textPrimary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (file.added != null && file.removed != null) {
+                            val delta = sessionDiffCountLabel(file.added, file.removed)
+                            if (delta == null) {
+                                Text("No net change", color = colors.textMuted, fontSize = 11.sp)
+                            } else {
+                                Text(
+                                    text = coloredDiffCountText(file.added, file.removed),
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                        } else {
+                            Text("Net diff unavailable", color = colors.textMuted, fontSize = 11.sp)
+                        }
+                    }
+                    if (file.pathLabel.isNotBlank() && file.pathLabel != ".") {
+                        Text(
+                            text = file.pathLabel,
+                            color = colors.textMuted,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    val status = file.statusLabel
-                    if (status != null) {
-                        StatusChip(
-                            text = status,
-                            tone = if (status == "Kept") StatusTone.SUCCESS else StatusTone.NEUTRAL,
-                        )
-                    } else {
-                        PillButton(
-                            text = "Keep",
-                            icon = Icons.Filled.Check,
-                            background = colors.successMuted,
-                            foreground = colors.success,
-                            onClick = { onAccept(file.key) },
-                            bordered = true,
-                        )
-                        PillButton(
-                            text = "Revert",
-                            icon = Icons.Filled.Close,
-                            background = colors.buttonBackground,
-                            foreground = colors.textPrimary,
-                            onClick = { onDismiss(file.key) },
-                            bordered = true,
+                    file.conflict?.let { notice ->
+                        Text(
+                            text = notice,
+                            color = colors.warning,
+                            style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                }
-                // Partial decisions are offered only for an undecided file whose contents still match
-                // the snapshot the IDE recorded, so each hunk maps to real lines on disk.
-                val pendingHunks = fileHunks[file.key].orEmpty()
-                if (file.statusLabel == null && pendingHunks.isNotEmpty() &&
-                    onKeepHunk != null && onRevertHunk != null
-                ) {
-                    ReviewHunkDrawer(
-                        hunks = pendingHunks,
-                        onKeep = { hunkIndex -> onKeepHunk(file.key, hunkIndex) },
-                        onRevert = { hunkIndex -> onRevertHunk(file.key, hunkIndex) },
-                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                    ) {
+                        onOpen?.let { open ->
+                            PillButton(
+                                text = "Open file",
+                                icon = Icons.AutoMirrored.Filled.OpenInNew,
+                                background = colors.buttonBackground,
+                                foreground = colors.textPrimary,
+                                onClick = { open(file.key) },
+                                bordered = true,
+                            )
+                        }
+                        val status = file.statusLabel
+                        if (status != null) {
+                            StatusChip(
+                                text = status,
+                                tone = if (status == "Kept") StatusTone.SUCCESS else StatusTone.NEUTRAL,
+                            )
+                        } else {
+                            PillButton(
+                                text = "Keep file",
+                                icon = Icons.Filled.Check,
+                                background = colors.successMuted,
+                                foreground = colors.success,
+                                onClick = { onAccept(file.key) },
+                                bordered = true,
+                            )
+                            if (file.conflict != null) {
+                                if (onRecheck != null) {
+                                    PillButton(
+                                        "Check again",
+                                        null,
+                                        colors.buttonBackground,
+                                        colors.textPrimary,
+                                        { onRecheck(file.key) },
+                                        bordered = true,
+                                    )
+                                }
+                            } else {
+                                PillButton(
+                                    text = "Revert file",
+                                    icon = Icons.Filled.Close,
+                                    background = colors.buttonBackground,
+                                    foreground = colors.textPrimary,
+                                    onClick = { onDismiss(file.key) },
+                                    bordered = true,
+                                )
+                            }
+                        }
+                    }
+                    // Partial decisions are offered only for an undecided file whose contents still match
+                    // the snapshot the IDE recorded, so each hunk maps to real lines on disk.
+                    val pendingHunks = fileHunks[file.key].orEmpty()
+                    if (file.statusLabel == null && file.conflict == null && pendingHunks.isNotEmpty() &&
+                        onKeepHunk != null && onRevertHunk != null
+                    ) {
+                        ReviewHunkDrawer(
+                            hunks = pendingHunks,
+                            initiallyOpen = file == files.first(),
+                            onKeep = { hunkIndex -> onKeepHunk(file.key, hunkIndex) },
+                            onRevert = { hunkIndex -> onRevertHunk(file.key, hunkIndex) },
+                        )
+                    }
                 }
             }
         }
@@ -1159,10 +1183,11 @@ private const val HUNK_PREVIEW_LINES = 12
 @Composable
 private fun ReviewHunkDrawer(
     hunks: List<AgentReviewHunk>,
+    initiallyOpen: Boolean,
     onKeep: (Int) -> Unit,
     onRevert: (Int) -> Unit,
 ) {
-    var expanded by remember(hunks.size) { mutableStateOf(false) }
+    var expanded by remember(initiallyOpen) { mutableStateOf(initiallyOpen) }
     Column(modifier = Modifier.fillMaxWidth()) {
         DisclosureRow(
             label = "${hunks.size} ${if (hunks.size == 1) "hunk" else "hunks"}",

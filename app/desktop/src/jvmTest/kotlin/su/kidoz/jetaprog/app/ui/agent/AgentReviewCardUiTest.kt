@@ -271,6 +271,42 @@ class AgentReviewCardUiTest {
         }
 
     @Test
+    fun reviewSelectsTheRequestedFileAndConfirmsOnlyThePreviewedPaths() =
+        runComposeUiTest {
+            val first = ReviewFile("/project/One.kt", "One.kt", ".", 1, 0, listOf("two", "one"), null)
+            val second = first.copy(key = "/project/Two.kt", fileName = "Two.kt", pendingBlockIds = listOf("three"))
+            val files = mutableStateOf(listOf(first, second))
+            val actions = mutableListOf<AgentIntent>()
+            setContent {
+                JetaProgTheme {
+                    Box(Modifier.size(480.dp, 560.dp).background(LocalIntelliJColors.current.background)) {
+                        AgentReviewPanel(
+                            AgentUiState(reviewVisible = true, reviewTarget = second.key),
+                            { actions += it },
+                            files.value,
+                            emptyList(),
+                        )
+                    }
+                }
+            }
+
+            fun top(name: String) = onNodeWithText(name).fetchSemanticsNode().boundsInRoot.top
+            assertEquals(true, top("Two.kt") < top("One.kt"))
+            onNodeWithText("Revert 2 files…").performClick()
+            onNodeWithText("/project/Two.kt\n/project/One.kt").assertIsDisplayed()
+            onRoot().saveUiArtifacts("agent-confirm-revert")
+            onNodeWithText("Cancel").performClick()
+            assertEquals(emptyList(), actions.toList())
+            onNodeWithText("Keep 2 files…").performClick()
+            onNodeWithText("Confirm keep").performClick()
+            val pending = files.value.associate { it.key to it.pendingBlockIds }
+            assertEquals(AgentIntent.DecideReviewedFiles(pending, keep = true), actions.single())
+            runOnIdle { files.value = listOf(first, second.copy(statusLabel = "Kept", pendingBlockIds = emptyList())) }
+            onNodeWithText("Keep 2 files…").assertDoesNotExist()
+            assertEquals(true, top("One.kt") < top("Two.kt"))
+        }
+
+    @Test
     fun cardGroupsAFileAndKeepsItInDarkTheme() = reviewCard(darkTheme = true)
 
     @Test
@@ -299,6 +335,7 @@ class AgentReviewCardUiTest {
                             onDismiss = { clicks += "dismiss:$it" },
                             onClose = { clicks += "close" },
                             onOpen = { clicks += "open:$it" },
+                            onRecheck = { clicks += "check:$it" },
                         )
                     }
                 }
@@ -308,11 +345,15 @@ class AgentReviewCardUiTest {
             onNodeWithText("src").assertIsDisplayed()
             onNodeWithText(sessionDiffCountLabel(1, 1).orEmpty()).assertIsDisplayed()
             onNodeWithText("Open file").assertIsDisplayed().performClick()
-            onNodeWithText("Keep").performClick()
-            onNodeWithText("Revert").assertIsDisplayed()
+            onNodeWithText("Keep file").performClick()
+            onNodeWithText("Revert file").assertDoesNotExist()
+            onNodeWithText("Check again").performClick()
             onNodeWithText(file.conflict.orEmpty()).assertIsDisplayed()
             onRoot().saveUiArtifacts("agent-review-${if (darkTheme) "dark" else "light"}")
-            assertEquals(listOf("open:/proj/src/Reader.kt", "accept:/proj/src/Reader.kt"), clicks)
+            assertEquals(
+                listOf("open:/proj/src/Reader.kt", "accept:/proj/src/Reader.kt", "check:/proj/src/Reader.kt"),
+                clicks,
+            )
         }
 
     @Test

@@ -679,6 +679,8 @@ public data class SessionFileChange(
     val added: Int?,
     val removed: Int?,
     val state: FileChangeState,
+    /** Absolute file key for focused navigation, independent of the displayed name. */
+    val path: String = name,
 )
 
 /**
@@ -842,6 +844,8 @@ public data class AgentUiState(
     val goalNotice: String? = null,
     /** Whether `/review` is showing this session's files. */
     val reviewVisible: Boolean = false,
+    /** File chosen in the task panel or conversation, shown first on entry to review. */
+    val reviewTarget: String? = null,
     /** Unsent review feedback for this conversation. */
     val reviewComments: List<ReviewComment> = emptyList(),
     /** Which review source is currently selected. */
@@ -894,6 +898,7 @@ public data class AgentUiState(
             reviewFiles(turns, reviewCounts).map { file ->
                 SessionFileChange(
                     name = file.fileName,
+                    path = file.key,
                     added = file.added,
                     removed = file.removed,
                     state =
@@ -1460,6 +1465,22 @@ public sealed interface AgentIntent {
 
     /** Opens local file review without sending or clearing the composer. */
     public data object ShowReview : AgentIntent
+
+    /** Open the recorded changes for [path] without sending a message. */
+    public data class ReviewPath(
+        val path: String,
+    ) : AgentIntent
+
+    /** Validate the current snapshot again after a blocked revert. Never writes to disk. */
+    public data class RecheckRevert(
+        val path: String,
+    ) : AgentIntent
+
+    /** Apply the confirmed [pending] file-to-block selection only while it is still current. */
+    public data class DecideReviewedFiles(
+        val pending: Map<String, List<String>>,
+        val keep: Boolean,
+    ) : AgentIntent
 
     /** Collect a file or line-range review comment without sending it. */
     public data class AddReviewComment(

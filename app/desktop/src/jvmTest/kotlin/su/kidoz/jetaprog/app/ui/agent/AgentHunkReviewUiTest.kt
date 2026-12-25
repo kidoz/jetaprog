@@ -84,8 +84,9 @@ class AgentHunkReviewUiTest {
                         }
                     }
                 }
-                // The drawer is collapsed by default, so review starts at the file level.
+                // The first patch is visible immediately. Disclosure still toggles by keyboard or pointer.
                 onNodeWithText("2 hunks").performScrollTo().assertIsDisplayed()
+                onNodeWithText("2 hunks").performClick()
                 onNodeWithText("Keep hunk").assertDoesNotExist()
 
                 onNodeWithText("2 hunks").performClick()
@@ -100,8 +101,8 @@ class AgentHunkReviewUiTest {
                 assertTrue(AgentIntent.RevertReviewHunk("/project/src/Reader.kt", 1) in intents)
 
                 // The file-level actions remain available alongside the per-hunk ones.
-                onNodeWithText("Keep").performScrollTo().assertIsDisplayed()
-                onNodeWithText("Revert").performScrollTo().assertIsDisplayed()
+                onNodeWithText("Keep file").performScrollTo().assertIsDisplayed()
+                onNodeWithText("Revert file").performScrollTo().assertIsDisplayed()
             }
         }
     }
@@ -148,8 +149,8 @@ class AgentHunkReviewUiTest {
                     }
                 }
             }
-            onNodeWithText("Keep").performScrollTo().assertIsDisplayed()
-            onNodeWithText("Revert").performScrollTo().assertIsDisplayed()
+            onNodeWithText("Keep file").performScrollTo().assertIsDisplayed()
+            onNodeWithText("Revert file").performScrollTo().assertIsDisplayed()
             onNodeWithText("hunks").assertDoesNotExist()
             onNodeWithText("Keep hunk").assertDoesNotExist()
         }

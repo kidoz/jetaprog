@@ -10,7 +10,7 @@ internal enum class CheckStatus(
     val label: String,
 ) {
     RUNNING("Running"),
-    PASSED("Passed"),
+    PASSED("Command passed"),
     FAILED("Failed"),
     STALE("Stale"),
     UNVERIFIED("Unverified"),
@@ -84,18 +84,15 @@ private val checkPriority =
     listOf(CheckStatus.RUNNING, CheckStatus.FAILED, CheckStatus.STALE, CheckStatus.UNVERIFIED, CheckStatus.PASSED)
 
 /** Compact overview; failures and uncertain evidence take precedence over a successful command. */
-internal fun checkSummary(checks: List<AgentCheck>): String {
-    if (checks.isEmpty()) return "Not run"
-    // The most recent attempt supersedes earlier runs of the same command.
-    val seen = HashSet<String>()
-    var highest = checkPriority.lastIndex
-    for (check in checks.asReversed()) {
-        val key = check.tool.command ?: "${check.turnId}:${check.tool.id}"
-        if (seen.add(key)) highest = minOf(highest, checkPriority.indexOf(check.status))
-        if (highest == 0) break
-    }
-    return checkPriority[highest].label
-}
+internal fun checkSummary(checks: List<AgentCheck>): String = summaryCheck(checks)?.status?.label ?: "Not run"
+
+/** Pair the visible status with the latest command responsible for it. */
+internal fun summaryCheck(checks: List<AgentCheck>): AgentCheck? =
+    checks
+        .asReversed()
+        .asSequence()
+        .distinctBy { it.tool.command ?: "${it.turnId}:${it.tool.id}" }
+        .minByOrNull { checkPriority.indexOf(it.status) }
 
 /** Explanation displayed with the original command output. */
 internal fun checkExplanation(check: AgentCheck): String =

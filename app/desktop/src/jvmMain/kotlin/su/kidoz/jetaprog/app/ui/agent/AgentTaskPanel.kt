@@ -195,7 +195,7 @@ private fun TaskPanelChangesSection(
             changes.forEach { change ->
                 TaskPanelChangeRow(
                     change = change,
-                    onClick = { dispatch(AgentIntent.ShowReview) },
+                    onClick = { dispatch(AgentIntent.ReviewPath(change.path)) },
                 )
             }
             val pending = changes.count { it.state == FileChangeState.PENDING }
@@ -206,27 +206,6 @@ private fun TaskPanelChangesSection(
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = Spacing.md.dp),
             )
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            ) {
-                PillButton(
-                    text = "Keep all",
-                    icon = null,
-                    background = LocalIntelliJColors.current.buttonBackground,
-                    foreground = LocalIntelliJColors.current.textPrimary,
-                    onClick = { dispatch(AgentIntent.AcceptAll) },
-                    bordered = true,
-                )
-                PillButton(
-                    text = "Revert all",
-                    icon = null,
-                    background = LocalIntelliJColors.current.surface,
-                    foreground = LocalIntelliJColors.current.textSecondary,
-                    onClick = { dispatch(AgentIntent.RevertAll) },
-                    bordered = true,
-                )
-            }
         }
     }
 }

@@ -56,16 +56,16 @@ class AgentReviewEvidenceUiTest {
         onNodeWithContentDescription("Active workspace").assertIsDisplayed().assertTextEquals("/project-worktree")
         onNodeWithText("Recorded session changes · 1 file").assertIsDisplayed()
         onAllNodesWithText("Checks").assertCountEquals(1)
-        onNodeWithText("Passed").assertIsDisplayed()
+        onNodeWithText("Command passed").assertIsDisplayed()
         runOnIdle { state.value = state.value.copy(workspaceRevision = 1) }
         onNodeWithText("Stale").assertIsDisplayed()
         onRoot().saveUiArtifacts("agent-review-evidence-${if (dark) "dark-narrow" else "light-wide"}")
-        onNodeWithText("Checks").performClick()
+        onNodeWithText("View output").performClick()
         onNodeWithText("Workspace changed or has unsaved edits. Run it again to check the current files.")
             .performScrollTo()
             .assertIsDisplayed()
         onNodeWithText("Checks").performScrollTo().performClick()
-        onNodeWithText("Keep").performScrollTo().performClick()
+        onNodeWithText("Keep file").performScrollTo().performClick()
         assertTrue(AgentIntent.AcceptReviewFile("/project-worktree/Reader.kt") in intents)
         onNodeWithText("Back to conversation").performClick()
         onNodeWithText("Recorded session changes · 1 file").assertDoesNotExist()
@@ -73,6 +73,14 @@ class AgentReviewEvidenceUiTest {
         onNodeWithText("Stale").assertIsDisplayed()
         onNodeWithText("Review changes (1)").performClick()
         onNodeWithText("Recorded session changes · 1 file").assertIsDisplayed()
+        runOnIdle { state.value = state.value.copy(composerInput = "Existing draft") }
+        onNodeWithText("Draft rerun request").performScrollTo().performClick()
+        assertTrue(
+            intents.filterIsInstance<AgentIntent.SetComposerInput>().last().text ==
+                "Existing draft\nPlease rerun this command and report the result:\n./gradlew test",
+        )
+        assertTrue(intents.none { it is AgentIntent.Send })
+        onNodeWithText("Review changes (1)").performClick()
         onNodeWithContentDescription("Close review").performScrollTo().performClick()
         onNodeWithText("Recorded session changes · 1 file").assertDoesNotExist()
     }
@@ -129,6 +137,7 @@ class AgentReviewEvidenceUiTest {
                                     name = "Gradle tests",
                                     kind = "execute",
                                     args = "./gradlew test",
+                                    command = "./gradlew test",
                                     status = ToolStatus.OK,
                                     result = "BUILD SUCCESSFUL",
                                     expanded = false,

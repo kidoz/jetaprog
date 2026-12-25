@@ -59,7 +59,7 @@ class AgentRedesignUiTest {
                 onNodeWithText("1 protocol issue").assertIsDisplayed()
                 // Reader.kt appears in the diff card and as a clickable row in the task panel.
                 onAllNodesWithText("Reader.kt").assertCountEquals(2)[1].assertIsDisplayed().performClick()
-                assertTrue(AgentIntent.ShowReview in intents)
+                assertTrue(AgentIntent.ReviewPath("/projects/jetaprog/src/Reader.kt") in intents)
                 onRoot().saveUiArtifacts("agent-perspective-panel-$dark")
 
                 onNodeWithContentDescription("Toggle task panel").assertIsDisplayed().performClick()

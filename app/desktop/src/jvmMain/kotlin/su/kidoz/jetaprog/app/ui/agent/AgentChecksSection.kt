@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -98,6 +99,7 @@ internal fun AgentChecksSection(
     expanded: Boolean? = null,
     onExpandedChange: ((Boolean) -> Unit)? = null,
     detailMaxHeight: Dp = Dimensions.popupCompletionMaxHeight.dp,
+    showOutputLabel: Boolean = false,
 ) {
     var localExpanded by remember { mutableStateOf(false) }
     val showingDetails = expanded ?: localExpanded
@@ -105,41 +107,52 @@ internal fun AgentChecksSection(
     CompositionLocalProvider(LocalContentColor provides colors.textPrimary) {
         Column(modifier.fillMaxWidth().background(colors.toolCardBackground)) {
             Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = Dimensions.popupRowHeight.dp)
-                        .agentFocusRing(RoundedCornerShape(Dimensions.cornerRadius.dp))
-                        .semantics {
-                            stateDescription = if (showingDetails) "Expanded" else "Collapsed"
-                        }.clickable(
-                            role = Role.Button,
-                            onClickLabel = "Show or hide check evidence",
-                        ) {
-                            localExpanded = !showingDetails
-                            onExpandedChange?.invoke(localExpanded)
-                        }.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            ) {
-                Icon(
-                    if (showingDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null,
-                    tint = colors.textMuted,
-                    modifier = Modifier.size(Dimensions.iconMd.dp),
-                )
-                Text(
-                    "Checks",
-                    color = colors.textPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f),
-                )
-                StatusChip(
-                    text = remember(checks) { checkSummary(checks) },
-                    tone = checkStatusTone(checks),
-                )
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val wide = maxWidth >= Dimensions.toolWindowDefaultWidth.dp
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = Dimensions.popupRowHeight.dp)
+                            .agentFocusRing(RoundedCornerShape(Dimensions.cornerRadius.dp))
+                            .semantics {
+                                stateDescription = if (showingDetails) "Expanded" else "Collapsed"
+                            }.clickable(
+                                role = Role.Button,
+                                onClickLabel = "Show or hide check evidence",
+                            ) {
+                                localExpanded = !showingDetails
+                                onExpandedChange?.invoke(localExpanded)
+                            }.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                ) {
+                    Icon(
+                        if (showingDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(Dimensions.iconMd.dp),
+                    )
+                    Text(
+                        "Checks",
+                        color = colors.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (wide && showOutputLabel && checks.isNotEmpty()) {
+                        Text(
+                            if (showingDetails) "Hide output" else "View output",
+                            modifier = Modifier.padding(horizontal = Spacing.xs.dp),
+                            fontSize = 11.sp,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    StatusChip(
+                        text = remember(checks) { checkSummary(checks) },
+                        tone = checkStatusTone(checks),
+                    )
+                }
             }
             if (showingDetails) {
                 Box(
@@ -172,7 +185,15 @@ internal fun AgentChecksSection(
                             )
                         }
                     }
-                    items(checks.asReversed(), key = { "${it.turnId}:${it.tool.id}" }) { check -> CheckEvidence(check) }
+                    val attempts = checks.asReversed()
+                    val ordered =
+                        if (showOutputLabel) {
+                            val summary = summaryCheck(checks)
+                            attempts.sortedBy { it != summary }
+                        } else {
+                            attempts
+                        }
+                    items(ordered, key = { "${it.turnId}:${it.tool.id}" }) { check -> CheckEvidence(check) }
                 }
             }
         }

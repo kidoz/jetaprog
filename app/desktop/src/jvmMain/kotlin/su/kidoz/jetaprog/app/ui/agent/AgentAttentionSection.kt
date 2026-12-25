@@ -59,10 +59,12 @@ internal fun AgentAttentionSection(
     dispatch: (AgentIntent) -> Unit,
     modifier: Modifier = Modifier,
     reviewVisible: Boolean = false,
+    reviewEvidence: String? = null,
     presence: Presence? = null,
     stopState: AgentStopState = AgentStopState.NONE,
     waitingForInput: Boolean = false,
     connectionFailed: Boolean = false,
+    showPreview: Boolean = true,
     detailMaxHeight: Dp = Dimensions.popupCompletionMaxHeight.dp,
     requestExpanded: Boolean? = null,
     onRequestExpandedChange: ((Boolean) -> Unit)? = null,
@@ -85,10 +87,27 @@ internal fun AgentAttentionSection(
     val colors = LocalIntelliJColors.current
     val statusText =
         when {
-            stopState == AgentStopState.STOPPING -> "Stopping"
-            waitingForInput && approval == null -> "Waiting for input"
-            connectionFailed -> "Connection failed"
-            else -> sessionStatusLabel(attention.status)
+            stopState == AgentStopState.STOPPING -> {
+                "Stopping"
+            }
+
+            waitingForInput && approval == null -> {
+                "Waiting for input"
+            }
+
+            connectionFailed -> {
+                "Connection failed"
+            }
+
+            attention.status == AgentSessionStatus.REVIEW_READY -> {
+                val count = attention.pendingFiles
+                val files = if (count == 1) "1 file to review" else "$count files to review"
+                if (reviewEvidence == null) files else "$files · $reviewEvidence"
+            }
+
+            else -> {
+                sessionStatusLabel(attention.status)
+            }
         }
     val statusTone =
         when {
@@ -165,7 +184,7 @@ internal fun AgentAttentionSection(
                 }
             }
         }
-        if (approval != null && !showingRequest) {
+        if (approval != null && !showingRequest && showPreview) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),

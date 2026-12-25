@@ -583,6 +583,7 @@ public class AgentSessionViewModel(
 
     private fun AgentIntent.isReviewDecision(): Boolean =
         this is AgentIntent.ApplyJavaFix || this is AgentIntent.RestoreCheckpoint ||
+            this is AgentIntent.RecheckRevert || this is AgentIntent.DecideReviewedFiles ||
             this is AgentIntent.AcceptReviewFile || this is AgentIntent.DismissReviewFile ||
             this is AgentIntent.KeepReviewHunk || this is AgentIntent.RevertReviewHunk ||
             this is AgentIntent.AcceptDiff || this is AgentIntent.RejectDiff ||
@@ -607,6 +608,19 @@ public class AgentSessionViewModel(
 
             is AgentIntent.Steer -> {
                 submit(intent.prompt, emptyList(), steer = true)
+            }
+
+            is AgentIntent.ReviewPath -> {
+                showReview(clearComposer = false, target = intent.path)
+            }
+
+            is AgentIntent.DecideReviewedFiles -> {
+                decideReviewedFiles(intent)
+            }
+
+            is AgentIntent.RecheckRevert -> {
+                val file = reviewFiles(_state.value.turns).firstOrNull { it.key == intent.path }
+                file?.pendingBlockIds?.firstOrNull()?.let { decideDiff(it, accept = false, checkOnly = true) }
             }
 
             AgentIntent.ShowReview -> {
@@ -2378,11 +2392,15 @@ public class AgentSessionViewModel(
      *
      * The command is local. It does not send a prompt, so the agent cannot edit from the review.
      */
-    private suspend fun showReview(clearComposer: Boolean) {
+    private suspend fun showReview(
+        clearComposer: Boolean,
+        target: String? = null,
+    ) {
         val files = reviewFiles(_state.value.turns)
         _state.update {
             it.copy(
                 reviewVisible = true,
+                reviewTarget = target?.takeIf { path -> files.any { file -> file.key == path } },
                 reviewScope =
                     if (files.isEmpty() &&
                         it.javaReviewWarnings.isEmpty()
@@ -4244,6 +4262,7 @@ public class AgentSessionViewModel(
     private suspend fun decideDiff(
         blockId: String,
         accept: Boolean,
+        checkOnly: Boolean = false,
     ) {
         if (_state.value.isStreaming) {
             _state.update { it.copy(reviewNotice = REVIEW_BUSY_NOTICE) }
@@ -4282,6 +4301,15 @@ public class AgentSessionViewModel(
                 path,
                 "Revert blocked: this file changed outside the pending agent edits. Review it manually.",
             )
+            return
+        }
+        if (checkOnly) {
+            _state.update {
+                it.copy(
+                    reviewConflicts = it.reviewConflicts - path,
+                    reviewNotice = "File unchanged since the agent edit. Revert is available.",
+                )
+            }
             return
         }
         val result =
@@ -4613,6 +4641,27 @@ public class AgentSessionViewModel(
         javaReview.refresh(emptyMap())
         _state.update { it.copy(reviewCounts = emptyMap(), reviewConflicts = emptyMap()) }
         checkpoints.clear()
+    }
+
+    private suspend fun decideReviewedFiles(intent: AgentIntent.DecideReviewedFiles) {
+        val state = _state.value
+        if (!state.reviewVisible || state.reviewScope != ReviewScope.AGENT || state.isStreaming) return
+        val current =
+            reviewFiles(state.turns)
+                .filter { it.pendingBlockIds.isNotEmpty() }
+                .associate { it.key to it.pendingBlockIds }
+        if (current != intent.pending || current.isEmpty() ||
+            (!intent.keep && current.keys.any { it in state.reviewConflicts })
+        ) {
+            _state.update { it.copy(reviewNotice = "Review changed. Check the pending files again.") }
+            return
+        }
+        current.values.forEach { ids -> decideDiff(ids.first(), accept = intent.keep) }
+        val remaining = reviewFiles(_state.value.turns).count { it.key in current && it.pendingBlockIds.isNotEmpty() }
+        val action = if (intent.keep) "Kept" else "Reverted"
+        _state.update {
+            it.copy(reviewNotice = "$action ${current.size - remaining} of ${current.size} files · $remaining pending")
+        }
     }
 
     private suspend fun decideAll(accept: Boolean) {
