@@ -307,6 +307,7 @@ private fun CompletionItem.typeLabel(): String? =
     detail?.takeIf { it.isNotBlank() }
         ?: returnTypeName?.takeIf { it.isNotBlank() }
         ?: typeText?.takeIf { it.isNotBlank() }
+        ?: containerTypeName?.takeIf { it.isNotBlank() }
 
 /**
  * Documentation of the selected item, rendered as plain text like the hover popup.

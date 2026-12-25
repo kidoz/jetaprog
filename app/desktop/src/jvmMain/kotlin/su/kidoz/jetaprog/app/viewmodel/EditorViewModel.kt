@@ -3894,7 +3894,8 @@ public class EditorViewModel(
                         itemsToShow
                             .indexOfFirst {
                                 it.label == selected.label && it.kind == selected.kind &&
-                                    it.insertText == selected.insertText && it.providerId == selected.providerId
+                                    it.insertText == selected.insertText && it.providerId == selected.providerId &&
+                                    it.containerTypeName == selected.containerTypeName
                             }.coerceAtLeast(0)
                     }
 

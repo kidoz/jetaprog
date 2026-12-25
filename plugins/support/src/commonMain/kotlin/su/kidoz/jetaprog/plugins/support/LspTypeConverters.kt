@@ -184,6 +184,11 @@ public fun LspCompletionItem.toCompletionItem(providerId: String? = null): Compl
         replaceRange = textEdit?.replace?.toTextRange(),
         additionalTextEdits = additionalTextEdits?.map { it.toTextEditData() } ?: emptyList(),
         tailText = labelDetails?.detail?.takeIf { it.isNotBlank() },
+        containerTypeName =
+            labelDetails?.description?.trim()?.takeIf {
+                providerId == "roslyn-language-server" &&
+                    it.isNotEmpty()
+            },
         returnTypeName = typeName,
         providerId = providerId,
         resolveData = providerId?.let { resolveJson.encodeToString(LspCompletionItem.serializer(), this) },

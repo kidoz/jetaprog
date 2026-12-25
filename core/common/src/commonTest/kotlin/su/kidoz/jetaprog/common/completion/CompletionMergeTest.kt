@@ -6,6 +6,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class CompletionMergeTest {
+    @Test
+    fun distinctNamespacesKeepTheirOwnResolveHandles() {
+        val x = CompletionItem("Widget", containerTypeName = "First", resolveData = "one")
+        val y = CompletionItem("Widget", containerTypeName = "Second", resolveData = "two")
+        assertEquals(listOf(x, y), listOf(x, y, x).mergeDuplicateLabels())
+    }
+
     private val range = TextRange(TextPosition(0, 0), TextPosition(0, 3))
 
     @Test

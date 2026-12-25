@@ -1,7 +1,7 @@
 package su.kidoz.jetaprog.common.completion
 
 /**
- * Folds items that share a label into one item carrying the richest information.
+ * Folds items with the same label and container into one item carrying the richest information.
  *
  * Providers overlap: the Kotlin index and the in-file PSI provider both offer a class
  * declared in the open file, and a language server offers it a third time with a
@@ -11,9 +11,11 @@ package su.kidoz.jetaprog.common.completion
  */
 public fun List<CompletionItem>.mergeDuplicateLabels(): List<CompletionItem> {
     if (size < 2) return this
-    val merged = LinkedHashMap<String, CompletionItem>(size)
+    val merged = LinkedHashMap<Pair<String, String?>, CompletionItem>(size)
     for (item in this) {
-        merged[item.label] = merged[item.label]?.mergedWith(item) ?: item
+        // Roslyn returns separate import edits for same-name types from different namespaces.
+        val key = item.label to item.containerTypeName
+        merged[key] = merged[key]?.mergedWith(item) ?: item
     }
     return merged.values.toList()
 }
