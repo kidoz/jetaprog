@@ -396,19 +396,29 @@ public class DotNetPlugin(
          * Roslyn parses each configuration result via `JsonNode.ToString()`, so values are strings.
          */
         public fun roslynWorkspaceSettings(inlayHintsEnabled: Boolean): Map<String, Any?> {
-            if (!inlayHintsEnabled) return mapOf("csharp" to emptyMap<String, Any>())
-            return mapOf(
-                "inlay_hints" to
-                    mapOf(
-                        "csharp_enable_inlay_hints_for_types" to "true",
-                        "csharp_enable_inlay_hints_for_implicit_variable_types" to "true",
-                        "csharp_enable_inlay_hints_for_lambda_parameter_types" to "true",
-                        "csharp_enable_inlay_hints_for_implicit_object_creation" to "true",
-                        "dotnet_enable_inlay_hints_for_parameters" to "true",
-                        "dotnet_enable_inlay_hints_for_literal_parameters" to "true",
-                        "dotnet_enable_inlay_hints_for_other_parameters" to "true",
-                    ),
-            )
+            val options =
+                mapOf(
+                    "completion" to mapOf("dotnet_show_completion_items_from_unimported_namespaces" to "true"),
+                    "navigation" to
+                        mapOf(
+                            "dotnet_navigate_to_source_link_and_embedded_sources" to "true",
+                            "dotnet_navigate_to_decompiled_sources" to "true",
+                        ),
+                )
+            if (!inlayHintsEnabled) return options
+            return options +
+                mapOf(
+                    "inlay_hints" to
+                        mapOf(
+                            "csharp_enable_inlay_hints_for_types" to "true",
+                            "csharp_enable_inlay_hints_for_implicit_variable_types" to "true",
+                            "csharp_enable_inlay_hints_for_lambda_parameter_types" to "true",
+                            "csharp_enable_inlay_hints_for_implicit_object_creation" to "true",
+                            "dotnet_enable_inlay_hints_for_parameters" to "true",
+                            "dotnet_enable_inlay_hints_for_literal_parameters" to "true",
+                            "dotnet_enable_inlay_hints_for_other_parameters" to "true",
+                        ),
+                )
         }
 
         /** Plugin identifier used by the bundled plugin manager. */
