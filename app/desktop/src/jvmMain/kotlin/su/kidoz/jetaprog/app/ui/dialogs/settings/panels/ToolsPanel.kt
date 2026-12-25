@@ -67,114 +67,139 @@ public fun ToolsPanel(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState()),
     ) {
-        // Build Systems section
-        SettingSection(title = "BUILD SYSTEMS") {
-            SettingRow(
-                label = "Auto-detect Build Systems",
-                description = "Automatically detect build systems in the project",
-            ) {
-                IntelliJCheckbox(
-                    checked = settings.buildSystems.autoDetect,
-                    onCheckedChange = { onIntent(SettingsIntent.SetBuildSystemAutoDetect(it)) },
-                )
-            }
+        val section = state.selectedSubItem
+        if (section == null || section == "Build Systems" || section == "Auto-detect Build Systems") {
+            BuildSystemSections(settings, onIntent)
+        }
+        if (section == null || section == "MCP Servers") {
+            McpServerSections(settings, editingServer, state, onIntent)
+        }
+        if (section == null || section == "External Tools") {
+            ExternalToolsSection(settings)
+        }
+    }
+}
 
-            Text(
-                text = "Gradle",
-                color = LocalIntelliJColors.current.textPrimary,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(top = Spacing.md.dp, bottom = Spacing.xs.dp),
-            )
-            Text(
-                text = "Use Wrapper: ${if (settings.buildSystems.gradle.useWrapper) "Yes" else "No"}",
-                color = LocalIntelliJColors.current.textMuted,
-                fontSize = 11.sp,
-            )
-            Text(
-                text = "Parallel Builds: ${if (settings.buildSystems.gradle.parallelBuilds) "Yes" else "No"}",
-                color = LocalIntelliJColors.current.textMuted,
-                fontSize = 11.sp,
+@Composable
+private fun BuildSystemSections(
+    settings: ToolsSettings,
+    onIntent: (SettingsIntent) -> Unit,
+) {
+    SettingSection(title = "BUILD SYSTEMS") {
+        SettingRow(
+            label = "Auto-detect Build Systems",
+            description = "Automatically detect build systems in the project",
+        ) {
+            IntelliJCheckbox(
+                checked = settings.buildSystems.autoDetect,
+                onCheckedChange = { onIntent(SettingsIntent.SetBuildSystemAutoDetect(it)) },
             )
         }
 
-        NativeBuildSettingsSections(settings, onIntent)
+        Text(
+            text = "Gradle",
+            color = LocalIntelliJColors.current.textPrimary,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(top = Spacing.md.dp, bottom = Spacing.xs.dp),
+        )
+        Text(
+            text = "Use Wrapper: ${if (settings.buildSystems.gradle.useWrapper) "Yes" else "No"}",
+            color = LocalIntelliJColors.current.textMuted,
+            fontSize = 11.sp,
+        )
+        Text(
+            text = "Parallel Builds: ${if (settings.buildSystems.gradle.parallelBuilds) "Yes" else "No"}",
+            color = LocalIntelliJColors.current.textMuted,
+            fontSize = 11.sp,
+        )
+    }
 
-        EmbeddedMcpPanel(settings, state, onIntent)
+    NativeBuildSettingsSections(settings, onIntent)
+}
 
-        // MCP Servers section
-        SettingSection(title = "EXTERNAL MCP SERVERS") {
+@Composable
+private fun McpServerSections(
+    settings: ToolsSettings,
+    editingServer: EditingMcpServer?,
+    state: SettingsState,
+    onIntent: (SettingsIntent) -> Unit,
+) {
+    EmbeddedMcpPanel(settings, state, onIntent)
+
+    SettingSection(title = "EXTERNAL MCP SERVERS") {
+        Text(
+            text =
+                "Apply changes, then edit a server to review and approve it for this project. " +
+                    "Start a new chat to send approved servers to the agent.",
+            color = LocalIntelliJColors.current.textMuted,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(bottom = Spacing.md.dp),
+        )
+
+        // Server list
+        settings.mcpServers.forEach { (id, server) ->
+            McpServerRow(
+                server = server,
+                status = state.mcpStatus[id] ?: "Apply changes",
+                onEdit = { onIntent(SettingsIntent.EditMcpServer(id)) },
+                onRemove = { onIntent(SettingsIntent.RemoveMcpServer(id)) },
+                onToggle = { enabled -> onIntent(SettingsIntent.ToggleMcpServer(id, enabled)) },
+            )
+        }
+
+        // Add button
+        IntelliJButton(
+            text = "Add MCP Server",
+            onClick = { onIntent(SettingsIntent.AddMcpServer) },
+            style = ButtonStyle.SECONDARY,
+            icon = Icons.Default.Add,
+            modifier = Modifier.padding(top = Spacing.sm.dp),
+        )
+    }
+
+    // MCP Server edit dialog
+    if (editingServer != null) {
+        McpServerEditPanel(
+            editingServer = editingServer,
+            state = state,
+            onIntent = onIntent,
+            onUpdate = { onIntent(SettingsIntent.UpdateEditingMcpServer(it)) },
+            onSave = { onIntent(SettingsIntent.SaveEditingMcpServer) },
+            onCancel = { onIntent(SettingsIntent.CancelEditingMcpServer) },
+        )
+    }
+
+    if (state.hasMcpProject) {
+        IntelliJButton(
+            text = "Start new agent chat",
+            enabled = !state.hasUnsavedChanges && editingServer == null,
+            onClick = { onIntent(SettingsIntent.NewMcpChat) },
+        )
+    }
+}
+
+@Composable
+private fun ExternalToolsSection(settings: ToolsSettings) {
+    SettingSection(title = "EXTERNAL TOOLS") {
+        if (settings.externalTools.isEmpty()) {
             Text(
-                text =
-                    "Apply changes, then edit a server to review and approve it for this project. " +
-                        "Start a new chat to send approved servers to the agent.",
+                text = "No external tools configured.",
                 color = LocalIntelliJColors.current.textMuted,
                 fontSize = 12.sp,
-                modifier = Modifier.padding(bottom = Spacing.md.dp),
             )
-
-            // Server list
-            settings.mcpServers.forEach { (id, server) ->
-                McpServerRow(
-                    server = server,
-                    status = state.mcpStatus[id] ?: "Apply changes",
-                    onEdit = { onIntent(SettingsIntent.EditMcpServer(id)) },
-                    onRemove = { onIntent(SettingsIntent.RemoveMcpServer(id)) },
-                    onToggle = { enabled -> onIntent(SettingsIntent.ToggleMcpServer(id, enabled)) },
-                )
-            }
-
-            // Add button
-            IntelliJButton(
-                text = "Add MCP Server",
-                onClick = { onIntent(SettingsIntent.AddMcpServer) },
-                style = ButtonStyle.SECONDARY,
-                icon = Icons.Default.Add,
-                modifier = Modifier.padding(top = Spacing.sm.dp),
-            )
-        }
-
-        // MCP Server edit dialog
-        if (editingServer != null) {
-            McpServerEditPanel(
-                editingServer = editingServer,
-                state = state,
-                onIntent = onIntent,
-                onUpdate = { onIntent(SettingsIntent.UpdateEditingMcpServer(it)) },
-                onSave = { onIntent(SettingsIntent.SaveEditingMcpServer) },
-                onCancel = { onIntent(SettingsIntent.CancelEditingMcpServer) },
-            )
-        }
-
-        if (state.hasMcpProject) {
-            IntelliJButton(
-                text = "Start new agent chat",
-                enabled = !state.hasUnsavedChanges && editingServer == null,
-                onClick = { onIntent(SettingsIntent.NewMcpChat) },
-            )
-        }
-
-        // External Tools section
-        SettingSection(title = "EXTERNAL TOOLS") {
-            if (settings.externalTools.isEmpty()) {
+        } else {
+            settings.externalTools.forEach { tool ->
                 Text(
-                    text = "No external tools configured.",
-                    color = LocalIntelliJColors.current.textMuted,
-                    fontSize = 12.sp,
+                    text = "• ${tool.name}",
+                    color = LocalIntelliJColors.current.textPrimary,
+                    fontSize = 13.sp,
                 )
-            } else {
-                settings.externalTools.forEach { tool ->
-                    Text(
-                        text = "• ${tool.name}",
-                        color = LocalIntelliJColors.current.textPrimary,
-                        fontSize = 13.sp,
-                    )
-                    Text(
-                        text = tool.command,
-                        color = LocalIntelliJColors.current.textMuted,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(bottom = Spacing.xs.dp),
-                    )
-                }
+                Text(
+                    text = tool.command,
+                    color = LocalIntelliJColors.current.textMuted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(bottom = Spacing.xs.dp),
+                )
             }
         }
     }

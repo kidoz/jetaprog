@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.dialogs.settings
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -1244,12 +1245,27 @@ class McpSettingsUiTest {
                 mcpStatus = mapOf("local" to "Needs approval"),
                 editingMcpServer = EditingMcpServer("local", false, server),
             )
+        val selection = mutableStateOf(state.selectedSubItem)
         var intent: SettingsIntent? = null
         setContent {
             JetaProgTheme(darkTheme = dark) {
-                SettingsDialog(state, { intent = it })
+                SettingsDialog(state.copy(selectedSubItem = selection.value), { action ->
+                    intent = action
+                    if (action is SettingsIntent.SelectSubItem) selection.value = action.subItem
+                })
             }
         }
+        onNodeWithText("Build Systems").performClick()
+        onNodeWithText("Auto-detect Build Systems").assertIsDisplayed()
+        onNodeWithText("EMBEDDED MCP SERVER").assertDoesNotExist()
+        onNodeWithText("External Tools").performClick()
+        onNodeWithText("No external tools configured.").assertIsDisplayed()
+        onNodeWithText("MCP Servers").performClick()
+        onNodeWithText("MCP Servers").assertIsSelected()
+        onNodeWithText("EMBEDDED MCP SERVER").assertIsDisplayed()
+        onNodeWithText("EXTERNAL MCP SERVERS").assertExists()
+        onNodeWithText("Auto-detect Build Systems").assertDoesNotExist()
+        onNode(isRoot() and hasAnyDescendant(hasText("EMBEDDED MCP SERVER"))).saveUiArtifacts("mcp-servers-$theme")
         onNodeWithText("Multi-file edits require both read_file and write_file.").performScrollTo().assertIsDisplayed()
         onNodeWithText("Enable build_status", substring = true).performScrollTo().assertIsDisplayed()
         onNodeWithText("Compact MCP catalog and results").performScrollTo().performClick()
