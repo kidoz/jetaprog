@@ -208,7 +208,8 @@ public class PtyTerminalBackend internal constructor(
 
     public companion object {
         /**
-         * Start an interactive shell attached to a PTY.
+         * Start an interactive shell attached to a PTY. [avoidDaemons] applies the terminal's
+         * Gradle and Codex defaults only to this launch.
          */
         public fun start(
             workingDirectory: String,
@@ -217,6 +218,7 @@ public class PtyTerminalBackend internal constructor(
             profile: TerminalProfile = TerminalProfile(),
             useConPty: Boolean = true,
             shellIntegration: Boolean = true,
+            avoidDaemons: Boolean = false,
         ): Result<TerminalBackend> {
             val environment = TerminalProcessConfiguration.environment(overrides = profile.environment)
             val arguments = profile.arguments.lines().filter { it.isNotBlank() }
@@ -234,7 +236,13 @@ public class PtyTerminalBackend internal constructor(
             return startFirstAvailable(commands) { command ->
                 val env = environment.toMutableMap()
                 val args = command + arguments
-                val launch = if (shellIntegration) integrateShell(args, env) else args
+                val integrated = if (shellIntegration) integrateShell(args, env) else args
+                val launch =
+                    try {
+                        if (avoidDaemons) avoidTerminalDaemons(integrated, env) else integrated
+                    } catch (error: IOException) {
+                        return@startFirstAvailable Result.failure(error)
+                    }
                 start(launch, workingDirectory, columns, rows, env, useConPty)
             }
         }

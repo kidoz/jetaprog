@@ -70,6 +70,8 @@ public data class TerminalOptions(
     val confirmClose: Boolean = true,
     val shellIntegration: Boolean = true,
     val tabTitle: TerminalTabTitle = TerminalTabTitle.AUTOMATIC,
+    /** Request single-use Gradle builds and local Codex sessions in new terminals. */
+    val avoidDaemons: Boolean = false,
 )
 
 /** One argument or environment entry per line preserves spaces, quotes and Windows paths. */

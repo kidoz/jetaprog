@@ -155,6 +155,12 @@ private fun TerminalControls(
     )
     Note("Show the current folder and command status when the shell reports them.")
     IntelliJCheckbox(
+        options.avoidDaemons,
+        { change(options.copy(avoidDaemons = it)) },
+        label = "Avoid persistent Gradle and Codex daemons",
+    )
+    Note("Stop Gradle after each build. Start Codex without a shared server in Bash, Zsh and Codex profiles.")
+    IntelliJCheckbox(
         options.confirmClose,
         { change(options.copy(confirmClose = it)) },
         label = "Confirm before closing a running terminal",

@@ -313,6 +313,7 @@ private val terminalKeywords =
         "bash",
         "wsl",
         "shellprofile",
+        "avoidpersistentgradleandcodexdaemons",
         "cursor",
         "scrollback",
         "clipboard",

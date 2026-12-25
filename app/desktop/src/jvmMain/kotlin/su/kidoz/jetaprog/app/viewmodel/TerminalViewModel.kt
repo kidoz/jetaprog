@@ -410,6 +410,7 @@ public class TerminalViewModel(
                             profile = profile,
                             useConPty = preferences.useConPty,
                             shellIntegration = preferences.options.shellIntegration,
+                            avoidDaemons = preferences.options.avoidDaemons,
                         )
                 }
             }

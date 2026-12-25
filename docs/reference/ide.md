@@ -135,6 +135,17 @@ Open **Settings → Tools → Terminal** in the **User** scope. Select a default
 to configure an executable. **+** starts the default shell. The arrow beside it opens a specific profile
 without changing the default. Changes apply to new tabs.
 
+**Avoid persistent Gradle and Codex daemons** is off by default. Enable it to reduce the chance
+that macOS shows “Running in Background” after you quit. Existing processes keep running.
+
+- New tabs add `-Dorg.gradle.daemon=false` to `GRADLE_OPTS` unless it already specifies a daemon
+  preference. Gradle can still start a JVM for one build. Repeated builds may take longer.
+  Use `--daemon` for a build that needs a persistent daemon.
+- Interactive Zsh and Bash tabs run `codex` with `--no-daemon`. Direct Codex profiles get the
+  same flag at launch. Explicit `--remote` connections keep their original arguments.
+  Custom shell startup hooks, aliases, scripts and absolute executable paths can bypass this
+  behavior. In other shells, run `codex --no-daemon` explicitly.
+
 **Open a project file** — Hover over a path in terminal output and choose **Open in Editor**.
 The default gestures are **⌘-click** on macOS and **Ctrl-click** on Windows and Linux.
 Click anywhere in a path such as `Integration.Application/DEV-3479-payment-methods.md`.

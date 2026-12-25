@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.ui.dialogs.settings
 
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.TerminalSettingsPanel
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.settings.model.TerminalOptions
 import su.kidoz.jetaprog.settings.model.TerminalSettings
 import su.kidoz.jetaprog.settings.model.TerminalTabTitle
@@ -22,6 +24,33 @@ import kotlin.test.assertNull
 
 @OptIn(ExperimentalTestApi::class)
 class TerminalSettingsUiTest {
+    @Test
+    fun daemonPreferenceIsOptInAndResetsInBothThemes() {
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                val settings = mutableStateOf(TerminalSettings())
+                setContent {
+                    JetaProgTheme(darkTheme = dark) {
+                        Surface(color = LocalIntelliJColors.current.toolWindowBackground) {
+                            TerminalSettingsPanel(settings.value) {
+                                settings.value = (it as SettingsIntent.SetTerminal).settings
+                            }
+                        }
+                    }
+                }
+                assertEquals(false, settings.value.options.avoidDaemons)
+                onNodeWithText("Avoid persistent Gradle and Codex daemons").performScrollTo().performClick()
+                waitForIdle()
+                assertEquals(TerminalOptions(avoidDaemons = true), settings.value.options)
+                onNodeWithText("Appearance").performScrollTo()
+                onRoot().saveUiArtifacts("terminal-daemons-dark-$dark")
+                onNodeWithText("Restore defaults").performScrollTo().performClick()
+                waitForIdle()
+                assertEquals(TerminalSettings(), settings.value)
+            }
+        }
+    }
+
     @Test
     fun appearanceClipboardAndShellOptionsAreEditable() =
         runComposeUiTest {

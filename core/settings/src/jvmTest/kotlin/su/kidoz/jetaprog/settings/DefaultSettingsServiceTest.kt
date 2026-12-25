@@ -30,7 +30,7 @@ class DefaultSettingsServiceTest {
             val service = DefaultSettingsService(InMemorySettingsStorage())
             service.initialize(PROJECT)
             val profile = TerminalProfile("test", "Test", "cmd.exe", "/d", "src", "A=b=c")
-            val options = TerminalOptions(tabTitle = TerminalTabTitle.RUNNING_PROGRAM)
+            val options = TerminalOptions(tabTitle = TerminalTabTitle.RUNNING_PROGRAM, avoidDaemons = true)
             val saved = TerminalSettings(profile.id, listOf(profile), useConPty = false, options = options)
             service.updateTools(SettingsScope.USER) { copy(terminal = saved) }.getOrThrow()
             service
