@@ -589,6 +589,9 @@ public enum class ApprovalChoiceRole {
 
     /** Decline the request. */
     REJECT,
+
+    /** Decline this request and future requests of this kind. */
+    REJECT_ALWAYS,
 }
 
 /**

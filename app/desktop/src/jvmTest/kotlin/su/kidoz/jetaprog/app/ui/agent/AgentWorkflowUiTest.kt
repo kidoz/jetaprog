@@ -188,6 +188,8 @@ class AgentWorkflowUiTest {
             )
             onNodeWithText("Review request").performClick()
             val hide = onNodeWithText("Hide request").assertIsFocused()
+            onNodeWithText("Allow always").assertDoesNotExist()
+            onNodeWithText("Future requests").performScrollTo().performClick()
             onNodeWithText("Allow always").performScrollTo().assertIsDisplayed()
             onRoot().saveUiArtifacts("agent-short-permission")
             hide.performKeyInput { pressKey(Key.Escape) }

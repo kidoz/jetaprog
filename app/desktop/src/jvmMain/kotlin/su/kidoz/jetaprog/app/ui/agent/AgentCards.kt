@@ -686,6 +686,11 @@ internal fun ApprovalCard(
             )
         }
         if (!block.resolved && block.choices.isNotEmpty()) {
+            val (rules, single) =
+                block.choices.partition {
+                    it.role == ApprovalChoiceRole.ALLOW_ALWAYS || it.role == ApprovalChoiceRole.REJECT_ALWAYS
+                }
+            var showRules by remember(block.id, rules) { mutableStateOf(false) }
             FlowRow(
                 modifier = choicesModifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.sm.dp),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
@@ -698,7 +703,7 @@ internal fun ApprovalCard(
                         dispatch(AgentIntent.WriteWithJavaFix(block.id, preview.id))
                     }
                 }
-                block.choices.sortedBy { it.role == ApprovalChoiceRole.ALLOW_ALWAYS }.forEach { choice ->
+                single.forEach { choice ->
                     val select = { dispatch(AgentIntent.SelectApproval(block.id, choice.optionId)) }
                     if (preview != null && choice.role == ApprovalChoiceRole.ALLOW_ONCE) {
                         PillButton(
@@ -711,6 +716,38 @@ internal fun ApprovalCard(
                         )
                     } else {
                         ApprovalChoiceButton(choice, select)
+                    }
+                }
+                if (rules.isNotEmpty()) {
+                    PillButton(
+                        text = "Future requests",
+                        icon = if (showRules) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        background = colors.surface,
+                        foreground = colors.textPrimary,
+                        onClick = { showRules = !showRules },
+                        bordered = true,
+                    )
+                }
+            }
+            if (showRules) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                ) {
+                    Text(
+                        "These choices also affect future requests. The provider controls their duration.",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                    ) {
+                        rules.forEach { choice ->
+                            ApprovalChoiceButton(
+                                choice,
+                            ) { dispatch(AgentIntent.SelectApproval(block.id, choice.optionId)) }
+                        }
                     }
                 }
             }
@@ -779,7 +816,7 @@ private fun ApprovalChoiceButton(
             )
         }
 
-        ApprovalChoiceRole.REJECT -> {
+        ApprovalChoiceRole.REJECT, ApprovalChoiceRole.REJECT_ALWAYS -> {
             PillButton(
                 text = choice.label,
                 icon = null,

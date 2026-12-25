@@ -190,7 +190,7 @@ class AgentApprovalTest {
                     ApprovalChoice("once", "Allow once", ApprovalChoiceRole.ALLOW_ONCE),
                     ApprovalChoice("always", "Allow always", ApprovalChoiceRole.ALLOW_ALWAYS),
                     ApprovalChoice("reject-once", "Reject once", ApprovalChoiceRole.REJECT),
-                    ApprovalChoice("reject-always", "Reject always", ApprovalChoiceRole.REJECT),
+                    ApprovalChoice("reject-always", "Reject always", ApprovalChoiceRole.REJECT_ALWAYS),
                 ),
                 approval(viewModel, "call-both").choices,
             )
@@ -226,7 +226,7 @@ class AgentApprovalTest {
             assertEquals(
                 listOf(
                     ApprovalChoice("always", "Allow always", ApprovalChoiceRole.ALLOW_ALWAYS),
-                    ApprovalChoice("reject-always", "Reject always", ApprovalChoiceRole.REJECT),
+                    ApprovalChoice("reject-always", "Reject always", ApprovalChoiceRole.REJECT_ALWAYS),
                 ),
                 approval(viewModel, "call-always").choices,
             )

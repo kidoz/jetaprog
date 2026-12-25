@@ -224,6 +224,9 @@ class AgentSessionSurfaceUiTest {
                 onNodeWithText("Awaiting approval").assertIsDisplayed()
                 onNodeWithText("\$ gradle test").assertIsDisplayed()
                 onNodeWithText("Allow once").performScrollTo().assertIsDisplayed()
+                onNodeWithText("Allow always").assertDoesNotExist()
+                onNodeWithText("Reject always").assertDoesNotExist()
+                onNodeWithText("Future requests").performScrollTo().performClick()
                 onNodeWithText("Allow always").performScrollTo().assertIsDisplayed()
                 onNodeWithText("Reject once").performScrollTo().assertIsDisplayed()
                 onNodeWithText("Reject always").performScrollTo().assertIsDisplayed()
@@ -422,7 +425,7 @@ class AgentSessionSurfaceUiTest {
                                             ApprovalChoice(
                                                 "reject-always",
                                                 "Reject always",
-                                                ApprovalChoiceRole.REJECT,
+                                                ApprovalChoiceRole.REJECT_ALWAYS,
                                             ),
                                         ),
                                 ),

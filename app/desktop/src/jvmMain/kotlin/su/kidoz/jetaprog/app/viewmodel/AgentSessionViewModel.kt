@@ -6078,8 +6078,12 @@ public class AgentSessionViewModel(
                             ApprovalChoiceRole.ALLOW_ALWAYS
                         }
 
-                        PermissionOptionKind.REJECT_ONCE, PermissionOptionKind.REJECT_ALWAYS -> {
+                        PermissionOptionKind.REJECT_ONCE -> {
                             ApprovalChoiceRole.REJECT
+                        }
+
+                        PermissionOptionKind.REJECT_ALWAYS -> {
+                            ApprovalChoiceRole.REJECT_ALWAYS
                         }
 
                         else -> {
