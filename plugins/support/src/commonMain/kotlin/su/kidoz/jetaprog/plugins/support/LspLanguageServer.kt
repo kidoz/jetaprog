@@ -176,6 +176,10 @@ public class LspLanguageServer(
         }
     }
 
+    internal fun onProjectReady(listener: () -> Unit) {
+        client.onProjectReady(listener)
+    }
+
     public fun onInactiveRegions(listener: (uri: String, ranges: List<LspRange>) -> Unit) {
         client.onInactiveRegions { params -> listener(params.textDocument.uri, params.regions) }
     }

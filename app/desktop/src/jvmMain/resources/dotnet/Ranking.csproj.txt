@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net$(NETCoreSdkVersion.Split('.')[0]).0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RoslynDir>$(MSBuildToolsPath)/DotnetTools/dotnet-format</RoslynDir>
+    <RestoreSources>$(MSBuildProjectDirectory)</RestoreSources>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(RoslynDir)/Microsoft.CodeAnalysis*.dll" Exclude="$(RoslynDir)/*Features*.dll;$(RoslynDir)/*VisualBasic*.dll" />
+    <Reference Include="$(RoslynDir)/System.Composition.*.dll" />
+    <Content Include="$(RoslynDir)/BuildHost-netcore/**/*" Link="BuildHost-netcore/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

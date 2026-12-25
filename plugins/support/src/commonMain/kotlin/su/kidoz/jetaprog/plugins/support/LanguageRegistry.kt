@@ -197,6 +197,13 @@ public class LanguageRegistry(
     public val fileStatuses: StateFlow<Map<String, String>> = _fileStatuses.asStateFlow()
 
     private val diagnosticsListeners = CopyOnWriteArrayList<SourcedDiagnosticsListener>()
+    private val projectReadyListeners = CopyOnWriteArrayList<(String) -> Unit>()
+
+    public fun onProjectReady(listener: (String) -> Unit): Disposable {
+        projectReadyListeners.add(listener)
+        return Disposable { projectReadyListeners.remove(listener) }
+    }
+
     private val workspaceEditListeners = CopyOnWriteArrayList<WorkspaceEditListener>()
     private val documentSyncListeners = CopyOnWriteArrayList<DocumentSyncListener>()
 
@@ -460,6 +467,9 @@ public class LanguageRegistry(
                 val idle = state.isBlank() || state.equals("idle", ignoreCase = true)
                 _fileStatuses.update { current -> if (idle) current - uri else current + (uri to state) }
             }
+        }
+        server.onProjectReady {
+            if (lspServers[config.name] === server) projectReadyListeners.forEach { it(config.languageId) }
         }
         server.onWorkspaceEdit { label, edit ->
             workspaceEditListeners.anyApplied { listener -> listener(label, edit) }
@@ -980,6 +990,7 @@ public class LanguageRegistry(
         lspServers.clear()
         providers.clear()
         diagnosticsListeners.clear()
+        projectReadyListeners.clear()
         workspaceEditListeners.clear()
     }
 }

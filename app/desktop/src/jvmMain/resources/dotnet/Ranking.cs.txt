@@ -1,0 +1,169 @@
+// Local, line-delimited JSON service. The editor sends only the visible Roslyn candidates
+// and unsaved buffers. The SDK supplies the project's compiler, references and parse options.
+using System.Text;
+using System.Text.Json;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.MSBuild;
+using Microsoft.CodeAnalysis.Text;
+
+Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
+using var workspace = MSBuildWorkspace.Create();
+var first = await workspace.OpenProjectAsync(args[0]);
+var solution = first.Solution;
+var root = solution.Projects.FirstOrDefault(p => p.FilePath == first.FilePath && p.OutputFilePath == args.ElementAtOrDefault(1)) ?? first;
+var documents = solution.Projects.SelectMany(p => p.Documents)
+    .Where(d => d.FilePath != null && d.Project.Language == LanguageNames.CSharp)
+    .Select(d => (d.Id, Path: d.FilePath!)).ToArray();
+var stamps = documents.ToDictionary(d => d.Id, d => File.GetLastWriteTimeUtc(d.Path));
+var overlays = new Dictionary<DocumentId, string>();
+SemanticModel? cachedModel = null;
+Document? cachedDocument = null;
+Request? previousRequest = null;
+string? response = null;
+Console.WriteLine("ready");
+
+while (Console.ReadLine() is { } line)
+{
+    try
+    {
+        var request = JsonSerializer.Deserialize<Request>(line)!;
+        var id = solution.GetDocumentIdsWithFilePath(request.Path).FirstOrDefault(d => d.ProjectId == root.Id);
+        if (id == null) { Console.WriteLine("null"); continue; }
+
+        foreach (var (key, path) in documents)
+        {
+            SourceText text;
+            if (request.Buffers.TryGetValue(path, out var buffer))
+            {
+                if (overlays.TryGetValue(key, out var previous) && previous == buffer) continue;
+                overlays[key] = buffer;
+                text = SourceText.From(buffer, Encoding.UTF8);
+            }
+            else
+            {
+                var stamp = File.GetLastWriteTimeUtc(path);
+                if (!overlays.Remove(key) && stamps[key] == stamp) continue;
+                if (File.Exists(path))
+                {
+                    using var stream = File.OpenRead(path);
+                    text = SourceText.From(stream);
+                }
+                else text = SourceText.From("", Encoding.UTF8);
+                stamps[key] = stamp;
+            }
+            solution = solution.WithDocumentText(key, text);
+        }
+
+        var doc = solution.GetDocument(id)!;
+        if (cachedDocument != doc)
+        {
+            cachedModel = await doc.GetSemanticModelAsync();
+            cachedDocument = doc;
+            previousRequest = null;
+        }
+        if (previousRequest?.Version != request.Version || previousRequest.Offset != request.Offset ||
+            !previousRequest.Candidates.SequenceEqual(request.Candidates))
+        {
+            response = JsonSerializer.Serialize(Rank(cachedModel!, request));
+            previousRequest = request;
+        }
+        Console.WriteLine(response);
+    }
+    catch (Exception e)
+    {
+        Console.Error.WriteLine(e.GetType().Name);
+        Console.WriteLine("null");
+    }
+}
+
+static object? Rank(SemanticModel model, Request request)
+{
+    var tree = model.SyntaxTree;
+    var token = tree.GetRoot().FindToken(Math.Max(0, request.Offset - 1));
+    var node = token.Parent;
+    // For an incomplete member access the identifier after the dot may be missing.
+    var expression = node?.AncestorsAndSelf().OfType<ExpressionSyntax>()
+        .TakeWhile(e => e.Span.End <= request.Offset || e == node || e is MemberAccessExpressionSyntax)
+        .LastOrDefault(e => e is IdentifierNameSyntax or MemberAccessExpressionSyntax or ConditionalAccessExpressionSyntax);
+    var context = expression?.Parent;
+    if (token.IsKind(SyntaxKind.EqualsToken) || token.IsKind(SyntaxKind.ReturnKeyword))
+    {
+        context = node;
+        expression = null;
+    }
+    var target = context switch
+    {
+        EqualsValueClauseSyntax { Parent.Parent: VariableDeclarationSyntax v } when !v.Type.IsVar =>
+            model.GetTypeInfo(v.Type).Type,
+        EqualsValueClauseSyntax { Parent: PropertyDeclarationSyntax p } => model.GetTypeInfo(p.Type).Type,
+        AssignmentExpressionSyntax a => model.GetTypeInfo(a.Left).Type,
+        ArgumentSyntax { Parent: ArgumentListSyntax list } a =>
+            ParameterType(model, list, list.Arguments.IndexOf(a), a.NameColon?.Name.Identifier.ValueText),
+        ReturnStatementSyntax or ArrowExpressionClauseSyntax =>
+            (model.GetEnclosingSymbol(request.Offset) as IMethodSymbol)?.ReturnType,
+        _ => null
+    };
+    if (target == null && node is ArgumentListSyntax args &&
+        (token.IsKind(SyntaxKind.OpenParenToken) || token.IsKind(SyntaxKind.CommaToken)))
+    {
+        var index = args.Arguments.GetSeparators().Count(s => s.SpanStart < request.Offset);
+        target = ParameterType(model, args, index, null);
+    }
+    if (target == null && expression != null)
+    {
+        var info = model.GetTypeInfo(expression);
+        if (!SymbolEqualityComparer.Default.Equals(info.Type, info.ConvertedType)) target = info.ConvertedType;
+    }
+    if (target == null || target.TypeKind == TypeKind.Error ||
+        target.SpecialType is SpecialType.System_Void or SpecialType.System_Object) return null;
+
+    var prefix = expression is MemberAccessExpressionSyntax member
+        ? member.Expression + "." : "";
+    var matches = new Dictionary<string, int>();
+    foreach (var candidate in request.Candidates)
+    {
+        var name = candidate.Name;
+        if (!SyntaxFacts.IsValidIdentifier(name)) continue;
+        var value = SyntaxFactory.ParseExpression(prefix + name);
+        var conversion = model.ClassifyConversion(request.Offset, value, target);
+        if (conversion.IsImplicit)
+        {
+            var type = model.GetSpeculativeTypeInfo(request.Offset, value, SpeculativeBindingOption.BindAsExpression).Type;
+            matches[name] = Score(conversion, type, target);
+        }
+        if (!candidate.Method) continue;
+
+        // A method can supply a value after the user fills its arguments. Consider all
+        // overloads, including reduced extension methods, without invoking project code.
+        var symbols = model.GetSpeculativeSymbolInfo(request.Offset, value, SpeculativeBindingOption.BindAsExpression);
+        foreach (var method in symbols.CandidateSymbols.Append(symbols.Symbol).OfType<IMethodSymbol>())
+        {
+            var result = method.ReturnType;
+            var implicitResult = model.Compilation.ClassifyConversion(result, target);
+            if (implicitResult.IsImplicit)
+                matches[name] = Math.Max(matches.GetValueOrDefault(name), Score(implicitResult, result, target));
+        }
+    }
+    return new { type = target.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), matches };
+}
+
+static int Score(Conversion conversion, ITypeSymbol? type, ITypeSymbol target) =>
+    target.NullableAnnotation == NullableAnnotation.NotAnnotated && type?.NullableAnnotation == NullableAnnotation.Annotated
+        ? 1 : conversion.IsIdentity ? 3 : 2;
+
+static ITypeSymbol? ParameterType(SemanticModel model, ArgumentListSyntax list, int index, string? name)
+{
+    if (list.Parent == null) return null;
+    var symbol = model.GetSymbolInfo(list.Parent);
+    var choices = symbol.CandidateSymbols.Append(symbol.Symbol).OfType<IMethodSymbol>()
+        .Select(m => name != null ? m.Parameters.FirstOrDefault(p => p.Name == name) :
+            m.Parameters.ElementAtOrDefault(index))
+        .Where(p => p != null).Select(p => p!.Type).ToArray();
+    return choices.Length > 0 && choices.All(t => SymbolEqualityComparer.Default.Equals(t, choices[0]))
+        ? choices[0] : null;
+}
+
+record Candidate(string Name, bool Method);
+record Request(string Path, int Offset, int Version, Dictionary<string, string> Buffers, Candidate[] Candidates);

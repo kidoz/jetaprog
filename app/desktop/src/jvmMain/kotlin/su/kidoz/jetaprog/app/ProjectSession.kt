@@ -58,6 +58,7 @@ import su.kidoz.jetaprog.app.command.CommandPaletteViewModel
 import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseViewModel
 import su.kidoz.jetaprog.app.database.SqlDatabaseCompletionProvider
+import su.kidoz.jetaprog.app.dotnet.CSharpSmartCompletion
 import su.kidoz.jetaprog.app.gradle.GradleImportCoordinator
 import su.kidoz.jetaprog.app.gradle.ProjectGradle
 import su.kidoz.jetaprog.app.gradle.hasGradleBuild
@@ -1208,7 +1209,16 @@ public class ProjectSession(
                     if (restoring || saved.any { it.file == file }) debugger.activate() else null
                 }
             },
-        )
+        ).also { editor ->
+            editor.csharpSmartCompletion =
+                CSharpSmartCompletion(
+                    sessionScope,
+                    processes,
+                    { dotNet.state.value },
+                    dotNetTools,
+                    { dirtySources { it.endsWith(".cs", ignoreCase = true) } },
+                )
+        }
     }
 
     private val terminalDelegate =

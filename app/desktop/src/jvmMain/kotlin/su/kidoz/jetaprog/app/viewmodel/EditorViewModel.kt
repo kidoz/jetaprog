@@ -22,6 +22,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.app.debug.BreakpointHistory
+import su.kidoz.jetaprog.app.dotnet.CSharpSmartCompletion
 import su.kidoz.jetaprog.app.editorconfig.EditorConfigResolver
 import su.kidoz.jetaprog.app.image.isImageFile
 import su.kidoz.jetaprog.app.previewToReview
@@ -200,6 +201,7 @@ public class EditorViewModel(
     private var unfilteredCompletionItems: List<CompletionItem> = emptyList()
     private var completionJavaLevel: LanguageLevel? = null
     private var suppliedJavaItems: List<CompletionItem>? = null
+    internal var csharpSmartCompletion: CSharpSmartCompletion? = null
     private var smartCompletionRequested = false
     private var activeSmartExpectedType: ExpectedTypeContext? = null
     private var formattingJob: Job? = null
@@ -310,6 +312,24 @@ public class EditorViewModel(
                                 }?.let { stateText -> "clangd: $stateText" }
                         updateState { copy(languageServerActivity = activity) }
                     }
+            }
+        }
+        languageRegistry?.onProjectReady { language ->
+            if (language == "csharp") {
+                viewModelScope.launch {
+                    val state = currentState
+                    val popup = state.completionState
+                    if (state.languageId == LanguageId.CSHARP && popup.triggerPosition == state.cursor.position &&
+                        (popup.isVisible || popup.filterText.isNotEmpty() || popup.triggerCharacter == '.')
+                    ) {
+                        requestCompletion(
+                            CompletionTriggerKind.Invoked,
+                            null,
+                            popup.filterText,
+                            smartCompletionRequested,
+                        )
+                    }
+                }
             }
         }
         languageRegistry?.onWorkspaceEdit { label, edit ->
@@ -1775,7 +1795,20 @@ public class EditorViewModel(
     ) {
         if (content == session.content) return
         if (currentState.activeDocumentUri == uri) {
+            val popup = currentState.completionState
+            val refresh =
+                session.languageId == LanguageId.CSHARP && popup.isVisible &&
+                    content.startsWith(session.content) && currentState.cursor.position == popup.triggerPosition
             updateContent(content, coalesceUndo = false)
+            if (refresh) {
+                requestCompletion(
+                    CompletionTriggerKind.Invoked,
+                    null,
+                    popup.filterText,
+                    smartCompletionRequested,
+                    automatic = true,
+                )
+            }
             return
         }
         undoManagerFor(uri.value).recordBeforeEdit(
@@ -3710,7 +3743,7 @@ public class EditorViewModel(
                         CompletionTriggerKind.Invoked,
                         null,
                         prefix,
-                        smart = previous.isVisible && activeSmartExpectedType != null,
+                        smart = previous.isVisible && continueSmartCompletion(),
                         automatic = true,
                     )
                 } else {
@@ -3729,6 +3762,9 @@ public class EditorViewModel(
             dismissSignatureHelp()
         }
     }
+
+    private fun continueSmartCompletion(): Boolean =
+        activeSmartExpectedType != null || (currentState.languageId == LanguageId.CSHARP && smartCompletionRequested)
 
     private fun completionTriggerCharacters(languageId: String): Set<Char> =
         DEFAULT_COMPLETION_TRIGGERS + languageRegistry?.completionTriggerCharacters(languageId).orEmpty()
@@ -3818,6 +3854,8 @@ public class EditorViewModel(
             )
         }
 
+        val origin = currentState
+        val csharp = origin.languageId == LanguageId.CSHARP
         completionJob =
             viewModelScope.launch {
                 if (debounced) {
@@ -3837,7 +3875,7 @@ public class EditorViewModel(
                 // round trip; a follow-up request in the same popup reuses what was inferred.
                 val (completionList, expectedType) =
                     when {
-                        !smart -> {
+                        !smart || (csharp && csharpSmartCompletion != null) -> {
                             getCompletionItems() to null
                         }
 
@@ -3854,7 +3892,22 @@ public class EditorViewModel(
                         }
                     }
                 ensureActive()
-                val completionItems = completionList.items
+                if (csharp && !sameCompletionPosition(origin)) return@launch
+                // Roslyn populates its import index after the first request. Give an
+                // otherwise empty type prefix one cancellable retry on the same buffer.
+                val ready =
+                    if (csharp && filterText.length >= 2 && filterText.first().isUpperCase() &&
+                        completionList.items.none { it.filterText.startsWith(filterText, true) }
+                    ) {
+                        delay(350)
+                        if (!sameCompletionPosition(origin)) return@launch
+                        getCompletionItems().takeIf { it.items.isNotEmpty() } ?: completionList
+                    } else {
+                        completionList
+                    }
+                ensureActive()
+                if (csharp && !sameCompletionPosition(origin)) return@launch
+                val completionItems = ready.items
                 unfilteredCompletionItems = completionItems
                 // Apply latest filter to the items (may have updated while request was in flight)
                 val activeFilter = currentState.completionState.filterText
@@ -3908,7 +3961,7 @@ public class EditorViewModel(
                                 items = itemsToShow,
                                 // Kept so a longer prefix asks the server again instead of
                                 // filtering a truncated list locally.
-                                isIncomplete = completionList.isIncomplete,
+                                isIncomplete = ready.isIncomplete,
                                 isLoading = false,
                                 selectedIndex = selectedIndex,
                                 isVisible = itemsToShow.isNotEmpty(),
@@ -3917,7 +3970,52 @@ public class EditorViewModel(
                     )
                 }
                 resolveSelectedCompletion()
+                if (csharp && (smart || debounced) && itemsToShow.isNotEmpty()) {
+                    rankCSharpCompletion(origin, itemsToShow, smart)
+                }
             }
+    }
+
+    private fun sameCompletionPosition(origin: EditorState): Boolean =
+        currentState.activeDocumentUri == origin.activeDocumentUri &&
+            currentState.documentVersion == origin.documentVersion &&
+            currentState.cursor.position == origin.cursor.position
+
+    /** Keep the first results usable while the SDK binds the current project and unsaved buffers. */
+    private suspend fun rankCSharpCompletion(
+        origin: EditorState,
+        items: List<CompletionItem>,
+        smart: Boolean,
+    ) {
+        if (!smart) delay(200)
+        if (!sameCompletionPosition(origin) || completionSelectionMoved) return
+        val offset = positionToOffset(origin.content, origin.cursor.position)
+        val result = csharpSmartCompletion?.rank(origin, offset, items) ?: return
+        currentCoroutineContext().ensureActive()
+        if (!sameCompletionPosition(origin) || completionSelectionMoved) return
+        val popup = currentState.completionState
+        if (!popup.isVisible || popup.filterText != origin.completionState.filterText) return
+        // Preserve edits and documentation resolved while the compiler was running.
+        val promoted = result.items.toSet()
+        val ordered = if (smart) result.items else result.items + items.filterNot { it in promoted }
+        val selected = popup.selectedItem
+        val ranked =
+            if (selected == null || selected === items.first()) {
+                ordered
+            } else {
+                ordered.map { if (it === items.first()) selected else it }
+            }
+        updateState {
+            copy(
+                completionState =
+                    popup.copy(
+                        items = ranked,
+                        selectedIndex = 0,
+                        smartTypeName = result.expectedTypeName,
+                    ),
+            )
+        }
+        if (ranked.first() !== selected) resolveSelectedCompletion()
     }
 
     /**
@@ -4410,7 +4508,7 @@ public class EditorViewModel(
                 CompletionTriggerKind.TriggerForIncompleteCompletions,
                 null,
                 filterText,
-                smart = smartExpected != null,
+                smart = continueSmartCompletion(),
             )
             return
         }

@@ -48,6 +48,7 @@ class EditorViewModelDiagnosticNavigationTest {
         every { languageRegistry.fileStatuses } returns MutableStateFlow(emptyMap())
         every { languageRegistry.onDiagnostics(capture(diagnosticsListener)) } returns Disposable { }
         every { languageRegistry.onWorkspaceEdit(any()) } returns Disposable { }
+        every { languageRegistry.onProjectReady(any()) } returns Disposable { }
         coEvery { languageRegistry.notifyDocumentOpened(any(), any(), any()) } returns Unit
         every { languageRegistry.hasLspServer(any()) } returns false
     }

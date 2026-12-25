@@ -69,6 +69,7 @@ class EditorViewModelCompletionTest {
         every { languageRegistry.fileStatuses } returns MutableStateFlow(emptyMap())
         every { languageRegistry.onDiagnostics(any()) } returns Disposable { }
         every { languageRegistry.onWorkspaceEdit(any()) } returns Disposable { }
+        every { languageRegistry.onProjectReady(any()) } returns Disposable { }
         every { languageRegistry.completionTriggerCharacters(any()) } returns setOf('>')
         every { languageRegistry.signatureHelpTriggerCharacters(any()) } returns setOf('<')
         coEvery { languageRegistry.provideCompletions(any(), any(), any()) } returns

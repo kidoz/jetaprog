@@ -54,6 +54,7 @@ class EditorViewModelHoverTest {
         every { languageRegistry.fileStatuses } returns MutableStateFlow(emptyMap())
         every { languageRegistry.onDiagnostics(any()) } returns Disposable { }
         every { languageRegistry.onWorkspaceEdit(any()) } returns Disposable { }
+        every { languageRegistry.onProjectReady(any()) } returns Disposable { }
     }
 
     @AfterTest

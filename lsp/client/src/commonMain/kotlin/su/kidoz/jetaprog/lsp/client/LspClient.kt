@@ -203,6 +203,12 @@ public class LspClient(
     @Volatile
     private var transportFailure: Throwable? = null
 
+    private var projectReadyCallback: (() -> Unit)? = null
+
+    public fun onProjectReady(callback: () -> Unit) {
+        projectReadyCallback = callback
+    }
+
     private var diagnosticsCallback: DiagnosticsCallback? = null
     private var workspaceEditCallback: WorkspaceEditCallback? = null
     private var inactiveRegionsCallback: ((InactiveRegionsParams) -> Unit)? = null
@@ -538,6 +544,7 @@ public class LspClient(
     private suspend fun handleNotification(notification: JsonRpcNotification) {
         when (notification.method) {
             "workspace/projectInitializationComplete" -> {
+                projectReadyCallback?.invoke()
                 refreshDiagnostics()
             }
 
