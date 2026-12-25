@@ -37,6 +37,51 @@ class AgentDockUiTest {
         )
 
     @Test
+    fun shortDockKeepsPromptAndPrimaryActionsAvailable() =
+        runComposeUiTest {
+            val draft = (1..10).joinToString("\n") { "Line $it" }
+            val state = mutableStateOf(dock.copy(composerInput = draft))
+            val intents = mutableListOf<AgentIntent>()
+            setContent {
+                JetaProgTheme {
+                    Box(Modifier.size(200.dp, 236.dp)) {
+                        AgentSurfaceContent(state.value, { intents += it }, showRail = false)
+                    }
+                }
+            }
+            val field = onNodeWithContentDescription("Agent prompt")
+            field.assertIsDisplayed().assertHeightIsAtLeast(20.dp)
+            onNodeWithContentDescription("Send").assertIsDisplayed().assertHeightIsAtLeast(32.dp).performClick()
+            assertEquals(listOf<AgentIntent>(AgentIntent.Send(draft)), intents.toList())
+            field.performClick().performKeyInput { pressKey(Key.Enter) }
+            assertEquals(2, intents.filterIsInstance<AgentIntent.Send>().size)
+            runOnIdle {
+                val request =
+                    Block.Approval(
+                        "test",
+                        "Run tests",
+                        "./gradlew test",
+                        choices = listOf(ApprovalChoice("once", "Allow once", ApprovalChoiceRole.ALLOW_ONCE)),
+                    )
+                state.value =
+                    state.value.copy(
+                        isStreaming = true,
+                        turns = listOf(Turn.Agent("agent", "", listOf(request))),
+                        queuedPrompts = listOf(QueuedFollowUp("Next", emptyList(), id = "queued")),
+                        composerAttachments = listOf(ComposerAttachment("Reader.kt", "/project/Reader.kt")),
+                    )
+            }
+            onRoot().saveUiArtifacts("agent-short-queue")
+            field.assertIsDisplayed().assertHeightIsAtLeast(20.dp)
+            val queue = onNodeWithContentDescription("Queue message")
+            queue.assertIsDisplayed().assertHeightIsAtLeast(32.dp).performClick()
+            assertEquals(3, intents.filterIsInstance<AgentIntent.Send>().size)
+            onNodeWithText("Review request").assertIsDisplayed()
+            onNodeWithText("Stop").assertIsDisplayed().performClick()
+            assertEquals(AgentIntent.Stop, intents.last())
+        }
+
+    @Test
     fun approvalKeepsBothActionsReachable() {
         for (width in listOf(180, 250, 264, 420)) {
             val longCommand = "./gradlew :app:desktop:jvmTest --tests AgentApprovalTest"

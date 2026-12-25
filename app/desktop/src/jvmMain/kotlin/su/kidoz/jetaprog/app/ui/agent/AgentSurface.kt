@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -323,7 +324,27 @@ internal fun AgentSurfaceContent(
                 }
                 true
             }
-        Column(modifier = reviewShortcut.fillMaxSize().background(LocalIntelliJColors.current.background)) {
+        // Keep the footer reachable in short splits. The exceptional overflow scrolls
+        // from the bottom so that a growing draft never pushes Send out of view.
+        val busy =
+            state.isStreaming || state.queuedPrompts.isNotEmpty() || state.fullAccess || reviewing ||
+                state.restoration != null || state.configError != null || attention.status != AgentSessionStatus.IDLE
+        val blocking = attention.approval != null || state.questions.isNotEmpty()
+        val minimum =
+            when {
+                blocking || state.queuedPrompts.isNotEmpty() -> Dimensions.agentApprovalMinHeight.dp
+                busy -> Dimensions.agentBusyMinHeight.dp
+                else -> (Dimensions.agentIntroMinHeight + Dimensions.lineHeightCode).dp
+            }
+        val height = maxOf(maxHeight, minimum)
+        Column(
+            modifier =
+                reviewShortcut
+                    .fillMaxSize()
+                    .background(LocalIntelliJColors.current.background)
+                    .verticalScroll(rememberScrollState(), reverseScrolling = true)
+                    .height(height),
+        ) {
             // A project that is no Git repository shows the strip only once a worktree is open.
             if (
                 switcher != null &&
@@ -483,7 +504,14 @@ internal fun AgentSurfaceContent(
                 onRequestExpandedChange = { expandedPanel = if (it) TaskPanel.APPROVAL else null },
             )
             state.configError?.let { AgentStatusMessage(it, isError = true) }
-            AgentComposer(state, promptFocus, dispatch)
+            AgentComposer(
+                state,
+                promptFocus,
+                dispatch,
+                compactHeight =
+                    (this@BoxWithConstraints.maxHeight < Dimensions.agentBusyMinHeight.dp && blocking) ||
+                        this@BoxWithConstraints.maxHeight < Dimensions.agentIntroMinHeight.dp,
+            )
         }
         if (shortPanel && expandedPanel == TaskPanel.APPROVAL && attention.approval != null) {
             val approval = attention.approval
@@ -1966,6 +1994,7 @@ private fun AgentComposer(
     state: AgentUiState,
     promptFocus: FocusRequester,
     dispatch: (AgentIntent) -> Unit,
+    compactHeight: Boolean,
 ) {
     val colors = LocalIntelliJColors.current
     val selection = state.composerSelection.takeIf { state.composerSelectionText == state.composerInput }
@@ -2025,7 +2054,13 @@ private fun AgentComposer(
         }
     }
     Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(Spacing.sm.dp)) {
+    val limit =
+        if (compactHeight && !state.fullAccess) {
+            Modifier.heightIn(max = (Dimensions.buttonHeight * 4 + Spacing.md).dp)
+        } else {
+            Modifier
+        }
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().then(limit).padding(Spacing.sm.dp)) {
         val wideComposer = maxWidth >= HEADER_COMPACT_BREAKPOINT.dp
         val separateAccessRow = maxWidth < Dimensions.toolWindowMaxWidth.dp
         val disableAccess = { dispatch(AgentIntent.SetFullAccess(false)) }
@@ -2040,14 +2075,21 @@ private fun AgentComposer(
                         Dimensions.dividerThickness.dp,
                         if (focused) colors.inputBorderFocused else colors.border,
                         containerShape,
-                    ).padding(if (wideComposer) Spacing.md.dp else Spacing.sm.dp),
-            verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                    ).padding(if (wideComposer && !compactHeight) Spacing.md.dp else Spacing.sm.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactHeight) Spacing.xs.dp else Spacing.sm.dp),
         ) {
             if (state.fullAccess && separateAccessRow) {
                 FullAccessStatusChip(state.effectiveFullAccess, disableAccess)
             }
-            AgentQueueSection(state.queuedPrompts, state.queuePaused, dispatch)
-            if (state.composerAttachments.isNotEmpty() || state.composerImages.isNotEmpty()) {
+            AgentQueueSection(
+                state.queuedPrompts,
+                state.queuePaused,
+                dispatch,
+                modifier = Modifier.heightIn(max = this@BoxWithConstraints.maxHeight / 3),
+            )
+            if (this@BoxWithConstraints.maxHeight >= Dimensions.agentIntroMinHeight.dp &&
+                (state.composerAttachments.isNotEmpty() || state.composerImages.isNotEmpty())
+            ) {
                 AttachmentRow(state.composerAttachments, state.composerImages, dispatch)
             }
             if (menuOpen) {
@@ -2059,7 +2101,8 @@ private fun AgentComposer(
                     modifier = Modifier.weight(1f, fill = false).heightIn(max = this@BoxWithConstraints.maxHeight / 2),
                 )
             }
-            Box(modifier = Modifier.fillMaxWidth()) {
+            // Measure the footer first. BasicTextField owns scrolling for longer drafts.
+            Box(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
                 if (input.isEmpty()) {
                     Text(
                         text =
@@ -2261,7 +2304,11 @@ private fun AgentComposer(
                     if (!compactOptions) ComposerPickers(state, dispatch)
                 }
                 if (compactOptions) {
-                    CompactComposerOptions(state, dispatch)
+                    CompactComposerOptions(
+                        state,
+                        dispatch,
+                        this@BoxWithConstraints.maxWidth < Dimensions.toolWindowDefaultWidth.dp,
+                    )
                 }
                 if (hasConfig) {
                     androidx.compose.runtime.key(state.workspacePath, state.activeRecordId) {
@@ -2276,10 +2323,8 @@ private fun AgentComposer(
                 if (state.fullAccess && !separateAccessRow) {
                     FullAccessStatusChip(state.effectiveFullAccess, disableAccess)
                 }
-                if (wideComposer && queueing && hasSendableContent) {
-                    ToolWindowTooltip("Steer the current turn after the active tool finishes") {
-                        IntelliJButton("Steer", onClick = steer, enabled = ready)
-                    }
+                if (queueing && hasSendableContent) {
+                    SteeringMenu(wideComposer, state.isStreaming, state.queuedPrompts.size, ready, steer)
                 }
                 SendButton(
                     enabled = ready && hasSendableContent,
@@ -2288,17 +2333,71 @@ private fun AgentComposer(
                     showLabel = wideComposer,
                 )
             }
-            if (wideComposer && queueing) {
+            if (wideComposer && queueing && !compactHeight) {
                 FlowRow(
                     itemVerticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                 ) {
-                    ShortcutHintChip("Enter", "queue")
-                    ShortcutHintChip("Ctrl/Cmd+Enter", "steer")
+                    ShortcutHintChip("Enter", "queue next")
+                    ShortcutHintChip(
+                        "Ctrl/Cmd+Enter",
+                        if (state.isStreaming) "stop after tool and send first" else "send first",
+                    )
                     if (state.availableModes.size > 1) {
                         ShortcutHintChip("Shift+Tab", "mode")
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SteeringMenu(
+    wide: Boolean,
+    streaming: Boolean,
+    queued: Int,
+    enabled: Boolean,
+    onSteer: () -> Unit,
+) {
+    var open by remember(streaming) { mutableStateOf(false) }
+    val action = if (streaming) "Stop after tool and send first" else "Send first"
+    Box {
+        if (wide) {
+            IntelliJButton("Steer…", onClick = { open = true }, enabled = enabled)
+        } else {
+            ToolWindowTooltip(action) {
+                IconActionButton(
+                    Icons.Default.ExpandMore,
+                    "Steer message",
+                    { open = true },
+                    enabled = enabled,
+                    expanded = open,
+                )
+            }
+        }
+        PopupChromeMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            modifier = Modifier.width(Dimensions.agentTranscriptCompactWidth.dp),
+        ) {
+            val text =
+                if (streaming) {
+                    "Request a stop after the active tool finishes, or immediately if no tool is running."
+                } else {
+                    "Move this draft to the front."
+                }
+            Text(
+                "$text Queued messages behind this draft · $queued",
+                modifier = Modifier.padding(Spacing.sm.dp),
+                color = LocalIntelliJColors.current.textSecondary,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            PopupListRow(selected = false, onClick = {
+                open = false
+                onSteer()
+            }) {
+                Text(action, color = LocalIntelliJColors.current.textPrimary)
             }
         }
     }
@@ -2309,16 +2408,23 @@ private fun AgentComposer(
 private fun CompactComposerOptions(
     state: AgentUiState,
     dispatch: (AgentIntent) -> Unit,
+    iconOnly: Boolean,
 ) {
     var open by remember(state.workspacePath, state.activeRecordId) { mutableStateOf(false) }
     var anchorHeight by remember { mutableStateOf(0) }
     Box(Modifier.onSizeChanged { anchorHeight = it.height }) {
-        IntelliJButton(
-            text = "Options",
-            onClick = { open = true },
-            style = ButtonStyle.SECONDARY,
-            modifier = Modifier.semantics { contentDescription = "Composer options" },
-        )
+        if (iconOnly) {
+            ToolWindowTooltip("Composer options") {
+                IconActionButton(Icons.Default.Tune, "Composer options", { open = true }, expanded = open)
+            }
+        } else {
+            IntelliJButton(
+                text = "Options",
+                onClick = { open = true },
+                style = ButtonStyle.SECONDARY,
+                modifier = Modifier.semantics { contentDescription = "Composer options" },
+            )
+        }
         PopupChromeMenu(expanded = open, onDismissRequest = { open = false }, offsetY = anchorHeight) {
             Column(Modifier.padding(Spacing.sm.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
                 Text("Composer options", color = LocalIntelliJColors.current.textSecondary)

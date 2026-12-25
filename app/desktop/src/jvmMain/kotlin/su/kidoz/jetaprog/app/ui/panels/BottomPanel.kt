@@ -124,6 +124,7 @@ private const val EDITOR_TAB_HEIGHT_FRACTION = 0.5f
  * @param onClose Invoked when the panel close button is pressed.
  * @param initialHeight Last height chosen in this workspace in dp, or null for automatic sizing.
  * @param onHeightChange Persists a user resize in dp, or null when reset.
+ * @param reserveForAgent Leave room for the visible prompt before allocating space to output.
  * @param content Renders the body for the given [BottomTab].
  */
 @Composable
@@ -136,6 +137,7 @@ public fun BottomPanel(
     modifier: Modifier = Modifier,
     initialHeight: Int? = null,
     onHeightChange: (Int?) -> Unit = {},
+    reserveForAgent: Boolean = false,
     content: @Composable (BottomTab) -> Unit,
 ) {
     var preferredHeight by remember { mutableStateOf(initialHeight?.dp) }
@@ -150,7 +152,9 @@ public fun BottomPanel(
                 else -> Dimensions.bottomPanelMinHeight.dp
             }
         // Leave room for a full terminal or a larger history view.
-        val room = (available - editorMinimum).coerceAtLeast(Spacing.none.dp)
+        val requested = if (reserveForAgent) Dimensions.bottomPanelInitialHeight.dp else editorMinimum
+        val reserved = minOf(requested, (available - preferredMinimum).coerceAtLeast(editorMinimum))
+        val room = (available - reserved).coerceAtLeast(Spacing.none.dp)
         val limit =
             when (selectedTab) {
                 BottomTab.TERMINAL, BottomTab.VCS -> room

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -45,6 +46,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,29 +71,61 @@ private const val MAX_VISIBLE_TOASTS = 3
  * Use as the last child of the main shell so it overlays every other surface
  * but stays beneath modal dialogs. The overlay subscribes to [center] and
  * auto-dismisses each notification after its [Notification.autoDismissMs].
+ * In [compact] mode [NotificationSummary] opens the list via [showInbox] and [closeInbox].
  */
 @Composable
 public fun NotificationOverlay(
     center: NotificationCenter,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    showInbox: Boolean = false,
+    closeInbox: () -> Unit = {},
 ) {
     var details by remember { mutableStateOf<Notification?>(null) }
     val notifications by center.notifications.collectAsState()
     val visible = notifications.takeLast(MAX_VISIBLE_TOASTS)
-
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
-        Column(
-            modifier = Modifier.padding(Dimensions.notificationStackPadding.dp),
-            verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            horizontalAlignment = Alignment.End,
-        ) {
-            visible.forEach { notification ->
-                key(notification.id) {
-                    NotificationToast(
-                        notification = notification,
-                        onDetails = { details = notification },
-                        onDismiss = { center.dismiss(notification.id) },
-                    )
+    LaunchedEffect(compact, notifications.isEmpty()) {
+        if (!compact || notifications.isEmpty()) closeInbox()
+    }
+    if (compact && showInbox && notifications.isNotEmpty()) {
+        DialogOverlay(isVisible = true, onDismiss = closeInbox) {
+            DialogContainer(Modifier.width(Dimensions.notificationDetailsWidth.dp)) {
+                Column(
+                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                ) {
+                    notifications.asReversed().forEach { item ->
+                        key(item.id) {
+                            NotificationToast(item, { details = item }, { center.dismiss(item.id) }, closeInbox)
+                        }
+                    }
+                }
+                IntelliJButton("Close", onClick = closeInbox)
+            }
+        }
+    } else {
+        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
+            Column(
+                modifier = Modifier.padding(Dimensions.notificationStackPadding.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
+                visible.forEach { notification ->
+                    key(notification.id) {
+                        notification.autoDismissMs?.takeIf { notification.actions.isEmpty() }?.let { ms ->
+                            LaunchedEffect(notification.id) {
+                                delay(ms)
+                                center.dismiss(notification.id)
+                            }
+                        }
+                        if (!compact) {
+                            NotificationToast(
+                                notification = notification,
+                                onDetails = { details = notification },
+                                onDismiss = { center.dismiss(notification.id) },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -123,14 +158,8 @@ private fun NotificationToast(
     notification: Notification,
     onDetails: () -> Unit,
     onDismiss: () -> Unit,
+    onAction: () -> Unit = {},
 ) {
-    notification.autoDismissMs?.takeIf { notification.actions.isEmpty() }?.let { ms ->
-        LaunchedEffect(notification.id) {
-            delay(ms)
-            onDismiss()
-        }
-    }
-
     val stripe = notification.severity.stripe()
     val icon = notification.severity.icon()
     val iconTint = notification.severity.iconTint()
@@ -204,6 +233,7 @@ private fun NotificationToast(
                             NotificationActionLink(
                                 label = action.label,
                                 onClick = {
+                                    onAction()
                                     action.onClick()
                                     onDismiss()
                                 },
@@ -287,3 +317,35 @@ private fun NotificationSeverity.contentDescription(): String =
         NotificationSeverity.WARNING -> "Warning"
         NotificationSeverity.ERROR -> "Error"
     }
+
+/** The agent owns the bottom edge while drafting or approving, so notices use a status entry. */
+@Composable
+internal fun NotificationSummary(
+    center: NotificationCenter,
+    onOpen: () -> Unit,
+) {
+    val items by center.notifications.collectAsState()
+    val latest = items.lastOrNull() ?: return
+    val colors = LocalIntelliJColors.current
+    ToolWindowTooltip(latest.title) {
+        Row(
+            Modifier
+                .height(Dimensions.statusBarHeight.dp)
+                .background(colors.statusBarBackground)
+                .focusOutline()
+                .clickable(onClick = onOpen)
+                .padding(horizontal = Spacing.sm.dp)
+                .semantics { contentDescription = "Notifications (${items.size}) · ${latest.title}" },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            Icon(
+                Icons.Default.Notifications,
+                null,
+                tint = latest.severity.iconTint(),
+                modifier = Modifier.size(Dimensions.iconSm.dp),
+            )
+            Text(items.size.toString(), color = colors.textPrimary, fontSize = 12.sp)
+        }
+    }
+}

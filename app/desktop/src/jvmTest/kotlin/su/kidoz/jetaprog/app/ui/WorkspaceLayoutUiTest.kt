@@ -26,6 +26,7 @@ import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.app.ProjectWindows
+import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.panels.BottomPanel
 import su.kidoz.jetaprog.app.ui.panels.BottomTab
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
@@ -66,6 +67,66 @@ class WorkspaceLayoutUiTest {
             onNodeWithText("37").assertIsDisplayed()
             onNodeWithText("Terminal").performClick()
             onNodeWithText("Terminal").assertIsSelected().assertIsDisplayed()
+        }
+
+    @Test
+    fun dockedAgentRetainsSendAboveBuildAndKeepsWarningsOffThePrompt() =
+        runDesktopComposeUiTest(1280, 720) {
+            val profile = Files.createTempDirectory("agent-layout-user").toFile()
+            val previousHome = System.setProperty("user.home", profile.path)
+            val window = ProjectWindows().open.single()
+            val root = profile.resolve("atlas").apply { mkdir() }
+            val scale = mutableStateOf(1f)
+            try {
+                check(ProcessBuilder("git", "init", "-q", "-b", "main", root.path).start().waitFor() == 0)
+                runBlocking {
+                    window.initialize()
+                    window.requestOpen(root.path)
+                }
+                val session = checkNotNull(window.app.session.value)
+                setContent {
+                    val small = scale.value == 1f
+                    Box(Modifier.size(if (small) 720.dp else 1280.dp, if (small) 480.dp else 720.dp)) {
+                        JetaProgTheme(uiScale = scale.value) { MainScreen(window) }
+                    }
+                }
+                waitUntil(timeoutMillis = 10000) { onAllNodesWithText("Trust").fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithText("Trust").performClick()
+                waitUntil(timeoutMillis = 10000) { window.app.gradleApprovals.requests.value == null }
+                onNodeWithContentDescription("AI Agent").performClick()
+                val agent = session.agentSessionViewModel
+                agent.dispatch(AgentIntent.DockToToolWindow)
+                waitUntil(timeoutMillis = 10000) { agent.state.value.docked }
+                onNodeWithContentDescription("Build").performClick()
+                window.app.notificationCenter.warning("First warning")
+                window.app.notificationCenter.warning("Last warning")
+                for (factor in listOf(1f, 1.25f, 1.5f)) {
+                    runOnIdle { scale.value = factor }
+                    for (lines in listOf(1, 3, 10)) {
+                        val draft = (1..lines).joinToString("\n") { "Test $it" }
+                        agent.dispatch(AgentIntent.SetComposerInput(draft))
+                        waitUntil(timeoutMillis = 10000) { agent.state.value.composerInput == draft }
+                        val send = onNodeWithContentDescription("Send").assertIsDisplayed().fetchSemanticsNode()
+                        assertTrue(send.boundsInRoot.height >= 32 * factor)
+                        val prompt =
+                            onNodeWithContentDescription(
+                                "Agent prompt",
+                            ).assertIsDisplayed().fetchSemanticsNode()
+                        assertTrue(prompt.boundsInRoot.height >= 18 * factor)
+                        onNodeWithText("Last warning").assertDoesNotExist()
+                    }
+                }
+                val inbox = onNodeWithContentDescription("Notifications (", substring = true)
+                inbox.assertIsDisplayed().performClick()
+                onNodeWithText("Last warning").assertIsDisplayed()
+                onNodeWithText("First warning").assertIsDisplayed()
+                onNodeWithText("Close").performClick()
+                onNodeWithContentDescription("Send").assertIsDisplayed()
+            } finally {
+                runBlocking { window.app.shutdown() }
+                System.setProperty("user.home", previousHome)
+                profile.deleteRecursively()
+            }
         }
 
     @Test

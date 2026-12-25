@@ -144,6 +144,7 @@ import su.kidoz.jetaprog.app.ui.components.MenuBarItem
 import su.kidoz.jetaprog.app.ui.components.MenuEntry
 import su.kidoz.jetaprog.app.ui.components.MenuFocus
 import su.kidoz.jetaprog.app.ui.components.NotificationOverlay
+import su.kidoz.jetaprog.app.ui.components.NotificationSummary
 import su.kidoz.jetaprog.app.ui.components.RecentProjectActions
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.VerticalSplitter
@@ -992,6 +993,7 @@ private fun MainScreenContent(
         dotNetWorkspace.entries.isNotEmpty() ||
             selectedActivityItem == ActivityBarItem.SOLUTION || selectedActivityItem == ActivityBarItem.TEST_EXPLORER
     val notificationCenter = app.notificationCenter
+    var showNotifications by remember(notificationCenter) { mutableStateOf(false) }
 
     // Closing a worktree session goes the safe way: what its folder holds decides whether
     // the folder goes, and the user answers for one that holds changes Main lacks.
@@ -2704,6 +2706,7 @@ private fun MainScreenContent(
                         modifier = if (panelOnly) Modifier.weight(1f) else Modifier,
                         selectedTab = tab,
                         initialHeight = session.panelLayout.value.bottomPanelHeight,
+                        reserveForAgent = agentWindowShown,
                         onHeightChange = { height ->
                             session.panelLayout.update { it.copy(bottomPanelHeight = height) }
                         },
@@ -3009,41 +3012,48 @@ private fun MainScreenContent(
                     { wizardScope.launch { session.reviewTrust() } },
                 )
             }
-            WorkspaceStatusBar(
-                editor = editor,
-                javaLabel = javaScope?.effective(editorSettings.languages.javaLevels)?.javaLabel,
-                pythonLabel = if (pythonPath != null) python?.environment?.label ?: "Python" else null,
-                onPythonClick = { session.focusPython(pythonPath, show = true) },
-                onJavaClick = { app.settingsViewModel.dispatch(SettingsIntent.ShowJavaLevels) },
-                lineCache = lineCache,
-                showingEditor = showingEditor,
-                editorSettings = editorSettings.editor,
-                gitState = gitState,
-                gradleState = gradleState,
-                gradleSyncState = gradleSyncState,
-                onProblemsClick = { selectedBottomTab = BottomTab.PROBLEMS },
-                onBuildClick = openBuildTab,
-                onChangesClick = showChanges,
-                branchSelector = {
-                    if ((panelOnly || !toolbarFitsBranch) && activeGit != null) {
-                        gitState.branch?.takeIf { it.isNotBlank() }?.let { branch ->
-                            BranchSelector(
-                                branchName = branch,
-                                branches = selectorBranches,
-                                onCheckoutBranch = activeGit::checkoutBranch,
-                                onCheckoutRemote = activeGit::checkoutTrackingBranch,
-                                onCreateBranch = activeGit::createBranch,
-                                onOverwriteBranch = activeGit::overwriteBranch,
-                                onDeleteBranch = activeGit::deleteBranch,
-                                onRenameBranch = activeGit::renameBranch,
-                                modifier = Modifier.widthIn(max = Dimensions.toolbarBranchWidth.dp),
-                                enabled = !gitState.isBusy,
-                                opensUp = true,
-                            )
-                        }
-                    }
-                },
-            )
+            Row(Modifier.fillMaxWidth()) {
+                Box(Modifier.weight(1f)) {
+                    WorkspaceStatusBar(
+                        editor = editor,
+                        javaLabel = javaScope?.effective(editorSettings.languages.javaLevels)?.javaLabel,
+                        pythonLabel = if (pythonPath != null) python?.environment?.label ?: "Python" else null,
+                        onPythonClick = { session.focusPython(pythonPath, show = true) },
+                        onJavaClick = { app.settingsViewModel.dispatch(SettingsIntent.ShowJavaLevels) },
+                        lineCache = lineCache,
+                        showingEditor = showingEditor,
+                        editorSettings = editorSettings.editor,
+                        gitState = gitState,
+                        gradleState = gradleState,
+                        gradleSyncState = gradleSyncState,
+                        onProblemsClick = { selectedBottomTab = BottomTab.PROBLEMS },
+                        onBuildClick = openBuildTab,
+                        onChangesClick = showChanges,
+                        branchSelector = {
+                            if ((panelOnly || !toolbarFitsBranch) && activeGit != null) {
+                                gitState.branch?.takeIf { it.isNotBlank() }?.let { branch ->
+                                    BranchSelector(
+                                        branchName = branch,
+                                        branches = selectorBranches,
+                                        onCheckoutBranch = activeGit::checkoutBranch,
+                                        onCheckoutRemote = activeGit::checkoutTrackingBranch,
+                                        onCreateBranch = activeGit::createBranch,
+                                        onOverwriteBranch = activeGit::overwriteBranch,
+                                        onDeleteBranch = activeGit::deleteBranch,
+                                        onRenameBranch = activeGit::renameBranch,
+                                        modifier = Modifier.widthIn(max = Dimensions.toolbarBranchWidth.dp),
+                                        enabled = !gitState.isBusy,
+                                        opensUp = true,
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+                if (agentWindowShown) {
+                    NotificationSummary(notificationCenter) { showNotifications = true }
+                }
+            }
         }
 
         // New Project Dialog
@@ -3287,6 +3297,9 @@ private fun MainScreenContent(
         FilePickerHost(viewModel = app.filePickerViewModel)
         NotificationOverlay(
             center = notificationCenter,
+            compact = agentWindowShown,
+            showInbox = showNotifications,
+            closeInbox = { showNotifications = false },
             modifier = Modifier.padding(bottom = Dimensions.statusBarHeight.dp),
         )
     }

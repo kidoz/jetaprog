@@ -242,7 +242,9 @@ class AgentWorkflowUiTest {
             onNodeWithText("Running 1 tool").assertIsDisplayed()
             onNodeWithText("Compiling…").assertIsDisplayed()
             onRoot().saveUiArtifacts("agent-steering")
-            onNodeWithText("Steer").performClick()
+            onNodeWithText("Steer…").performClick()
+            runOnIdle { assertTrue(intents.none { it is AgentIntent.Steer }) }
+            onNodeWithText("Stop after tool and send first").performClick()
             runOnIdle { assertEquals(AgentIntent.Steer("Check EOF first"), intents.last()) }
             onNodeWithContentDescription("Run parser tests tool call").performClick()
             onNodeWithText("Compiling…").assertDoesNotExist()

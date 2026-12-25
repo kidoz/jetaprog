@@ -445,6 +445,9 @@ public object Dimensions {
     /** Omit the decorative avatar before it displaces the first prompt. */
     public const val agentIntroMinHeight: Int = 180
 
+    /** Visible draft, session header, turn controls and collapsed queue in a constrained agent split. */
+    public const val agentBusyMinHeight: Int = 320
+
     /** Minimum panel height for an inline approval alongside the composer and transcript. */
     public const val agentApprovalMinHeight: Int = 480
 
