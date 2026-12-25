@@ -53,10 +53,35 @@ and MSBuild validation keep working.
   `insert_final_newline` are read from closest-to-root `.editorconfig` files and applied to Format
   Document options and save-time whitespace handling. Format C# and Razor documents via CSharpier or
   Roslyn first; other languages keep their existing formatters.
-- **Decompiled types**: when Go to Definition on an external C# type finds no source location,
-  JetaProg searches referenced NuGet/output/runtime assemblies using `ilspycmd` and opens a
-  read-only `.cs` decompilation cache file. The command ID `dotnet.decompileType` is also available
-  (pass a type name or leave the caret on one).
+
+## Complete C# code from your solution
+
+After **Sync .NET**, open a C# file in an evaluated project. Type a prefix or press **Ctrl+Space**
+for ordinary completion. If two types have the same name, check the namespace beside each entry.
+Choosing an unimported type applies the `using` edit supplied by Roslyn.
+
+With the IntelliJ keymap, press **Ctrl+Shift+Space** for **Smart Completion**. For example, if
+`customerName` is a string and `customerId` is an integer, type `string title = cust` and invoke
+Smart Completion. The list narrows to compatible suggestions such as `customerName`. Automatic
+completion moves compatible entries up while keeping the other suggestions available.
+
+The editor checks values and method return types against the expected type in declarations,
+assignments, arguments and returns. This includes referenced C# projects and unsaved editor changes.
+On first use, JetaProg builds a temporary local helper using the .NET SDK's Roslyn workspace tools.
+The project files and package references stay unchanged. Ordinary completion remains available
+while the helper loads, when SDK tools are missing or when the compiler cannot identify a match.
+
+## Open a C# definition in a library
+
+Place the caret on a type or method and use **Go to Declaration**. A symbol in your solution opens
+in its source file. For framework and NuGet symbols, JetaProg asks Roslyn for original source
+through Source Link or embedded sources when available. Roslyn can also supply generated or
+decompiled C# in a read-only tab. Use **Go to Declaration** again inside that tab to follow another
+symbol while the same Roslyn session is active.
+
+If Roslyn supplies no location for a type, JetaProg can use `ilspycmd` to search referenced NuGet,
+output and runtime assemblies. The resulting read-only snapshot supports viewing the type.
+The `dotnet.decompileType` command also accepts a type name or uses the word at the caret.
 
 ## Debug ASP.NET Core and attach to a running process
 
