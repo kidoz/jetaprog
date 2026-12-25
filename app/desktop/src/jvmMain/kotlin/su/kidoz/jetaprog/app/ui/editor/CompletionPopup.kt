@@ -230,11 +230,12 @@ private fun CompletionItemRow(
 
         Spacer(modifier = Modifier.width(Spacing.sm.dp))
 
+        val parameterColor = if (isSelected) colors.textPrimary else colors.textSecondary
         // Label with its parameter list, which gives way first when the row is narrow
         Text(
             text =
-                remember(item.label, item.tailText, filterText, colors.textSecondary) {
-                    item.labelWithTail(colors.textSecondary, filterText)
+                remember(item.label, item.tailText, filterText, parameterColor) {
+                    item.labelWithTail(parameterColor, filterText)
                 },
             color = colors.textPrimary,
             style = MaterialTheme.typography.bodyLarge,
@@ -248,7 +249,7 @@ private fun CompletionItemRow(
         item.typeLabel()?.let { type ->
             Text(
                 text = type,
-                color = colors.textMuted,
+                color = if (isSelected) colors.textPrimary else colors.textMuted,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
