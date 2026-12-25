@@ -276,9 +276,9 @@ class AgentConfigOptionsUiTest {
                     AgentUiState(connection = AgentConnection.CONNECTED, agent = AgentOption("zcode", "ZCode")),
                 )
             setContent { JetaProgTheme { AgentSurfaceContent(state.value, {}, showRail = false) } }
-            onNodeWithText("Connect").assertIsDisplayed()
+            onNodeWithText("Start session").assertIsDisplayed()
             runOnIdle { state.value = state.value.copy(sessionReady = true) }
-            onNodeWithText("Connect").assertDoesNotExist()
+            onNodeWithText("Start session").assertDoesNotExist()
             onNodeWithText("In ZCode", substring = true).assertIsDisplayed()
             runOnIdle {
                 val choices = listOf(AgentConfigValue("team/text", "Text"))

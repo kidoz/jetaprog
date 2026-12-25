@@ -687,7 +687,7 @@ private fun AgentHeader(
                     iconSize = if (compact) 12 else 14,
                     cornerRadius = Dimensions.cornerRadius,
                 )
-                StatusDot(connectionDotColor(state.connection))
+                if (!canConnect) StatusDot(connectionDotColor(state.connection))
                 if (hideTitle) {
                     Spacer(Modifier.weight(1f))
                 } else {
@@ -703,7 +703,7 @@ private fun AgentHeader(
                 }
                 if (canConnect && state.restoration != SessionRestoration.Pending) {
                     StatusChip(
-                        text = "Connect",
+                        text = if (state.connection == AgentConnection.CONNECTED) "Start session" else "Connect",
                         modifier =
                             Modifier.focusOutline().clickable(role = Role.Button) {
                                 dispatch(AgentIntent.EnsureConnected)
