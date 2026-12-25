@@ -111,6 +111,25 @@ class LibraryNavigationTest {
         }
 
     @Test
+    fun csharpLibraryKeepsTheExactOverloadAndClosesItsServerBuffer() =
+        runTest {
+            val file = LibraryDocument("roslyn", "file:///tmp/MetadataAsSource/Thing.cs", "csharp")
+            val source = "public class Thing {\n    public void Run() {}\n}"
+            val caret = TextPosition(1, 16)
+            coEvery { registry.libraryContent(file) } returns source
+            editor.perform(EditorIntent.NavigateTo(file.displayPath, caret, library = file))
+            assertEquals("csharp", editor.state.value.languageId.value)
+            assertEquals(caret, editor.state.value.cursor.position)
+            editor.perform(EditorIntent.UpdateContent("changed"))
+            editor.perform(EditorIntent.Save)
+            assertEquals(source, editor.state.value.content)
+            editor.perform(EditorIntent.CloseTab(0))
+            coVerify(exactly = 1) { registry.openLibrary(file, source) }
+            coVerify(exactly = 1) { registry.closeLibrary(file) }
+            coVerify(exactly = 0) { files.writeText(any(), any(), any()) }
+        }
+
+    @Test
     fun backToTheFirstCharacterPreservesTheExactCaret() =
         runTest {
             editor.perform(jump.copy(position = TextPosition.Zero))
@@ -172,6 +191,9 @@ class LibraryNavigationTest {
 
     @Test
     fun decompiledTypesUseUniqueDeclarationsAndPreserveReportedPositions() {
+        val guid = LibraryDocument("ilspy", "file:///tmp/jetaprog-decompiled/System.Guid.cs", "csharp")
+        val source = "// header\nnamespace System;\npublic readonly struct Guid {}"
+        assertEquals(TextPosition(2, 23), guid.libraryPosition(source, TextPosition.Zero))
         val body = "// header\npublic @interface Item {}"
         assertEquals(TextPosition(1, 18), document.libraryPosition(body, TextPosition.Zero))
         assertEquals(position, document.libraryPosition(body, position))

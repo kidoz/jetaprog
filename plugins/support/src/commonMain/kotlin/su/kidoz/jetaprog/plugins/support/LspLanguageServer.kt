@@ -431,6 +431,11 @@ public class LspLanguageServer(
         val params = TextDocumentPositionParams(TextDocumentIdentifier(uri), position.toLspPosition())
         return client.definition(params).orEmpty().mapNotNull { location ->
             when {
+                config.languageId == "csharp" && isRoslynLibrary(location.uri) -> {
+                    val document = LibraryDocument(instanceId, location.uri, config.languageId)
+                    location.toLocation().copy(library = document)
+                }
+
                 location.uri.startsWith("file://") -> {
                     location.toLocation()
                 }

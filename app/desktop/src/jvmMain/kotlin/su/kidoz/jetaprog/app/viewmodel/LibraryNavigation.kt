@@ -65,9 +65,16 @@ internal fun LibraryDocument.libraryPosition(
     requested: TextPosition,
 ): TextPosition {
     if (requested != TextPosition.Zero) return requested
-    val name = displayPath.substringAfterLast('/').substringBeforeLast('.').substringAfterLast('$')
-    val modifiers = """(?:(?:public|protected|private|abstract|static|final|sealed|non-sealed|strictfp)\s+)*"""
-    val declaration = Regex("""^\s*$modifiers(?:class|interface|@interface|enum|record)\s+(${Regex.escape(name)})\b""")
+    val file = displayPath.substringAfterLast('/').substringBeforeLast('.')
+    val declaration =
+        if (languageId == "csharp") {
+            val name = file.substringAfterLast('.').substringBefore('`')
+            Regex("""\b(?:class|interface|struct|enum|record)\s+(${Regex.escape(name)})\b""")
+        } else {
+            val name = file.substringAfterLast('$')
+            val modifiers = """(?:(?:public|protected|private|abstract|static|final|sealed|non-sealed|strictfp)\s+)*"""
+            Regex("""^\s*$modifiers(?:class|interface|@interface|enum|record)\s+(${Regex.escape(name)})\b""")
+        }
     return text
         .lineSequence()
         .mapIndexedNotNull { index, line ->

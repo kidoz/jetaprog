@@ -91,6 +91,7 @@ public class LanguageRegistry(
         sync.withLock {
             val previous = owners.put(languageId, assignments.toMap()).orEmpty()
             for ((uri, language) in languages.value) {
+                if (uri !in contents) continue
                 if (language != languageId || previous[uri] == assignments[uri]) continue
                 for (server in lspServers.values) {
                     val scope = server.config.documentScope ?: continue
@@ -107,13 +108,53 @@ public class LanguageRegistry(
 
     private fun libraryOwner(document: LibraryDocument): LspLanguageServer? =
         lspServers.values.firstOrNull {
-            it.instanceId == document.owner && it.config.languageId == "java" && it.isRunning
+            it.instanceId == document.owner && it.config.languageId == document.languageId && it.isRunning
         }
 
     /** Fetch a library snapshot only from the server that resolved its definition. */
     public suspend fun libraryContent(document: LibraryDocument): String? {
+        if (document.owner == "ilspy") {
+            if (document.languageId != "csharp") return null
+            return readCSharpLibrary(document)
+        }
         val owner = libraryOwner(document) ?: return null
-        return owner.libraryContent(document)?.takeIf { libraryOwner(document) === owner }
+        val text = if (document.languageId == "csharp") readCSharpLibrary(document) else owner.libraryContent(document)
+        return text?.takeIf { libraryOwner(document) === owner }
+    }
+
+    // Virtual tabs keep their originating plugin alive. They are never project documents.
+    private val libraries = ConcurrentHashMap<String, LibraryDocument>()
+
+    public fun ownsLibrary(
+        tabUri: String,
+        scope: String?,
+    ): Boolean {
+        val document = libraries[tabUri] ?: return false
+        return scope != null && libraryOwner(document)?.config?.documentScope == scope
+    }
+
+    public suspend fun openLibrary(
+        document: LibraryDocument,
+        text: String,
+    ) {
+        if (document.languageId != "csharp" || !isRoslynLibrary(document.uri)) return
+        sync.withLock {
+            val owner = libraryOwner(document) ?: return
+            val key = document.tabUri.value
+            if (key in libraries.keys) return
+            owner.openDocument(document.uri, document.languageId, text)
+            libraries[key] = document
+            languages.value = languages.value + (key to document.languageId)
+        }
+    }
+
+    public suspend fun closeLibrary(document: LibraryDocument) {
+        sync.withLock {
+            val key = document.tabUri.value
+            if (libraries.remove(key) == null) return
+            languages.value = languages.value - key
+            libraryOwner(document)?.closeDocument(document.uri)
+        }
     }
 
     /** Resolve inside a library without routing the virtual URI as a workspace file. */
@@ -175,6 +216,7 @@ public class LanguageRegistry(
     ): Disposable =
         sync.withLock {
             for ((uri, language) in languages.value) {
+                if (uri !in contents) continue
                 if (language == languageId) listener.documentOpened(uri, language, contents.getValue(uri))
             }
             addDocumentSyncListener(listener)
@@ -438,6 +480,7 @@ public class LanguageRegistry(
                 lspServers[config.name] = server
                 serverSettings[config.name]?.takeIf { it != clientConfig.settings }?.let { server.updateSettings(it) }
                 for ((uri, language) in languages.value) {
+                    if (uri !in contents) continue
                     if (language in config.languageIds &&
                         config.accepts(uri)
                     ) {
@@ -928,6 +971,7 @@ public class LanguageRegistry(
      */
     public suspend fun shutdown() {
         sync.withLock {
+            libraries.clear()
             contents.clear()
             owners.clear()
             languages.value = emptyMap()

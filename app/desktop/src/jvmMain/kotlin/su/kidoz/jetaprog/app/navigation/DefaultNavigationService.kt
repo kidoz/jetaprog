@@ -762,7 +762,7 @@ public class DefaultNavigationService(
                 filePath = document.displayPath,
                 position = location.range.start,
                 endPosition = location.range.end,
-                languageId = "java",
+                languageId = document.languageId,
                 library = document,
             )
         }

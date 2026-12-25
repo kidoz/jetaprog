@@ -1,16 +1,21 @@
 package su.kidoz.jetaprog.app.dotnet
 
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import su.kidoz.jetaprog.app.navigation.DefaultNavigationService
 import su.kidoz.jetaprog.build.dotnet.DotNetFormatRunner
 import su.kidoz.jetaprog.build.dotnet.DotNetToolchain
 import su.kidoz.jetaprog.build.dotnet.IlSpyDecompiler
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
+import su.kidoz.jetaprog.plugins.support.LanguageRegistry
+import su.kidoz.jetaprog.plugins.support.LanguageServerManager
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -35,8 +40,8 @@ class DotNetToolingLiveTest {
     }
 
     private fun coreLibAssembly(): File? {
-        val dotnet = findTool("dotnet") ?: return null
-        val root = runCatching { dotnet.canonicalFile.parentFile }.getOrNull() ?: return null
+        val root =
+            System.getenv("DOTNET_ROOT")?.let(::File) ?: findTool("dotnet")?.canonicalFile?.parentFile ?: return null
         val sharedDir = File(File(root, "shared"), "Microsoft.NETCore.App")
         val runtimeDir = sharedDir.listFiles()?.filter { it.isDirectory }?.maxByOrNull { it.name } ?: return null
         return File(runtimeDir, "System.Private.CoreLib.dll").takeIf { it.isFile }
@@ -68,23 +73,36 @@ class DotNetToolingLiveTest {
             val ilspy = findTool("ilspycmd")
             val coreLib = coreLibAssembly()
             assumeTrue(ilspy != null && coreLib != null, "ilspycmd or runtime CoreLib not available")
-            val decompiler =
-                IlSpyDecompiler(
-                    JvmProcessExecutor(),
-                    DotNetToolchain(ilspy = ilspy!!.absolutePath),
-                    cacheDir = Files.createTempDirectory("ilspy-cache-test").toFile(),
+            val parent = File(System.getProperty("java.io.tmpdir"), "jetaprog-decompiled")
+            val cache = Files.createTempDirectory(parent.apply { mkdirs() }.toPath(), "ilspy-test").toFile()
+            try {
+                val decompiler =
+                    IlSpyDecompiler(
+                        JvmProcessExecutor(),
+                        DotNetToolchain(ilspy = ilspy!!.absolutePath),
+                        cacheDir = cache,
+                    )
+                val types = decompiler.listTypes(coreLib!!.absolutePath)
+                assertTrue(
+                    "System.Guid" in types,
+                    "expected System.Guid in ${types.size} types; sample=${types.take(5)}",
                 )
-            val types = decompiler.listTypes(coreLib!!.absolutePath)
-            assertTrue("System.Guid" in types, "expected System.Guid in ${types.size} types; sample=${types.take(5)}")
 
-            val found = decompiler.findType("Guid", listOf(coreLib.absolutePath))
-            assertEquals("System.Guid", found?.first)
+                val found = decompiler.findType("Guid", listOf(coreLib.absolutePath))
+                assertEquals("System.Guid", found?.first)
 
-            val file = decompiler.decompileToCacheFile(coreLib.absolutePath, "System.Guid").getOrThrow()
-            assertTrue(file.isFile)
-            assertFalse(file.canWrite(), "decompiled reference cache file must be read-only")
-            assertTrue("struct Guid" in file.readText())
-            file.delete()
+                val file = decompiler.decompileToCacheFile(coreLib.absolutePath, "System.Guid").getOrThrow()
+                assertTrue(file.isFile)
+                assertFalse(file.canWrite(), "decompiled reference cache file must be read-only")
+                assertTrue("struct Guid" in file.readText())
+                val registry = LanguageRegistry(LanguageServerManager(), mockk(relaxed = true))
+                val library = LibraryDocument("ilspy", fileUri(file.path), "csharp")
+                assertEquals(file.readText(), registry.libraryContent(library))
+                assertEquals(null, registry.libraryContent(library.copy(uri = fileUri(coreLib.path))))
+                registry.shutdown()
+            } finally {
+                cache.deleteRecursively()
+            }
         }
 
     @Test

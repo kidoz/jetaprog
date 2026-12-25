@@ -33,6 +33,7 @@ internal fun DotNetWorkspace.roslynOwnersByLanguage(
     val result = mutableMapOf<String, MutableMap<String, String>>()
     for ((language, uris) in urisByLanguage) {
         for (uri in uris) {
+            if (uri.startsWith("library:")) continue
             val path = uri.filePath()
             val normalized = path.replace('\\', '/')
             val owner =
@@ -138,7 +139,12 @@ internal fun CoroutineScope.observeRoslynDocuments(
                     plugin.synchronize(null)
                     selected = null
                 }
-                if (ownersByLanguage.values.any { it.isNotEmpty() }) {
+                val libraryOpen =
+                    openRoslyn.keys.any {
+                        it.startsWith("library:") &&
+                            registry.ownsLibrary(it, model.entry)
+                    }
+                if (ownersByLanguage.values.any { it.isNotEmpty() } || libraryOpen) {
                     selected = model.entry
                     plugin.synchronize(model, selected)
                 } else if (selected != null && timeout > 0) {

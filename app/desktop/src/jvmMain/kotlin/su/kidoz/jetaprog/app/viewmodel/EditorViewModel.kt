@@ -2179,7 +2179,7 @@ public class EditorViewModel(
             updateState { copy(tabs = newTabs, activeTabIndex = newActiveIndex) }
         }
 
-        if (tab.imageRevision == null) syncDocumentClosed(tab.uri, detectLanguage(tab.name))
+        syncTabClosed(tab)
         autoSaveJobs.remove(tab.uri)?.cancel()
         documentSessions.remove(tab.uri.value)
         undoManagers.remove(tab.uri.value)
@@ -2192,7 +2192,7 @@ public class EditorViewModel(
 
     private fun closeAllTabs() {
         currentState.tabs.forEach { tab ->
-            if (tab.imageRevision == null) syncDocumentClosed(tab.uri, detectLanguage(tab.name))
+            syncTabClosed(tab)
         }
         undoManagers.clear()
         documentTokens.clear()
@@ -2230,7 +2230,7 @@ public class EditorViewModel(
         val keptUri = currentState.tabs.getOrNull(keepIndex)?.uri ?: return
         val others = currentState.tabs.filterNot { it.uri == keptUri }
         // Sessions are still in place for the language servers' close notifications.
-        others.forEach { tab -> if (tab.imageRevision == null) syncDocumentClosed(tab.uri, detectLanguage(tab.name)) }
+        others.forEach { tab -> syncTabClosed(tab) }
         others.forEach { tab ->
             autoSaveJobs.remove(tab.uri)?.cancel()
             documentSessions.remove(tab.uri.value)
@@ -3499,7 +3499,9 @@ public class EditorViewModel(
         } else {
             snapshotActiveDocument()
             val tab = EditorTab(uri, document.displayPath.substringAfterLast('/'), library = document)
-            documentSessions[uri.value] = DocumentSession(checkNotNull(content), LanguageId.JAVA)
+            val source = checkNotNull(content)
+            if (document.languageId == "csharp") languageRegistry?.openLibrary(document, source)
+            documentSessions[uri.value] = DocumentSession(source, LanguageId(document.languageId))
             activateTab(tabs + tab, tabs.size)
         }
         val position =
@@ -4924,6 +4926,15 @@ public class EditorViewModel(
             pluginDocument(uri, languageId, savedContent).let { document ->
                 pluginEditorService?.notifyDocumentSaved(document)
             }
+        }
+    }
+
+    private fun syncTabClosed(tab: EditorTab) {
+        val library = tab.library
+        if (library != null) {
+            if (library.languageId == "csharp") viewModelScope.launch { languageRegistry?.closeLibrary(library) }
+        } else if (tab.imageRevision == null) {
+            syncDocumentClosed(tab.uri, detectLanguage(tab.name))
         }
     }
 

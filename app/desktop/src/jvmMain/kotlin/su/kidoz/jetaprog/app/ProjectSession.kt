@@ -191,6 +191,7 @@ import su.kidoz.jetaprog.database.DatabaseProfileStore
 import su.kidoz.jetaprog.database.JvmDatabaseExecutionService
 import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
 import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.editor.navigation.NavigationHistory
 import su.kidoz.jetaprog.editor.navigation.NavigationService
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
@@ -2811,15 +2812,14 @@ public class ProjectSession(
         val word = wordAt(text, position)
         if (word.isBlank() || !word.first().isUpperCase()) return null
         val decompiled = findAndCacheDecompiledType(word, filePath) ?: return null
-        val lineOffset = decompiled.readText().indexOfFirst { it == '\n' }
-        val startLine = if (lineOffset >= 0) 1 else 0
         return NavigationTarget(
             name = word,
             qualifiedName = word,
             kind = NavigationSymbolKind.CLASS,
             filePath = decompiled.absolutePath,
-            position = TextPosition(startLine, 0),
+            position = TextPosition.Zero,
             detail = "Decompiled from referenced assembly (ilspycmd)",
+            library = LibraryDocument("ilspy", fileUri(decompiled.absolutePath), "csharp"),
             languageId = "csharp",
         )
     }

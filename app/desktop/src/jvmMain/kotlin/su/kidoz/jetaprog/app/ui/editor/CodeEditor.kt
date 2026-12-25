@@ -994,7 +994,19 @@ public fun CodeEditor(
     Column(modifier = modifier.background(effectiveSyntaxTheme.background.toComposeColor())) {
         if (library != null) {
             val kind =
-                if (state.content.startsWith("// Source code is decompiled")) "Decompiled Java" else "Java library"
+                when {
+                    library.languageId == "csharp" -> {
+                        if ("Decompiled" in state.content.take(1024)) "Decompiled C#" else "C# library"
+                    }
+
+                    state.content.startsWith("// Source code is decompiled") -> {
+                        "Decompiled Java"
+                    }
+
+                    else -> {
+                        "Java library"
+                    }
+                }
             Text(
                 text = "$kind · Read-only · ${library.displayPath}",
                 color = palette.textSecondary,
