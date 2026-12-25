@@ -71,13 +71,81 @@ class TerminalScrollUiTest {
             button.performMouseInput {
                 moveTo(target)
                 press()
+                moveTo(target + Offset(0.1f, 0f))
                 moveTo(adjacent)
                 release()
             }
+            val drag = "\u001b[<0;64;${row}M\u001b[<32;65;${row}M\u001b[<0;65;${row}m"
             runOnIdle { backend.emit(TerminalBackendOutput.Text("\u001b[?1006l")) }
             button.performMouseInput { click(target) }
             waitForIdle()
-            assertEquals(click, backend.writes.joinToString(""))
+            assertEquals(click + drag, backend.writes.joinToString(""))
+        }
+
+    @Test
+    fun draggingAcrossAnApplicationRedrawKeepsTheButtonDownAndClampsToTheGrid() =
+        withTerminal { backend, model ->
+            val tab = checkNotNull(model.state.value.activeTab)
+            runOnIdle {
+                val start = "\u001b[?1049h\u001b[?1002;1006h"
+                backend.emit(TerminalBackendOutput.Text("$start\u001b[3;1Hanswer"))
+            }
+            onNodeWithText("answer", substring = true, useUnmergedTree = true).performMouseInput {
+                moveTo(Offset(1f, center.y))
+                press()
+                moveTo(Offset(1f, -1000f))
+                moveTo(Offset(1f, center.y - height * 2))
+                scroll(-1f)
+            }
+            waitForIdle()
+            assertEquals(listOf("\u001b[<0;1;3M", "\u001b[<32;1;1M", "\u001b[<64;1;1M"), backend.writes)
+            runOnIdle { backend.emit(TerminalBackendOutput.Text("\u001b[2J\u001b[1;1Hprevious page")) }
+            onNodeWithText("previous page", substring = true, useUnmergedTree = true).performMouseInput {
+                moveTo(Offset(1f, center.y))
+                scroll(1f)
+                moveTo(Offset(10000f, 10000f))
+                release()
+            }
+            waitForIdle()
+            val last = "${tab.columns};${tab.rows}"
+            assertEquals(
+                listOf("\u001b[<64;1;1M", "\u001b[<65;1;1M", "\u001b[<32;${last}M", "\u001b[<0;${last}m"),
+                backend.writes.drop(2),
+            )
+        }
+
+    @Test
+    fun switchingTabsReleasesTheButtonOnlyInTheOriginalApplication() {
+        val other = FakeTerminalBackend()
+        withTerminal(other) { backend, model ->
+            runOnIdle { backend.emit(TerminalBackendOutput.Text("\u001b[?1002;1006hfirst\r\n")) }
+            onNodeWithText("first", useUnmergedTree = true).performMouseInput {
+                moveTo(Offset(1f, 1f))
+                press()
+            }
+            runOnIdle {
+                model.dispatch(TerminalIntent.CreateTerminal())
+                other.emit(TerminalBackendOutput.Text("\u001b[?1002;1006hsecond\r\n"))
+            }
+            onNodeWithText("second", useUnmergedTree = true).performMouseInput { release() }
+            waitForIdle()
+            assertEquals(listOf("\u001b[<0;1;1M", "\u001b[<0;1;1m"), backend.writes)
+            assertEquals(emptyList(), other.writes)
+        }
+    }
+
+    @Test
+    fun disablingMouseTrackingDuringADragDoesNotSendAReleaseToTheShell() =
+        withTerminal { backend, _ ->
+            runOnIdle { backend.emit(TerminalBackendOutput.Text("\u001b[?1002;1006hfirst\r\n")) }
+            onNodeWithText("first", useUnmergedTree = true).performMouseInput {
+                moveTo(Offset(1f, 1f))
+                press()
+            }
+            runOnIdle { backend.emit(TerminalBackendOutput.Text("\u001b[?1002;1006lshell\r\n")) }
+            onNodeWithText("shell", useUnmergedTree = true).performMouseInput { release() }
+            waitForIdle()
+            assertEquals(listOf("\u001b[<0;1;1M"), backend.writes)
         }
 
     @Test
@@ -113,11 +181,15 @@ class TerminalScrollUiTest {
             assertEquals(2, backend.writes.size)
         }
 
-    private fun withTerminal(block: ComposeUiTest.(FakeTerminalBackend, TerminalViewModel) -> Unit) {
+    private fun withTerminal(
+        other: FakeTerminalBackend? = null,
+        block: ComposeUiTest.(FakeTerminalBackend, TerminalViewModel) -> Unit,
+    ) {
         val dispatcher = UnconfinedTestDispatcher()
         Dispatchers.setMain(dispatcher)
         val backend = FakeTerminalBackend()
-        val model = TerminalViewModel(backendFactory = { Result.success(backend) }, ioDispatcher = dispatcher)
+        val backends = listOfNotNull(backend, other).iterator()
+        val model = TerminalViewModel(backendFactory = { Result.success(backends.next()) }, ioDispatcher = dispatcher)
         try {
             model.dispatch(TerminalIntent.CreateTerminal())
             runComposeUiTest {

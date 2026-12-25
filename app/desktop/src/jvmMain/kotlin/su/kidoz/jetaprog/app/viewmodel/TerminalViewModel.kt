@@ -69,6 +69,7 @@ public data class TerminalTab(
     val terminalTitle: String? = null,
     val revision: Long = 0,
     val reportWheel: Boolean = false,
+    val reportDrag: Boolean = false,
     val shellName: String? = null,
     val options: TerminalOptions = TerminalOptions(),
     val editorAppearance: AppearanceSettings? = null,
@@ -208,6 +209,11 @@ public sealed interface TerminalIntent {
         val text: String,
     ) : TerminalIntent
 
+    public data class SendMouseInput(
+        val tabId: Int,
+        val text: String,
+    ) : TerminalIntent
+
     public data object ClearOutput : TerminalIntent
 
     public data object ToggleVisibility : TerminalIntent
@@ -274,6 +280,7 @@ public class TerminalViewModel(
             is TerminalIntent.SwitchTerminal -> switchTerminal(intent.tabIndex)
             is TerminalIntent.RenameTerminal -> renameTerminal(intent.tabId, intent.newName)
             is TerminalIntent.SendInput -> _state.value.activeTab?.let { inputQueues[it.id]?.trySend(intent.text) }
+            is TerminalIntent.SendMouseInput -> sendMouseInput(intent)
             is TerminalIntent.ClearOutput -> clearOutput()
             is TerminalIntent.ToggleVisibility -> toggleVisibility()
             is TerminalIntent.KillProcess -> killCurrentProcess()
@@ -282,6 +289,12 @@ public class TerminalViewModel(
             is TerminalIntent.ResizePanel -> resizePanel(intent.height)
             is TerminalIntent.ResizeTerminal -> resizeTerminal(intent.columns, intent.rows)
         }
+    }
+
+    private fun sendMouseInput(intent: TerminalIntent.SendMouseInput) {
+        // A cancelled drag can finish after a tab switch or after the CLI has returned to the shell.
+        val tab = _state.value.tabs.firstOrNull { it.id == intent.tabId } ?: return
+        if (tab.isRunning && tab.reportWheel) inputQueues[tab.id]?.trySend(intent.text)
     }
 
     private suspend fun ensureTerminal() {
@@ -604,6 +617,7 @@ public class TerminalViewModel(
             bracketedPaste = snapshot.inputMode.bracketedPaste,
             focusReporting = snapshot.inputMode.focusReporting,
             reportWheel = snapshot.inputMode.reportWheel,
+            reportDrag = snapshot.inputMode.reportDrag,
             applicationKeypad = snapshot.inputMode.applicationKeypad,
             terminalTitle = snapshot.title?.takeUnless { it.isCommandPromptTitle() },
             reportedDirectory = snapshot.directory.takeIf { options.shellIntegration },

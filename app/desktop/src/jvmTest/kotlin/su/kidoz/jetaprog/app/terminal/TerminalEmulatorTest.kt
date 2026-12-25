@@ -339,6 +339,18 @@ class TerminalEmulatorTest {
     }
 
     @Test
+    fun dragReportsRequireMotionTrackingAndSgrEncoding() {
+        val emulator = TerminalEmulator()
+        assertFalse(emulator.accept("\u001b[?1002h").inputMode.reportDrag)
+        assertTrue(emulator.accept("\u001b[?1006h").inputMode.reportDrag)
+        assertFalse(emulator.accept("\u001b[?1000h").inputMode.reportDrag)
+        assertTrue(emulator.accept("\u001b[?1003h").inputMode.reportDrag)
+        assertFalse(emulator.accept("\u001b[?1006l").inputMode.reportDrag)
+        assertFalse(emulator.accept("\u001b[?1003l\u001b[?1006h").inputMode.reportDrag)
+        assertFalse(emulator.accept("\u001b[?1002h\u001bc").inputMode.reportDrag)
+    }
+
+    @Test
     fun wheelReportsRequireBothMouseTrackingAndSgrEncoding() {
         val emulator = TerminalEmulator()
 

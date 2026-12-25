@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performMultiModalInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -72,9 +73,10 @@ class TerminalClipboardUiTest {
     private fun ComposeUiTest.showTerminal(
         board: TestClipboard,
         options: TerminalOptions = TerminalOptions(),
+        output: String = "hello world\r\nshell % ",
     ): List<String> {
         val inputs = mutableListOf<String>()
-        val frame = TerminalEmulator().accept("hello world\r\nshell % ")
+        val frame = TerminalEmulator().accept(output)
         val tab =
             TerminalTab(
                 1,
@@ -82,6 +84,9 @@ class TerminalClipboardUiTest {
                 ".",
                 lines = frame.lines,
                 styledLines = frame.styledLines,
+                isRunning = true,
+                reportWheel = frame.inputMode.reportWheel,
+                reportDrag = frame.inputMode.reportDrag,
                 bracketedPaste = true,
                 options = options,
             )
@@ -90,7 +95,10 @@ class TerminalClipboardUiTest {
                 CompositionLocalProvider(LocalClipboard provides board) {
                     TerminalPanel(
                         state = TerminalState(listOf(tab), 0),
-                        onIntent = { if (it is TerminalIntent.SendInput) inputs.add(it.text) },
+                        onIntent = {
+                            if (it is TerminalIntent.SendInput) inputs.add(it.text)
+                            if (it is TerminalIntent.SendMouseInput) inputs.add(it.text)
+                        },
                         embedded = true,
                     )
                 }
@@ -108,6 +116,72 @@ class TerminalClipboardUiTest {
             release()
         }
     }
+
+    @Test
+    fun applicationDragLeavesClipboardAloneAndShiftDragCopiesLocally() =
+        runComposeUiTest {
+            val board = TestClipboard()
+            val inputs =
+                showTerminal(
+                    board,
+                    TerminalOptions(copyOnSelection = true),
+                    "\u001b[?1049h\u001b[?1003;1006hhello world",
+                )
+            selectOutput()
+            waitForIdle()
+            val drag = listOf("\u001b[<0;1;1M", "\u001b[<32;11;1M", "\u001b[<0;11;1m")
+            assertEquals(drag, inputs)
+            assertEquals("existing", board.text)
+            onNodeWithText("hello world", useUnmergedTree = true).performMultiModalInput {
+                key { keyDown(Key.ShiftLeft) }
+                mouse {
+                    moveTo(Offset(1f, center.y))
+                    press()
+                    moveTo(Offset(2f, center.y))
+                    moveTo(Offset(width - 1f, center.y))
+                    release()
+                }
+                key { keyUp(Key.ShiftLeft) }
+            }
+            waitForIdle()
+            assertEquals(drag, inputs)
+            assertEquals("hello world", board.text)
+        }
+
+    @Test
+    fun clickOnlyTrackingStillAllowsNativeSelection() =
+        runComposeUiTest {
+            val board = TestClipboard()
+            val inputs = showTerminal(board, TerminalOptions(copyOnSelection = true), "\u001b[?1000;1006hhello world")
+            selectOutput()
+            waitForIdle()
+            assertEquals(emptyList(), inputs)
+            assertEquals("hello world", board.text)
+        }
+
+    @Test
+    fun draggingBeyondTheViewportCopiesTheEntireShellRange() =
+        runComposeUiTest {
+            val board = TestClipboard()
+            val records = (1..150).map { "record $it output" }
+            val inputs = showTerminal(board, TerminalOptions(copyOnSelection = true), records.joinToString("\r\n"))
+            onNodeWithText(records[145], useUnmergedTree = true).performMouseInput {
+                moveTo(Offset(width - 1f, center.y))
+                press()
+                moveTo(Offset(width - 2f, center.y))
+                moveTo(Offset(10f, center.y))
+            }
+            onRoot().performMouseInput { moveTo(Offset(12f, -30f)) }
+            mainClock.advanceTimeBy(1200)
+            waitForIdle()
+            onRoot().performMouseInput {
+                moveTo(Offset(10f, -32f))
+                release()
+            }
+            waitForIdle()
+            assertEquals(records.take(146), board.text?.lines())
+            assertEquals(emptyList(), inputs)
+        }
 
     @Test
     fun copyOnSelectionAndRightClickPasteRespectBracketedMode() =

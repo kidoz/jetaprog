@@ -20,13 +20,20 @@ internal data class TerminalInputMode(
     val focusReporting: Boolean = false,
     val applicationKeypad: Boolean = false,
     val reportWheel: Boolean = false,
+    val reportDrag: Boolean = false,
 )
 
-/** A completed primary click sends the SGR press and release for the same cell. */
-internal fun terminalClickInput(
-    column: Int,
-    row: Int,
-): String = "\u001b[<0;$column;${row}M\u001b[<0;$column;${row}m"
+/** SGR primary button reports use one-based cells and add 32 for motion with the button down. */
+internal data class TerminalMouseCell(
+    val column: Int,
+    val row: Int,
+) {
+    fun press(): String = "\u001b[<0;$column;${row}M"
+
+    fun drag(): String = "\u001b[<32;$column;${row}M"
+
+    fun release(): String = "\u001b[<0;$column;${row}m"
+}
 
 /** SGR wheel events are button presses with one-based cell coordinates and no release. */
 internal fun terminalWheelInput(

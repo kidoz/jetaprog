@@ -112,6 +112,7 @@ import kotlinx.coroutines.delay
 import su.kidoz.jetaprog.app.terminal.TerminalColor
 import su.kidoz.jetaprog.app.terminal.TerminalInputMode
 import su.kidoz.jetaprog.app.terminal.TerminalLines
+import su.kidoz.jetaprog.app.terminal.TerminalMouseCell
 import su.kidoz.jetaprog.app.terminal.TerminalRowFilter
 import su.kidoz.jetaprog.app.terminal.TerminalRows
 import su.kidoz.jetaprog.app.terminal.TerminalStyledLine
@@ -120,7 +121,6 @@ import su.kidoz.jetaprog.app.terminal.detectTerminalProfiles
 import su.kidoz.jetaprog.app.terminal.focusChanged
 import su.kidoz.jetaprog.app.terminal.paste
 import su.kidoz.jetaprog.app.terminal.terminalCellWidth
-import su.kidoz.jetaprog.app.terminal.terminalClickInput
 import su.kidoz.jetaprog.app.terminal.terminalInputForKey
 import su.kidoz.jetaprog.app.terminal.terminalWheelInput
 import su.kidoz.jetaprog.app.terminal.toTerminalInput
@@ -289,6 +289,7 @@ public fun TerminalPanel(
                 showCursor = state.searchQuery.isEmpty() && activeTab.isCursorVisible,
                 onShellFocus = onShellFocus,
                 onInput = { input -> onIntent(TerminalIntent.SendInput(input)) },
+                onMouseInput = { id, input -> onIntent(TerminalIntent.SendMouseInput(id, input)) },
                 onViewportResize = { columns, rows -> onIntent(TerminalIntent.ResizeTerminal(columns, rows)) },
                 onClear = { onIntent(TerminalIntent.ClearOutput) },
                 focusRequester = focusRequester,
@@ -735,6 +736,7 @@ private fun TerminalContent(
     showCursor: Boolean,
     onShellFocus: () -> Unit,
     onInput: (String) -> Unit,
+    onMouseInput: (Int, String) -> Unit,
     onViewportResize: (Int, Int) -> Unit,
     onClear: () -> Unit,
     focusRequester: FocusRequester,
@@ -932,8 +934,10 @@ private fun TerminalContent(
                             .padding(Spacing.sm.dp)
                             .horizontalScroll(horizontalScrollState)
                             .terminalFileLinks(links, lines, cellSize, listState, horizontalScrollState)
-                            .terminalMouse(tab, cellSize, listState, searching, onInput)
-                            .terminalImages(
+                            .terminalMouse(tab, cellSize, listState, searching, onMouseInput) {
+                                selection.clear()
+                                focusRequester.requestFocus()
+                            }.terminalImages(
                                 if (filter.isEmpty()) tab.images else emptyList(),
                                 listState,
                                 lines.size,
@@ -1005,60 +1009,92 @@ private fun Modifier.terminalMouse(
     cellSize: TerminalCellSize,
     listState: LazyListState,
     searching: Boolean,
-    onInput: (String) -> Unit,
+    onInput: (Int, String) -> Unit,
+    onCapture: () -> Unit,
 ): Modifier {
     if (!tab.isRunning || !tab.reportWheel || searching) return this
     val send by rememberUpdatedState(onInput)
+    val capture by rememberUpdatedState(onCapture)
+    val historySize by rememberUpdatedState((tab.styledLines as? TerminalLines)?.history?.size ?: 0)
+    val tabId = tab.id
     val columns = tab.columns
     val rows = tab.rows
-    val historySize = (tab.styledLines as? TerminalLines)?.history?.size ?: 0
-    return pointerInput(tab.id, cellSize, columns, rows, historySize, listState) {
+    val reportDrag = tab.reportDrag
+    return pointerInput(tabId, cellSize, columns, rows, reportDrag, listState) {
         awaitPointerEventScope {
-            // The default touch threshold can span several characters on a desktop.
             val dragThreshold = minOf(viewConfiguration.touchSlop, cellSize.width / 2)
-            var press: Offset? = null
+            var click: Offset? = null
+            var held: TerminalMouseCell? = null
+            var localSelection = false
             var remainder = 0f
-            while (true) {
-                // Intercept before the list can scroll into the shell history behind the application.
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull() ?: continue
-                val position = change.position
-                val column = (position.x / cellSize.width).toInt() + 1
-                // Wait for a completed click so a text selection drag never activates a control.
-                val start = press
-                if (start != null && (position - start).getDistance() > dragThreshold) press = null
-                when (event.type) {
-                    PointerEventType.Press -> {
-                        val primary = event.button == PointerButton.Primary && !event.keyboardModifiers.isShiftPressed
-                        press = if (primary && !change.isConsumed) position else null
-                        continue
-                    }
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull() ?: continue
+                    if (event.type == PointerEventType.Move && held == null && click == null) continue
+                    val position = change.position
+                    val column = (position.x / cellSize.width).toInt() + 1
+                    val offset = position.y.toInt() + listState.firstVisibleItemScrollOffset
+                    val row = listState.firstVisibleItemIndex + offset / cellSize.height - historySize + 1
+                    val cell = TerminalMouseCell(column.coerceIn(1, columns), row.coerceIn(1, rows))
+                    val start = click
+                    if (start != null && (position - start).getDistance() > dragThreshold) click = null
+                    when (event.type) {
+                        PointerEventType.Press -> {
+                            if (event.button != PointerButton.Primary || change.isConsumed) continue
+                            // Choose one owner at press time, even if Shift changes during the drag.
+                            localSelection =
+                                event.keyboardModifiers.isShiftPressed || row !in 1..rows || column !in 1..columns
+                            if (localSelection) continue
+                            if (reportDrag) {
+                                change.consume()
+                                capture()
+                                held = cell
+                                send(tabId, cell.press())
+                            } else {
+                                // Click-only programs must not activate a control when selecting text.
+                                click = position
+                            }
+                        }
 
-                    PointerEventType.Release -> {
-                        if (press == null) continue
-                        press = null
-                        if (event.button != PointerButton.Primary || column !in 1..columns) continue
-                        // Shell history can appear above a partially filled application screen.
-                        val offset = position.y.toInt() + listState.firstVisibleItemScrollOffset
-                        val index = listState.firstVisibleItemIndex + offset / cellSize.height
-                        val row = index - historySize + 1
-                        if (row in 1..rows) send(terminalClickInput(column, row))
-                        continue
+                        PointerEventType.Move, PointerEventType.Enter, PointerEventType.Exit -> {
+                            if (held == null) continue
+                            change.consume()
+                            if (cell != held) {
+                                held = cell
+                                send(tabId, cell.drag())
+                            }
+                        }
+
+                        PointerEventType.Release -> {
+                            if (event.button != PointerButton.Primary) continue
+                            localSelection = false
+                            if (held != null) {
+                                change.consume()
+                                held = null
+                                send(tabId, cell.release())
+                            } else if (click != null && column in 1..columns && row in 1..rows) {
+                                send(tabId, cell.press() + cell.release())
+                            }
+                            click = null
+                        }
+
+                        PointerEventType.Scroll -> {
+                            val delta = change.scrollDelta.y
+                            if (localSelection || change.isConsumed || delta == 0f) continue
+                            change.consume()
+                            // Trackpads can send several fractional deltas for a single wheel step.
+                            if (delta * remainder < 0) remainder = 0f
+                            remainder += delta
+                            val steps = remainder.toInt()
+                            if (steps == 0) continue
+                            remainder -= steps
+                            send(tabId, terminalWheelInput(steps, cell.column, cell.row))
+                        }
                     }
                 }
-                if (event.type != PointerEventType.Scroll) continue
-                val delta = change.scrollDelta.y
-                if (change.isConsumed || delta == 0f) continue
-                change.consume()
-
-                // Trackpads can send several fractional deltas for a single wheel step.
-                if (delta * remainder < 0) remainder = 0f
-                remainder += delta
-                val steps = remainder.toInt()
-                if (steps == 0) continue
-                remainder -= steps
-                val row = (change.position.y.toInt() / cellSize.height + 1).coerceIn(1, rows)
-                send(terminalWheelInput(steps, column.coerceIn(1, columns), row))
+            } finally {
+                held?.let { send(tabId, it.release()) }
             }
         }
     }

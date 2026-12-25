@@ -190,6 +190,7 @@ internal class TerminalEmulator(
                     bracketedPaste = bracketedPaste,
                     focusReporting = focusReporting,
                     reportWheel = mouseTrackingMode != null && sgrMouseEncoding,
+                    reportDrag = sgrMouseEncoding && (mouseTrackingMode == 1002 || mouseTrackingMode == 1003),
                     applicationKeypad = applicationKeypad,
                 ),
             isCursorVisible = isCursorVisible,

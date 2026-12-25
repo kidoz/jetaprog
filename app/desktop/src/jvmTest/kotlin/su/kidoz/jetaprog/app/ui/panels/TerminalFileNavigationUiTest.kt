@@ -153,7 +153,7 @@ class TerminalFileNavigationUiTest {
                     JetaProgTheme(darkTheme = dark.value) {
                         TerminalPanel(
                             TerminalState(listOf(tab), 0, searchQuery = filter),
-                            { if (it is TerminalIntent.SendInput) sent.add(it.text) },
+                            { if (it is TerminalIntent.SendMouseInput) sent.add(it.text) },
                             embedded = true,
                             projectPath = root.toString(),
                             onOpenFile = { file, position -> opened.add(file to position) },
