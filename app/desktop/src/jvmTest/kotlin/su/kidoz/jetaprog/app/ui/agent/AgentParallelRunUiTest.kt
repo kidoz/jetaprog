@@ -203,12 +203,12 @@ class AgentParallelRunUiTest {
                         }
                     }
                 }
-                onNodeWithText("Worktree needs approval").assertIsDisplayed()
+                onNodeWithText("a1b2c3d4 needs approval").assertIsDisplayed()
                 onNodeWithText("./gradlew test").assertIsDisplayed()
                 onNodeWithContentDescription("Dismiss background status").assertDoesNotExist()
                 onRoot().saveUiArtifacts("agent-parallel-approval-${if (dark) "dark" else "light"}")
 
-                onNodeWithContentDescription("Switch to background checkout").performClick()
+                onNodeWithContentDescription("Switch to background checkout · a1b2c3d4 needs approval").performClick()
                 assertEquals(listOf(AgentCheckout.WORKTREE), selected)
             }
         }
@@ -266,7 +266,7 @@ class AgentParallelRunUiTest {
                         }
                     }
                 }
-                onNodeWithText("Worktree ready · 2 files").assertIsDisplayed()
+                onNodeWithText("a1b2c3d4 ready · 2 files").assertIsDisplayed()
                 onNodeWithContentDescription("Preview worktree files to bring into main").performClick()
 
                 // Inspecting the pre-bring file list never copies files until explicitly confirmed.
@@ -285,11 +285,11 @@ class AgentParallelRunUiTest {
                 onNodeWithContentDescription("Confirm bring changes to main").performClick()
                 assertEquals(1, bringClicks)
 
-                onNodeWithContentDescription("Review background checkout").performClick()
+                onNodeWithContentDescription("Review background checkout · a1b2c3d4 ready · 2 files").performClick()
                 assertEquals(listOf(AgentCheckout.WORKTREE), reviewed)
 
                 onNodeWithContentDescription("Dismiss background status").performClick()
-                onNodeWithText("Worktree ready · 2 files").assertDoesNotExist()
+                onNodeWithText("a1b2c3d4 ready · 2 files").assertDoesNotExist()
             }
         }
     }

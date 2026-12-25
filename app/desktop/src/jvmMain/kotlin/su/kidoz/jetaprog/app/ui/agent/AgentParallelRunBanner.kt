@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -210,27 +211,33 @@ internal fun AgentBackgroundCheckoutBanner(
             else -> colors.toolCardBackground
         }
     val worktree = switcher.allWorktrees.firstOrNull { it.path == banner.path }
+    val target = worktree?.let(::agentSessionTabLabel) ?: switcher.main.label
+    val headline = if (worktree == null) banner.title else banner.title.replaceFirst(worktree.label, target)
 
     Column(modifier = modifier.fillMaxWidth().background(stripBackground)) {
         Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val showDetail = !banner.canBring || maxWidth >= BANNER_MULTI_ACTION_DETAIL_MIN_WIDTH.dp
-            Row(
+            val narrow = maxWidth < Dimensions.toolWindowDefaultWidth.dp
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = Dimensions.popupRowHeightCompact.dp)
                         .padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                itemVerticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
             ) {
                 StatusDot(banner.tone.color())
                 Text(
-                    text = banner.title,
+                    text = headline,
+                    modifier = if (narrow) Modifier else Modifier.widthIn(max = this@BoxWithConstraints.maxWidth / 2),
+                    overflow = TextOverflow.Ellipsis,
                     color = colors.textPrimary,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
+                    maxLines = if (narrow) 2 else 1,
                 )
                 if (banner.otherActiveCount > 0) {
                     StatusChip(
@@ -239,7 +246,7 @@ internal fun AgentBackgroundCheckoutBanner(
                         fontSize = 10.sp,
                     )
                 }
-                val detailText = banner.detail?.takeIf { showDetail && it.isNotBlank() }
+                val detailText = banner.detail?.takeIf { !narrow && showDetail && it.isNotBlank() }
                 if (detailText != null) {
                     Text(
                         text = detailText,
@@ -267,12 +274,12 @@ internal fun AgentBackgroundCheckoutBanner(
                     )
                 }
                 BannerActionChip(
-                    label = banner.actionLabel,
+                    label = if (banner.opensReview || narrow) banner.actionLabel else "Open $target",
                     contentDesc =
                         if (banner.opensReview) {
-                            "Review background checkout"
+                            "Review background checkout · $headline"
                         } else {
-                            "Switch to background checkout"
+                            "Switch to background checkout · $headline"
                         },
                     accent = true,
                     onClick = {
