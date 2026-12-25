@@ -9,7 +9,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -35,15 +37,20 @@ import su.kidoz.jetaprog.app.agent.AgentLaunch
 import su.kidoz.jetaprog.app.agent.AgentNavigationState
 import su.kidoz.jetaprog.app.agent.AgentNavigationStore
 import su.kidoz.jetaprog.app.agent.AgentSessionRecord
+import su.kidoz.jetaprog.app.agent.AgentSessionStatus
 import su.kidoz.jetaprog.app.agent.AgentTaskNavigation
 import su.kidoz.jetaprog.app.mcp.McpConnections
+import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.ui.agent.AgentConnection
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
+import su.kidoz.jetaprog.app.ui.agent.AgentNeed
+import su.kidoz.jetaprog.app.ui.agent.AgentNeedKind
 import su.kidoz.jetaprog.app.ui.agent.AgentUiState
 import su.kidoz.jetaprog.app.ui.agent.Block
 import su.kidoz.jetaprog.app.ui.agent.EditorSnippet
 import su.kidoz.jetaprog.app.ui.agent.SessionRestoration
 import su.kidoz.jetaprog.app.ui.agent.Turn
+import su.kidoz.jetaprog.app.ui.agent.agentNeed
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.process.ProcessConfig
@@ -65,6 +72,7 @@ private class RestoringAgentTransport(
     private val canLoad: Boolean = true,
     private val rejectLoad: Boolean = false,
     private val pauseLoad: Boolean = false,
+    private val rejectPrompt: Boolean = false,
     private val historyCapabilities: String? = null,
     private val rejectDelete: Boolean = false,
     private val http: Boolean = false,
@@ -157,6 +165,10 @@ private class RestoringAgentTransport(
             }
 
             "session/prompt" -> {
+                if (rejectPrompt) {
+                    inbound.send("""{"jsonrpc":"2.0","id":$id,"error":{"code":-32603,"message":"Model unavailable"}}""")
+                    return
+                }
                 val session =
                     request
                         .getValue("params")
@@ -761,6 +773,25 @@ class AgentSessionRestorationTest {
         }
 
     @Test
+    fun reconnectFailureTakesPriorityOverTheSavedFailureEvenWithTheSameMessage() =
+        runTest {
+            val message = "Agent executable missing"
+            val record = savedRecord().copy(status = AgentSessionStatus.FAILED, failure = message)
+            history.save(record)
+            val vm =
+                AgentSessionViewModel("/project", fileSystem, transportFactory = { error(message) })
+                    .also { viewModels += it }
+
+            vm.dispatch(AgentIntent.RestoreSession(record.id))
+            runCurrent()
+
+            assertIs<SessionRestoration.TranscriptOnly>(vm.state.value.restoration)
+            assertEquals(AgentConnection.ERROR, vm.state.value.connection)
+            assertEquals(AgentNeed(AgentNeedKind.FAILURE, message), agentNeed(vm.state.value))
+            assertEquals(record, history.list().single())
+        }
+
+    @Test
     fun failedReconnectKeepsTheTranscriptAndCanBeRetriedFromHistory() =
         runTest {
             val record = savedRecord()
@@ -1177,6 +1208,64 @@ class AgentSessionRestorationTest {
                 restarted.state.value.taskNavigation.tasks
                     .containsKey(first.id),
             )
+        }
+
+    @Test
+    fun delayedHistoryAndExplicitResumeStayQuietUntilTheSameFailureHappensAgain() =
+        runTest {
+            val record = savedRecord().copy(status = AgentSessionStatus.FAILED, failure = "Model unavailable")
+            history.save(record)
+            AgentNavigationStore(fileSystem, "/project").save(AgentNavigationState(selectedRecordId = record.id))
+            // Let the tracker observe the empty session before the selected transcript arrives.
+            val ready = CompletableDeferred<Unit>()
+            coEvery { fileSystem.readText("/project/.jetaprog/agent-navigation.json", any()) } coAnswers {
+                ready.await()
+                Result.success(files.getValue(firstArg()))
+            }
+            val agent = RestoringAgentTransport(rejectPrompt = true)
+            val vm = viewModel(agent)
+            val notifications = NotificationCenter()
+            val tracker =
+                AgentAttentionTracker(
+                    sessions = MutableStateFlow(listOf(AgentAttentionSession("/project", "Main", vm.state))),
+                    notifications = notifications,
+                    show = { _, _ -> },
+                    scope = backgroundScope,
+                )
+            val news = mutableListOf<String>()
+            backgroundScope.launch { tracker.news.collect { news += it } }
+            runCurrent()
+            ready.complete(Unit)
+            runCurrent()
+
+            assertEquals(SessionRestoration.Pending, vm.state.value.restoration)
+            assertTrue(agent.methods.isEmpty())
+            assertEquals(record.failure, vm.state.value.error)
+            assertTrue(notifications.notifications.value.isEmpty())
+            assertEquals(AgentUnseen(), tracker.unseen.value)
+            assertTrue(news.isEmpty())
+
+            vm.dispatch(AgentIntent.RestoreSession(record.id))
+            runCurrent()
+            assertEquals(SessionRestoration.Resumed, vm.state.value.restoration)
+            assertEquals(record.failure, vm.state.value.error)
+            assertEquals(record, history.list().single())
+            assertTrue(notifications.notifications.value.isEmpty())
+            assertEquals(AgentUnseen(), tracker.unseen.value)
+            assertTrue(news.isEmpty())
+
+            vm.dispatch(AgentIntent.Send("Retry"))
+            runCurrent()
+            assertEquals(listOf("initialize", "session/load", "session/prompt"), agent.methods)
+            assertEquals(
+                record.failure,
+                notifications.notifications.value
+                    .single()
+                    .message,
+            )
+            assertEquals(AgentUnseen(listOf("/project"), needsDecision = true), tracker.unseen.value)
+            assertEquals(listOf("/project"), news)
+            tracker.close()
         }
 
     @Test

@@ -94,7 +94,7 @@ private fun agentNeed(
             AgentNeed(AgentNeedKind.QUESTION, question.message)
         }
 
-        failure != null -> {
+        failure != null && !state.errorFromHistory -> {
             AgentNeed(AgentNeedKind.FAILURE, failure)
         }
 

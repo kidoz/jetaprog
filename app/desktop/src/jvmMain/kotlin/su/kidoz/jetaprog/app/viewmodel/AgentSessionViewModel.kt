@@ -1044,7 +1044,7 @@ public class AgentSessionViewModel(
             }
 
             is AgentIntent.ReportImageError -> {
-                _state.update { it.copy(error = intent.message) }
+                _state.update { it.withLiveError(intent.message) }
             }
 
             is AgentIntent.RemoveQueuedPrompt -> {
@@ -1363,6 +1363,7 @@ public class AgentSessionViewModel(
                 isStreaming = false,
                 presence = null,
                 error = null,
+                errorFromHistory = false,
                 restoration = null,
                 activeRecordId = null,
                 goal = null,
@@ -1488,6 +1489,12 @@ public class AgentSessionViewModel(
     // Connection
     // ------------------------------------------------------------------------
 
+    // A live failure may have the same message as the one saved with the transcript.
+    private fun AgentUiState.withLiveError(
+        message: String,
+        connection: AgentConnection = this.connection,
+    ): AgentUiState = copy(connection = connection, error = message, errorFromHistory = false)
+
     private val connectionMutex = Mutex()
 
     private suspend fun ensureConnected(forHistory: Boolean = false): Boolean =
@@ -1499,14 +1506,11 @@ public class AgentSessionViewModel(
             catalog()
             if (activeLaunch.command.isEmpty()) {
                 _state.update {
-                    it.copy(
-                        connection = AgentConnection.ERROR,
-                        error = "Install a supported agent and refresh the agent menu.",
-                    )
+                    it.withLiveError("Install a supported agent and refresh the agent menu.", AgentConnection.ERROR)
                 }
                 return false
             }
-            _state.update { it.copy(connection = AgentConnection.CONNECTING, error = null) }
+            _state.update { it.copy(connection = AgentConnection.CONNECTING, error = null, errorFromHistory = false) }
             try {
                 openConnection()
                 true
@@ -1518,7 +1522,7 @@ public class AgentSessionViewModel(
                 // Keep the connection failure visible even if shutting down the transport also fails.
                 resetConnection()
                 _state.update {
-                    it.copy(connection = AgentConnection.ERROR, error = e.message ?: "Failed to connect to agent")
+                    it.withLiveError(e.message ?: "Failed to connect to agent", AgentConnection.ERROR)
                 }
                 false
             }
@@ -1586,6 +1590,7 @@ public class AgentSessionViewModel(
                         "Notices and compaction: supported by JetaProg",
                     ),
                 error = null,
+                errorFromHistory = false,
             )
         }
     }
@@ -1642,9 +1647,9 @@ public class AgentSessionViewModel(
             val closed = !acpClient.isOpen
             if (closed) resetConnection()
             _state.update {
-                it.copy(
+                it.withLiveError(
+                    e.message ?: "Could not start an agent session",
                     connection = if (closed) AgentConnection.ERROR else it.connection,
-                    error = e.message ?: "Could not start an agent session",
                 )
             }
             null
@@ -1789,9 +1794,9 @@ public class AgentSessionViewModel(
         val closed = !claim.client.isOpen
         if (closed) resetConnection()
         _state.update {
-            it.copy(
+            it.withLiveError(
+                error.message ?: "The agent run failed",
                 connection = if (closed) AgentConnection.ERROR else it.connection,
-                error = error.message ?: "The agent run failed",
             )
         }
         endTurn()
@@ -1947,6 +1952,7 @@ public class AgentSessionViewModel(
                     interrupted = false,
                     stopState = AgentStopState.NONE,
                     error = null,
+                    errorFromHistory = false,
                     goalNotice = null,
                     presence = Presence(action = "Thinking", fileName = null, startedAtEpochMillis = now()),
                     composerInput = if (clearComposer) "" else it.composerInput,
@@ -2768,6 +2774,7 @@ public class AgentSessionViewModel(
                 reviewVisible = true,
                 reviewNotice = notice,
                 error = null,
+                errorFromHistory = false,
             )
         }
         if (written.isNotEmpty()) {
@@ -3228,26 +3235,26 @@ public class AgentSessionViewModel(
     ) {
         val current = _state.value
         if (!current.imageAttachmentsSupported) {
-            _state.update { it.copy(error = "The connected agent does not support image attachments.") }
+            _state.update { it.withLiveError("The connected agent does not support image attachments.") }
             return
         }
         val normalizedMime = normalizeImageMimeType(mimeType)
         if (normalizedMime == null) {
-            _state.update { it.copy(error = "Unsupported image type: $mimeType") }
+            _state.update { it.withLiveError("Unsupported image type: $mimeType") }
             return
         }
         if (byteSize <= 0 || base64Data.isBlank()) {
-            _state.update { it.copy(error = "Image attachment is empty.") }
+            _state.update { it.withLiveError("Image attachment is empty.") }
             return
         }
         if (byteSize > MAX_IMAGE_ATTACHMENT_BYTES) {
             val limit = formatImageByteSize(MAX_IMAGE_ATTACHMENT_BYTES)
-            _state.update { it.copy(error = "Image exceeds the $limit limit.") }
+            _state.update { it.withLiveError("Image exceeds the $limit limit.") }
             return
         }
         if (current.composerImages.size >= MAX_IMAGE_ATTACHMENTS_PER_MESSAGE) {
             _state.update {
-                it.copy(error = "Attach up to $MAX_IMAGE_ATTACHMENTS_PER_MESSAGE images per message.")
+                it.withLiveError("Attach up to $MAX_IMAGE_ATTACHMENTS_PER_MESSAGE images per message.")
             }
             return
         }
@@ -3482,6 +3489,7 @@ public class AgentSessionViewModel(
                 isStreaming = false,
                 presence = null,
                 error = null,
+                errorFromHistory = false,
                 restoration = null,
                 activeRecordId = null,
                 switchPrompt = null,
@@ -3748,6 +3756,7 @@ public class AgentSessionViewModel(
                 interrupted = false,
                 stopState = AgentStopState.NONE,
                 error = null,
+                errorFromHistory = false,
                 isStreaming = false,
                 presence = null,
                 restoration = null,
@@ -3803,7 +3812,13 @@ public class AgentSessionViewModel(
         } else {
             transcriptOnly("Could not reconnect to the agent.")
         }
-        _state.update { it.copy(error = it.error ?: record.failure) }
+        _state.update {
+            if (it.error == null && record.failure != null) {
+                it.copy(error = record.failure, errorFromHistory = true)
+            } else {
+                it
+            }
+        }
     }
 
     /** Opens saved content without connecting, replaying prompts, or claiming restored agent context. */
@@ -3839,6 +3854,7 @@ public class AgentSessionViewModel(
                     turns + reviewTurns.mapIndexed { index, turn -> turn.copy(id = ids[record.messages.size + index]) },
                 historyVisible = false,
                 error = record.failure,
+                errorFromHistory = record.failure != null,
                 interrupted = record.interrupted,
                 presence = null,
                 isStreaming = false,
@@ -3925,7 +3941,14 @@ public class AgentSessionViewModel(
             applyConfig =
                 loaded.configOptions == null,
         )
-        _state.update { it.copy(restoration = SessionRestoration.Resumed, error = null, sessionReady = true) }
+        _state.update {
+            it.copy(
+                restoration = SessionRestoration.Resumed,
+                error = null,
+                errorFromHistory = false,
+                sessionReady = true,
+            )
+        }
         if (_state.value.effectiveFullAccess) {
             bridgeFullAccessToAgent()
         }
@@ -4494,7 +4517,7 @@ public class AgentSessionViewModel(
         val diff = allDiffs().firstOrNull { it.id == blockId } ?: return
         val path = runCatching { pathGuard.resolve(diff.absolutePath) }.getOrNull()
         if (path == null) {
-            _state.update { it.copy(error = "Cannot open ${diff.fileName}: the path is outside the project") }
+            _state.update { it.withLiveError("Cannot open ${diff.fileName}: the path is outside the project") }
             return
         }
         openInIdeDiff(path)
@@ -4513,7 +4536,7 @@ public class AgentSessionViewModel(
         val rootCanonical = runCatching { File(projectPath).canonicalPath }.getOrNull()
         if (resolved == null || resolved == rootCanonical) {
             val label = fileName(trimmed).ifBlank { trimmed }
-            _state.update { it.copy(error = "Cannot open $label: the path is outside the project") }
+            _state.update { it.withLiveError("Cannot open $label: the path is outside the project") }
             return
         }
         openInEditor(resolved, line?.coerceAtLeast(1))
@@ -4524,7 +4547,7 @@ public class AgentSessionViewModel(
      */
     private suspend fun restoreCheckpoint(turnId: String) {
         if (_state.value.isStreaming) {
-            _state.update { it.copy(error = "Wait until the agent finishes before restoring files.") }
+            _state.update { it.withLiveError("Wait until the agent finishes before restoring files.") }
             return
         }
         val paths = checkpoints.candidatePaths(turnId) ?: return
@@ -4558,6 +4581,7 @@ public class AgentSessionViewModel(
         _state.update { st ->
             st.copy(
                 error = null,
+                errorFromHistory = false,
                 turns =
                     st.turns.map { turn ->
                         if (turn is Turn.User && turn.id == turnId) turn.copy(restoreNotice = notice) else turn
@@ -5646,7 +5670,7 @@ public class AgentSessionViewModel(
         val activeSession = sessionId
         if (acpClient == null || activeSession == null || !acpClient.isOpen) {
             modelIds[activeLaunch.id] = modelId
-            _state.update { it.copy(model = option, error = null) }
+            _state.update { it.copy(model = option, error = null, errorFromHistory = false) }
             persist()
             return
         }
@@ -5660,15 +5684,15 @@ public class AgentSessionViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(error = e.message ?: "Could not select ${option.displayName}") }
+                _state.update { it.withLiveError(e.message ?: "Could not select ${option.displayName}") }
                 return
             }
         if (!applied) {
-            _state.update { it.copy(error = "The agent did not confirm the model change") }
+            _state.update { it.withLiveError("The agent did not confirm the model change") }
             return
         }
         modelIds[activeLaunch.id] = modelId
-        _state.update { it.copy(model = option, error = null) }
+        _state.update { it.copy(model = option, error = null, errorFromHistory = false) }
         persist()
     }
 
@@ -5790,14 +5814,14 @@ public class AgentSessionViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(error = e.message ?: "Could not switch to ${option.name}") }
+                _state.update { it.withLiveError(e.message ?: "Could not switch to ${option.name}") }
                 return
             }
         if (!applied) {
-            _state.update { it.copy(error = "The agent did not confirm the mode change") }
+            _state.update { it.withLiveError("The agent did not confirm the mode change") }
             return
         }
-        _state.update { it.copy(mode = option, error = null) }
+        _state.update { it.copy(mode = option, error = null, errorFromHistory = false) }
         if (isPlanMode(option) && _state.value.goal?.status == AgentGoalStatus.ACTIVE) {
             freezeGoalPaused(notice = GOAL_PLAN_NOTICE, keepNotice = false)
         }

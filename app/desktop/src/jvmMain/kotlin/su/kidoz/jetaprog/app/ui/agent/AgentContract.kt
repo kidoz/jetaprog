@@ -887,6 +887,8 @@ public data class AgentUiState(
     val agentNotice: String? = null,
     /** Whether the perspective shows its task panel beside the transcript. */
     val taskPanelVisible: Boolean = true,
+    /** Whether [error] came from the saved transcript and should stay visible without raising an alert. */
+    val errorFromHistory: Boolean = false,
 ) {
     /** Whether Full Access is actively bypassing approval prompts (paused in Plan mode). */
     public val effectiveFullAccess: Boolean
