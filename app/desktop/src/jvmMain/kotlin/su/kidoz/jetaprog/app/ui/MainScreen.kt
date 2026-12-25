@@ -116,6 +116,7 @@ import su.kidoz.jetaprog.app.python.pytestTargets
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutLoading
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.AgentPerspective
+import su.kidoz.jetaprog.app.ui.agent.AgentSessionPicker
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionShortcutHints
 import su.kidoz.jetaprog.app.ui.agent.AgentToolWindow
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
@@ -956,6 +957,7 @@ private fun MainScreenContent(
             )
         }
     var creatingWorktree by remember(session) { mutableStateOf(false) }
+    var findingSession by remember(session) { mutableStateOf(false) }
     val agentUnseen by agentAttention.unseen.collectAsState()
     val agentWindowShown = !panelOnly && selectedActivityItem == ActivityBarItem.AGENT
     // A session owns one checkout for its lifetime. Reading the path does not require the transcript.
@@ -1533,6 +1535,10 @@ private fun MainScreenContent(
                 cycleAgentSession(false)
             }
 
+            AgentActions.FIND_SESSION -> {
+                findingSession = true
+            }
+
             AgentActions.NEXT_UNSEEN -> {
                 agentAttention.revealFirstUnseen()
             }
@@ -1630,6 +1636,7 @@ private fun MainScreenContent(
                 },
                 onSettings = openSettings,
                 onCycleAgentSession = cycleAgentSession,
+                onFindAgentSession = { findingSession = true },
                 onRevealUnseenAgentSession = agentAttention::revealFirstUnseen,
                 onNavigateFromEditor = navigateFromEditor,
             )
@@ -1879,9 +1886,11 @@ private fun MainScreenContent(
                                         ?.let { session.agentSessionHost.attach(it.tree) }
                                 }
                             },
+                            onFindSession = { findingSession = true },
                             onCycleSession = cycleAgentSession,
                             sessionShortcuts =
                                 AgentSessionShortcutHints(
+                                    find = shortcutLabel(AgentActions.FIND_SESSION),
                                     next = shortcutLabel(AgentActions.NEXT_SESSION),
                                     previous = shortcutLabel(AgentActions.PREVIOUS_SESSION),
                                 ),
@@ -3197,6 +3206,18 @@ private fun MainScreenContent(
             )
         }
 
+        if (findingSession) {
+            AgentSessionPicker(
+                host = session.agentSessionHost,
+                branch = gitState.branch,
+                onDismiss = { findingSession = false },
+                onShow = {
+                    findingSession = false
+                    onSelectedActivityItemChange(ActivityBarItem.AGENT)
+                },
+            )
+        }
+
         worktreeCloseQuestion?.let { question ->
             val path = question.tree.path
             WorktreeCloseDialog(
@@ -3654,6 +3675,7 @@ private fun IntelliJMenuBar(
     onCloseProject: () -> Unit,
     onSettings: () -> Unit,
     onCycleAgentSession: (Boolean) -> Unit,
+    onFindAgentSession: () -> Unit,
     onRevealUnseenAgentSession: () -> Unit,
     onNavigateFromEditor: (String) -> Unit,
 ) {
@@ -3775,6 +3797,11 @@ private fun IntelliJMenuBar(
                     ) {
                         onCycleAgentSession(false)
                     },
+                    MenuEntry(
+                        "Find Agent Session",
+                        keymapShortcut(AgentActions.FIND_SESSION),
+                        onClick = onFindAgentSession,
+                    ),
                     // It opens the Agent window from anywhere, so it needs nothing showing.
                     MenuEntry(
                         "Next Unseen Agent Session",

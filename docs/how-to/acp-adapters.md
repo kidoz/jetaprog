@@ -19,6 +19,17 @@ stdio and HTTP MCP settings, and support cancellation. They use the CLI's login.
 Versions checked include Claude Code 2.1.357, Codex CLI 0.180.0, Kimi Code
 2.10.2 and Grok 2.0.25. Available operations depend on the installed version.
 
+## Find an open task
+
+Choose **View → Find Agent Session** or right-click a session tab and choose
+**Find Agent Session**. Search by task name, conversation title, branch or
+checkout path. Use the arrow keys to inspect a match and Enter to open it.
+Escape returns to your previous view. Assign a shortcut in **Settings → Keymap**.
+
+The list puts pending decisions first. Status updates keep rows in place until
+you reopen the picker. A closed session stays unavailable so you won't jump to
+a different checkout by mistake. Use **History** for older conversations.
+
 ### Start a separate Git worktree
 
 Select **New worktree session** in the Agent tab strip. Give the task an optional

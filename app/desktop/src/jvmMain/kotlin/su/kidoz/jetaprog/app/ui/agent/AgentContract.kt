@@ -847,6 +847,8 @@ public data class AgentUiState(
     val reviewVisible: Boolean = false,
     /** File chosen in the task panel or conversation, shown first on entry to review. */
     val reviewTarget: String? = null,
+    /** One-shot navigation from the open-session picker. */
+    val revealChecks: Boolean = false,
     /** Local command evidence referenced in the composer. */
     val checkDrafts: List<CheckDraft> = emptyList(),
     /** Unsent review feedback for this conversation. */
@@ -1492,6 +1494,11 @@ public sealed interface AgentIntent {
         val path: String,
         val lines: String,
         val text: String,
+    ) : AgentIntent
+
+    /** Request or acknowledge navigation to local check evidence. */
+    public data class RevealChecks(
+        val requested: Boolean,
     ) : AgentIntent
 
     /** Prepare a local failed command for review without sending anything. */

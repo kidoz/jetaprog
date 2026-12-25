@@ -789,6 +789,15 @@ public class AgentSessionViewModel(
                 resolveQuestion(intent.id, intent.action)
             }
 
+            is AgentIntent.RevealChecks -> {
+                _state.update {
+                    it.copy(
+                        revealChecks = intent.requested,
+                        reviewVisible = !intent.requested && it.reviewVisible,
+                    )
+                }
+            }
+
             is AgentIntent.DraftCheckFix -> {
                 _state.update { it.draftCheckFix(intent) }
                 rememberDraft()
@@ -1375,6 +1384,7 @@ public class AgentSessionViewModel(
                 goal = null,
                 goalNotice = null,
                 reviewVisible = false,
+                revealChecks = false,
                 checkDrafts = emptyList(),
                 reviewComments = emptyList(),
                 reviewNotice = null,
@@ -3505,6 +3515,7 @@ public class AgentSessionViewModel(
                 goal = null,
                 goalNotice = null,
                 reviewVisible = false,
+                revealChecks = false,
                 checkDrafts = emptyList(),
                 reviewComments = emptyList(),
                 reviewNotice = null,
@@ -3775,6 +3786,7 @@ public class AgentSessionViewModel(
                 goal = null,
                 goalNotice = null,
                 reviewVisible = false,
+                revealChecks = false,
                 checkDrafts = emptyList(),
                 reviewComments = emptyList(),
                 reviewNotice = null,
@@ -3874,6 +3886,7 @@ public class AgentSessionViewModel(
                 goal = record.goal?.let(::restoredGoal),
                 goalNotice = restoredGoalNotice(record.goal),
                 reviewVisible = false,
+                revealChecks = false,
                 checkDrafts = emptyList(),
                 reviewComments = emptyList(),
                 reviewNotice = null,

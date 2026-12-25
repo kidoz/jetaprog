@@ -172,6 +172,9 @@ private fun sessionTabMenuItems(
         actions.onQuickCreate?.let { create ->
             IdeContextMenuItem("Quick worktree from HEAD", onClick = create, enabled = switcher.isGitRepository)
         },
+        actions.onFindSession?.let { find ->
+            IdeContextMenuItem("Find Agent Session", onClick = find, shortcut = hints?.find)
+        },
         // A worktree whose turn ended with files, while Main is idle too.
         session.takeIf(switcher::canBring)?.let { finished ->
             IdeContextMenuItem(

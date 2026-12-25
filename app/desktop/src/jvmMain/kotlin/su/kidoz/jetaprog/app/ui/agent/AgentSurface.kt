@@ -270,6 +270,12 @@ internal fun AgentSurfaceContent(
     var expandedPanel by remember(state.workspacePath, state.activeRecordId, attention.approval?.id) {
         mutableStateOf<TaskPanel?>(null)
     }
+    LaunchedEffect(state.revealChecks, state.activeRecordId) {
+        if (state.revealChecks) {
+            expandedPanel = TaskPanel.CHECKS
+            dispatch(AgentIntent.RevealChecks(false))
+        }
+    }
     var returnToPrompt by remember(state.workspacePath, state.activeRecordId) { mutableStateOf(false) }
     LaunchedEffect(expandedPanel, returnToPrompt) {
         if (returnToPrompt && expandedPanel != TaskPanel.APPROVAL) {

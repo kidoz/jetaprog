@@ -283,6 +283,9 @@ public object AgentActions {
     /** Shows the previous open agent session, wrapping around to the last worktree. */
     public const val PREVIOUS_SESSION: String = "agent.previousSession"
 
+    /** Finds any open agent session by task, branch or path. */
+    public const val FIND_SESSION: String = "agent.findSession"
+
     /** Shows the first agent session with work the user has not seen yet. */
     public const val NEXT_UNSEEN: String = "agent.nextUnseen"
 }
@@ -387,6 +390,7 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         ToolWindowActions.TERMINAL to "Terminal Tool Window",
         AgentActions.NEXT_SESSION to "Next Agent Session",
         AgentActions.PREVIOUS_SESSION to "Previous Agent Session",
+        AgentActions.FIND_SESSION to "Find Agent Session",
         AgentActions.NEXT_UNSEEN to "Next Unseen Agent Session",
     )
 
@@ -459,6 +463,7 @@ public object DefaultKeymap {
             // Agent sessions: the chords IDEs use to cycle tabs
             AgentActions.NEXT_SESSION to KeyboardShortcut(Key.Tab, ctrl = true),
             AgentActions.PREVIOUS_SESSION to KeyboardShortcut(Key.Tab, ctrl = true, shift = true),
+            AgentActions.FIND_SESSION to KeyboardShortcut(Key.G, ctrl = true, alt = true),
             AgentActions.NEXT_UNSEEN to KeyboardShortcut(Key.G, ctrl = true, shift = true),
         )
 
@@ -584,6 +589,7 @@ public class IdeActions(
                 ToolWindowActions.TERMINAL,
                 AgentActions.NEXT_SESSION,
                 AgentActions.PREVIOUS_SESSION,
+                AgentActions.FIND_SESSION,
                 AgentActions.NEXT_UNSEEN,
             )
     }

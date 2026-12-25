@@ -1,14 +1,23 @@
 package su.kidoz.jetaprog.app.ui.agent
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.WorktreePlan
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
@@ -19,6 +28,53 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class AgentSessionPickerUiTest {
+    @Test
+    fun pickerKeepsSelectedTargetDuringUpdatesAndNeverRedirectsEnter() {
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                val rows =
+                    List(10) { i ->
+                        AgentCheckoutSummary(
+                            AgentCheckout.WORKTREE,
+                            "Worktree",
+                            "jetaprog/branch$i",
+                            "/project/$i",
+                            title = if (i == 9) "Read database" else "Update postal codes",
+                            waitingForInput = i in 5..6,
+                            statusLabel = if (i in 5..6) "Waiting for input" else "Running",
+                            isRunning = true,
+                            pendingFiles = if (i == 2) 3 else 0,
+                            failedCheck = i == 3,
+                        )
+                    }
+                val sessions = mutableStateOf(rows)
+                val opened = mutableListOf<String>()
+                setContent {
+                    JetaProgTheme(darkTheme = dark) {
+                        Box(Modifier.size(if (dark) 680.dp else 380.dp, 520.dp)) {
+                            SessionPickerDialog(sessions.value, {}) { opened += it.path }
+                        }
+                    }
+                }
+                val search = onNode(hasSetTextAction())
+                search.performKeyInput { pressKey(Key.DirectionDown) }
+                onRoot().saveUiArtifacts("session-picker-$dark")
+                runOnIdle {
+                    sessions.value =
+                        rows.map { if (it.path == "/project/0") it.copy(waitingForInput = true) else it }
+                }
+                search.performKeyInput { pressKey(Key.Enter) }
+                runOnIdle { sessions.value = rows.filterNot { it.path == "/project/6" } }
+                search.performKeyInput { pressKey(Key.Enter) }
+                search.performTextReplacement("no match")
+                onNodeWithText("No matching sessions").assertIsDisplayed()
+                search.performTextReplacement("branch9")
+                search.performKeyInput { pressKey(Key.Enter) }
+                runOnIdle { assertEquals(listOf("/project/6", "/project/9"), opened) }
+            }
+        }
+    }
+
     @Test
     fun worktreeNameAndBaseArePreviewedBeforeExplicitCreation() =
         runComposeUiTest {

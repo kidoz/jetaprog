@@ -92,6 +92,10 @@ public data class AgentCheckoutSummary(
     val unseen: Boolean = false,
     /** Optional local worktree label. */
     val taskName: String? = null,
+    /** A current command failed in this session. */
+    val failedCheck: Boolean = false,
+    /** The failure was replayed from history. */
+    val historicalFailure: Boolean = false,
 ) {
     /** Whether the user has an approval, question, or failure waiting in this checkout. */
     public val needsAttention: Boolean
@@ -175,6 +179,7 @@ public data class AgentWorkspaceSwitcherState(
 public data class AgentSessionShortcutHints(
     val next: String? = null,
     val previous: String? = null,
+    val find: String? = null,
 )
 
 /**
@@ -206,6 +211,8 @@ public data class AgentWorkspaceSwitcherActions(
     val sessionShortcuts: AgentSessionShortcutHints? = null,
     /** Create immediately from HEAD. */
     val onQuickCreate: (() -> Unit)? = null,
+    /** Show the searchable open-session list. */
+    val onFindSession: (() -> Unit)? = null,
     val onReopenWorktree: ((String) -> Unit)? = null,
 )
 
@@ -269,6 +276,7 @@ public fun checkoutSummary(
         isRunning = state.isStreaming,
         activitySummary = activitySummary,
         taskName = taskName,
+        historicalFailure = state.errorFromHistory,
         unseen = unseen,
     )
 }

@@ -51,6 +51,7 @@ import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
 import su.kidoz.jetaprog.app.ui.agent.PlanStep
 import su.kidoz.jetaprog.app.ui.agent.PlanStepStatus
 import su.kidoz.jetaprog.app.ui.agent.ReviewScope
+import su.kidoz.jetaprog.app.ui.agent.SessionPickerDialog
 import su.kidoz.jetaprog.app.ui.agent.WorkspaceReviewState
 import su.kidoz.jetaprog.app.ui.components.ActivityBadge
 import su.kidoz.jetaprog.app.ui.components.ActivityBar
@@ -510,6 +511,7 @@ private fun ActivityBadgeSpecimen() {
  */
 @Composable
 private fun SessionTabsSpecimen() {
+    var finding by remember { mutableStateOf(false) }
     var activePath by remember { mutableStateOf(MAIN_CHECKOUT_PATH) }
     val runningPath = "$MAIN_CHECKOUT_PATH-a1b2c3d4"
     val waitingPath = "$MAIN_CHECKOUT_PATH-b2c3d4e5"
@@ -540,6 +542,7 @@ private fun SessionTabsSpecimen() {
                 label = "Worktree",
                 branch = "jetaprog/b2c3d4e5",
                 path = waitingPath,
+                title = "Review workspace changes",
                 active = activePath == waitingPath,
                 status = AgentSessionStatus.WAITING_APPROVAL,
                 statusLabel = "Waiting for approval",
@@ -552,6 +555,7 @@ private fun SessionTabsSpecimen() {
         )
     val actions =
         AgentWorkspaceSwitcherActions(
+            onFindSession = { finding = true },
             onSelectCheckout = { activePath = MAIN_CHECKOUT_PATH },
             onSelectWorktree = { activePath = it },
             onCycleSession = { forward ->
@@ -562,6 +566,12 @@ private fun SessionTabsSpecimen() {
         )
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
         AgentSessionTabs(switcher = switcher, actions = actions)
+        if (finding) {
+            SessionPickerDialog(sessions, { finding = false }) {
+                activePath = it.path
+                finding = false
+            }
+        }
         Box(modifier = Modifier.width(220.dp)) {
             AgentSessionTabs(switcher = switcher, actions = actions)
         }
