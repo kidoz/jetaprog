@@ -209,6 +209,7 @@ import su.kidoz.jetaprog.app.ui.agent.QueuedFollowUp
 import su.kidoz.jetaprog.app.ui.agent.REVIEW_BUSY_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.ReviewComment
 import su.kidoz.jetaprog.app.ui.agent.ReviewScope
+import su.kidoz.jetaprog.app.ui.agent.SELECTION_TEST_PROMPT
 import su.kidoz.jetaprog.app.ui.agent.SessionRestoration
 import su.kidoz.jetaprog.app.ui.agent.ToolStatus
 import su.kidoz.jetaprog.app.ui.agent.Turn
@@ -998,6 +999,10 @@ public class AgentSessionViewModel(
 
             AgentIntent.PrepareFileTests -> {
                 prepareFileTests()
+            }
+
+            AgentIntent.PrepareSelectionTests -> {
+                prepareFileTests(selection = true)
             }
 
             AgentIntent.AttachCurrentFile -> {
@@ -3090,7 +3095,16 @@ public class AgentSessionViewModel(
                             selected -> AgentEditorAvailability.SELECTION
                             else -> AgentEditorAvailability.FILE
                         }
-                    _state.update { it.copy(editorAvailability = availability) }
+                    _state.update {
+                        it.copy(
+                            editorAvailability = availability,
+                            editorFileName =
+                                path
+                                    ?.substringAfterLast('/')
+                                    ?.substringAfterLast('\\')
+                                    ?.takeUnless { availability == AgentEditorAvailability.NONE },
+                        )
+                    }
                 }
         }
     }
@@ -3098,17 +3112,22 @@ public class AgentSessionViewModel(
     private fun currentEditorFile(): EditorSnippet? =
         editorContext()?.takeIf { it.path.isNotBlank() && resolvedPath(it.path) != null }
 
-    private fun prepareFileTests() {
+    private fun prepareFileTests(selection: Boolean = false) {
         val state = _state.value
         val file = if (state.composerAttachments.isEmpty()) currentEditorFile() else null
+        val excerpt = if (selection) file?.selection?.takeIf { it.isNotBlank() } else null
+        if (selection && excerpt == null) {
+            _state.update { it.copy(agentNotice = "Select text in this checkout.") }
+            return
+        }
         val draft =
             buildString {
                 if (state.composerInput.isNotBlank()) appendLine(state.composerInput)
-                append(FILE_TEST_PROMPT)
+                append(if (selection) SELECTION_TEST_PROMPT else FILE_TEST_PROMPT)
                 if (file == null && state.composerAttachments.isEmpty()) append(" @")
             }
         updateComposerInput(draft, draft.length, draft.length, null)
-        if (file != null) acceptAttachment(ComposerAttachment(file.label, file.path))
+        if (file != null) acceptAttachment(ComposerAttachment(file.label, file.path, excerpt))
     }
 
     private fun attachFromEditor(selection: Boolean) {

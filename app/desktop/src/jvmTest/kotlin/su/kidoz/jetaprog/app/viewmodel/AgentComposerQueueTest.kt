@@ -477,6 +477,22 @@ class AgentComposerQueueTest {
         }
 
     @Test
+    fun selectionStarterStagesOnlyTheSelectedExcerptWithoutSending() =
+        runTest {
+            val agent = HeldPromptTransport(holdFirstPrompt = false)
+            val vm = viewModel(agent)
+            vm.dispatch(AgentIntent.PrepareSelectionTests)
+            runCurrent()
+            assertTrue(agent.prompts.isEmpty())
+            assertEquals("Write tests for the selected code", vm.state.value.composerInput)
+            val attachment =
+                vm.state.value.composerAttachments
+                    .single()
+            assertEquals("src/Reader.kt", attachment.path)
+            assertEquals("val x = 1", attachment.excerpt)
+        }
+
+    @Test
     fun fileStarterPrefersAnExplicitAttachmentOverTheActiveEditor() =
         runTest {
             val agent = HeldPromptTransport(holdFirstPrompt = false)

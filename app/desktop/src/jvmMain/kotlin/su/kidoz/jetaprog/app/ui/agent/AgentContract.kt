@@ -301,6 +301,7 @@ public data class EditorSnippet(
 public enum class AgentEditorAvailability { NONE, FILE, SELECTION }
 
 internal const val FILE_TEST_PROMPT = "Write tests for the selected file"
+internal const val SELECTION_TEST_PROMPT = "Write tests for the selected code"
 
 /**
  * One follow-up waiting to be sent after the running turn.
@@ -810,6 +811,8 @@ public data class AgentUiState(
     val mentionFiles: List<MentionMatch> = emptyList(),
     /** Search progress or an explanation when no path can be selected. */
     val mentionStatus: String? = null,
+    /** Display name of the current file when it belongs to this checkout. */
+    val editorFileName: String? = null,
     /** Whether this checkout can use the current editor file or selection. */
     val editorAvailability: AgentEditorAvailability = AgentEditorAvailability.NONE,
     val restoration: SessionRestoration? = null,
@@ -1385,6 +1388,9 @@ public sealed interface AgentIntent {
 
     /** Prepare a test prompt with its target visible before the user sends it. */
     public data object PrepareFileTests : AgentIntent
+
+    /** Stage a copy of the active editor selection with an editable test request. */
+    public data object PrepareSelectionTests : AgentIntent
 
     /** Attach the editor's current file if it belongs to this checkout. */
     public data object AttachCurrentFile : AgentIntent

@@ -1823,8 +1823,27 @@ private fun EmptyState(
 ) {
     val colors = LocalIntelliJColors.current
 
+    val prompts =
+        if (state.editorAvailability == AgentEditorAvailability.SELECTION &&
+            state.composerAttachments.isEmpty()
+        ) {
+            EXAMPLE_PROMPTS + SELECTION_TEST_PROMPT
+        } else {
+            EXAMPLE_PROMPTS
+        }
+
+    fun label(prompt: String): String {
+        if (prompt != FILE_TEST_PROMPT) return prompt
+        val target =
+            state.composerAttachments.singleOrNull()?.label
+                ?: state.editorFileName?.takeIf { state.composerAttachments.isEmpty() }
+        return if (target == null) prompt else "Write tests for $target"
+    }
+
     fun addPrompt(prompt: String) {
-        if (prompt == FILE_TEST_PROMPT) {
+        if (prompt == SELECTION_TEST_PROMPT) {
+            dispatch(AgentIntent.PrepareSelectionTests)
+        } else if (prompt == FILE_TEST_PROMPT) {
             dispatch(AgentIntent.PrepareFileTests)
         } else {
             val draft = state.composerInput
@@ -1845,12 +1864,12 @@ private fun EmptyState(
                     modifier = Modifier.width(Dimensions.agentTranscriptCompactWidth.dp),
                     offsetY = anchorHeight,
                 ) {
-                    EXAMPLE_PROMPTS.forEach { prompt ->
+                    prompts.forEach { prompt ->
                         PopupListRow(selected = false, onClick = {
                             open = false
                             addPrompt(prompt)
                         }) {
-                            Text(prompt, color = colors.textPrimary, fontSize = 12.sp)
+                            Text(label(prompt), color = colors.textPrimary, fontSize = 12.sp)
                         }
                     }
                 }
@@ -1885,7 +1904,7 @@ private fun EmptyState(
             verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            EXAMPLE_PROMPTS.forEachIndexed { index, prompt ->
+            prompts.forEachIndexed { index, prompt ->
                 val interactionSource = remember { MutableInteractionSource() }
                 val hovered by interactionSource.collectIsHoveredAsState()
                 val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
@@ -1913,7 +1932,7 @@ private fun EmptyState(
                         tint = colors.accent,
                         modifier = Modifier.size(Dimensions.iconSm.dp),
                     )
-                    Text(prompt, color = colors.textPrimary, fontSize = 12.sp)
+                    Text(label(prompt), color = colors.textPrimary, fontSize = 12.sp)
                 }
             }
         }
