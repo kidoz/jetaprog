@@ -19,11 +19,6 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.app.agent.projectUserData
 import su.kidoz.jetaprog.app.keymap.KeymapManager
 import su.kidoz.jetaprog.app.mcp.McpActionAuthorizer
@@ -120,6 +115,7 @@ public class JetaProgApplication(
     internal val gradleApprovals = McpApprovalRequests()
     private var mcpEdits: McpEditHistory? = null
     private var clientConfig: File? = null
+    private var projectMcpNotice: Long? = null
 
     /**
      * The language server manager for LSP servers.
@@ -353,6 +349,7 @@ public class JetaProgApplication(
                     notificationCenter.warning(title = title, message = message)
                 }
                 _session.value = newSession
+                checkProjectMcp(newSession)
             }
             // The editor can render while the recent-project list is persisted.
             recordRecentProject(projectPath)
@@ -380,6 +377,7 @@ public class JetaProgApplication(
             val session = _session.value ?: return@run
             val server = mcpServer
             if (restart != null && restart !== server) return@run
+            dismissProjectMcpNotice()
             try {
                 withContext(Dispatchers.IO) {
                     if (restart != null) {
@@ -395,9 +393,55 @@ public class JetaProgApplication(
                     clientConfig =
                         writeProjectMcpConfig(session.projectPath, endpoint, requireNotNull(server.authToken))
                 }
+                checkProjectMcp(session)
             } catch (failure: Exception) {
                 currentCoroutineContext().ensureActive()
                 notificationCenter.warning(title = "MCP retry failed", message = failure.message)
+            }
+        }
+    }
+
+    private fun dismissProjectMcpNotice() {
+        projectMcpNotice?.let(notificationCenter::dismiss)
+        projectMcpNotice = null
+    }
+
+    private suspend fun checkProjectMcp(session: ProjectSession) {
+        val endpoint = mcpServer.endpoint ?: return
+        if (clientConfig == null) return
+        val notice =
+            projectMcpSuggestion(session.projectPath, endpoint) { change ->
+                appScope.launch { saveProjectMcp(session, endpoint, change) }
+            }
+        projectMcpNotice = notice?.let(notificationCenter::push)
+    }
+
+    private suspend fun saveProjectMcp(
+        session: ProjectSession,
+        endpoint: String,
+        change: McpProjectChange,
+    ) {
+        transitions.run {
+            fun active() = _session.value === session && mcpServer.endpoint == endpoint
+            if (!active()) return@run
+            try {
+                session.applyProjectMcpChange(fileSystem, change, ::active)
+                notificationCenter.success(
+                    title = "Saved .mcp.json",
+                    message =
+                        if (change.stdio) {
+                            "Reload your client from the project root. Keep the project open in JetaProg."
+                        } else {
+                            "Set JETA_TOKEN from the private mcp.json in Settings → Tools → MCP Servers, " +
+                                "then reload your client."
+                        },
+                )
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                notificationCenter.warning(
+                    title = "Could not save .mcp.json",
+                    message = "Check for changes on disk, unsaved edits or missing write permissions.",
+                )
             }
         }
     }
@@ -410,6 +454,7 @@ public class JetaProgApplication(
     }
 
     private suspend fun stopMcp() {
+        dismissProjectMcpNotice()
         mcpEdits?.clear()
         mcpEdits = null
         withContext(Dispatchers.IO) {
@@ -733,32 +778,6 @@ internal class ProjectTransitionGuard(
             }
         }
 }
-
-/**
- * Renders the private client configuration for one project session.
- */
-internal fun mcpClientConfigJson(
-    endpoint: String,
-    authToken: String?,
-): String {
-    val document =
-        buildJsonObject {
-            putJsonObject("mcpServers") {
-                putJsonObject("jetaprog") {
-                    put("type", "http")
-                    put("url", endpoint)
-                    if (authToken != null) {
-                        putJsonObject("headers") {
-                            put("Authorization", "Bearer $authToken")
-                        }
-                    }
-                }
-            }
-        }
-    return MCP_CONFIG_JSON.encodeToString(JsonObject.serializer(), document) + "\n"
-}
-
-private val MCP_CONFIG_JSON = Json { prettyPrint = true }
 
 internal fun newProjectMcpServer(
     port: Int = SseConfig().port,
