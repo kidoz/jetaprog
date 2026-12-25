@@ -480,7 +480,7 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Explore types | Call `type_hierarchy` at a type name. Rows distinguish the root, direct supertypes and direct subtypes. |
 | Rename a symbol | Preview `rename_symbol` with a `newName`, then use the returned `previewId` to request approval. |
 | Track a build | Call `run_gradle_task` with a task path and an optional [operation ID](#recover-an-interrupted-gradle-start). Follow `nextCall` when present. Results include up to 20 diagnostics and 20 test failures when available. |
-| Check Java compatibility | Follow the [Java preview workflow](../../README.md#java-compatibility-fixes-over-mcp). Validation and fix previews return structured objects alongside text. |
+| Check Java compatibility | Follow the [Java preview workflow](../reference/ide.md#java-compatibility-fixes-over-mcp). Validation and fix previews return structured objects alongside text. |
 
 For `read_file`, `search_text`, `list_directory`, `get_diagnostics` and navigation,
 repeat the same arguments with `cursor` set to the returned `nextCursor`. If

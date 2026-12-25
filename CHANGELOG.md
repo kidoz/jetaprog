@@ -65,4 +65,4 @@
   Valid history records migrate on first load.
 - Each open project gets a fresh MCP credential. If your client uses the
   checkout's `.mcp.json`, switch it to the private `mcp.json` described in
-  [Project permissions and agent data](README.md#project-permissions-and-agent-data).
+  [Project permissions and agent data](docs/reference/ide.md#project-permissions-and-agent-data).

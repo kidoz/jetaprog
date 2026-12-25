@@ -18,26 +18,27 @@ editing a small Kotlin file and checking the saved result.
 - [View images in editor tabs](how-to/view-images.md)
 - [Save scratches, notes and snippets](how-to/scratches-notes-snippets.md)
 - [Build, test and debug Rust with Cargo](how-to/rust-cargo.md)
-- [Choose a Python interpreter and run tests](../README.md#python-projects)
-- [Configure a .NET project for building and debugging](../README.md#net-and-c)
+- [Choose a Python interpreter and run tests](reference/ide.md#python-projects)
+- [Configure a .NET project for building and debugging](reference/ide.md#net-and-c)
 - [Use C# and the .NET ecosystem](how-to/csharp-dotnet.md)
 - [Write and debug DotProlog](how-to/dotprolog.md)
 - [Connect coding agents over ACP](how-to/acp-adapters.md)
 - [Configure MCP connections and tools](how-to/mcp.md)
-- [Preview Java compatibility fixes over MCP](../README.md#java-compatibility-fixes-over-mcp)
+- [Preview Java compatibility fixes over MCP](reference/ide.md#java-compatibility-fixes-over-mcp)
 
 ## Reference
 
+- [IDE features and project structure](reference/ide.md)
 - [Editor font settings and defaults](reference/editor-fonts.md)
 - [Build and run commands](../README.md#build--run)
-- [Test and quality checks](../README.md#testing--quality-gates)
-- [Feature limits](../README.md#feature-limits)
+- [Test and quality checks](reference/ide.md#testing--quality-gates)
+- [Feature limits](reference/ide.md#feature-limits)
 
 ## Explanation
 
 - [Why changing fonts can move line breaks](explanation/editor-layout.md)
-- [How JetaProg handles project permissions and agent data](../README.md#project-permissions-and-agent-data)
-- [How the IDE is structured](../README.md#architecture)
+- [How JetaProg handles project permissions and agent data](reference/ide.md#project-permissions-and-agent-data)
+- [How the IDE is structured](reference/ide.md#architecture)
 
 ## For developers
 
