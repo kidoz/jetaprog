@@ -119,6 +119,55 @@ class AgentSessionListTest {
     }
 
     @Test
+    fun latestUsageSurvivesSaveAndRestoreButNeverLeaksIntoNewChat() =
+        runTest {
+            val agent = SessionListTransport()
+            val vm =
+                AgentSessionViewModel(
+                    projectPath = "/proj",
+                    fileSystem = fileSystem,
+                    transportFactory = { agent },
+                ).also { viewModels += it }
+            vm.dispatch(AgentIntent.EnsureConnected)
+            runCurrent()
+            vm.dispatch(AgentIntent.Send("Update the parser"))
+            runCurrent()
+
+            fun report(
+                used: Long,
+                cost: Double,
+            ) {
+                agent.update(
+                    """{"sessionUpdate":"usage_update","size":10000,"used":$used,""" +
+                        """"cost":{"amount":$cost,"currency":"credits"}}""",
+                )
+            }
+            report(5000, 0.75)
+            runCurrent()
+            assertEquals(
+                5000L,
+                vm.state.value.lastUsage
+                    ?.used,
+            )
+            report(1200, 1.25)
+            agent.release.complete(Unit)
+            runCurrent()
+            val latest = checkNotNull(vm.state.value.lastUsage)
+            assertEquals(1200L, latest.used)
+            assertEquals(1.25, latest.amount)
+            assertEquals("credits", latest.unit)
+            val id = checkNotNull(vm.state.value.activeRecordId)
+            vm.dispatch(AgentIntent.NewChat)
+            runCurrent()
+            assertEquals(null, vm.state.value.lastUsage)
+            assertEquals(latest, vm.usageHistory().single().report)
+            vm.dispatch(AgentIntent.RestoreSession(id))
+            runCurrent()
+            assertEquals(latest, vm.state.value.lastUsage)
+            assertEquals(null, vm.state.value.telemetry.contextUsed)
+        }
+
+    @Test
     fun pendingReviewSurvivesTranscriptRestoreAndKeepIsPersisted() =
         runTest {
             val agent = SessionListTransport()

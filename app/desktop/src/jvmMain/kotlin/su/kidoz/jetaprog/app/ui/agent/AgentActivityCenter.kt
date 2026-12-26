@@ -80,6 +80,7 @@ internal fun AgentActivityCenter(
     unseen: List<String>,
     onDismiss: () -> Unit,
     onShow: () -> Unit,
+    onUsage: () -> Unit,
 ) {
     val trees by host.worktrees.collectAsState()
     val active by host.active.collectAsState()
@@ -112,6 +113,7 @@ internal fun AgentActivityCenter(
         main.desktopAlerts,
         { host.main.dispatch(AgentIntent.SetDesktopAlerts(it)) },
         onDismiss,
+        onUsage,
     ) { item, target ->
         val owner = owners.find { it.state.value.workspacePath == item.summary.path } ?: return@ActivityDialog
         if (owner !== host.main && host.worktrees.value.none { it.session === owner }) return@ActivityDialog
@@ -128,6 +130,7 @@ internal fun ActivityDialog(
     desktopAlerts: Boolean,
     onAlerts: (Boolean) -> Unit,
     onDismiss: () -> Unit,
+    onUsage: (() -> Unit)? = null,
     onOpen: (SessionActivity, ActivityTarget) -> Unit,
 ) {
     var filter by remember { mutableStateOf(ActivityFilter.ALL) }
@@ -142,6 +145,9 @@ internal fun ActivityDialog(
                     color = colors.textPrimary,
                     style = MaterialTheme.typography.titleMedium,
                 )
+                if (onUsage != null) {
+                    IntelliJButton("Usage", onClick = onUsage, modifier = Modifier.padding(end = Spacing.sm.dp))
+                }
                 IntelliJButton("Close", onClick = onDismiss)
             }
             FlowRow(

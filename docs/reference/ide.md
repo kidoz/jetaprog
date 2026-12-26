@@ -606,6 +606,9 @@ To check breakpoints, local variables and stepping with both SDKs, set
   steering redirects after the current tool, with bounded cancellation and visible delivery progress
 - Agent-reported session titles, context usage/cost, notices, and compaction details;
   negotiated capabilities and payload-free diagnostics in the context inspector
+- [Agent Usage and Cost](../how-to/acp-adapters.md#check-agent-usage-and-cost)
+  compares the latest reported context and cost for conversations in this
+  project and its open worktrees. It groups estimates by accounting unit.
 - Structured agent forms with editable answers and explicit send/decline/cancel controls
 - File and line-range review comments collected into an editable revision request;
   collected comments persist with the conversation draft

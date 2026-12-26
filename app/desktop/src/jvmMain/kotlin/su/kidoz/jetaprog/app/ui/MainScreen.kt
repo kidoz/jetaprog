@@ -128,6 +128,7 @@ import su.kidoz.jetaprog.app.ui.agent.AgentPerspective
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionPicker
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionShortcutHints
 import su.kidoz.jetaprog.app.ui.agent.AgentToolWindow
+import su.kidoz.jetaprog.app.ui.agent.AgentUsageDashboard
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
 import su.kidoz.jetaprog.app.ui.agent.NewWorktreeDialog
@@ -999,6 +1000,7 @@ private fun MainScreenContent(
             )
         }
     var creatingWorktree by remember(session) { mutableStateOf(false) }
+    var showingUsage by remember(session) { mutableStateOf(false) }
     var showingActivity by remember(session) { mutableStateOf(false) }
     var findingSession by remember(session) { mutableStateOf(false) }
     val agentUnseen by agentAttention.unseen.collectAsState()
@@ -1612,6 +1614,10 @@ private fun MainScreenContent(
                 layoutDialog = true
             }
 
+            AgentActions.USAGE -> {
+                showingUsage = true
+            }
+
             AgentActions.ACTIVITY -> {
                 showingActivity = true
             }
@@ -1798,6 +1804,7 @@ private fun MainScreenContent(
                 onCycleAgentSession = cycleAgentSession,
                 onLayouts = { layoutDialog = true },
                 onAgentActivity = { showingActivity = true },
+                onAgentUsage = { showingUsage = true },
                 onFindAgentSession = { findingSession = true },
                 onRevealUnseenAgentSession = agentAttention::revealFirstUnseen,
                 onNavigateFromEditor = navigateFromEditor,
@@ -3471,12 +3478,27 @@ private fun MainScreenContent(
             )
         }
 
+        if (showingUsage) {
+            AgentUsageDashboard(
+                session.agentSessionHost,
+                gitState.branch,
+                onDismiss = { showingUsage = false },
+                onShow = {
+                    showingUsage = false
+                    onSelectedActivityItemChange(ActivityBarItem.AGENT)
+                },
+            )
+        }
         if (showingActivity) {
             AgentActivityCenter(
                 session.agentSessionHost,
                 gitState.branch,
                 agentUnseen.paths,
                 onDismiss = { showingActivity = false },
+                onUsage = {
+                    showingActivity = false
+                    showingUsage = true
+                },
                 onShow = {
                     showingActivity = false
                     onSelectedActivityItemChange(ActivityBarItem.AGENT)
@@ -3957,6 +3979,7 @@ private fun IntelliJMenuBar(
     onCycleAgentSession: (Boolean) -> Unit,
     onLayouts: () -> Unit,
     onAgentActivity: () -> Unit,
+    onAgentUsage: () -> Unit,
     onFindAgentSession: () -> Unit,
     onRevealUnseenAgentSession: () -> Unit,
     onNavigateFromEditor: (String) -> Unit,
@@ -4088,6 +4111,11 @@ private fun IntelliJMenuBar(
                         "Agent Activity Center",
                         keymapShortcut(AgentActions.ACTIVITY),
                         onClick = onAgentActivity,
+                    ),
+                    MenuEntry(
+                        "Agent Usage and Cost…",
+                        keymapShortcut(AgentActions.USAGE),
+                        onClick = onAgentUsage,
                     ),
                     MenuEntry(
                         "Find Agent Session",

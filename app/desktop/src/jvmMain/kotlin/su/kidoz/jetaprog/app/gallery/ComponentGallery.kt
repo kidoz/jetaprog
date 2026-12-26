@@ -187,6 +187,8 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
             AgentCommunicationSpecimen()
         }
 
+        GallerySection("Agent · Usage and cost") { AgentUsageSpecimen() }
+
         GallerySection("Agent · Task panel and telemetry") {
             var activeCheckout by remember { mutableStateOf(su.kidoz.jetaprog.app.agent.AgentCheckout.MAIN) }
             Box(Modifier.size(width = Dimensions.popupCompletionWidth.dp, height = 520.dp)) {

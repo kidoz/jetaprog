@@ -116,6 +116,8 @@ public data class AgentSessionRecord(
     val interrupted: Boolean = false,
     /** File decisions and references to this record's existing checkpoint disk entries. */
     val reviewRevisions: Map<String, AgentReviewBookmark> = emptyMap(),
+    /** Most recent provider usage report. Older or unsupported conversations have none. */
+    val usage: AgentUsageReport? = null,
 )
 
 /**

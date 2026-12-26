@@ -6,6 +6,7 @@ import su.kidoz.jetaprog.app.agent.AgentConversationView
 import su.kidoz.jetaprog.app.agent.AgentGoal
 import su.kidoz.jetaprog.app.agent.AgentNavigationState
 import su.kidoz.jetaprog.app.agent.AgentSessionRecord
+import su.kidoz.jetaprog.app.agent.AgentUsageReport
 import su.kidoz.jetaprog.app.agent.CheckDraft
 
 /** Lifecycle of the connection to the backing ACP agent. */
@@ -757,6 +758,8 @@ public data class AgentUiState(
     val agentName: String? = null,
     /** Session-scoped information reported by the agent. */
     val telemetry: AgentSessionTelemetry = AgentSessionTelemetry(),
+    /** Last known provider report for this conversation, retained across disconnects. */
+    val lastUsage: AgentUsageReport? = null,
     /** Negotiated support, shown in the context inspector. */
     val capabilitySummary: List<String> = emptyList(),
     /** Count of malformed or unsupported notifications, without their payloads. */

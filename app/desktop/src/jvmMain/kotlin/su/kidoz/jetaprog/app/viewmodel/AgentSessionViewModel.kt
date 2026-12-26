@@ -215,6 +215,7 @@ import su.kidoz.jetaprog.app.ui.agent.SELECTION_TEST_PROMPT
 import su.kidoz.jetaprog.app.ui.agent.SessionRestoration
 import su.kidoz.jetaprog.app.ui.agent.ToolStatus
 import su.kidoz.jetaprog.app.ui.agent.Turn
+import su.kidoz.jetaprog.app.ui.agent.UsageRow
 import su.kidoz.jetaprog.app.ui.agent.WORKTREE_ALREADY_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.WORKTREE_OPENING_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.WORKTREE_UNAVAILABLE_NOTICE
@@ -252,6 +253,7 @@ import su.kidoz.jetaprog.app.ui.agent.persistedGoal
 import su.kidoz.jetaprog.app.ui.agent.promptWithContext
 import su.kidoz.jetaprog.app.ui.agent.promptWithInstructions
 import su.kidoz.jetaprog.app.ui.agent.recheckNotes
+import su.kidoz.jetaprog.app.ui.agent.recordUsage
 import su.kidoz.jetaprog.app.ui.agent.relativeCheckoutPath
 import su.kidoz.jetaprog.app.ui.agent.restoreRevisions
 import su.kidoz.jetaprog.app.ui.agent.restoredGoal
@@ -260,6 +262,7 @@ import su.kidoz.jetaprog.app.ui.agent.reviewFiles
 import su.kidoz.jetaprog.app.ui.agent.reviewRows
 import su.kidoz.jetaprog.app.ui.agent.reviewVersion
 import su.kidoz.jetaprog.app.ui.agent.savedRevisions
+import su.kidoz.jetaprog.app.ui.agent.savedUsage
 import su.kidoz.jetaprog.app.ui.agent.sessionTitle
 import su.kidoz.jetaprog.app.ui.agent.summarizeSession
 import su.kidoz.jetaprog.app.ui.agent.toAgentConfigOption
@@ -2207,6 +2210,12 @@ public class AgentSessionViewModel(
         persistConversation()
     }
 
+    /** Requested only by the usage dashboard. Keep transcripts and file snapshots out of UI state. */
+    internal suspend fun usageHistory(): List<UsageRow> =
+        withContext(Dispatchers.IO) {
+            historyMutex.withLock { historyStore.list().map { it.savedUsage(projectPath) } }
+        }
+
     /** Writes the visible conversation, including the goal, without blocking the turn. */
     private fun persistConversation() {
         val record = conversationRecord() ?: return
@@ -3550,6 +3559,7 @@ public class AgentSessionViewModel(
             agentId = activeLaunch.id,
             pendingReviews = pendingReviewRecords(),
             reviewRevisions = _state.value.savedRevisions(disk),
+            usage = _state.value.lastUsage,
             failure = _state.value.error,
             interrupted = _state.value.interrupted || _state.value.isStreaming,
         )
@@ -3947,6 +3957,7 @@ public class AgentSessionViewModel(
                     turns + reviewTurns.mapIndexed { index, turn -> turn.copy(id = ids[record.messages.size + index]) },
                 historyVisible = false,
                 reviewRevisions = record.restoreRevisions(),
+                lastUsage = record.usage,
                 error = record.failure,
                 errorFromHistory = record.failure != null,
                 interrupted = record.interrupted,
@@ -4148,7 +4159,10 @@ public class AgentSessionViewModel(
             is SessionUpdate.CompactionUpdate,
             is SessionUpdate.CompactionSummaryChunk,
             -> {
-                _state.update { it.copy(telemetry = it.telemetry.applyTelemetry(update)) }
+                _state.update {
+                    val updated = it.copy(telemetry = it.telemetry.applyTelemetry(update))
+                    if (update is SessionUpdate.UsageUpdate) updated.recordUsage(now()) else updated
+                }
             }
 
             is SessionUpdate.UserMessageChunk -> {
@@ -4800,6 +4814,7 @@ public class AgentSessionViewModel(
                 reviewConflicts = emptyMap(),
                 reviewContents = emptyMap(),
                 reviewRevisions = emptyMap(),
+                lastUsage = null,
                 reviewFileHunks = emptyMap(),
             )
         }
@@ -6153,6 +6168,7 @@ public class AgentSessionViewModel(
         }
         if (applyConfig) applySessionConfig(pending.configOptions)
         if (applyMode) pending.modeId?.let(::applyCurrentMode)
+        if (pending.telemetry.contextUsed != null) _state.update { it.recordUsage(now()) }
     }
 
     private fun mutateAgentTurn(transform: (List<Block>) -> List<Block>) {

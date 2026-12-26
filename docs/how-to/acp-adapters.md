@@ -48,6 +48,32 @@ starts off and is saved per project. The pop-up omits task names, file paths,
 and prompt text. **Open session** returns to the originating checkout.
 **Dismiss** closes the alert and leaves any decision pending.
 
+### Check agent usage and cost
+
+Open **View → Agent Usage and Cost…** or choose **Usage** in the **Agent
+Activity Center**. The dashboard starts with the main checkout and open
+worktree sessions. Choose **Open** on a row to return to that session.
+You can [change the shortcut](change-keymap.md) in **Settings → Keymap**.
+
+- Search by task title, branch, checkout path, agent or model. The totals
+  and **Cost by agent** breakdown follow the visible rows.
+- Choose **Context ≥ 80%** to find sessions nearing their context limit.
+  Each bar shows tokens in the latest reported context window. This count can
+  decrease after compaction. It does not measure all tokens processed in a chat.
+- Choose **Cost reported** to see sessions with an estimate. A reported zero
+  counts as a measurement. Missing estimates are excluded from totals.
+- Enable **Include saved chats** to load conversation history for these
+  checkouts. An open chat and its saved copy count once. To resume an older
+  chat, use **History** in the Agent window.
+
+JetaProg saves the latest usage report with the conversation in
+[private project storage](../reference/ide.md#project-permissions-and-agent-data).
+The timestamp shows when the IDE received it. Older chats can lack reports.
+The model shown was selected at that time. A cost estimate can span several
+models or cover only the current connection, depending on the provider.
+Repeated reports replace the previous value. Currencies and credits stay
+separate. Use the provider's billing records for actual charges.
+
 ### Start a separate Git worktree
 
 Select **New worktree session** in the Agent tab strip. Give the task an optional
