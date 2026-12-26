@@ -52,7 +52,7 @@ internal fun RemoteFileReview(
     dismiss: () -> Unit,
 ) {
     val review = checkNotNull(state.review)
-    var merging by remember(review) { mutableStateOf(false) }
+    var merging by remember(review) { mutableStateOf(state.resumeDraft) }
     if (merging) {
         RemoteMergePanel(state, dispatch) { merging = false }
         return

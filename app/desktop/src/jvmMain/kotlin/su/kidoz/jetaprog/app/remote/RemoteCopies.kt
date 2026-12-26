@@ -23,6 +23,7 @@ internal enum class SyncDirection(
     MISSING("Missing on one side"),
 }
 
+@Serializable
 internal data class RemoteChange(
     val path: String,
     val local: String?,
@@ -41,6 +42,7 @@ internal data class FileReview(
     val localText: String?,
     val remoteText: String?,
     val baseText: String? = null,
+    val pending: PendingSync? = null,
 )
 
 internal data class RemotePlan(
@@ -49,6 +51,9 @@ internal data class RemotePlan(
     val snapshot: RemoteSnapshot,
     val changes: List<RemoteChange>,
     val localBytes: Int = 0,
+    val localSizes: Map<String, Int> = emptyMap(),
+    val remoteSizes: Map<String, Int> = emptyMap(),
+    val partial: Boolean = false,
 ) {
     val downloads: List<RemoteChange> get() = changes.filter { it.direction == SyncDirection.PULL }
 }
@@ -85,7 +90,7 @@ private fun File.regularText(): String? {
     }
 }
 
-private fun File.checked(relative: String): File {
+internal fun File.checked(relative: String): File {
     var current = this
     check(!Files.isSymbolicLink(current.toPath())) { "Refusing a linked workspace." }
     for (segment in relative.split('/')) {
@@ -262,18 +267,62 @@ internal class RemoteCopies(
                         val target = record.endpoint
                         require(target.problem == null && target.id == folder.name)
                         val directory = target.checkedDirectory()
-                        SavedWorkspace(target, directory.path, directory.isDirectory, record.summary)
+                        SavedWorkspace(
+                            target,
+                            directory.path,
+                            directory.isDirectory,
+                            record.summary,
+                            PendingStore(folder).count(),
+                        )
                     }.getOrNull()
                 }.sortedBy { it.target.label }
         }
 
-    suspend fun compare(endpoint: SshEndpoint): RemotePlan =
+    suspend fun browse(
+        endpoint: SshEndpoint,
+        query: FolderQuery,
+        resolved: String?,
+    ): RemoteSnapshot =
         withContext(Dispatchers.IO) {
-            val snapshot = transport.exchange(endpoint)
+            val snapshot = transport.exchange(endpoint, resolved = resolved, listing = query)
+            record(endpoint, snapshot.resolved)
+            snapshot
+        }
+
+    suspend fun preview(
+        endpoint: SshEndpoint,
+        resolved: String,
+        path: String,
+    ): RemoteText =
+        withContext(Dispatchers.IO) {
+            record(endpoint, resolved)
+            transport.exchange(endpoint, resolved = resolved, paths = listOf(path)).files.single()
+        }
+
+    suspend fun selection(
+        endpoint: SshEndpoint,
+        resolved: String,
+        paths: List<String>,
+    ): RemotePlan {
+        require(paths.isNotEmpty())
+        val snapshot = transport.exchange(endpoint, resolved = resolved, paths = paths)
+        return plan(endpoint, snapshot, partial = true)
+    }
+
+    suspend fun compare(endpoint: SshEndpoint): RemotePlan =
+        plan(endpoint, transport.exchange(endpoint), partial = false)
+
+    private suspend fun plan(
+        endpoint: SshEndpoint,
+        snapshot: RemoteSnapshot,
+        partial: Boolean,
+    ): RemotePlan =
+        withContext(Dispatchers.IO) {
             writes.withLock {
                 val root = endpoint.checkedDirectory()
                 val previous = record(endpoint, snapshot.resolved)
                 val local = mutableMapOf<String, String>()
+                val sizes = mutableMapOf<String, Int>()
                 var bytes = 0
                 if (root.exists()) {
                     for (file in root.walkTopDown().onEnter {
@@ -281,17 +330,21 @@ internal class RemoteCopies(
                     }) {
                         if (!allowedSegment(file.name)) continue
                         val text = file.regularText() ?: continue
-                        bytes += text.encodeToByteArray().size
+                        val size = text.encodeToByteArray().size
+                        bytes += size
                         check(bytes <= MAX_TOTAL_BYTES && local.size < MAX_FILES) {
                             "The local working copy exceeds the sync limit."
                         }
-                        local[file.relativeTo(root).invariantSeparatorsPath] = text.digest()
+                        val path = file.relativeTo(root).invariantSeparatorsPath
+                        local[path] = text.digest()
+                        sizes[path] = size
                     }
                 }
                 val remote = snapshot.files.associate { it.path to it.hash }
                 val hashes = previous.hashes.toMutableMap()
+                val paths = if (partial) remote.keys else local.keys + remote.keys
                 val changes =
-                    (local.keys + remote.keys).sorted().mapNotNull { path ->
+                    paths.sorted().mapNotNull { path ->
                         val source = root.checked(path)
                         val here = local[path]
                         val there = remote[path]
@@ -310,10 +363,11 @@ internal class RemoteCopies(
                             RemoteChange(path, here, there, change, hashes[path])
                         }
                     }
-                if (root.isDirectory) {
+                if (!partial && root.isDirectory) {
                     save(previous.copy(hashes = hashes, summary = changes.summary(snapshot.skipped)), snapshot.files)
                 }
-                RemotePlan(endpoint, root, snapshot, changes, bytes)
+                val remoteSizes = snapshot.files.associate { it.path to it.text.encodeToByteArray().size }
+                RemotePlan(endpoint, root, snapshot, changes, bytes, sizes, remoteSizes, partial)
             }
         }
 
@@ -339,7 +393,84 @@ internal class RemoteCopies(
                 } else {
                     null
                 }
-            FileReview(change, local, remote, base)
+            val reviewed = FileReview(change, local, remote, base)
+            val draft =
+                if (change.direction == SyncDirection.CONFLICT) {
+                    PendingStore(plan.endpoint.home()).read(change.path, true)?.takeIf {
+                        it.resolved == plan.snapshot.resolved && it.matches(reviewed)
+                    }
+                } else {
+                    null
+                }
+            reviewed.copy(pending = draft)
+        }
+
+    suspend fun pending(target: SshEndpoint): List<PendingSync> =
+        withContext(Dispatchers.IO) { writes.withLock { PendingStore(target.home()).list() } }
+
+    suspend fun discard(
+        target: SshEndpoint,
+        entry: PendingSync,
+    ) = withContext(Dispatchers.IO) { writes.withLock { PendingStore(target.home()).remove(entry) } }
+
+    suspend fun saveDraft(
+        plan: RemotePlan,
+        review: FileReview,
+        draft: MergeDraft,
+        expected: PendingSync?,
+    ): PendingSync =
+        withContext(Dispatchers.IO) {
+            writes.withLock {
+                val change = review.change
+                require(change in plan.changes && change.direction == SyncDirection.CONFLICT)
+                check(draft.result?.mergeProblem() == null) { "Fix the result to save this draft." }
+                val store = PendingStore(plan.endpoint.home())
+                check(store.read(change.path, true) == expected) { "Another draft exists. Review pending sync." }
+                val saved = record(plan.endpoint, plan.snapshot.resolved)
+                check(saved.hashes[change.path] == change.base) { "Sync state changed. Compare again." }
+                store.put(saved.resolved, change, checkNotNull(change.local), draft)
+            }
+        }
+
+    /** Re-read the destination first. The upload helper also checks it at replacement time. */
+    suspend fun retry(
+        target: SshEndpoint,
+        entry: PendingSync,
+        dirty: (File) -> Boolean,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            require(entry.draft == null && !entry.downloading)
+            val snapshot = transport.exchange(target, resolved = entry.resolved)
+            val remote = snapshot.files.find { it.path == entry.path }?.hash
+            writes.withLock {
+                val store = PendingStore(target.home())
+                store.requireCurrent(entry)
+                val previous = record(target, entry.resolved)
+                val file = target.checkedDirectory().checked(entry.path)
+                val local = file.regularText()
+                check(local != null && local.digest() == entry.local && !dirty(file)) {
+                    "Local file changed or has unsaved edits. Compare again."
+                }
+                val accepted = remote == entry.local
+                val base = previous.hashes[entry.path]
+                check(base == entry.base || (accepted && base == entry.local)) { "Sync state changed. Compare again." }
+                if (!accepted) {
+                    check(remote == entry.remote) { "Remote file changed. Compare again." }
+                    val others = snapshot.files.filter { it.path != entry.path }
+                    val bytes = others.sumOf { it.text.encodeToByteArray().size }
+                    check(others.size < MAX_FILES && bytes + local.encodeToByteArray().size <= MAX_TOTAL_BYTES) {
+                        "The upload would exceed the sync limits."
+                    }
+                    val upload = Upload(entry.path, local, file.canExecute(), entry.remote)
+                    transport.exchange(target, upload, entry.resolved)
+                }
+                save(
+                    previous.copy(hashes = previous.hashes + (entry.path to local.digest()), summary = null),
+                    listOf(RemoteText(entry.path, local)),
+                )
+                store.remove(entry)
+                accepted
+            }
         }
 
     /** Revalidate both sides before taking a backup, then conditionally replace each changed file. */
@@ -348,6 +479,7 @@ internal class RemoteCopies(
         change: RemoteChange,
         result: String,
         localSaved: (File) -> Unit = {},
+        expectedDraft: PendingSync? = null,
         dirty: (File) -> Boolean,
     ): List<File> =
         withContext(Dispatchers.IO) {
@@ -375,7 +507,11 @@ internal class RemoteCopies(
                 check(plan.localBytes - local.encodeToByteArray().size + size <= MAX_TOTAL_BYTES) {
                     "The merged local workspace would exceed 12 MiB."
                 }
+                val store = PendingStore(target.home())
+                val draft = store.read(path, true)
+                if (expectedDraft != null) store.requireCurrent(expectedDraft)
                 target.backup(MergeBackup(path, local, remote.text, System.currentTimeMillis()))
+                val ticket = store.put(resolved, change, result.digest())
                 if (result != local) {
                     val written =
                         files
@@ -384,6 +520,12 @@ internal class RemoteCopies(
                             }.getOrThrow()
                     check(written) { "Local file changed. Compare again." }
                     localSaved(file)
+                }
+                if (draft != null && draft == expectedDraft && draft.local == change.local &&
+                    draft.remote == change.remote &&
+                    draft.base == change.base && draft.resolved == resolved
+                ) {
+                    store.remove(draft)
                 }
                 if (result != remote.text) {
                     check(!dirty(file) && target.checkedDirectory().checked(path).regularText() == result) {
@@ -395,6 +537,7 @@ internal class RemoteCopies(
                     previous.copy(hashes = previous.hashes + (path to result.digest()), summary = null),
                     listOf(RemoteText(path, result)),
                 )
+                store.remove(ticket)
                 if (result != local) listOf(file) else emptyList()
             }
         }
@@ -435,17 +578,68 @@ internal class RemoteCopies(
         return receive(plan, changes, dirty)
     }
 
+    suspend fun retryDownload(
+        target: SshEndpoint,
+        entry: PendingSync,
+        dirty: (File) -> Boolean,
+    ): List<File> {
+        require(entry.downloading && entry.draft == null)
+        val fresh = selection(target, entry.resolved, entry.incoming.map { it.path })
+        val remaining = fresh.changes.associateBy { it.path }
+        val incoming = fresh.snapshot.files.associateBy { it.path }
+        val needed =
+            entry.incoming.filter { original ->
+                require(
+                    original.remote != null && (
+                        original.direction == SyncDirection.PULL ||
+                            (original.direction == SyncDirection.MISSING && original.local == null)
+                    ),
+                )
+                val current = remaining[original.path]
+                check(incoming[original.path]?.hash == original.remote && (current == null || current == original)) {
+                    "Download changed. Compare again before replacing files."
+                }
+                current != null
+            }
+        return receive(fresh, needed, dirty, entry)
+    }
+
     private suspend fun receive(
         plan: RemotePlan,
         changes: List<RemoteChange>,
         dirty: (File) -> Boolean,
+        retry: PendingSync? = null,
+        queued: Boolean = false,
     ): List<File> =
         withContext(Dispatchers.IO) {
+            if (plan.partial) {
+                val count = plan.localSizes.size + changes.count { it.local == null }
+                val bytes =
+                    plan.localBytes +
+                        changes.sumOf {
+                            plan.remoteSizes.getValue(it.path) - (plan.localSizes[it.path] ?: 0)
+                        }
+                check(count <= MAX_FILES && bytes <= MAX_TOTAL_BYTES) {
+                    "Select fewer files. The local limit is 1,500 files and 12 MiB."
+                }
+            }
+            val store = PendingStore(plan.endpoint.home())
+            val ticket =
+                retry ?: if (changes.isEmpty()) {
+                    null
+                } else {
+                    writes.withLock {
+                        val previous = record(plan.endpoint, plan.snapshot.resolved)
+                        if (!plan.endpoint.record().exists()) save(previous)
+                        store.downloads(previous.resolved, changes)
+                    }
+                }
             val expected = changes.associate { it.path to checkNotNull(it.remote) }
             if (expected.isNotEmpty()) {
                 transport.exchange(plan.endpoint, resolved = plan.snapshot.resolved, verify = expected)
             }
             writes.withLock {
+                if (ticket != null) store.requireCurrent(ticket)
                 val root = plan.endpoint.checkedDirectory()
                 check(root == plan.directory)
                 val previous = record(plan.endpoint, plan.snapshot.resolved)
@@ -464,6 +658,14 @@ internal class RemoteCopies(
                         check(next.hash == change.remote) { "Invalid snapshot. Compare again." }
                         Triple(file, existing, next)
                     }
+                val completed =
+                    retry?.incoming.orEmpty().filterNot { it.path in expected }.map { original ->
+                        val file = root.checked(original.path)
+                        val remote = incoming.getValue(original.path)
+                        check(file.regularText()?.digest() == remote.hash) { "Local file changed. Compare again." }
+                        hashes[original.path] = remote.hash
+                        remote
+                    }
                 privateFiles.createDirectory(plan.endpoint.home().path).getOrThrow()
                 privateFiles.createDirectory(root.path).getOrThrow()
                 for ((file, existing, incomingFile) in updates) {
@@ -476,12 +678,67 @@ internal class RemoteCopies(
                     if (incomingFile.executable && existing == null) file.setExecutable(true, true)
                     hashes[incomingFile.path] = incomingFile.hash
                 }
-                val remaining = plan.changes.filterNot { it.path in expected }
+                val summary =
+                    if (queued || plan.partial) {
+                        null
+                    } else {
+                        plan.changes.filterNot { it.path in expected }.summary(plan.snapshot.skipped)
+                    }
                 save(
-                    previous.copy(hashes = hashes, summary = remaining.summary(plan.snapshot.skipped)),
-                    updates.map { it.third },
+                    previous.copy(hashes = hashes, summary = summary),
+                    updates.map { it.third } + completed,
                 )
+                if (ticket != null) store.remove(ticket)
                 updates.map { it.first }
+            }
+        }
+
+    /** Reconcile an interrupted write before attempting it again. Never adopt a new version on retry. */
+    suspend fun transfer(
+        plan: RemotePlan,
+        change: RemoteChange,
+        retrying: Boolean,
+        dirty: (File) -> Boolean,
+    ): List<File> =
+        withContext(Dispatchers.IO) {
+            require(change in plan.changes && !change.needsResolution)
+            val target = plan.endpoint
+            val sending = change.direction == SyncDirection.PUSH
+            if (retrying) {
+                val file = target.checkedDirectory().checked(change.path)
+                check(!dirty(file)) { "Save the file and compare again." }
+                val store = PendingStore(target.home())
+                val entry =
+                    writes.withLock {
+                        if (sending) store.read(change.path, false) else store.download(listOf(change))
+                    }
+                if (entry != null) {
+                    check(
+                        entry.resolved == plan.snapshot.resolved && entry.local == change.local &&
+                            entry.remote == change.remote && entry.base == change.base,
+                    ) {
+                        "Another transfer replaced this request. Compare again."
+                    }
+                    if (!sending) {
+                        val downloaded = retryDownload(target, entry, dirty)
+                        return@withContext downloaded.ifEmpty { listOf(file) }
+                    }
+                    retry(target, entry, dirty)
+                    return@withContext emptyList()
+                }
+                val fresh = compare(target)
+                val current = fresh.changes.find { it.path == change.path }
+                val desired = if (sending) change.local else change.remote
+                if (current == null && file.regularText()?.digest() == desired) {
+                    return@withContext if (sending) emptyList() else listOf(file)
+                }
+                check(current == change) { "File changed. Compare again." }
+            }
+            if (sending) {
+                upload(plan, change, dirty)
+                emptyList()
+            } else {
+                receive(plan, listOf(change), dirty, queued = true)
             }
         }
 
@@ -506,11 +763,14 @@ internal class RemoteCopies(
             check(!dirty(file) && text != null && text.digest() == change.local) { "Save the file and compare again." }
             check(previous.hashes[change.path] == change.base) { "Sync state changed. Compare again." }
             val data = Upload(change.path, text, file.canExecute(), change.remote)
+            val store = PendingStore(plan.endpoint.home())
+            val ticket = store.put(previous.resolved, change, text.digest())
             transport.exchange(plan.endpoint, data, plan.snapshot.resolved)
             save(
                 previous.copy(hashes = previous.hashes + (change.path to text.digest()), summary = null),
                 listOf(RemoteText(change.path, text)),
             )
+            store.remove(ticket)
         }
     }
 }

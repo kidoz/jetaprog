@@ -213,9 +213,23 @@ internal sealed interface MergeIntent {
 /** Editing is a separate step so changing a choice cannot silently discard typed text. */
 internal class MergeModel(
     val plan: MergePlan,
+    draft: MergeDraft? = null,
 ) {
     private val initial = plan.blocks.map { it.automatic }
-    private val mutable = MutableStateFlow(MergeState(initial, initial.indexOf(null).coerceAtLeast(0)))
+    private val restored =
+        draft?.takeIf {
+            it.choices.size == plan.blocks.size && it.index in plan.blocks.indices &&
+                (it.result == null || null !in it.choices) &&
+                it.choices.withIndex().all { (i, side) -> side == null || plan.blocks[i].text(side) != null }
+        }
+    private val mutable =
+        MutableStateFlow(
+            if (restored != null) {
+                MergeState(restored.choices, restored.index, restored.result)
+            } else {
+                MergeState(initial, initial.indexOf(null).coerceAtLeast(0))
+            },
+        )
     val state = mutable.asStateFlow()
 
     fun dispatch(intent: MergeIntent) {

@@ -50,6 +50,8 @@ internal data class DashboardActions(
     val dismiss: () -> Unit,
     val workspaces: (SshEndpoint?) -> Unit,
     val environment: ((SavedWorkspace) -> Unit)? = null,
+    val pending: (SshEndpoint) -> Unit = {},
+    val browse: ((SshEndpoint) -> Unit)? = null,
     val agent: (SavedWorkspace, ChatIntent) -> Unit,
 )
 
@@ -58,6 +60,8 @@ internal fun RemoteDashboard(
     window: ProjectWindow,
     onOpen: (String) -> Unit,
     onDismiss: () -> Unit,
+    onPending: (SshEndpoint) -> Unit,
+    onBrowse: (SshEndpoint) -> Unit,
     onWorkspaces: (SshEndpoint?) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -97,7 +101,14 @@ internal fun RemoteDashboard(
         }
     }
     val actions =
-        DashboardActions(model::dispatch, onDismiss, onWorkspaces, { environment = it }) { item, intent ->
+        DashboardActions(
+            model::dispatch,
+            onDismiss,
+            onWorkspaces,
+            { environment = it },
+            onPending,
+            onBrowse,
+        ) { item, intent ->
             val owner =
                 window.workspaceWindows.find {
                     it.app.session.value
@@ -225,7 +236,8 @@ private fun DashboardSummary(
         open.count { agents[it.path]?.status in listOf(ChatStatus.BUSY, ChatStatus.READY, ChatStatus.STOPPING) }
     val attention =
         state.workspaces.count {
-            !it.available || state.checks[it.target]?.failure != null || agents[it.path]?.approval != null ||
+            !it.available || it.pending > 0 || state.checks[it.target]?.failure != null ||
+                agents[it.path]?.approval != null ||
                 (it.summary?.conflicts ?: 0) > 0 || (it.summary?.missing ?: 0) > 0
         }
     val colors = LocalIntelliJColors.current
@@ -293,6 +305,9 @@ private fun DashboardRow(
                 color = if (warning) colors.warning else colors.textSecondary,
             )
         }
+        if (item.pending > 0) {
+            IntelliJButton("Pending sync · ${item.pending}", { actions.pending(item.target) })
+        }
         if (selected) {
             check?.failure?.let { Text(it, color = colors.error) }
             DashboardControls(item, check, open, agent, actions)
@@ -327,6 +342,7 @@ private fun DashboardControls(
             enabled = check == null || check.finished != null,
         )
         IntelliJButton("Compare files", { actions.workspaces(item.target) }, style = ButtonStyle.PRIMARY)
+        actions.browse?.let { browse -> IntelliJButton("Browse files…", { browse(item.target) }) }
         if (open) {
             actions.environment?.let { show -> IntelliJButton("Environment…", { show(item) }) }
             IntelliJButton(

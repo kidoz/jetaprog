@@ -1,7 +1,9 @@
 """Short-lived SSH helper. No installation or persistent service on the remote host."""
+import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -27,11 +29,11 @@ def allowed(name):
             and not name.lower().endswith(tuple(request["suffixes"])))
 
 
-def read(path):
-    info = os.lstat(path)
+def read(path, directory=None):
+    info = os.lstat(path, dir_fd=directory)
     if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
         return None
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory), "rb") as stream:
         data = stream.read(limit + 1)
     if len(data) > limit or b"\x00" in data:
         return None
@@ -41,6 +43,83 @@ def read(path):
         return None
 
 
+def portable(name):
+    return (name and allowed(name) and not name.endswith((" ", "."))
+            and not re.search(r'[\x00-\x1f\x7f-\x9f\ud800-\udfff/\\:*?"<>|]', name)
+            and not re.match(r'(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)', name))
+
+
+@contextlib.contextmanager
+def directory_fd(folder):
+    flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
+    fd = os.open(".", flags)
+    try:
+        if folder:
+            for part in folder.split("/"):
+                if not portable(part):
+                    fail("Unsupported remote folder.")
+                child = os.open(part, flags, dir_fd=fd)
+                os.close(fd)
+                fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def list_folder(query):
+    folder = query["folder"]
+    offset = query["offset"]
+    count = query["limit"]
+    rows = []
+    skipped = 0
+    with directory_fd(folder) as directory:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if not portable(entry.name):
+                    skipped += 1
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                is_folder = stat.S_ISDIR(info.st_mode)
+                if not is_folder and (not stat.S_ISREG(info.st_mode) or info.st_size > limit):
+                    skipped += 1
+                    continue
+                rows.append({"name": entry.name, "folder": is_folder, "bytes": 0 if is_folder else info.st_size})
+    rows.sort(key=lambda row: (not row["folder"], row["name"].casefold(), row["name"]))
+    return {"page": {"entries": rows[offset:offset + count], "total": len(rows)}, "skipped": skipped}
+
+
+def selected_file(path):
+    folder, _, name = path.rpartition("/")
+    if path.startswith("/") or not portable(name):
+        fail("Unsupported remote path.")
+    with directory_fd(folder) as directory:
+        try:
+            text = read(name, directory)
+            executable = bool(os.lstat(name, dir_fd=directory).st_mode & 0o111)
+        except FileNotFoundError:
+            fail("A remote file was removed. Refresh the folder.")
+        if text is None:
+            fail("Cannot read " + path[:100] + ". Choose UTF-8 text up to 1 MiB.")
+        return {"path": path, "text": text, "executable": executable}
+
+
+def selected_files(paths):
+    if len(paths) > request["maxFiles"]:
+        fail("Select fewer files.")
+    files = []
+    size = 0
+    for path in paths:
+        item = selected_file(path)
+        size += len(item["text"].encode("utf-8"))
+        if size > request["maxTotal"]:
+            fail("Select up to 12 MiB of text.")
+        files.append(item)
+    return {"files": files}
+
+
 def verify(expected):
     if root != request["resolved"]:
         fail("The remote directory moved. Compare again.")
@@ -48,13 +127,8 @@ def verify(expected):
         parts = path.split("/")
         if not all(name and allowed(name) for name in parts):
             fail("Unsupported remote path.")
-        parent = "."
-        for name in parts[:-1]:
-            parent = os.path.join(parent, name)
-            if not stat.S_ISDIR(os.lstat(parent).st_mode):
-                fail("A remote directory changed. Compare again.")
-        text = read(path) if os.path.lexists(path) else None
-        if text is None or hashlib.sha256(text.encode("utf-8")).hexdigest() != digest:
+        text = selected_file(path)["text"]
+        if hashlib.sha256(text.encode("utf-8")).hexdigest() != digest:
             fail("A remote file changed. Compare again before downloading.")
 
 
@@ -148,7 +222,13 @@ def scan():
 
 
 try:
-    if request.get("upload"):
+    if request.get("resolved") is not None and root != request["resolved"]:
+        fail("The remote directory moved. Reopen the workspace.")
+    if request.get("listing") is not None:
+        result = list_folder(request["listing"])
+    elif request.get("paths"):
+        result = selected_files(request["paths"])
+    elif request.get("upload"):
         if root != request["resolved"]:
             fail("The remote directory moved. Compare again.")
         upload(request["upload"])

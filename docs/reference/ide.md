@@ -748,9 +748,13 @@ are willing to run.
 
 ### Workspace persistence
 - [Remote Workspaces](../how-to/remote-workspaces.md) keeps local working copies
-  of remote text files. Select **SSH · Local copy** to
+  of remote text files. You can
+  [browse remote files](../how-to/remote-workspaces.md#browse-remote-files),
+  preview text and download selected files without a full comparison.
+  Select **SSH · Local copy** to
   [review changes side by side](../how-to/remote-workspaces.md#review-and-transfer-files),
-  download selected files, [merge changes](../how-to/remote-workspaces.md#resolve-a-conflict),
+  [queue uploads and downloads](../how-to/remote-workspaces.md#queue-multiple-transfers),
+  [merge changes](../how-to/remote-workspaces.md#resolve-a-conflict),
   [restore a backup](../how-to/remote-workspaces.md#restore-a-backup)
   or start a terminal in the remote directory. Use
   [Run over SSH](../how-to/remote-workspaces.md#run-on-the-host) to start a
@@ -759,7 +763,8 @@ are willing to run.
   an ACP conversation in the Agent panel and can resume it after a disconnect.
 - [Remote Dashboard](../how-to/remote-workspaces.md#check-saved-workspaces)
   shows saved SSH folders, live SSH chat activity and the last file review.
-  Use **File → Remote Dashboard…** to check connections or resume a chat.
+  Use **File → Remote Dashboard…** to check connections, resume a chat or
+  [recover pending work](../how-to/remote-workspaces.md#recover-pending-work).
   For an open copy, choose [Environment…](../how-to/remote-workspaces.md#manage-a-remote-environment)
   to forward loopback ports, manage SSH terminals and monitor host resources.
 - [Jump to Workspace](../how-to/jump-to-workspace.md) remembers pinned destinations

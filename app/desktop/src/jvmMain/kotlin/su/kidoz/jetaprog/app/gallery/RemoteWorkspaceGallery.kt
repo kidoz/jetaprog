@@ -15,17 +15,28 @@ import su.kidoz.jetaprog.app.remote.DashboardState
 import su.kidoz.jetaprog.app.remote.EnvironmentActions
 import su.kidoz.jetaprog.app.remote.EnvironmentPanel
 import su.kidoz.jetaprog.app.remote.EnvironmentState
+import su.kidoz.jetaprog.app.remote.ExplorerState
 import su.kidoz.jetaprog.app.remote.FileReview
+import su.kidoz.jetaprog.app.remote.FolderEntry
+import su.kidoz.jetaprog.app.remote.FolderPage
 import su.kidoz.jetaprog.app.remote.HostResources
+import su.kidoz.jetaprog.app.remote.MergeDraft
+import su.kidoz.jetaprog.app.remote.PendingSync
+import su.kidoz.jetaprog.app.remote.PendingSyncPanel
 import su.kidoz.jetaprog.app.remote.PortForward
+import su.kidoz.jetaprog.app.remote.QueueEntry
+import su.kidoz.jetaprog.app.remote.QueuePhase
+import su.kidoz.jetaprog.app.remote.QueueState
 import su.kidoz.jetaprog.app.remote.RemoteChange
 import su.kidoz.jetaprog.app.remote.RemoteChatPanel
 import su.kidoz.jetaprog.app.remote.RemoteChatState
 import su.kidoz.jetaprog.app.remote.RemoteDashboardPanel
+import su.kidoz.jetaprog.app.remote.RemoteExplorerPanel
 import su.kidoz.jetaprog.app.remote.RemoteFileReview
 import su.kidoz.jetaprog.app.remote.RemoteMergePanel
 import su.kidoz.jetaprog.app.remote.RemotePanel
 import su.kidoz.jetaprog.app.remote.RemotePlan
+import su.kidoz.jetaprog.app.remote.RemoteQueuePanel
 import su.kidoz.jetaprog.app.remote.RemoteRunDialog
 import su.kidoz.jetaprog.app.remote.RemoteService
 import su.kidoz.jetaprog.app.remote.RemoteSnapshot
@@ -35,6 +46,7 @@ import su.kidoz.jetaprog.app.remote.SavedWorkspace
 import su.kidoz.jetaprog.app.remote.SshEndpoint
 import su.kidoz.jetaprog.app.remote.SyncDirection
 import su.kidoz.jetaprog.app.remote.SyncSummary
+import su.kidoz.jetaprog.app.remote.TransferStatus
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.configuration.ConfigurationState
@@ -108,7 +120,7 @@ internal fun RemoteDashboardSpecimen() {
             DashboardState(
                 workspaces =
                     listOf(
-                        SavedWorkspace(studio, "shop", true, SyncSummary(time, 2, 1, 0, 0, 3)),
+                        SavedWorkspace(studio, "shop", true, SyncSummary(time, 2, 1, 0, 0, 3), pending = 2),
                         SavedWorkspace(lab, "analytics", true, SyncSummary(time, 0, 0, 1, 0, 0)),
                     ),
                 loading = false,
@@ -204,4 +216,70 @@ internal fun RemoteMergeSpecimen() {
 @Composable
 private fun RemoteMergePreview() {
     JetaProgTheme { RemoteMergeSpecimen() }
+}
+
+@Composable
+internal fun PendingSyncSpecimen() {
+    val target = SshEndpoint("dev@studio", "/srv/shop")
+    val upload = PendingSync("src/Shop.kt", target.folder, "local", "remote", "base", "upload")
+    val draft = MergeDraft(listOf(null), 0, null, true)
+    val entries = listOf(upload, upload.copy(path = "src/Cart.kt", revision = "merge", draft = draft))
+    PendingSyncPanel(RemoteState(target, pending = entries)) {}
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun PendingSyncPreview() {
+    JetaProgTheme { PendingSyncSpecimen() }
+}
+
+@Composable
+internal fun RemoteQueueSpecimen() {
+    val upload = RemoteChange("src/Shop.kt", "here", "base", SyncDirection.PUSH, "base")
+    val download = RemoteChange("README.md", null, "there", SyncDirection.PULL)
+    val entries =
+        listOf(
+            QueueEntry(upload, TransferStatus.DONE),
+            QueueEntry(upload.copy(path = "src/Cart.kt"), TransferStatus.FAILED, "Save the file and compare again."),
+            QueueEntry(download, TransferStatus.ACTIVE),
+            QueueEntry(download.copy(path = "docs/guide.md")),
+        )
+    val queue = QueueState(entries, phase = QueuePhase.RUNNING)
+    RemoteQueuePanel(SshEndpoint("dev@studio", "/srv/shop"), queue, {}, {})
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteQueuePreview() {
+    JetaProgTheme { RemoteQueueSpecimen() }
+}
+
+@Composable
+internal fun RemoteExplorerSpecimen() {
+    val entries =
+        listOf(
+            FolderEntry("src", true, 0),
+            FolderEntry("tests", true, 0),
+            FolderEntry("build.gradle.kts", false, 2238),
+            FolderEntry("README.md", false, 981),
+        )
+    val state =
+        ExplorerState(
+            page = FolderPage(entries, entries.size),
+            skipped = 3,
+            selected =
+                mapOf(
+                    "README.md" to 981,
+                ),
+        )
+    RemoteExplorerPanel(SshEndpoint("dev@studio", "/srv/shop"), state) {}
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteExplorerPreview() {
+    JetaProgTheme { RemoteExplorerSpecimen() }
 }

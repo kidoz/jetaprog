@@ -54,10 +54,20 @@ internal fun RemoteMergePanel(
 ) {
     val review = checkNotNull(state.review)
     val model by produceState<MergeModel?>(null, review) {
-        value = withContext(Dispatchers.Default) { MergeModel(mergePlan(review) { ensureActive() }) }
+        value =
+            withContext(Dispatchers.Default) { MergeModel(mergePlan(review) { ensureActive() }, state.activeDraft) }
     }
     val editor = model
     val current = editor?.state?.collectAsState()?.value
+
+    fun update(intent: MergeIntent) {
+        if (editor == null) return
+        editor.dispatch(intent)
+        if (intent is MergeIntent.Confirm || intent is MergeIntent.Go) return
+        val changed = editor.state.value
+        val draft = MergeDraft(changed.choices, changed.index, changed.result, review.baseText != null)
+        dispatch(RemoteIntent.Draft(review, draft))
+    }
     val colors = LocalIntelliJColors.current
     val space = Arrangement.spacedBy(Spacing.sm.dp)
     var discard by remember(review) { mutableStateOf(false) }
@@ -76,7 +86,7 @@ internal fun RemoteMergePanel(
                 if (editor.plan.result(current.choices) != current.result) {
                     discard = true
                 } else {
-                    editor.dispatch(MergeIntent.ReviewChanges)
+                    update(MergeIntent.ReviewChanges)
                 }
             }
 
@@ -106,14 +116,24 @@ internal fun RemoteMergePanel(
                     IntelliJButton(label, previous, enabled = state.busy == null)
                 }
                 Text(state.target.label, color = colors.textSecondary)
+                state.draftStatus?.let { status ->
+                    val saved = state.draftSaved
+                    FlowRow(horizontalArrangement = space, itemVerticalAlignment = Alignment.CenterVertically) {
+                        Text(status, color = if (saved) colors.textSecondary else colors.warning)
+                        if (saved && state.busy == null && !discard && current?.confirming != true) {
+                            IntelliJButton("Keep draft and close", { dispatch(RemoteIntent.Back) })
+                        }
+                    }
+                }
                 HorizontalDivider(color = colors.border)
+                state.error?.let { Text(it, color = colors.error) }
                 when {
                     editor == null || current == null -> {
                         Text("Preparing changes…", color = colors.textSecondary)
                     }
 
                     current.result == null -> {
-                        key(current.index) { MergeChoices(editor.plan, current, editor::dispatch) }
+                        key(current.index) { MergeChoices(editor.plan, current, ::update) }
                     }
 
                     else -> {
@@ -121,7 +141,7 @@ internal fun RemoteMergePanel(
                         val problem = remember(text) { text.mergeProblem() }
                         IntelliJTextField(
                             text,
-                            { editor.dispatch(MergeIntent.Type(it)) },
+                            { update(MergeIntent.Type(it)) },
                             modifier = Modifier.weight(1f, fill = false),
                             label = "Merge result",
                             singleLine = false,
@@ -133,7 +153,7 @@ internal fun RemoteMergePanel(
                                     max = Dimensions.dialogFilePickerListHeight.dp,
                                 ),
                         )
-                        state.error?.let { Text(it, color = colors.error) }
+
                         when {
                             state.busy != null -> {
                                 Text(state.busy, color = colors.textSecondary)
@@ -142,7 +162,7 @@ internal fun RemoteMergePanel(
                             discard -> {
                                 ConfirmAction("Discard your edits to the result?", "Discard edits", previous) {
                                     discard = false
-                                    editor.dispatch(MergeIntent.ReviewChanges)
+                                    update(MergeIntent.ReviewChanges)
                                 }
                             }
 
@@ -271,7 +291,7 @@ private fun RowScope.Version(
 }
 
 @Composable
-private fun ConfirmAction(
+internal fun ConfirmAction(
     message: String,
     label: String,
     cancel: () -> Unit,

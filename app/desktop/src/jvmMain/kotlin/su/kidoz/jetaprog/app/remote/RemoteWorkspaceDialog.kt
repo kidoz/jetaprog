@@ -30,9 +30,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.ProjectWindows.ProjectWindow
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
@@ -54,8 +58,15 @@ internal data class RemoteState(
     val saved: List<SshEndpoint> = emptyList(),
     val plan: RemotePlan? = null,
     val excluded: Set<String> = emptySet(),
+    val queue: QueueState? = null,
+    val explorer: ExplorerState? = null,
     val review: FileReview? = null,
     val recovery: List<Recovery>? = null,
+    val pending: List<PendingSync>? = null,
+    val resumeDraft: Boolean = false,
+    val draftStatus: String? = null,
+    val draftSaved: Boolean = false,
+    val activeDraft: MergeDraft? = null,
     val busy: String? = null,
     val notice: String? = null,
     val error: String? = null,
@@ -87,6 +98,25 @@ internal sealed interface RemoteIntent {
         val result: String,
     ) : RemoteIntent
 
+    data class Draft(
+        val review: FileReview,
+        val content: MergeDraft,
+    ) : RemoteIntent
+
+    data object Pending : RemoteIntent
+
+    data class Resume(
+        val entry: PendingSync,
+    ) : RemoteIntent
+
+    data class Retry(
+        val entry: PendingSync,
+    ) : RemoteIntent
+
+    data class Discard(
+        val entry: PendingSync,
+    ) : RemoteIntent
+
     data object Backups : RemoteIntent
 
     data class Restore(
@@ -113,6 +143,49 @@ internal class RemoteModel(
 ) {
     val state = MutableStateFlow(RemoteState())
 
+    private val explorer = RemoteExplorer(state, copies, scope, dirty, reload, onOpen)
+    private val transfers = RemoteQueue(state, copies, scope, dirty, reload) { dispatch(RemoteIntent.Compare) }
+    private var draftJob: Job? = null
+    private var latestDraft: PendingSync? = null
+    private var revision = 0L
+
+    // Serialize writes and finish the latest edit even if the dialog closes during a save.
+    private fun saveDraft(
+        before: RemoteState,
+        intent: RemoteIntent.Draft,
+    ) {
+        if (before.review !== intent.review || before.plan == null) return
+        val previous = draftJob
+        val sequence = ++revision
+        state.update { it.copy(draftStatus = "Saving draft…", activeDraft = intent.content, draftSaved = false) }
+        draftJob =
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                withContext(NonCancellable) {
+                    previous?.join()
+                    if (sequence != revision) return@withContext
+                    var saved = false
+                    val message =
+                        try {
+                            latestDraft = copies.saveDraft(before.plan, intent.review, intent.content, latestDraft)
+                            saved = true
+                            "Draft saved locally"
+                        } catch (failure: Exception) {
+                            (failure as? IllegalStateException)?.message
+                                ?: "Draft could not be saved. Keep this editor open."
+                        }
+                    state.update {
+                        if (it.review === intent.review &&
+                            sequence == revision
+                        ) {
+                            it.copy(draftStatus = message, draftSaved = saved)
+                        } else {
+                            it
+                        }
+                    }
+                }
+            }
+    }
+
     suspend fun load(current: String?) {
         val saved = copies.saved()
         val target = saved.find { copies.directory(it).path == current }
@@ -122,13 +195,64 @@ internal class RemoteModel(
         }
     }
 
+    private suspend fun saveMerge(
+        preview: RemotePlan,
+        intent: RemoteIntent.Merge,
+    ) {
+        val change = intent.review.change
+        var written: File? = null
+        try {
+            copies.merge(preview, change, intent.result, { written = it }, latestDraft, dirty)
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            val entries = copies.pending(preview.endpoint)
+            val resultHash = intent.result.digest()
+            if (written == null && (
+                    resultHash != change.local ||
+                        entries.none {
+                            !it.downloading && it.draft == null && it.path == change.path &&
+                                it.local == resultHash
+                        }
+                )
+            ) {
+                throw failure
+            }
+            state.update {
+                it.copy(
+                    review = null,
+                    plan = null,
+                    draftStatus = null,
+                    activeDraft = null,
+                    resumeDraft = false,
+                    draftSaved = false,
+                    pending = entries,
+                )
+            }
+            error("Local merge saved. Verify the upload before continuing.")
+        } finally {
+            written?.let { reload(preview.directory, listOf(it)) }
+        }
+    }
+
     fun dispatch(intent: RemoteIntent) {
         val before = state.value
         if (before.busy != null) return
+        if (before.queue != null && intent !is QueueIntent) return
+        if (before.explorer != null && intent !is ExplorerIntent) return
         val target = before.target
         val plan = before.plan
         val activity =
             when (intent) {
+                is ExplorerIntent -> {
+                    explorer.dispatch(intent)
+                    return
+                }
+
+                is QueueIntent -> {
+                    transfers.dispatch(intent)
+                    return
+                }
+
                 is RemoteIntent.Edit -> {
                     state.value = RemoteState(intent.target, before.saved)
                     return
@@ -148,8 +272,38 @@ internal class RemoteModel(
                 }
 
                 RemoteIntent.Back -> {
-                    state.value = before.copy(review = null, recovery = null, error = null)
+                    state.value =
+                        before.copy(
+                            review = null,
+                            recovery = null,
+                            pending = null,
+                            resumeDraft = false,
+                            draftStatus = null,
+                            activeDraft = null,
+                            error = null,
+                        )
                     return
+                }
+
+                is RemoteIntent.Draft -> {
+                    saveDraft(before, intent)
+                    return
+                }
+
+                RemoteIntent.Pending -> {
+                    "Reading pending sync…"
+                }
+
+                is RemoteIntent.Resume -> {
+                    "Checking the draft against both files…"
+                }
+
+                is RemoteIntent.Retry -> {
+                    "Verifying the transfer…"
+                }
+
+                is RemoteIntent.Discard -> {
+                    "Discarding pending item…"
                 }
 
                 is RemoteIntent.Review -> {
@@ -190,7 +344,61 @@ internal class RemoteModel(
         state.value = before.copy(busy = activity, error = null, notice = null)
         scope.launch {
             try {
+                draftJob?.join()
                 when (intent) {
+                    is RemoteIntent.Draft -> {
+                        return@launch
+                    }
+
+                    RemoteIntent.Pending -> {
+                        val entries = copies.pending(target)
+                        state.update { it.copy(pending = entries) }
+                    }
+
+                    is RemoteIntent.Discard -> {
+                        copies.discard(target, intent.entry)
+                        val entries = copies.pending(target)
+                        state.update { it.copy(pending = entries, notice = "Discarded pending item. Files unchanged.") }
+                    }
+
+                    is RemoteIntent.Retry -> {
+                        val message =
+                            if (intent.entry.downloading) {
+                                val files = copies.retryDownload(target, intent.entry, dirty)
+                                if (files.isNotEmpty()) reload(copies.directory(target), files)
+                                if (files.isEmpty()) "Already downloaded" else "Downloaded"
+                            } else {
+                                val accepted = copies.retry(target, intent.entry, dirty)
+                                if (accepted) "Already uploaded" else "Uploaded"
+                            }
+                        val entries = copies.pending(target)
+                        state.update {
+                            it.copy(pending = entries, plan = null, notice = "$message ${intent.entry.label}")
+                        }
+                    }
+
+                    is RemoteIntent.Resume -> {
+                        val fresh = copies.compare(target)
+                        val change = fresh.changes.find { it.path == intent.entry.path && it.reviewable }
+                        val review = change?.let { copies.review(fresh, it) }
+                        check(review != null && review.pending == intent.entry) {
+                            "The files or draft changed. Preview the draft and compare again."
+                        }
+                        latestDraft = review.pending
+                        state.update {
+                            it
+                                .copy(
+                                    plan = fresh,
+                                    review = review,
+                                    pending = null,
+                                    resumeDraft = true,
+                                    activeDraft = intent.entry.draft,
+                                    draftStatus = "Draft restored",
+                                    draftSaved = true,
+                                )
+                        }
+                    }
+
                     RemoteIntent.Compare -> {
                         state.updateAfterCompare(copies.compare(target), null)
                     }
@@ -212,7 +420,17 @@ internal class RemoteModel(
 
                     is RemoteIntent.Review -> {
                         val review = copies.review(checkNotNull(plan), intent.change)
-                        state.update { it.copy(review = review) }
+                        latestDraft = review.pending
+                        val status = if (review.pending != null) "Draft restored" else null
+                        state.update {
+                            it
+                                .copy(
+                                    review = review,
+                                    draftStatus = status,
+                                    activeDraft = review.pending?.draft,
+                                    draftSaved = review.pending != null,
+                                )
+                        }
                     }
 
                     is RemoteIntent.Resolve -> {
@@ -221,30 +439,42 @@ internal class RemoteModel(
                         val updated = copies.resolve(preview, change, intent.source, dirty)
                         if (updated.isNotEmpty()) reload(preview.directory, updated)
                         val message = "Resolved ${change.path}"
-                        state.update { it.copy(notice = message, plan = null, review = null) }
+                        state.update {
+                            it
+                                .copy(
+                                    notice = message,
+                                    plan = null,
+                                    review = null,
+                                    resumeDraft = false,
+                                    draftStatus = null,
+                                    activeDraft = null,
+                                )
+                        }
                         state.updateAfterCompare(copies.compare(target), message)
                     }
 
                     is RemoteIntent.Merge -> {
                         val preview = checkNotNull(plan)
                         val change = intent.review.change
-                        var written: File? = null
-                        try {
-                            copies.merge(preview, change, intent.result, { written = it }, dirty)
-                        } catch (failure: Exception) {
-                            if (failure is CancellationException || written == null) throw failure
-                            error("Local merge saved. Compare again to verify the upload. Backups are available.")
-                        } finally {
-                            written?.let { reload(preview.directory, listOf(it)) }
-                        }
+                        saveMerge(preview, intent)
                         val message = "Merged ${change.path}"
-                        state.update { it.copy(notice = message, plan = null, review = null) }
+                        state.update {
+                            it
+                                .copy(
+                                    notice = message,
+                                    plan = null,
+                                    review = null,
+                                    resumeDraft = false,
+                                    draftStatus = null,
+                                    activeDraft = null,
+                                )
+                        }
                         state.updateAfterCompare(copies.compare(target), message)
                     }
 
                     RemoteIntent.Backups -> {
                         val recovery = copies.recovery(target)
-                        state.update { it.copy(recovery = recovery) }
+                        state.update { it.copy(recovery = recovery, pending = null) }
                     }
 
                     is RemoteIntent.Restore -> {
@@ -252,6 +482,10 @@ internal class RemoteModel(
                         reload(copies.directory(target), listOf(file))
                         val message = "Restored ${intent.entry.backup.path} locally. Compare again before uploading."
                         state.update { it.copy(plan = null, recovery = null, notice = message) }
+                    }
+
+                    is ExplorerIntent, is QueueIntent -> {
+                        return@launch
                     }
 
                     is RemoteIntent.Edit, is RemoteIntent.Select, RemoteIntent.Back -> {
@@ -264,10 +498,19 @@ internal class RemoteModel(
                 val reason = if (failure is IllegalStateException) failure.message else null
                 state.update {
                     val message = reason ?: "Could not sync files. Check permissions and compare again."
-                    if (intent is RemoteIntent.Merge && it.review != null) {
+                    if ((intent is RemoteIntent.Merge && it.review != null) || it.pending != null) {
                         it.copy(error = message)
                     } else {
-                        it.copy(plan = null, review = null, recovery = null, error = message)
+                        it.copy(
+                            plan = null,
+                            review = null,
+                            recovery = null,
+                            error = message,
+                            draftStatus = null,
+                            activeDraft = null,
+                            resumeDraft = false,
+                            draftSaved = false,
+                        )
                     }
                 }
             } finally {
@@ -325,7 +568,15 @@ internal fun RemoteWorkspaceDialog(
     val state by model.state.collectAsState()
     val matched = state.target in state.saved && current != null && copies.directory(state.target).path == current
     if (dashboard) {
-        RemoteDashboard(window, onOpen, onDismiss) { target ->
+        RemoteDashboard(window, onOpen, onDismiss, { target ->
+            dashboard = false
+            model.dispatch(RemoteIntent.Edit(target))
+            model.dispatch(RemoteIntent.Pending)
+        }, { target ->
+            dashboard = false
+            model.dispatch(RemoteIntent.Edit(target))
+            model.dispatch(ExplorerIntent.Open)
+        }) { target ->
             dashboard = false
             if (target != null) {
                 model.dispatch(RemoteIntent.Edit(target))
@@ -373,6 +624,18 @@ internal fun RemotePanel(
     val plan = state.plan
 
     val list = rememberLazyListState()
+    if (state.explorer != null) {
+        RemoteExplorerPanel(target, state.explorer, dispatch)
+        return
+    }
+    if (state.queue != null) {
+        RemoteQueuePanel(target, state.queue, dispatch, onDismiss)
+        return
+    }
+    if (state.pending != null) {
+        PendingSyncPanel(state, dispatch)
+        return
+    }
     if (state.recovery != null) {
         RecoveryPanel(state, dispatch)
         return
@@ -445,7 +708,7 @@ internal fun RemotePanel(
                             color = colors.textSecondary,
                         )
                         Text(
-                            "Compare reads UTF-8 files into memory. Hidden files, links and common build folders are excluded.",
+                            "Compare reads UTF-8 files into memory. It skips hidden files, links and common build folders.",
                             color = colors.textSecondary,
                         )
                         if (target.host.isNotEmpty() && target.folder.isNotEmpty()) {
@@ -458,12 +721,18 @@ internal fun RemotePanel(
                                 enabled = idle && target.problem == null,
                                 style = if (plan == null) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY,
                             )
+                            IntelliJButton(
+                                "Browse files…",
+                                { dispatch(ExplorerIntent.Open) },
+                                enabled = idle && target.problem == null,
+                            )
                             if (onTerminal !=
                                 null
                             ) {
                                 IntelliJButton("Open SSH terminal", { onTerminal(target) }, enabled = idle)
                             }
                             if (target in state.saved || plan != null) {
+                                IntelliJButton("Pending sync…", { dispatch(RemoteIntent.Pending) }, enabled = idle)
                                 IntelliJButton("Backups…", { dispatch(RemoteIntent.Backups) }, enabled = idle)
                             }
                             if (onRunRemote != null) IntelliJButton("Run over SSH…", onRunRemote, enabled = idle)
@@ -475,8 +744,8 @@ internal fun RemotePanel(
                             HorizontalDivider(color = colors.border)
                             Text(plan.summary(), color = colors.textPrimary)
                             Text(
-                                "Select incoming files to download. Review conflicting versions individually. " +
-                                    "Deletions are never transferred.",
+                                "Use Sync queue for multiple uploads or downloads. " +
+                                    "Resolve conflicts separately. Deletions are never transferred.",
                                 color = colors.textSecondary,
                             )
                         }
@@ -503,6 +772,9 @@ internal fun RemotePanel(
                                 style = ButtonStyle.PRIMARY,
                                 enabled = idle,
                             )
+                            if (plan.changes.any { !it.needsResolution }) {
+                                IntelliJButton("Sync queue…", { dispatch(QueueIntent.Open) }, enabled = idle)
+                            }
                             if (incoming.size > 1) {
                                 val all = count == incoming.size
                                 IntelliJButton(

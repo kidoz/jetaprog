@@ -1,6 +1,6 @@
 # Open a remote workspace over SSH
 
-Use **Remote Workspaces** to work on a small folder of text files. JetaProg
+Use **Remote Workspaces** to work on text files from an SSH host. JetaProg
 opens a local working copy. Editing, search, the regular Run action and
 **Local agent** use the local project. Choose **Run over SSH…** for a remote
 terminal task or **View → Agent → SSH agent** for a remote conversation.
@@ -15,11 +15,42 @@ terminal task or **View → Agent → SSH agent** for a remote conversation.
    projects, or **File → Remote Workspaces…** in an open project.
 3. Enter an SSH alias, hostname or `user@host` and an absolute folder such as
    `/srv/shop`. Leave the port blank to use your OpenSSH configuration.
-4. Choose **Connect and compare**. This reads eligible remote text into memory
-   and compares it with saved local files. Review the paths and skipped count.
+4. Choose **Browse files…** to [pick files by folder](#browse-remote-files).
+   For a full comparison, choose **Connect and compare**. This reads eligible
+   remote text into memory and compares it with saved local files. Review the
+   paths and skipped count.
 5. Select the files to keep locally, then choose **Download … and open**.
    JetaProg saves only the checked incoming files, then
    opens the copy as a project. Review the project before granting trust.
+
+## Browse remote files
+
+Choose **Browse files…** in **Remote Workspaces** or select a saved folder
+in **Remote Dashboard** and choose **Browse files…**. You can pick files
+even when the full remote tree exceeds the sync limits.
+
+1. Open a folder to list its contents. Folders appear first, with up to 200
+   entries per page. Use **Up**, **Root** or **Refresh** to navigate. Listing
+   reads names and metadata for the current folder only.
+2. Click a filename for a read-only preview. JetaProg fetches that file and
+   displays up to 65,536 characters. A download includes the whole file.
+   Binary files can appear in the list because JetaProg checks the contents
+   only when you preview a file or review a selection.
+3. Check **Include in download** and choose **Back to folder**, or check
+   files directly in the list. Selections persist across folders and pages.
+   **Clear selection** resets the entire selection.
+4. Choose **Review downloads…** to fetch the selected files and check them
+   against the local copy. Only new files and incoming changes count toward
+   **Download**. JetaProg skips local changes, conflicts and unsaved edits.
+   If a file changed since its preview, preview it again before downloading.
+   If a file is missing or unsupported, choose **Remove** and **Check again**.
+5. Check the count on **Download** and click it to save those files locally.
+   Choose **Open local copy** to open the project. This workflow never uploads
+   files. Review the project before granting trust.
+
+The [file exclusions and size limits](#scope-and-storage) apply to the
+selection and the resulting local copy. If a download stops, use
+[Pending sync](#recover-pending-work) to retry just the selected paths.
 
 ## Check saved workspaces
 
@@ -32,6 +63,7 @@ to see its actions. **Open local copy** works offline.
 | --- | --- |
 | SSH | **Check SSH** verifies OpenSSH, Python and access to the saved folder without scanning project files. **Check all** checks up to three folders at a time. With a filter, **Check filtered** only contacts matching destinations. Correct the reported problem and choose **Retry SSH**. |
 | Agent | Open projects report live SSH chat activity across IDE windows. **View agent** or **Review request** takes you to the owning window. **Stop agent** cancels the turn. **Disconnect** ends the connection. **Resume agent** requests the same session when the loaded adapter can restore it. |
+| Pending sync | Open the count to [resume a draft or verify a transfer](#recover-pending-work). You can inspect saved results and discard items offline. |
 | Last review | Counts reflect saved files at the displayed time. **Compare files** reads eligible text and opens the transfer review. Choose what to transfer there. |
 
 Opening the dashboard starts no SSH connections. Check times include connection
@@ -109,6 +141,28 @@ files remain available for the next comparison.
 | Missing on one side | Check for a rename or intentional deletion. **Resolve…** can restore the missing file from the remaining version. |
 | Unsupported local file | Inspect the local path manually. JetaProg leaves it untouched. |
 
+### Queue multiple transfers
+
+1. Save your changes and choose **Connect and compare** or **Compare again**.
+   Inspect individual files with **Diff**, then choose **Sync queue…**.
+2. Select individual files or use **Select uploads** and **Select downloads**.
+   The queue starts empty, independently of the download checkboxes in the file
+   list. Conflicts and missing files stay in the file list for separate review.
+3. Choose **Review selection**. Check the host, folder, paths and transfer
+   directions. **Edit selection** lets you change the list before **Start sync**.
+4. Watch the active path and file count. JetaProg transfers one file at a time.
+   If a transfer fails, it keeps completed changes and continues with the next
+   file. **Retry** checks the selected file against the original review before
+   trying it again. If a version changed, choose **Refresh files** to compare
+   again and review the new contents.
+
+**Cancel queue** interrupts the active transfer and cancels waiting files.
+**Resume remaining** starts only the files that never began. Use **Retry**
+on the interrupted file to check whether it arrived. If you close the results,
+[Pending sync](#recover-pending-work) keeps unconfirmed transfers. Files
+that never started must be selected again. Transfers never delete files or
+open a project automatically.
+
 ### Resolve a conflict
 
 For **Both changed**, open **Resolve…** and choose **Merge…** to combine edits.
@@ -125,7 +179,7 @@ For **Both changed**, open **Resolve…** and choose **Merge…** to combine edi
 4. Choose **Save and upload…** and confirm to replace both saved versions.
    An empty result clears both files. **Keep reviewing** cancels the operation.
    The local save and upload are separate. If the connection drops, the result
-   may already be saved locally. Compare again before retrying.
+   may already be saved locally. Open **Pending sync…** to check the upload.
 
 To keep one entire file, **Use local…** uploads the saved local version and
 **Use remote…** downloads the reviewed remote version. Check the destination
@@ -136,6 +190,31 @@ JetaProg checks the selected remote files against the snapshot and verifies
 the saved local copies. Uploads check the remote destination before replacing
 it. Save or close dirty tabs before resolving. If a transfer stops, compare
 again to see which files still differ. Completed changes remain in place.
+
+### Recover pending work
+
+Open **File → Remote Dashboard…** and choose **Pending sync** beside the
+workspace, or open the saved connection and choose **Pending sync…**.
+Opening the list does not contact the host. Nothing uploads automatically.
+
+- **Merge draft** — JetaProg saves choices and valid result edits locally as
+  you work. Wait for **Draft saved locally** and choose **Keep draft and close**
+  to return to the file list. After restarting, **Resume draft** compares the
+  workspace again and restores your choices and edits if the versions still
+  match. You must confirm any upload again. **Preview…** lets you copy an
+  edited result even if the files have changed or the host is offline.
+- **Upload unconfirmed** — choose **Retry… → Verify and retry**. JetaProg
+  checks the local file, the remote folder and the remote version. If the
+  upload already arrived, it clears the item without sending the file again.
+  Otherwise it uploads only if the saved versions still match the reviewed
+  ones. If the check fails, save unsaved edits and compare again.
+- **Download interrupted** — choose **Retry…** to review the selected paths.
+  **Verify and retry** checks the original file versions, skips files already
+  received and downloads the remainder. If either side has changed, compare
+  again and make a new selection.
+- **Discard…** removes the selected draft or transfer record after confirmation.
+  Both working files stay unchanged. Choose **Backups…** to inspect saved
+  originals from a conflict.
 
 ### Restore a backup
 
@@ -233,8 +312,11 @@ directory if a limit is exceeded or filenames collide.
 JetaProg keeps each copy under `config/ssh-workspaces` in the IDE home.
 Each connection has an `SSH-` project folder and a sibling `connection.json`
 with the destination, folder paths, port, file hashes and last review counts
-and time. Two other files beside the project can contain source text.
+and time. The following local records sit beside the project.
 `merge-bases.json` caches up to 12 MiB of common text for future comparisons.
-`recovery.json` holds the recovery entries. These local files are unencrypted.
+`recovery.json` holds the recovery entries. Files named `draft-*.json` can
+contain edited source text. Each workspace can hold 12 MiB of draft records.
+Files named `upload-*.json` and `download-*.json` contain paths and hashes
+for verification. These local records are unencrypted.
 OpenSSH manages authentication. To remove a copy, back up unsent edits, close the project
 and remove that connection's directory locally. Remote files are unaffected.

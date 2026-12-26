@@ -123,6 +123,8 @@ private data class Transfer(
     val probe: Boolean,
     val resources: Boolean,
     val verify: Map<String, String>,
+    val listing: FolderQuery?,
+    val paths: List<String>,
 )
 
 @Serializable
@@ -134,6 +136,7 @@ internal data class RemoteSnapshot(
     val uploaded: Boolean = false,
     val verified: Boolean = false,
     val resources: HostResources? = null,
+    val page: FolderPage? = null,
 ) {
     fun validated(): RemoteSnapshot {
         error?.let { error(it.take(200)) }
@@ -166,8 +169,15 @@ internal class SshTransport(
         probe: Boolean = false,
         resources: Boolean = false,
         verify: Map<String, String> = emptyMap(),
+        listing: FolderQuery? = null,
+        paths: List<String> = emptyList(),
     ): RemoteSnapshot =
         withContext(Dispatchers.IO) {
+            require(paths.size <= MAX_FILES && paths.all { it.split('/').all(::allowedSegment) })
+            if (listing != null) {
+                require(listing.offset >= 0 && listing.limit == FOLDER_PAGE_SIZE)
+                require(listing.folder.isEmpty() || listing.folder.split('/').all(::allowedSegment))
+            }
             val request =
                 Transfer(
                     target.folder,
@@ -181,6 +191,8 @@ internal class SshTransport(
                     probe,
                     resources,
                     verify,
+                    listing,
+                    paths,
                 )
             val config =
                 ProcessConfig(
@@ -212,6 +224,14 @@ internal class SshTransport(
             snapshot.validated().also {
                 check(it.uploaded == (upload != null) && it.verified == verify.isNotEmpty()) {
                     "Unexpected transfer response."
+                }
+                check((it.page != null) == (listing != null)) { "Unexpected directory response." }
+                if (listing != null) {
+                    check(it.files.isEmpty()) { "Unexpected file contents." }
+                    checkNotNull(it.page).validate(listing.offset)
+                }
+                if (paths.isNotEmpty()) {
+                    check(it.files.map { file -> file.path } == paths) { "Unexpected file selection." }
                 }
                 if (resolved != null) check(it.resolved == resolved) { "Remote folder changed. Compare again." }
             }

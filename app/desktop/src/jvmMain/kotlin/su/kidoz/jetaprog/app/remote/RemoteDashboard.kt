@@ -38,6 +38,7 @@ internal data class SavedWorkspace(
     val path: String,
     val available: Boolean,
     val summary: SyncSummary? = null,
+    val pending: Int = 0,
 )
 
 internal data class ConnectionCheck(
