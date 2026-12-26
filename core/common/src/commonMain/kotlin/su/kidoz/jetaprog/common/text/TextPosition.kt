@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
  * This is implemented as a value class for memory efficiency,
  * packing both values into a single Long.
  */
+@MustUseReturnValues
 @Serializable
 @JvmInline
 public value class TextPosition private constructor(

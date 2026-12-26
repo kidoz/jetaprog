@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
  * Represents a range of text from a start position to an end position.
  * The start position is inclusive, and the end position is exclusive.
  */
+@MustUseReturnValues
 @Serializable
 public data class TextRange(
     /**
