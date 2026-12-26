@@ -173,6 +173,7 @@ tasks.register<Test>("mavenWorkspaceTest") {
 tasks.named<Test>("jvmTest") {
     exclude(
         "**/AgentRecoveryLiveTest*",
+        "**/AgentActivityLiveTest*",
         "**/McpClientsLiveTest*",
         "**/McpSemanticLiveTest*",
         "**/PluginStartupBenchmark*",
@@ -198,6 +199,7 @@ tasks.named<Test>("jvmTest") {
 // Keep wall-clock measurements and real external binaries out of the default test suite.
 val externalChecks =
     mapOf(
+        "agentActivityLiveTest" to "AgentActivityLiveTest",
         "mcpClientsTest" to "McpClientsLiveTest",
         "mcpSemanticTest" to "McpSemanticLiveTest",
         "pluginBenchmark" to "PluginStartupBenchmark",
@@ -222,6 +224,7 @@ externalChecks.forEach { (task, suite) ->
         group = "verification"
         description =
             when (task) {
+                "agentActivityLiveTest" -> "Checks worktree creation, a local Codex connection and Git review."
                 "mcpSemanticTest" -> "Exercises MCP navigation and reviewed renaming with clangd."
                 "mcpClientsTest" -> "Checks MCP discovery with isolated Codex, Claude Code and optional Grok clients."
                 "pluginBenchmark" -> "Measures C# project opening and idle resource use."
