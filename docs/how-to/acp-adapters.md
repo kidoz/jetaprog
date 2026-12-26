@@ -42,6 +42,23 @@ For immediate creation from HEAD, right-click a tab and choose **Quick worktree
 from HEAD**, or use `/worktree` from Main. A worktree separates files but does
 not restrict what an agent's commands can access.
 
+### Start from a GitHub issue
+
+Use a project whose Git remote named `origin` points to GitHub.com. The IDE
+uses the installed GitHub CLI (`gh`) and its existing sign-in.
+
+1. Choose **New worktree session** and enable **Start from a GitHub issue**.
+2. Enter an issue number such as `#42` or paste an issue URL from the same
+   repository. Choose **Load issue**.
+3. Check the issue title, link, state and starting commit. Edit the local task
+   name if needed, then choose **Create worktree**.
+4. Review the draft in the new session before sending it. It includes the
+   issue title and URL. Add any relevant details from the issue yourself.
+
+Loading an issue reads GitHub metadata. It does not post a comment, change
+the issue, or send an agent request. Pull requests and cross-repository
+links are unsupported.
+
 ### Follow up on a failure
 
 Expand **Checks** and inspect the failed command. Choose **Include output

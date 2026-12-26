@@ -22,9 +22,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.agent.AgentWorktree
+import su.kidoz.jetaprog.app.agent.GitHubIssue
 import su.kidoz.jetaprog.app.agent.WorktreePlan
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
@@ -41,7 +43,11 @@ internal fun NewWorktreeDialog(
     prepare: suspend () -> Result<WorktreePlan>,
     create: suspend (WorktreePlan, String, String) -> Result<AgentWorktree>,
     onDismiss: () -> Unit,
+    lookup: (suspend (WorktreePlan, String) -> Result<GitHubIssue>)? = null,
 ) {
+    var fromIssue by remember { mutableStateOf(false) }
+    var number by remember { mutableStateOf("") }
+    var issueError by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("") }
     var ref by remember { mutableStateOf("HEAD") }
     var plan by remember { mutableStateOf<WorktreePlan?>(null) }
@@ -53,6 +59,7 @@ internal fun NewWorktreeDialog(
     val colors = LocalIntelliJColors.current
     LaunchedEffect(attempt) {
         error = null
+        if (name == plan?.issue?.label?.take(TASK_NAME_LIMIT)) name = ""
         plan = null
         prepare().fold(
             onSuccess = {
@@ -69,6 +76,57 @@ internal fun NewWorktreeDialog(
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             ) {
                 Text("New Worktree", color = colors.textPrimary)
+                val ready = plan
+                if (lookup != null && ready != null) {
+                    IntelliJCheckbox(
+                        checked = fromIssue,
+                        label = "Start from a GitHub issue",
+                        enabled = !busy,
+                        onCheckedChange = {
+                            fromIssue = it
+                            if (name == ready.issue?.label?.take(TASK_NAME_LIMIT)) name = ""
+                            plan = ready.copy(issue = null)
+                            issueError = null
+                        },
+                    )
+                    if (fromIssue) {
+                        val issue = ready.issue
+                        if (issue == null) {
+                            IntelliJTextField(
+                                number,
+                                {
+                                    number = it
+                                    issueError = null
+                                },
+                                label = "Issue number or URL from origin",
+                                enabled = !busy,
+                            )
+                            IntelliJButton(
+                                if (busy) "Loading…" else "Load issue",
+                                enabled = number.isNotBlank() && !busy,
+                                onClick = {
+                                    busy = true
+                                    scope.launch {
+                                        lookup(ready, number).fold(
+                                            onSuccess = {
+                                                plan = ready.copy(issue = it)
+                                                if (name.isBlank()) name = it.label.take(TASK_NAME_LIMIT)
+                                                issueError = null
+                                            },
+                                            onFailure = { issueError = it.message ?: "Issue unavailable." },
+                                        )
+                                        busy = false
+                                    }
+                                },
+                            )
+                            issueError?.let { Text(it, color = colors.error) }
+                        } else {
+                            Text(issue.label + " · " + issue.state, color = colors.textPrimary)
+                            Text(issue.url, color = colors.textSecondary)
+                            Text("The title and link will appear in an unsent draft.", color = colors.textSecondary)
+                        }
+                    }
+                }
                 IntelliJTextField(
                     name,
                     { name = it.take(TASK_NAME_LIMIT) },
@@ -77,7 +135,6 @@ internal fun NewWorktreeDialog(
                     inputModifier = Modifier.focusRequester(focus),
                 )
                 LaunchedEffect(Unit) { focus.requestFocus() }
-                val ready = plan
                 if (ready != null) {
                     IntelliJDropdown(
                         ref,
@@ -102,9 +159,9 @@ internal fun NewWorktreeDialog(
                     IntelliJButton("Cancel", onClick = onDismiss, enabled = !busy)
                     if (error != null) IntelliJButton("Refresh", onClick = { attempt++ })
                     IntelliJButton(
-                        if (busy) "Creating…" else "Create worktree",
+                        if (busy && (!fromIssue || ready?.issue != null)) "Creating…" else "Create worktree",
                         style = ButtonStyle.PRIMARY,
-                        enabled = ready != null && !busy && error == null,
+                        enabled = ready != null && !busy && error == null && (!fromIssue || ready.issue != null),
                         onClick = {
                             if (ready != null && !busy) {
                                 busy = true

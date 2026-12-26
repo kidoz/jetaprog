@@ -60,6 +60,11 @@ public class GitAgentWorktreeLauncher(
             WorktreePlan(root, tree, bases, includedFiles(root).getOrThrow())
         }
 
+    internal suspend fun lookupIssue(
+        plan: WorktreePlan,
+        input: String,
+    ): Result<GitHubIssue> = processExecutor.lookupIssue(plan.root, input)
+
     internal suspend fun createNamed(
         projectPath: String,
         plan: WorktreePlan,
@@ -69,6 +74,12 @@ public class GitAgentWorktreeLauncher(
         val commit = plan.bases[ref] ?: return Result.failure(IllegalArgumentException("Select a local branch."))
         val root = repositoryRoot(projectPath).getOrElse { return Result.failure(it) }
         val current = git(root, "rev-parse", "--verify", ref).getOrElse { return Result.failure(it) }
+        plan.issue?.let { issue ->
+            val repo = runCatching { processExecutor.originRepository(root) }.getOrElse { return Result.failure(it) }
+            if (issueNumber(repo, issue.url) != issue.number) {
+                return Result.failure(IllegalStateException("Origin changed. Reload the issue."))
+            }
+        }
         val files = includedFiles(root).getOrElse { return Result.failure(it) }
         if (root != plan.root || !current.isSuccess || current.stdout.trim() != commit || files != plan.included) {
             return Result.failure(IllegalStateException("Base or included files changed. Refresh the preview."))
@@ -325,4 +336,5 @@ internal data class WorktreePlan(
     val tree: AgentWorktree,
     val bases: Map<String, String>,
     val included: List<String>,
+    val issue: GitHubIssue? = null,
 )

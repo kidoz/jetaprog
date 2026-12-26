@@ -16,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /**
  * A linked worktree is created beside the repository, not inside it, receives the ignored
@@ -29,6 +30,30 @@ class GitAgentWorktreeLauncherTest {
     fun cleanup() {
         directory.deleteRecursively()
     }
+
+    @Test
+    fun onlyLocalIssueNumbersReachGitHubAndPullRequestsAreRejected() =
+        runTest {
+            var url = "https://github.com/acme/demo/issues/42"
+            val git =
+                ScriptedGit { command ->
+                    when (command.first()) {
+                        "git" -> ok("git@github.com:acme/demo.git")
+                        "gh" -> ok("""{"url":"$url","title":"Empty input","number":42,"state":"OPEN"}""")
+                        else -> error("Unexpected command")
+                    }
+                }
+            for (input in listOf("0", "--help", "https://github.com/acme/other/issues/42", "42; echo")) {
+                assertTrue(git.lookupIssue("/repo", input).isFailure)
+            }
+            assertTrue(git.commands.none { it.second.first() == "gh" })
+            assertEquals("#42 Empty input", git.lookupIssue("/repo", "#42").getOrThrow().label)
+            val args = git.commands.last().second
+            assertEquals(listOf("gh", "issue", "view", "42", "--repo", "github.com/acme/demo"), args.take(6))
+            assertTrue(git.lookupIssue("/repo", url).isSuccess)
+            url = "https://github.com/acme/demo/pull/42"
+            assertTrue(git.lookupIssue("/repo", "42").isFailure)
+        }
 
     @Test
     fun createPutsTheCheckoutOutsideTheMainTree() =

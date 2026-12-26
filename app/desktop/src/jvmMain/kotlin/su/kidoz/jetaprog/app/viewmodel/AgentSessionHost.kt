@@ -194,17 +194,20 @@ public class AgentSessionHost(
     /**
      * Opens [tree] as the visible session.
      *
-     * If a session for [tree.path] is already open, switches to it; otherwise creates and attaches a new session.
+     * Reuses an existing tab when possible. [activate] selects the tab after setup.
+     * [initialDraft] seeds only an empty new session, without starting an agent.
      */
     public fun attach(
         tree: AgentWorktree,
         activate: Boolean = true,
+        initialDraft: String? = null,
     ) {
         if (closed) return
         revision++
         val existing = worktreeEntries.firstOrNull { it.tree.path == tree.path }
         val entry =
             existing ?: AgentWorktreeSession(tree, openWorktree(tree)).also {
+                initialDraft?.let(it.session::seedTaskDraft)
                 worktreeEntries += it
                 publishWorktrees()
             }

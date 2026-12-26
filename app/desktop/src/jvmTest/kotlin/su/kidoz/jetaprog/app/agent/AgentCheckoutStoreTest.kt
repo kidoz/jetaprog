@@ -183,6 +183,18 @@ class AgentCheckoutStoreTest {
         }
 
     @Test
+    fun changingGitHubOriginPreventsCreatingTheWrongIssueTask() =
+        runTest {
+            initializePair()
+            git(main, "remote", "add", "origin", "https://github.com/acme/other.git")
+            val launcher = GitAgentWorktreeLauncher(executor, JvmFileSystem())
+            val issue = GitHubIssue(42, "Task", "https://github.com/acme/demo/issues/42", "OPEN")
+            val plan = launcher.prepare(main.path).getOrThrow().copy(issue = issue)
+            assertTrue(launcher.createNamed(main.path, plan, "HEAD", "Task").isFailure)
+            assertFalse(File(plan.tree.path).exists())
+        }
+
+    @Test
     fun movingBaseRefInvalidatesPreviewBeforeCreation() =
         runTest {
             initializePair()

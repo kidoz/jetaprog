@@ -3197,10 +3197,13 @@ private fun MainScreenContent(
             val original = remember(host) { host.active.value }
             NewWorktreeDialog(
                 prepare = { session.worktreeLauncher.prepare(session.projectPath) },
+                lookup = session.worktreeLauncher::lookupIssue,
                 create = { plan, ref, name ->
                     session.worktreeLauncher
                         .createNamed(session.projectPath, plan, ref, name)
-                        .onSuccess { host.attach(it, activate = original === host.active.value) }
+                        .onSuccess {
+                            host.attach(it, activate = original === host.active.value, initialDraft = plan.issue?.draft)
+                        }
                 },
                 onDismiss = { creatingWorktree = false },
             )

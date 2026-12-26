@@ -552,6 +552,17 @@ public class AgentSessionViewModel(
         prefsLoaded.await()
     }
 
+    /** Seed only a new checkout. Never replace a draft typed while its storage was loading. */
+    internal fun seedTaskDraft(text: String) {
+        scope.launch {
+            awaitInitialization()
+            val current = state.value
+            if (current.activeRecordId == null && current.composerInput.isEmpty() && current.turns.isEmpty()) {
+                handle(AgentIntent.SetComposerInput(text))
+            }
+        }
+    }
+
     /** Reuses a validated linked checkout for later `/worktree` commands. */
     internal fun rememberLinkedWorktree(tree: AgentWorktree) {
         linkedWorktree = tree
