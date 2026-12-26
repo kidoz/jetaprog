@@ -96,6 +96,8 @@ public data class AgentCheckoutSummary(
     val failedCheck: Boolean = false,
     /** The failure was replayed from history. */
     val historicalFailure: Boolean = false,
+    /** Current pull request and CI label for an inspected checkout. */
+    val pullLabel: String? = null,
 ) {
     /** Whether the user has an approval, question, or failure waiting in this checkout. */
     public val needsAttention: Boolean
@@ -182,6 +184,8 @@ public data class AgentSessionShortcutHints(
     val find: String? = null,
     /** Effective shortcut for the Agent Activity Center. */
     val activity: String? = null,
+    /** Resolved GitHub Pull Requests shortcut. */
+    val pullRequest: String? = null,
 )
 
 /**
@@ -218,6 +222,8 @@ public data class AgentWorkspaceSwitcherActions(
     /** Open the project activity center. */
     val onActivity: (() -> Unit)? = null,
     val onReopenWorktree: ((String) -> Unit)? = null,
+    /** Inspect this checkout on GitHub without switching the active conversation. */
+    val onPullRequest: ((String) -> Unit)? = null,
 )
 
 /**

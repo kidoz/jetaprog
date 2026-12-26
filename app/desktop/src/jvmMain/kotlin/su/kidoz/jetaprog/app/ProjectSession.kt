@@ -41,6 +41,8 @@ import su.kidoz.jetaprog.app.agent.AgentChoice
 import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.GitAgentWorkspaceReviewSource
 import su.kidoz.jetaprog.app.agent.GitAgentWorktreeLauncher
+import su.kidoz.jetaprog.app.agent.GitHubPulls
+import su.kidoz.jetaprog.app.agent.GitHubWorkspace
 import su.kidoz.jetaprog.app.agent.projectUserData
 import su.kidoz.jetaprog.app.agent.scanAgentCatalog
 import su.kidoz.jetaprog.app.build.DotNetIntent
@@ -1363,6 +1365,14 @@ public class ProjectSession(
      */
     private var agentHostSlot: AgentSessionHost? = null
 
+    internal val github =
+        GitHubWorkspace(
+            sessionScope,
+            GitHubPulls(processes),
+            trusted = { workspaceTrust.trusted },
+            open = { agentHostSlot?.sessionAt(it) != null },
+        )
+
     internal val automation =
         WorkspaceAutomation(
             sessionScope,
@@ -1422,7 +1432,10 @@ public class ProjectSession(
             main = agentSessionViewModel,
             loadCheckouts = agentCheckoutStore::load,
             saveCheckouts = agentCheckoutStore::save,
-            onWorktreeClosed = { path -> worktreeWatchers.remove(path)?.cancel() },
+            onWorktreeClosed = { path ->
+                github.forget(path)
+                worktreeWatchers.remove(path)?.cancel()
+            },
             stopWorkflows = { path -> automation.cancel(path)?.join() },
             openWorktree = ::worktreeAgent,
             // What a closing worktree holds decides whether its folder goes.
@@ -2684,6 +2697,7 @@ public class ProjectSession(
         if (libraryDelegate.isInitialized()) {
             library.dispose()
         }
+        github.shutdown()
         automation.shutdown()
         agentSessionHost.shutdown()
         maven.cancel()

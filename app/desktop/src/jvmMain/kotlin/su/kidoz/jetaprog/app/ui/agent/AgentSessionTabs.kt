@@ -172,6 +172,14 @@ private fun sessionTabMenuItems(
         actions.onQuickCreate?.let { create ->
             IdeContextMenuItem("Quick worktree from HEAD", onClick = create, enabled = switcher.isGitRepository)
         },
+        actions.onPullRequest?.let { open ->
+            IdeContextMenuItem(
+                "GitHub Pull Requests…",
+                onClick = { open(session.path) },
+                shortcut = hints?.pullRequest,
+                enabled = switcher.isGitRepository,
+            )
+        },
         actions.onActivity?.let { open ->
             IdeContextMenuItem("Agent Activity Center", onClick = open, shortcut = hints?.activity)
         },
@@ -285,7 +293,15 @@ internal fun AgentSessionTabs(
     val labels =
         sessions.mapIndexed { index, session ->
             val name = names[index]
-            if (session.taskName != null && duplicates.getValue(name) > 1) "${session.branch} · $name" else name
+            val unique =
+                if (session.taskName != null &&
+                    duplicates.getValue(name) > 1
+                ) {
+                    "${session.branch} · $name"
+                } else {
+                    name
+                }
+            session.pullLabel?.let { "$it · $unique" } ?: unique
         }
     val labelWidths = sessionLabelWidths(labels)
     val widths =

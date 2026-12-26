@@ -84,6 +84,8 @@ import su.kidoz.jetaprog.app.WorkflowTemplate
 import su.kidoz.jetaprog.app.WorkspaceSplit
 import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.app.agent.AgentCheckout
+import su.kidoz.jetaprog.app.agent.PullAction
+import su.kidoz.jetaprog.app.agent.PullState
 import su.kidoz.jetaprog.app.build.DotNetSelection
 import su.kidoz.jetaprog.app.build.NuGetDialog
 import su.kidoz.jetaprog.app.build.NuGetIntent
@@ -132,6 +134,7 @@ import su.kidoz.jetaprog.app.ui.agent.AgentToolWindow
 import su.kidoz.jetaprog.app.ui.agent.AgentUsageDashboard
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
+import su.kidoz.jetaprog.app.ui.agent.GitHubPullDialog
 import su.kidoz.jetaprog.app.ui.agent.NewWorktreeDialog
 import su.kidoz.jetaprog.app.ui.agent.ProjectTemplates
 import su.kidoz.jetaprog.app.ui.agent.WorkspaceAutomationDialog
@@ -1003,6 +1006,8 @@ private fun MainScreenContent(
             )
         }
     var creatingWorktree by remember(session) { mutableStateOf(false) }
+    var pullPath by remember(session) { mutableStateOf<String?>(null) }
+    val github by session.github.states.collectAsState()
     var automationRuns by remember(session) { mutableStateOf<Boolean?>(null) }
     var worktreeTemplate by remember(session) { mutableStateOf<WorkflowTemplate?>(null) }
     var showingUsage by remember(session) { mutableStateOf(false) }
@@ -1619,6 +1624,10 @@ private fun MainScreenContent(
                 layoutDialog = true
             }
 
+            AgentActions.PULL_REQUEST -> {
+                pullPath = activeAgentPath
+            }
+
             AgentActions.AUTOMATION -> {
                 automationRuns = false
             }
@@ -1815,6 +1824,7 @@ private fun MainScreenContent(
                 onAgentActivity = { showingActivity = true },
                 onAgentUsage = { showingUsage = true },
                 onAutomation = { automationRuns = false },
+                onPullRequest = { pullPath = activeAgentPath },
                 onFindAgentSession = { findingSession = true },
                 onRevealUnseenAgentSession = agentAttention::revealFirstUnseen,
                 onNavigateFromEditor = navigateFromEditor,
@@ -1989,7 +1999,7 @@ private fun MainScreenContent(
                                         taskName = entry.tree.taskName,
                                         branch = entry.tree.branch,
                                         unseen = wtState.workspacePath in agentUnseen.paths,
-                                    )
+                                    ).copy(pullLabel = github[wtState.workspacePath]?.badge)
                                 }
                             AgentWorkspaceSwitcherState(
                                 main =
@@ -1999,7 +2009,7 @@ private fun MainScreenContent(
                                         active = !viewingWorktree,
                                         branch = gitState.branch,
                                         unseen = mainAgentState.workspacePath in agentUnseen.paths,
-                                    ),
+                                    ).copy(pullLabel = github[mainAgentState.workspacePath]?.badge),
                                 worktree = worktreeSummaries.firstOrNull(),
                                 worktrees = worktreeSummaries,
                                 isGitRepository = projectGit.isRepository,
@@ -2020,6 +2030,7 @@ private fun MainScreenContent(
                             onSelectWorktree = { path ->
                                 session.agentSessionHost.showWorktree(path)
                             },
+                            onPullRequest = { pullPath = it },
                             onCreateWorktree = { creatingWorktree = true },
                             onQuickCreate = {
                                 session.agentSessionHost.main.dispatch(AgentIntent.OpenWorktree)
@@ -2071,6 +2082,7 @@ private fun MainScreenContent(
                             sessionShortcuts =
                                 AgentSessionShortcutHints(
                                     activity = shortcutLabel(AgentActions.ACTIVITY),
+                                    pullRequest = shortcutLabel(AgentActions.PULL_REQUEST),
                                     find = shortcutLabel(AgentActions.FIND_SESSION),
                                     next = shortcutLabel(AgentActions.NEXT_SESSION),
                                     previous = shortcutLabel(AgentActions.PREVIOUS_SESSION),
@@ -3462,6 +3474,58 @@ private fun MainScreenContent(
                     .find { it.name == template.layout }
             if (layout != null) restoreLayout(layout) else onSelectedActivityItemChange(ActivityBarItem.AGENT)
         }
+        pullPath?.let { path ->
+            val host = session.agentSessionHost
+            val trees by host.worktrees.collectAsState()
+            val entry = trees.firstOrNull { it.tree.path == path }
+            val owner = host.sessionAt(path)
+            val state = github[path] ?: PullState()
+            LaunchedEffect(session, path, owner) {
+                if (owner == null) pullPath = null else session.github.submit(path, PullAction.Refresh)
+            }
+            if (owner != null) {
+                val chat by owner.state.collectAsState()
+                val running by session.automation.running.collectAsState()
+                GitHubPullDialog(
+                    state,
+                    path,
+                    canClean = entry != null && !chat.isStreaming && running.none { it.path == path },
+                    onAction = { action ->
+                        session.github.submit(path, action, state.report) { report ->
+                            withContext(Dispatchers.Main) {
+                                check(
+                                    entry != null && entry.tree.branch == report.checkout.branch &&
+                                        host.sessionAt(path) === owner && !owner.state.value.isStreaming &&
+                                        session.automation.running.value
+                                            .none { it.path == path },
+                                ) {
+                                    "Close running tasks and verify the checked-out branch first."
+                                }
+                                session.worktreeLauncher.removeMerged(session.projectPath, entry.tree)
+                                coroutineScope.launch {
+                                    pullPath = null
+                                    host.closeWorktree(path)
+                                    reportWorktreeClose(path, WorktreeClose.Removed(entry.tree.branch))
+                                }
+                            }
+                        }
+                    },
+                    onWatch = { session.github.watch(path, it) },
+                    onDraft = { text ->
+                        if (host.sessionAt(path) === owner) {
+                            val current = owner.state.value.composerInput
+                            val draft = if (current.isBlank()) text else current + "\n\n" + text
+                            owner.dispatch(AgentIntent.SetComposerInput(draft))
+                            host.reveal(path)
+                            onSelectedActivityItemChange(ActivityBarItem.AGENT)
+                        }
+                        pullPath = null
+                    },
+                    onDismiss = { pullPath = null },
+                )
+            }
+        }
+
         automationRuns?.let { runs ->
             WorkspaceAutomationDialog(
                 session,
@@ -3548,6 +3612,11 @@ private fun MainScreenContent(
                 gitState.branch,
                 agentUnseen.paths,
                 onDismiss = { showingActivity = false },
+                github = github,
+                onPullRequest = {
+                    showingActivity = false
+                    pullPath = it
+                },
                 onWorkflows = {
                     showingActivity = false
                     automationRuns = true
@@ -4038,6 +4107,7 @@ private fun IntelliJMenuBar(
     onAgentActivity: () -> Unit,
     onAgentUsage: () -> Unit,
     onAutomation: () -> Unit,
+    onPullRequest: () -> Unit,
     onFindAgentSession: () -> Unit,
     onRevealUnseenAgentSession: () -> Unit,
     onNavigateFromEditor: (String) -> Unit,
@@ -4169,6 +4239,11 @@ private fun IntelliJMenuBar(
                         "Agent Activity Center",
                         keymapShortcut(AgentActions.ACTIVITY),
                         onClick = onAgentActivity,
+                    ),
+                    MenuEntry(
+                        "GitHub Pull Requests…",
+                        keymapShortcut(AgentActions.PULL_REQUEST),
+                        onClick = onPullRequest,
                     ),
                     MenuEntry(
                         "Workspace Automation…",

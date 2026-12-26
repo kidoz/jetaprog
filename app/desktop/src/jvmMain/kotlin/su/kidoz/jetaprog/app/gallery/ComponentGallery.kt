@@ -187,6 +187,7 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
             AgentCommunicationSpecimen()
         }
 
+        GallerySection("Agent · GitHub pull requests") { GitHubPullSpecimen() }
         GallerySection("Agent · Workspace automation") {
             Box(Modifier.width(Dimensions.popupUsagesWidth.dp).height(Dimensions.dialogSettingsHeight.dp)) {
                 WorkspaceAutomationSpecimen()

@@ -174,6 +174,15 @@ public class GitAgentWorktreeLauncher(
         return Result.success(linkedWorktrees(listing.stdout))
     }
 
+    /** Remove only a clean linked checkout after its PR has merged. Both branches stay available. */
+    internal suspend fun removeMerged(
+        projectPath: String,
+        tree: AgentWorktree,
+    ) {
+        val result = git(projectPath, "worktree", "remove", "--", tree.path).getOrThrow()
+        check(result.isSuccess) { "Git kept this worktree. Check its files and lock status." }
+    }
+
     override suspend fun remove(
         projectPath: String,
         tree: AgentWorktree,

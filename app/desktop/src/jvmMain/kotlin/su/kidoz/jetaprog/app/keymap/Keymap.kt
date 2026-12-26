@@ -298,6 +298,9 @@ public object AgentActions {
     /** Manage project templates and workflow runs. */
     public const val AUTOMATION: String = "agent.automation"
 
+    /** Open GitHub pull requests and checks for the current agent checkout. */
+    public const val PULL_REQUEST: String = "agent.pullRequest"
+
     /** Shows the first agent session with work the user has not seen yet. */
     public const val NEXT_UNSEEN: String = "agent.nextUnseen"
 }
@@ -410,6 +413,7 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         AgentActions.ACTIVITY to "Agent Activity Center",
         AgentActions.USAGE to "Agent Usage and Cost",
         AgentActions.AUTOMATION to "Workspace Automation",
+        AgentActions.PULL_REQUEST to "GitHub Pull Requests",
         AgentActions.FIND_SESSION to "Find Agent Session",
         AgentActions.NEXT_UNSEEN to "Next Unseen Agent Session",
     )
@@ -487,6 +491,7 @@ public object DefaultKeymap {
             AgentActions.PREVIOUS_SESSION to KeyboardShortcut(Key.Tab, ctrl = true, shift = true),
             AgentActions.ACTIVITY to KeyboardShortcut(Key.A, ctrl = true, alt = true),
             AgentActions.USAGE to KeyboardShortcut(Key.U, ctrl = true, alt = true),
+            AgentActions.PULL_REQUEST to KeyboardShortcut(Key.G, ctrl = true, alt = true, shift = true),
             AgentActions.AUTOMATION to KeyboardShortcut(Key.W, ctrl = true, alt = true, shift = true),
             AgentActions.FIND_SESSION to KeyboardShortcut(Key.G, ctrl = true, alt = true),
             AgentActions.NEXT_UNSEEN to KeyboardShortcut(Key.G, ctrl = true, shift = true),
@@ -619,6 +624,7 @@ public class IdeActions(
                 AgentActions.ACTIVITY,
                 AgentActions.USAGE,
                 AgentActions.AUTOMATION,
+                AgentActions.PULL_REQUEST,
                 AgentActions.FIND_SESSION,
                 AgentActions.NEXT_UNSEEN,
             )
