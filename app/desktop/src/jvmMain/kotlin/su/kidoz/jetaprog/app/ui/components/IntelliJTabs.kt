@@ -73,6 +73,7 @@ import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.common.filePath
+import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.state.EditorTab
 import su.kidoz.jetaprog.vcs.GitChangeType
 import kotlin.math.roundToInt
@@ -88,6 +89,7 @@ import kotlin.math.roundToInt
  * - A right-click on a tab opens its context menu: Close, Close Others, Close All and
  *   Copy Path. An action the host does not wire has no row.
  *
+ * @param onTabMove Moves a document to the slot occupied by another document.
  * @param onTabNavigate Selects a tab while keeping arrow-key focus in the tab strip.
  * @param onTabClose Closes the tab at the given index.
  * @param onTabCloseOthers Closes every tab but the one at the given index. Unsaved tabs
@@ -111,7 +113,9 @@ public fun IntelliJEditorTabs(
     gitStatuses: Map<String, GitChangeType> = emptyMap(),
     projectRoot: String? = null,
     onTabNavigate: (Int) -> Unit = onTabClick,
+    onTabMove: ((DocumentUri, DocumentUri) -> Unit)? = null,
 ) {
+    val drag = remember { TabDrag<DocumentUri>() }
     val normalizedRoot = remember(projectRoot) { projectRoot?.trimEnd('/', '\\')?.replace('\\', '/') }
     val labels = remember(tabs) { distinctTabNames(tabs.map { it.filePath ?: it.name }) }
     val scroll = rememberScrollState()
@@ -151,7 +155,12 @@ public fun IntelliJEditorTabs(
                     }
                 val context = remember(tab.uri) { ContextMenuState() }
                 val anchor = with(LocalDensity.current) { Offset(Spacing.lg.dp.toPx(), tabHeight.toPx()) }
-                Box(Modifier.revealSelectedTab(scroll, index == activeTabIndex, tab.uri)) {
+                Box(
+                    Modifier
+                        .revealSelectedTab(scroll, index == activeTabIndex, tab.uri)
+                        .tabDrop(drag, tab.uri)
+                        .tabDrag(drag, tab.uri, onTabMove),
+                ) {
                     ContextMenuArea(
                         state = context,
                         // Built when the menu opens, so the rows act on the tab as it is now.

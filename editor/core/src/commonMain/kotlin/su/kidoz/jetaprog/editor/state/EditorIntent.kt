@@ -183,6 +183,12 @@ public sealed interface EditorIntent : Intent {
         val requestFocus: Boolean = false,
     ) : EditorIntent
 
+    /** Move a document into the target's slot while keeping the current editor active. */
+    public data class MoveTab(
+        val source: DocumentUri,
+        val target: DocumentUri,
+    ) : EditorIntent
+
     // Text editing
 
     /**

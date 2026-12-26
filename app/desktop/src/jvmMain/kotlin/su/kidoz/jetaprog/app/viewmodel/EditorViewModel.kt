@@ -388,6 +388,7 @@ public class EditorViewModel(
             is EditorIntent.CloseAllTabs,
             is EditorIntent.CloseOtherTabs,
             is EditorIntent.SwitchTab,
+            is EditorIntent.MoveTab,
             is EditorIntent.NavigateTo,
             is EditorIntent.SetReplacementPreview,
             EditorIntent.OpenSymbolSearch,
@@ -550,6 +551,17 @@ public class EditorViewModel(
                 val kept = currentState.tabs.getOrNull(intent.keepIndex) ?: return
                 val others = currentState.tabs.map { it.uri }.toSet() - kept.uri
                 requestClose(TabCloseRequest(others, keep = kept.uri), intent.discardChanges)
+            }
+
+            is EditorIntent.MoveTab -> {
+                updateState {
+                    val from = tabs.indexOfFirst { it.uri == intent.source }
+                    val to = tabs.indexOfFirst { it.uri == intent.target }
+                    if (from < 0 || to < 0 || from == to) return@updateState this
+                    val moved = tabs.toMutableList().apply { add(to, removeAt(from)) }
+                    val active = tabs.getOrNull(activeTabIndex)
+                    copy(tabs = moved, activeTabIndex = moved.indexOfFirst { it.uri == active?.uri })
+                }
             }
 
             is EditorIntent.SwitchTab -> {

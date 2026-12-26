@@ -3418,6 +3418,7 @@ private fun WorkspaceEditorTabs(
         onTabCloseAll = {
             session.editorViewModel.dispatch(EditorIntent.CloseAllTabs())
         },
+        onTabMove = { from, to -> session.editorViewModel.dispatch(EditorIntent.MoveTab(from, to)) },
         onTabCopyPath = ::copyToClipboard,
         gitStatuses = gitStatuses,
         projectRoot = currentProjectPath,

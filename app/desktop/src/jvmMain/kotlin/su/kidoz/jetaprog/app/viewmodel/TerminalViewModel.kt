@@ -196,6 +196,12 @@ public sealed interface TerminalIntent {
         val tabId: Int,
     ) : TerminalIntent
 
+    /** Reorder tabs by stable IDs without replacing their processes or changing focus. */
+    public data class MoveTab(
+        val source: Int,
+        val target: Int,
+    ) : TerminalIntent
+
     public data class SwitchTerminal(
         val tabIndex: Int,
     ) : TerminalIntent
@@ -277,6 +283,7 @@ public class TerminalViewModel(
             is TerminalIntent.SetVisibility -> _state.update { it.copy(isVisible = intent.visible) }
             is TerminalIntent.CreateTerminal -> createTerminal(intent)
             is TerminalIntent.CloseTerminal -> closeTerminal(intent.tabId)
+            is TerminalIntent.MoveTab -> moveTab(intent)
             is TerminalIntent.SwitchTerminal -> switchTerminal(intent.tabIndex)
             is TerminalIntent.RenameTerminal -> renameTerminal(intent.tabId, intent.newName)
             is TerminalIntent.SendInput -> _state.value.activeTab?.let { inputQueues[it.id]?.trySend(intent.text) }
@@ -378,6 +385,16 @@ public class TerminalViewModel(
                 isSearchVisible = newTabs.isNotEmpty() && state.isSearchVisible,
                 searchQuery = if (newTabs.isEmpty()) "" else state.searchQuery,
             )
+        }
+    }
+
+    private fun moveTab(intent: TerminalIntent.MoveTab) {
+        _state.update { state ->
+            val from = state.tabs.indexOfFirst { it.id == intent.source }
+            val to = state.tabs.indexOfFirst { it.id == intent.target }
+            if (from < 0 || to < 0 || from == to) return@update state
+            val tabs = state.tabs.toMutableList().apply { add(to, removeAt(from)) }
+            state.copy(tabs = tabs, activeTabIndex = tabs.indexOfFirst { it.id == state.activeTab?.id })
         }
     }
 

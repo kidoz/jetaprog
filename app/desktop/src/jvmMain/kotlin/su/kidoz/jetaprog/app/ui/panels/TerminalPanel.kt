@@ -128,8 +128,11 @@ import su.kidoz.jetaprog.app.ui.WorkspaceViewports
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenu
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.TabDrag
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.components.tabDrag
+import su.kidoz.jetaprog.app.ui.components.tabDrop
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -241,6 +244,7 @@ public fun TerminalPanel(
             tabs = state.tabs,
             activeTabIndex = state.activeTabIndex,
             onTabClick = { index -> onIntent(TerminalIntent.SwitchTerminal(index)) },
+            onTabMove = { from, to -> onIntent(TerminalIntent.MoveTab(from, to)) },
             onTabRename = { id, name -> onIntent(TerminalIntent.RenameTerminal(id, name)) },
             onTabClose = { tabId ->
                 val tab = state.tabs.first { it.id == tabId }
@@ -369,6 +373,7 @@ private fun TerminalTabBar(
     tabs: List<TerminalTab>,
     activeTabIndex: Int,
     onTabClick: (Int) -> Unit,
+    onTabMove: (Int, Int) -> Unit,
     onTabRename: (Int, String) -> Unit,
     onTabClose: (Int) -> Unit,
     onNewTerminal: () -> Unit,
@@ -396,6 +401,7 @@ private fun TerminalTabBar(
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         ) {
             val scroll = rememberScrollState()
+            val drag = remember { TabDrag<Int>() }
             // Let short tab lists wrap their content, but keep the add button outside the scroll area.
             Row(Modifier.weight(1f, fill = false).horizontalScroll(scroll)) {
                 tabs.forEachIndexed { index, tab ->
@@ -418,6 +424,7 @@ private fun TerminalTabBar(
                                 )
                             }) {
                                 TerminalTabItem(
+                                    dragModifier = Modifier.tabDrop(drag, tab.id).tabDrag(drag, tab.id, onTabMove),
                                     tab = tab,
                                     viewport = scroll.viewportSize,
                                     isActive = index == activeTabIndex,
@@ -520,6 +527,7 @@ private fun TerminalNameField(
 
 @Composable
 private fun TerminalTabItem(
+    dragModifier: Modifier,
     tab: TerminalTab,
     viewport: Int,
     isActive: Boolean,
@@ -543,7 +551,7 @@ private fun TerminalTabItem(
 
     Row(
         modifier =
-            Modifier
+            dragModifier
                 .height(Dimensions.panelHeaderHeight.dp)
                 .bringIntoViewRequester(reveal)
                 .semantics { selected = isActive }

@@ -66,6 +66,28 @@ class EditorTabCloseTest {
         }
 
     @Test
+    fun movingAnUnsavedTabKeepsItsContentAndActiveDocument() =
+        runTest {
+            val model = EditorViewModel(fileSystem, settingsService)
+            try {
+                openTabs(model, "/project/A.kt", "/project/B.kt", "/project/C.kt")
+                model.perform(EditorIntent.UpdateContent("unsaved"))
+                val tabs = model.state.value.tabs
+                model.perform(EditorIntent.MoveTab(tabs.last().uri, tabs.first().uri))
+                assertEquals(listOf("/project/C.kt", "/project/A.kt", "/project/B.kt"), tabPaths(model))
+                assertEquals(0, model.state.value.activeTabIndex)
+                assertEquals("unsaved", model.state.value.content)
+                assertTrue(
+                    model.state.value.tabs
+                        .first()
+                        .isDirty,
+                )
+            } finally {
+                model.dispose()
+            }
+        }
+
+    @Test
     fun closeOthersKeepsTheChosenTabAndMakesItActive() =
         runTest {
             val viewModel = EditorViewModel(fileSystem, settingsService)
