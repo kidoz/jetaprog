@@ -1,5 +1,6 @@
 plugins {
     id("jetaprog.multiplatform")
+    id("jetaprog.analysis-runtime")
 }
 
 kotlin {

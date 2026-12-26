@@ -93,6 +93,8 @@ import kotlin.math.roundToInt
  * Main entry point for the JetaProg IDE desktop application.
  */
 public fun main(args: Array<String>) {
+    // Direct IDE launches bypass Gradle JVM arguments. IntelliJ caches the flag on first use.
+    System.setProperty("ide.can.use.coroutines.fork", "false")
     if (args.firstOrNull() == MCP_STDIO_FLAG) {
         runMcpBridge(args.getOrNull(1) ?: ".")
         return

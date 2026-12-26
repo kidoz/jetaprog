@@ -1,14 +1,18 @@
 import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.language.jvm.tasks.ProcessResources
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
+import org.jetbrains.kotlin.gradle.targets.jvm.KotlinJvmTarget
 
 plugins {
     id("jetaprog.multiplatform")
+    id("jetaprog.analysis-runtime")
     id("jetaprog.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 val appVersion = rootProject.version.toString()
+val desktopMainClass = "su.kidoz.jetaprog.app.MainKt"
 
 // Windows MSI limits MAJOR and MINOR to 255, so the calendar year uses its last two digits.
 val windowsVersion =
@@ -35,6 +39,9 @@ tasks.named<ProcessResources>("jvmProcessResources") {
 }
 
 kotlin {
+    @OptIn(ExperimentalKotlinGradlePluginApi::class)
+    targets.getByName<KotlinJvmTarget>("jvm").mainRun { mainClass.set(desktopMainClass) }
+
     sourceSets {
         jvmMain {
             dependencies {
@@ -294,11 +301,12 @@ val appJdkHome =
 compose.desktop {
     application {
         javaHome = appJdkHome.get()
-        mainClass = "su.kidoz.jetaprog.app.MainKt"
+        mainClass = desktopMainClass
 
         jvmArgs +=
             listOf(
                 "-Dskiko.vsync.enabled=false",
+                "-Dide.can.use.coroutines.fork=false",
                 "-Dapple.awt.application.name=JetaProg",
             )
 
