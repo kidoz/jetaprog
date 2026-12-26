@@ -450,3 +450,10 @@ private fun BreakpointMarkerPreview() {
 private fun WorkspaceSplitPreview() {
     JetaProgTheme { WorkspaceSplitSpecimen() }
 }
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun WorkspaceResultsPreview() {
+    JetaProgTheme { WorkspaceResultsSpecimen() }
+}

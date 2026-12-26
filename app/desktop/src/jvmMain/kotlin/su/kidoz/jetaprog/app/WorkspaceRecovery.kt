@@ -55,6 +55,10 @@ internal data class TerminalLocation(
     val directory: String,
     val label: String? = null,
     val persistentId: String? = null,
+    val navigationId: String =
+        java.util.UUID
+            .randomUUID()
+            .toString(),
 )
 
 @Serializable
@@ -71,6 +75,7 @@ internal data class WorkspaceRecovery(
     val diffRoot: String? = null,
     val diffPath: String? = null,
     val diffStaged: Boolean = false,
+    val jumps: JumpHistory = JumpHistory(),
 ) {
     fun saveLayout(layout: SavedLayout): WorkspaceRecovery =
         copy(layouts = layouts.filterNot { it.name.equals(layout.name, true) } + layout)
@@ -84,6 +89,7 @@ internal fun TerminalState.locations(): TerminalLocations =
                 tab.directorySource ?: tab.reportedDirectory ?: tab.workingDirectory,
                 tab.customName,
                 tab.persistentId,
+                tab.navigationId,
             )
         },
         activeTabIndex,
@@ -102,6 +108,7 @@ internal suspend fun TerminalLocations.validated(projectPath: String): TerminalL
                     folder ?: projectPath,
                     tab.label?.take(128),
                     tab.persistentId?.takeIf(PersistentShell::valid),
+                    tab.navigationId,
                 )
             }
         TerminalLocations(safe, active.coerceIn(0, safe.lastIndex.coerceAtLeast(0)))

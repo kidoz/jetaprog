@@ -73,6 +73,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.AppVersion
+import su.kidoz.jetaprog.app.JumpKind
+import su.kidoz.jetaprog.app.JumpTarget
 import su.kidoz.jetaprog.app.PendingProjectTransition
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.ProjectWindows.ProjectWindow
@@ -92,6 +94,7 @@ import su.kidoz.jetaprog.app.database.GoToSql
 import su.kidoz.jetaprog.app.database.SqlIntent
 import su.kidoz.jetaprog.app.database.SqlReview
 import su.kidoz.jetaprog.app.gradle.GradleSyncState
+import su.kidoz.jetaprog.app.jumpKey
 import su.kidoz.jetaprog.app.keymap.ACTION_DISPLAY_NAMES
 import su.kidoz.jetaprog.app.keymap.AgentActions
 import su.kidoz.jetaprog.app.keymap.CommandActions
@@ -224,6 +227,7 @@ import su.kidoz.jetaprog.app.ui.navigation.NavigationHost
 import su.kidoz.jetaprog.app.ui.navigation.NavigationIntent
 import su.kidoz.jetaprog.app.ui.navigation.SearchMode
 import su.kidoz.jetaprog.app.ui.navigation.hierarchyIntent
+import su.kidoz.jetaprog.app.ui.navigation.workspaceMatches
 import su.kidoz.jetaprog.app.ui.panels.BottomPanel
 import su.kidoz.jetaprog.app.ui.panels.BottomTab
 import su.kidoz.jetaprog.app.ui.panels.BreadcrumbDirectoryPopup
@@ -1598,6 +1602,12 @@ private fun MainScreenContent(
                 cycleAgentSession(false)
             }
 
+            NavigationActions.WORKSPACE -> {
+                coroutineScope.launch {
+                    session.navigationViewModel.processIntent(NavigationIntent.ShowSearchPopup(SearchMode.WORKSPACE))
+                }
+            }
+
             ToolWindowActions.LAYOUTS -> {
                 layoutDialog = true
             }
@@ -1624,6 +1634,85 @@ private fun MainScreenContent(
             }
         }
     }
+    val showJump: suspend (JumpTarget) -> Unit = { target ->
+        when (target.kind) {
+            JumpKind.PROJECT -> {
+                window.focus()
+            }
+
+            JumpKind.FILE -> {
+                val editor = session.editorViewModel
+                val index =
+                    editor.state.value.tabs
+                        .indexOfFirst { it.jumpKey() == target.key }
+                revealEditor()
+                if (index >= 0) {
+                    editor.dispatch(EditorIntent.SwitchTab(index, requestFocus = true))
+                } else {
+                    editor.dispatch(EditorIntent.OpenFile(target.key, requestFocus = true))
+                }
+            }
+
+            JumpKind.AGENT, JumpKind.WORKTREE -> {
+                val host = session.agentSessionHost
+                if (target.kind == JumpKind.WORKTREE && host.worktrees.value.none { it.tree.path == target.key }) {
+                    host.refreshKept()
+                    host.keptWorktrees.value
+                        .firstOrNull { it.tree.path == target.key }
+                        ?.let { host.attach(it.tree) }
+                }
+                if (target.kind == JumpKind.AGENT || host.worktrees.value.any { it.tree.path == target.key }) {
+                    host.reveal(target.key)
+                    onSelectedActivityItemChange(ActivityBarItem.AGENT)
+                } else {
+                    notificationCenter.warning("Worktree is no longer available")
+                }
+            }
+
+            JumpKind.TERMINAL -> {
+                val terminal = session.terminalViewModel
+                val index =
+                    terminal.state.value.tabs
+                        .indexOfFirst { it.navigationId == target.key }
+                if (index >= 0) {
+                    terminal.dispatch(TerminalIntent.SwitchTerminal(index))
+                    openTerminalTab()
+                }
+            }
+
+            JumpKind.PANE -> {
+                val tool = SplitTool.valueOf(target.key)
+                if (tool in split) {
+                    if (compactTool) changeActivity(null)
+                    if (panelOnly) closeBottomPanel()
+                    splitVisibility.reveal(tool)
+                }
+            }
+
+            JumpKind.SIDEBAR -> {
+                onSelectedActivityItemChange(ActivityBarItem.valueOf(target.key))
+            }
+
+            JumpKind.PANEL -> {
+                selectedBottomTab = BottomTab.valueOf(target.key)
+            }
+
+            JumpKind.RUN -> {
+                val model = session.configurationViewModel
+                model.state.value.runningServers.firstOrNull { it.value == target.key }?.let {
+                    model.dispatch(ConfigurationIntent.ShowServer(it))
+                }
+                selectedBottomTab = BottomTab.RUN
+            }
+        }
+    }
+    val currentJump by rememberUpdatedState(showJump)
+    LaunchedEffect(session, window) {
+        for (target in window.jumps) {
+            if (target.project == session.projectPath) currentJump(target)
+        }
+    }
+
     val currentPerformIdeAction by rememberUpdatedState(performIdeAction)
     LaunchedEffect(session) {
         session.ideActionRequests.collect { action -> currentPerformIdeAction(action) }
@@ -3469,6 +3558,7 @@ private fun MainScreenContent(
         // Navigation popups (search, file structure, usages, quick definition)
         NavigationHost(
             viewModel = session.navigationViewModel,
+            workspace = { state -> workspaceMatches(window, session, state, coroutineScope) },
             onOpenCommands = { session.commandPaletteViewModel.dispatch(CommandPaletteIntent.Show) },
             onNavigate = { jump ->
                 session.editorViewModel.dispatch(
@@ -4034,6 +4124,9 @@ private fun IntelliJMenuBar(
                 listOf(
                     MenuEntry("Search Everywhere", keymapShortcut(NavigationActions.SEARCH_EVERYWHERE)) {
                         navigate(NavigationIntent.ShowSearchPopup(SearchMode.ALL))
+                    },
+                    MenuEntry("Jump to Workspace…", keymapShortcut(NavigationActions.WORKSPACE)) {
+                        navigate(NavigationIntent.ShowSearchPopup(SearchMode.WORKSPACE))
                     },
                     MenuEntry("Command Palette", keymapShortcut(CommandActions.COMMAND_PALETTE)) {
                         session.commandPaletteViewModel.dispatch(CommandPaletteIntent.Show)

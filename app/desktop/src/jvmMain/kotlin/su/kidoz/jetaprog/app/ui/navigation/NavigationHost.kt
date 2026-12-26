@@ -28,6 +28,7 @@ public fun NavigationHost(
     modifier: Modifier = Modifier,
     projectPath: String = "",
     onOpenCommands: (() -> Unit)? = null,
+    workspace: (@Composable (NavigationState) -> WorkspaceMatches?)? = null,
 ) {
     val state by viewModel.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -54,6 +55,7 @@ public fun NavigationHost(
     // Search popup
     SearchPopup(
         isVisible = state.isSearchPopupVisible,
+        workspace = workspace?.invoke(state),
         mode = state.searchMode,
         query = state.searchQuery,
         results = state.searchResults,

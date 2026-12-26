@@ -35,6 +35,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.JumpHistory
+import su.kidoz.jetaprog.app.JumpItem
+import su.kidoz.jetaprog.app.JumpKind
+import su.kidoz.jetaprog.app.JumpTarget
 import su.kidoz.jetaprog.app.SavedLayout
 import su.kidoz.jetaprog.app.SplitTool
 import su.kidoz.jetaprog.app.ToolLeaf
@@ -44,6 +48,7 @@ import su.kidoz.jetaprog.app.WorkspaceSplit
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.agent.AgentSessionStatus
 import su.kidoz.jetaprog.app.agent.WorkspaceChange
+import su.kidoz.jetaprog.app.rankJumps
 import su.kidoz.jetaprog.app.ui.WorkspaceLayoutDialog
 import su.kidoz.jetaprog.app.ui.WorkspaceSplitLayout
 import su.kidoz.jetaprog.app.ui.agent.ActivityDialog
@@ -80,6 +85,8 @@ import su.kidoz.jetaprog.app.ui.components.ToolWindowPath
 import su.kidoz.jetaprog.app.ui.components.popupChrome
 import su.kidoz.jetaprog.app.ui.debug.BreakpointMark
 import su.kidoz.jetaprog.app.ui.debug.BreakpointMarker
+import su.kidoz.jetaprog.app.ui.navigation.WorkspaceMatches
+import su.kidoz.jetaprog.app.ui.navigation.WorkspaceResultRow
 import su.kidoz.jetaprog.app.ui.panels.Avatar
 import su.kidoz.jetaprog.app.ui.panels.ProblemsContent
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -238,6 +245,10 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
                         ),
                 )
             }
+        }
+
+        GallerySection("Workspace · Jump results") {
+            WorkspaceResultsSpecimen()
         }
 
         GallerySection("Workspace · Split panes") {
@@ -800,5 +811,33 @@ internal fun WorkspaceSplitSpecimen() {
                 dismiss = { dialog = false },
             )
         }
+    }
+}
+
+/** The live search row with local sample data and working pins. */
+@Composable
+internal fun WorkspaceResultsSpecimen() {
+    val items =
+        remember {
+            listOf(
+                JumpItem(JumpTarget("Client", JumpKind.AGENT), "Review parser", "main", "Needs you", attention = true),
+                JumpItem(JumpTarget("Client", JumpKind.TERMINAL), "Dev server", status = "Running", active = true),
+                JumpItem(JumpTarget("Services", JumpKind.FILE), "TaskRunner.kt", "src/tasks", "Open"),
+            )
+        }
+    var history by remember { mutableStateOf(JumpHistory().toggle(items.first().target)) }
+    var selected by remember { mutableStateOf(items.first().target) }
+    val matches =
+        WorkspaceMatches(
+            rows = rankJumps(items, "", history),
+            history = history,
+            toggle = { history = history.toggle(it) },
+            select = {
+                selected = it
+                history = history.visit(it)
+            },
+        )
+    Column(Modifier.fillMaxWidth()) {
+        matches.rows.forEach { WorkspaceResultRow(it, matches, it.target == selected) }
     }
 }

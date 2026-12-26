@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import su.kidoz.jetaprog.app.JumpKind
 import su.kidoz.jetaprog.app.ui.components.FileIcon
 import su.kidoz.jetaprog.app.ui.components.NavigationPopupPosition
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
@@ -85,6 +86,9 @@ public enum class SearchMode {
     CLASSES,
     FILES,
     SYMBOLS,
+
+    /** Project windows, tools, live sessions, running tasks and files. */
+    WORKSPACE,
 }
 
 /**
@@ -107,13 +111,46 @@ public fun SearchPopup(
     onExpand: () -> Unit = {},
     onOpenCommands: (() -> Unit)? = null,
     isSearching: Boolean = false,
+    workspace: WorkspaceMatches? = null,
 ) {
     if (!isVisible) return
 
     var selectedIndex by remember(query, mode) { mutableIntStateOf(0) }
-    val lastRow = if (canShowMore) results.size else results.lastIndex
+    val jumps = workspace?.rows.orEmpty()
+    val indexed =
+        when {
+            workspace == null -> {
+                results
+            }
+
+            mode == SearchMode.WORKSPACE -> {
+                emptyList()
+            }
+
+            else -> {
+                results.filterNot { result ->
+                    result.target.kind == NavigationSymbolKind.FILE &&
+                        jumps.any { item ->
+                            item.target.project == projectPath && item.target.kind == JumpKind.FILE &&
+                                item.target.key == result.target.filePath
+                        }
+                }
+            }
+        }
+    val count = jumps.size + indexed.size
+    val more = canShowMore || workspace?.more == true
+    val loading = isSearching || workspace?.loading == true
+    val lastRow = if (more) count else count - 1
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
+
+    // A pin moves the row to the top. Do not anchor the viewport to the previous first result.
+    LaunchedEffect(workspace?.history?.favorites) {
+        if (workspace != null) {
+            selectedIndex = 0
+            listState.scrollToItem(0)
+        }
+    }
 
     // The first newly loaded result takes the place of the Show more row.
     LaunchedEffect(lastRow) {
@@ -121,7 +158,7 @@ public fun SearchPopup(
     }
 
     // Focus the text field when popup opens
-    LaunchedEffect(isVisible) {
+    LaunchedEffect(isVisible, mode) {
         if (isVisible) {
             focusRequester.requestFocus()
         }
@@ -177,9 +214,12 @@ public fun SearchPopup(
                             }
 
                             Key.Enter -> {
-                                if (selectedIndex in results.indices) {
-                                    onResultSelect(results[selectedIndex])
-                                } else if (canShowMore && !isSearching) {
+                                val fileIndex = selectedIndex - jumps.size
+                                if (selectedIndex in jumps.indices) {
+                                    workspace?.select?.invoke(jumps[selectedIndex].target)
+                                } else if (fileIndex in indexed.indices) {
+                                    onResultSelect(indexed[fileIndex])
+                                } else if (more && !loading) {
                                     onExpand()
                                 }
                                 true
@@ -211,7 +251,7 @@ public fun SearchPopup(
             )
 
             // Results list
-            if (results.isNotEmpty()) {
+            if (count > 0) {
                 Box(
                     modifier =
                         Modifier
@@ -226,17 +266,22 @@ public fun SearchPopup(
                                 .fillMaxWidth()
                                 .padding(vertical = Spacing.xs.dp),
                     ) {
-                        itemsIndexed(results) { index, result ->
+                        if (workspace != null) {
+                            itemsIndexed(jumps, key = { _, row -> row.target }) { index, item ->
+                                WorkspaceResultRow(item, workspace, index == selectedIndex)
+                            }
+                        }
+                        itemsIndexed(indexed) { index, result ->
                             SearchResultItem(
                                 result = result,
                                 projectPath = projectPath,
-                                isSelected = index == selectedIndex,
+                                isSelected = index + jumps.size == selectedIndex,
                                 onClick = { onResultSelect(result) },
                             )
                         }
-                        if (canShowMore) {
+                        if (more) {
                             item(key = "show-more") {
-                                ShowMoreRow(selectedIndex == results.size, isSearching, onExpand)
+                                ShowMoreRow(selectedIndex == count, loading, onExpand)
                             }
                         }
                     }
@@ -265,7 +310,7 @@ public fun SearchPopup(
                     Text(
                         text =
                             when {
-                                isSearching -> "Searching…"
+                                loading -> "Searching…"
                                 query.isBlank() -> getEmptyHint(mode)
                                 else -> "No matches found"
                             },
@@ -549,6 +594,7 @@ private fun highlightMatches(
 private val SearchMode.displayName: String
     get() =
         when (this) {
+            SearchMode.WORKSPACE -> "Workspace"
             SearchMode.ALL -> "All"
             SearchMode.CLASSES -> "Classes"
             SearchMode.FILES -> "Files"
@@ -557,6 +603,7 @@ private val SearchMode.displayName: String
 
 private fun getPlaceholder(mode: SearchMode): String =
     when (mode) {
+        SearchMode.WORKSPACE -> "Search projects, files, sessions and tools…"
         SearchMode.ALL -> "Search everywhere..."
         SearchMode.CLASSES -> "Enter class name..."
         SearchMode.FILES -> "Enter file name..."
@@ -565,6 +612,7 @@ private fun getPlaceholder(mode: SearchMode): String =
 
 private fun getEmptyHint(mode: SearchMode): String =
     when (mode) {
+        SearchMode.WORKSPACE -> "Open a project to see its tools and files"
         SearchMode.ALL -> "Type to search classes, files and symbols"
         SearchMode.CLASSES -> "Type a class name"
         SearchMode.FILES -> "Type a file name"

@@ -96,17 +96,6 @@ public class DefaultNavigationService(
 ) : NavigationService {
     private val adapter = LspNavigationAdapter()
 
-    /**
-     * Extensions Go to File offers: everything a registered language definition claims,
-     * plus a few plain project files. A hardcoded list used to miss whole languages
-     * (C#, SQL, HTML, CSS, CMake) and common variants such as `.cc` or `.mts`.
-     */
-    private fun searchableExtensions(): Set<String> =
-        LanguageDefinitionRegistry
-            .all()
-            .flatMapTo(mutableSetOf()) { definition -> definition.extensions.map { it.removePrefix(".").lowercase() } }
-            .plus(PLAIN_SEARCHABLE_EXTENSIONS)
-
     // ========================================================================
     // Symbol Search
     // ========================================================================
@@ -927,6 +916,17 @@ private val CLASS_LIKE_KINDS =
         NavigationSymbolKind.OBJECT,
         NavigationSymbolKind.TRAIT,
     )
+
+/**
+ * Extensions Go to File offers: everything a registered language definition claims,
+ * plus a few plain project files. A hardcoded list used to miss whole languages
+ * (C#, SQL, HTML, CSS, CMake) and common variants such as `.cc` or `.mts`.
+ */
+internal fun searchableExtensions(): Set<String> =
+    LanguageDefinitionRegistry
+        .all()
+        .flatMapTo(mutableSetOf()) { definition -> definition.extensions.map { it.removePrefix(".").lowercase() } }
+        .plus(PLAIN_SEARCHABLE_EXTENSIONS)
 
 /** Project files worth finding by name that no language definition claims. */
 private val PLAIN_SEARCHABLE_EXTENSIONS = setOf("txt", "gradle", "properties", "sh", "bat", "csproj", "sln", "vapi")

@@ -714,6 +714,8 @@ are willing to run.
 - Passwords are supplied separately and are not persisted in connection profiles
 
 ### Workspace persistence
+- [Jump to Workspace](../how-to/jump-to-workspace.md) remembers pinned destinations
+  and the last 40 distinct jumps for each project
 - [Workspace layouts](../how-to/workspace-layouts.md) save nested Agent, Terminal,
   Diff and Browser panes, their sizes and docking. Drag pane handles to swap tools.
   Drag tabs within the editor or terminal to reorder them

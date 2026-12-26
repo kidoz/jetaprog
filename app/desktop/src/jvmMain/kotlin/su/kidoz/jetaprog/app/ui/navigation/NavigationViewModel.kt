@@ -240,12 +240,17 @@ public class NavigationViewModel(
 
     // Search popup
     private suspend fun showSearchPopup(mode: SearchMode) {
+        searchGeneration++
         _state.update {
             it.copy(
                 isSearchPopupVisible = true,
                 searchMode = mode,
                 searchResults = emptyList(),
-                searchTabsVisible = mode == SearchMode.ALL,
+                searchTabsVisible = mode == SearchMode.ALL || mode == SearchMode.WORKSPACE,
+                searchQuery = if (mode == SearchMode.WORKSPACE) "" else it.searchQuery,
+                isSearching = false,
+                canShowMoreResults = false,
+                resultsLimit = RESULTS_PAGE,
             )
         }
         // The last query is preserved between invocations; re-run it for this mode.
@@ -274,16 +279,18 @@ public class NavigationViewModel(
         val generation = ++searchGeneration
         val mode = _state.value.searchMode
         val limit = if (expand) _state.value.resultsLimit + RESULTS_PAGE else RESULTS_PAGE
+        // Workspace file inventories belong to all open windows and load only while the popup is composed.
+        val workspace = mode == SearchMode.WORKSPACE
         _state.update {
             it.copy(
                 searchQuery = query,
-                isSearching = query.isNotBlank(),
+                isSearching = !workspace && query.isNotBlank(),
                 searchResults = if (expand) it.searchResults else emptyList(),
-                canShowMoreResults = expand,
+                canShowMoreResults = !workspace && expand,
                 resultsLimit = limit,
             )
         }
-        if (query.isBlank()) return
+        if (query.isBlank() || workspace) return
         if (!expand) delay(SEARCH_DEBOUNCE_MS)
         if (generation != searchGeneration) return
 
@@ -294,6 +301,7 @@ public class NavigationViewModel(
                 when (mode) {
                     SearchMode.ALL -> service.searchEverywhere(query, limit + 1).values.toList()
                     SearchMode.CLASSES -> listOf(service.searchClasses(query, limit = limit + 1))
+                    SearchMode.WORKSPACE -> emptyList()
                     SearchMode.FILES -> listOf(service.searchFiles(query, limit = limit + 1))
                     SearchMode.SYMBOLS -> listOf(service.searchSymbols(query, limit = limit + 1))
                 }
@@ -310,7 +318,9 @@ public class NavigationViewModel(
 
     private suspend fun expandResults() {
         val state = _state.value
-        if (state.canShowMoreResults && !state.isSearching) search(state.searchQuery, expand = true)
+        if ((state.searchMode == SearchMode.WORKSPACE || state.canShowMoreResults) && !state.isSearching) {
+            search(state.searchQuery, expand = true)
+        }
     }
 
     private suspend fun changeSearchMode(mode: SearchMode) {

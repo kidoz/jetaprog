@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.channels.Channel
 import su.kidoz.jetaprog.app.build.DotNetIntent
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeIntent
 import su.kidoz.jetaprog.app.viewmodel.needsRecovery
@@ -104,6 +105,24 @@ internal class ProjectWindows {
         val app: JetaProgApplication,
         initialPath: String?,
     ) {
+        val workspaceWindows: List<ProjectWindow> get() = open
+        val jumps = Channel<JumpTarget>(Channel.CONFLATED)
+
+        /** Focus the owning window. A closed project still uses the normal open and unsaved-change flow. */
+        suspend fun jumpTo(target: JumpTarget) {
+            val owner =
+                windows.firstOrNull {
+                    it.app.session.value
+                        ?.projectPath == target.project
+                }
+            if (owner == null) {
+                if (target.kind == JumpKind.PROJECT) requestOpen(target.project)
+                return
+            }
+            if (owner !== this) owner.focus()
+            if (target.kind != JumpKind.PROJECT) owner.jumps.trySend(target)
+        }
+
         var focus: () -> Unit = {}
         var choice by mutableStateOf<String?>(null)
             private set

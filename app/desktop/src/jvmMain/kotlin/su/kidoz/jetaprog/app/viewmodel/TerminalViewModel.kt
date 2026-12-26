@@ -82,6 +82,11 @@ public data class TerminalTab(
     val restored: Boolean = false,
     /** Local GNU Screen session explicitly created for this tab. */
     val persistentId: String? = null,
+    /** Stable identity across tab moves, renames and project restarts. */
+    val navigationId: String =
+        java.util.UUID
+            .randomUUID()
+            .toString(),
     val lastCommandExit: Int? = null,
     val cursorRow: Int = 0,
     val runningProgram: String? = null,
@@ -358,6 +363,7 @@ public class TerminalViewModel(
                     customName = location.label,
                     restored = true,
                     persistentId = location.persistentId,
+                    navigationId = location.navigationId,
                 )
             }
         _state.value = TerminalState(tabs, locations.active.coerceIn(tabs.indices))
@@ -388,6 +394,10 @@ public class TerminalViewModel(
                 id = id,
                 name = if (persistentId == null) "$name $id" else "Persistent $id",
                 persistentId = persistentId,
+                navigationId =
+                    previous?.navigationId ?: java.util.UUID
+                        .randomUUID()
+                        .toString(),
                 customName = previous?.customName ?: "$name $id".takeIf { intent.name != "Terminal" },
                 workingDirectory = cwd,
                 options = preferences.options,

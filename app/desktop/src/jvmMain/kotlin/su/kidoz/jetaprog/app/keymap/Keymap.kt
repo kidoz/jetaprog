@@ -168,6 +168,9 @@ public object NavigationActions {
     public const val GOTO_SYMBOL: String = "navigation.gotoSymbol"
     public const val SEARCH_EVERYWHERE: String = "navigation.searchEverywhere"
 
+    /** Jump to work across all open project windows. */
+    public const val WORKSPACE: String = "navigation.workspace"
+
     // Definition Navigation
     public const val GOTO_DECLARATION: String = "navigation.gotoDeclaration"
     public const val GOTO_TYPE_DECLARATION: String = "navigation.gotoTypeDeclaration"
@@ -345,6 +348,7 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         NavigationActions.GOTO_FILE to "Go to File",
         NavigationActions.GOTO_SYMBOL to "Go to Symbol",
         NavigationActions.SEARCH_EVERYWHERE to "Search Everywhere",
+        NavigationActions.WORKSPACE to "Jump to Workspace",
         NavigationActions.GOTO_DECLARATION to "Go to Declaration",
         NavigationActions.GOTO_TYPE_DECLARATION to "Go to Type Declaration",
         NavigationActions.GOTO_IMPLEMENTATION to "Go to Implementation(s)",
@@ -468,6 +472,7 @@ public object DefaultKeymap {
             VcsActions.UPDATE to KeyboardShortcut(Key.T, ctrl = true),
             // Terminal: IntelliJ's own chord, since Ctrl/Cmd+F12 is File Structure
             ToolWindowActions.LAYOUTS to KeyboardShortcut(Key.J, ctrl = true, alt = true),
+            NavigationActions.WORKSPACE to KeyboardShortcut(Key.J, ctrl = true, alt = true, shift = true),
             ToolWindowActions.TERMINAL to KeyboardShortcut(Key.F12, alt = true),
             // Agent sessions: the chords IDEs use to cycle tabs
             AgentActions.NEXT_SESSION to KeyboardShortcut(Key.Tab, ctrl = true),
@@ -591,6 +596,7 @@ public class IdeActions(
                 VcsActions.PUSH,
                 VcsActions.UPDATE,
                 ToolWindowActions.LAYOUTS,
+                NavigationActions.WORKSPACE,
                 ToolWindowActions.PROJECT,
                 ToolWindowActions.FIND_IN_FILES,
                 ToolWindowActions.DEBUG,

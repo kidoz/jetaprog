@@ -16,6 +16,22 @@ import kotlin.test.assertTrue
  */
 class KeymapManagerTest {
     @Test
+    fun workspaceJumpHasARebindableShortcutIndependentOfSearchEverywhere() {
+        val manager = KeymapManager(mac = false)
+        val search = manager.getShortcut(NavigationActions.SEARCH_EVERYWHERE)
+        val action = NavigationActions.WORKSPACE
+        val initial = checkNotNull(manager.getShortcut(action))
+        assertEquals(action, manager.bindings.value.owner(initial))
+        val replacement = KeyboardShortcut(Key.F6, ctrl = true, alt = true)
+        manager.setShortcut(action, replacement)
+        assertNull(manager.bindings.value.owner(initial))
+        assertEquals(action, manager.bindings.value.owner(replacement))
+        manager.applyFromSettings(manager.toSettings().unassign(action))
+        assertNull(manager.getShortcut(action))
+        assertEquals(search, manager.getShortcut(NavigationActions.SEARCH_EVERYWHERE))
+    }
+
+    @Test
     fun sqlExecutionFollowsRebindingAndUnassignment() {
         val manager = KeymapManager(mac = false)
         val action = EditorActions.RUN_SQL

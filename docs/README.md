@@ -15,6 +15,7 @@ editing a small Kotlin file and checking the saved result.
 - [Refresh code navigation and search results](how-to/rebuild-project-indexes.md)
 - [Change keyboard shortcuts and presets](how-to/change-keymap.md)
 - [Split the workspace and save layouts](how-to/workspace-layouts.md)
+- [Jump between projects, sessions and tools](how-to/jump-to-workspace.md)
 - [Run SQL and compare results](how-to/database-console.md)
 - [View images in editor tabs](how-to/view-images.md)
 - [Save scratches, notes and snippets](how-to/scratches-notes-snippets.md)
