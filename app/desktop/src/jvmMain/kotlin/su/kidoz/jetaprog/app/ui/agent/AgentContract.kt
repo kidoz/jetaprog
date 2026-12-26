@@ -892,6 +892,8 @@ public data class AgentUiState(
     val agentNotice: String? = null,
     /** Whether the perspective shows its task panel beside the transcript. */
     val taskPanelVisible: Boolean = true,
+    /** Main checkout preference for project-wide desktop alerts. */
+    val desktopAlerts: Boolean = false,
     /** Whether [error] came from the saved transcript and should stay visible without raising an alert. */
     val errorFromHistory: Boolean = false,
 ) {
@@ -1380,6 +1382,11 @@ public sealed interface AgentIntent {
 
     /** Show or hide the task panel beside the transcript in the perspective. */
     public data object ToggleTaskPanel : AgentIntent
+
+    /** Enable or mute background alerts for the project. */
+    public data class SetDesktopAlerts(
+        val enabled: Boolean,
+    ) : AgentIntent
 
     /** Update the composer input text. */
     public data class SetComposerInput(

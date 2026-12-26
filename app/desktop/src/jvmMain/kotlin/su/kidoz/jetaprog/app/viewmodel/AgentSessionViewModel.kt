@@ -539,6 +539,7 @@ public class AgentSessionViewModel(
                     permissions = prefs.permissions,
                     docked = prefs.docked,
                     taskPanelVisible = prefs.taskPanelVisible,
+                    desktopAlerts = prefs.desktopAlerts,
                     agent = displayId?.let { id -> AgentOption(id, agentLabel(id)) },
                 )
             }
@@ -1029,6 +1030,11 @@ public class AgentSessionViewModel(
 
             AgentIntent.DockToToolWindow -> {
                 _state.update { it.copy(docked = true) }
+                persist()
+            }
+
+            is AgentIntent.SetDesktopAlerts -> {
+                _state.update { it.copy(desktopAlerts = intent.enabled) }
                 persist()
             }
 
@@ -5633,6 +5639,7 @@ public class AgentSessionViewModel(
                 modelIds = modelIds.toMap(),
                 configModelIds = configModelIds.toMap(),
                 taskPanelVisible = st.taskPanelVisible,
+                desktopAlerts = st.desktopAlerts,
             ),
         )
     }

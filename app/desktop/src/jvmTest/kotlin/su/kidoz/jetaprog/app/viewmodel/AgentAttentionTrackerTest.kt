@@ -25,6 +25,39 @@ class AgentAttentionTrackerTest : AttentionScenarios {
     private val shown = mutableListOf<Pair<String, Boolean>>()
 
     @Test
+    fun desktopEventsIgnoreRestorationAndExpiredDecisionsAndReportCompletedTurns() =
+        runTest {
+            val session = AttentionTestSession("/project", "Private task", failed())
+            val tracker = tracker(session)
+            val events = mutableListOf<AgentDesktopEvent>()
+            backgroundScope.launch { tracker.desktopEvents.collect { events += it } }
+            runCurrent()
+            assertTrue(events.isEmpty())
+            session.state.value = waitingForApproval()
+            runCurrent()
+            val approvalEvent = events.single()
+            assertTrue(approvalEvent.current())
+            assertEquals("Approval requested", approvalEvent.message)
+            session.state.value = running()
+            runCurrent()
+            assertFalse(approvalEvent.current())
+            session.state.value = AgentUiState(turns = agentTurns())
+            runCurrent()
+            assertEquals("Agent turn finished", events.last().message)
+            session.state.value = running()
+            runCurrent()
+            session.state.value = finishedWith(2)
+            runCurrent()
+            assertEquals("Changes ready for review", events.last().message)
+            session.state.value = running()
+            runCurrent()
+            session.state.value = AgentUiState(turns = agentTurns(), interrupted = true)
+            runCurrent()
+            assertEquals(3, events.size)
+            tracker.close()
+        }
+
+    @Test
     fun eachPieceOfNewsReachesTheSystemWhateverTheUserLooksAt() =
         runTest {
             val main = AttentionTestSession("/project", "Main")

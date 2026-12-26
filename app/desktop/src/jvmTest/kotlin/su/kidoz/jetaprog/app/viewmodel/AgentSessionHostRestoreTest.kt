@@ -26,6 +26,7 @@ import su.kidoz.jetaprog.app.agent.AgentWorktreeLauncher
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.SessionRestoration
 import su.kidoz.jetaprog.app.ui.agent.Turn
+import su.kidoz.jetaprog.app.ui.agent.agentAttentionSnapshot
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import java.io.File
 import java.nio.file.Files
@@ -62,6 +63,36 @@ class AgentSessionHostRestoreTest {
         Dispatchers.resetMain()
         directory.deleteRecursively()
     }
+
+    @Test
+    fun issueDraftAndAlertBelongToTheirCheckoutEvenAfterClosingAndReopening() =
+        runTest {
+            val host = host(load = { Result.success(null) })
+            host.restore()
+            host.attach(tree, activate = false, initialDraft = "Review #42")
+            val linked = assertNotNull(host.worktree.value)
+            linked.awaitInitialization()
+            advanceUntilIdle()
+            val session = AgentAttentionSession(tree.path, "Task", linked.state)
+            val alert = AgentDesktopEvent(session, agentAttentionSnapshot(linked.state.value))
+            assertSame(host.main, host.active.value)
+            assertEquals("", host.main.state.value.composerInput)
+            assertEquals("Review #42", linked.state.value.composerInput)
+            assertTrue(alert.open(host))
+            assertSame(linked, host.active.value)
+            host.closeWorktree(tree.path)
+            host.attach(tree, activate = false, initialDraft = "Replacement")
+            assertNotNull(host.worktree.value).awaitInitialization()
+            advanceUntilIdle()
+            assertFalse(alert.open(host))
+            assertSame(host.main, host.active.value)
+            assertEquals(
+                "Review #42",
+                host.worktree.value!!
+                    .state.value.composerInput,
+            )
+            assertEquals(0, launches)
+        }
 
     @Test
     fun notesSurvivePreviewAndRestartWithoutSendingOrChangingAnotherCheckout() =

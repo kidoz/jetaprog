@@ -79,6 +79,8 @@ public class AgentAttentionTracker internal constructor(
     private val show: (path: String, openReview: Boolean) -> Unit,
     private val scope: CoroutineScope,
 ) {
+    private val desktopRequests = MutableSharedFlow<AgentDesktopEvent>(extraBufferCapacity = SIGNAL_BUFFER)
+    internal val desktopEvents = desktopRequests.asSharedFlow()
     private val events = Channel<Event>(Channel.UNLIMITED)
     private val unseenFlow = MutableStateFlow(AgentUnseen())
     private val revealRequests = MutableSharedFlow<String>(extraBufferCapacity = SIGNAL_BUFFER)
@@ -156,10 +158,23 @@ public class AgentAttentionTracker internal constructor(
 
     private suspend fun handle(event: Event) {
         when (event) {
-            is Event.SessionsChanged -> sessionsChanged(event.sessions)
-            is Event.StateChanged -> stateChanged(event.path, event.snapshot)
-            is Event.WindowWatched -> windowWatched(event.shown, event.path)
-            is Event.ToastDismissed -> tracked[event.path]?.let { if (it.toast == event.toast) it.toast = null }
+            is Event.SessionsChanged -> {
+                sessionsChanged(event.sessions)
+            }
+
+            is Event.StateChanged -> {
+                if (tracked[event.session.path]?.session?.state === event.session.state) {
+                    stateChanged(event.session.path, event.snapshot)
+                }
+            }
+
+            is Event.WindowWatched -> {
+                windowWatched(event.shown, event.path)
+            }
+
+            is Event.ToastDismissed -> {
+                tracked[event.path]?.let { if (it.toast == event.toast) it.toast = null }
+            }
         }
     }
 
@@ -168,7 +183,8 @@ public class AgentAttentionTracker internal constructor(
         val open = order.toSet()
         tracked.keys.filter { it !in open }.forEach { path -> tracked.remove(path)?.let { forget(path, it) } }
         sessions.forEach { session ->
-            if (session.path !in tracked) {
+            if (tracked[session.path]?.session?.state !== session.state) {
+                tracked.remove(session.path)?.let { forget(session.path, it) }
                 val entry = Tracked(session)
                 tracked[session.path] = entry
                 entry.following = scope.launch { follow(session) }
@@ -182,7 +198,7 @@ public class AgentAttentionTracker internal constructor(
         session.state
             .map(::agentAttentionSnapshot)
             .distinctUntilChanged()
-            .collect { events.trySend(Event.StateChanged(session.path, it)) }
+            .collect { events.trySend(Event.StateChanged(session, it)) }
     }
 
     /** Compares [snapshot] with what the session showed before, and tells the user what is new. */
@@ -195,6 +211,12 @@ public class AgentAttentionTracker internal constructor(
         entry.snapshot = snapshot
         // The state a session starts with is not news.
         if (before == null) return
+        val newDecision = snapshot.need != null && snapshot.need != before.need
+        val finished = before.streaming && snapshot.finished && snapshot.record == before.record
+        if (newDecision || finished) {
+            val alert = AgentDesktopEvent(entry.session, snapshot)
+            desktopRequests.tryEmit(alert)
+        }
         val need = snapshot.need
         when {
             need != null && need != before.need -> {
@@ -377,7 +399,7 @@ public class AgentAttentionTracker internal constructor(
         ) : Event
 
         data class StateChanged(
-            val path: String,
+            val session: AgentAttentionSession,
             val snapshot: AgentAttentionSnapshot,
         ) : Event
 

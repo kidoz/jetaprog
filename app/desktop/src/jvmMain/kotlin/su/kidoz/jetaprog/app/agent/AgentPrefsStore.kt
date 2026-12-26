@@ -17,6 +17,7 @@ import su.kidoz.jetaprog.platform.filesystem.FileSystem
  * @property agentId The agent a new chat launches. Null for preferences saved before the picker.
  * @property modelIds The model last chosen for each agent id. Empty for older preference files.
  * @property configModelIds Confirmed ACP model choices for new chats, keyed by agent.
+ * @property desktopAlerts Whether the project may show agent alerts outside JetaProg.
  * @property taskPanelVisible Whether the perspective showed its task panel beside the transcript.
  */
 public data class AgentPrefs(
@@ -27,6 +28,7 @@ public data class AgentPrefs(
     val modelIds: Map<String, String> = emptyMap(),
     val taskPanelVisible: Boolean = true,
     val configModelIds: Map<String, String> = emptyMap(),
+    val desktopAlerts: Boolean = false,
 )
 
 @Serializable
@@ -40,6 +42,7 @@ private data class AgentPrefsDto(
     val modelIds: Map<String, String> = emptyMap(),
     val taskPanelVisible: Boolean = true,
     val configModelIds: Map<String, String> = emptyMap(),
+    val desktopAlerts: Boolean = false,
 )
 
 /**
@@ -89,6 +92,7 @@ public class AgentPrefsStore(
             modelIds = dto.modelIds,
             configModelIds = dto.configModelIds,
             taskPanelVisible = dto.taskPanelVisible,
+            desktopAlerts = dto.desktopAlerts,
         )
     }
 
@@ -122,6 +126,7 @@ public class AgentPrefsStore(
                     modelIds = prefs.modelIds,
                     configModelIds = prefs.configModelIds,
                     taskPanelVisible = prefs.taskPanelVisible,
+                    desktopAlerts = prefs.desktopAlerts,
                 )
             fileSystem.writeText(file, json.encodeToString(AgentPrefsDto.serializer(), dto)).getOrThrow()
         } catch (cancelled: CancellationException) {

@@ -1,6 +1,10 @@
 package su.kidoz.jetaprog.app.ui.agent
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithText
@@ -9,10 +13,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.GitHubIssue
 import su.kidoz.jetaprog.app.agent.WorktreePlan
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -62,4 +68,20 @@ class AgentActivityUiTest {
             }
         }
 
+    @Test
+    fun dismissAndOpenAreDistinctDesktopActions() =
+        runComposeUiTest {
+            val clicked = mutableListOf<String>()
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    Box(Modifier.width(Dimensions.notificationWidth.dp)) {
+                        DesktopAlertCard("Approval requested", { clicked += "open" }, { clicked += "dismiss" })
+                    }
+                }
+            }
+            onRoot().saveUiArtifacts("agent-desktop-alert")
+            onNodeWithText("Dismiss").performClick()
+            onNodeWithText("Open session").performClick()
+            runOnIdle { assertEquals(listOf("dismiss", "open"), clicked) }
+        }
 }

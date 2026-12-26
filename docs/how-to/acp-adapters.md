@@ -30,6 +30,12 @@ The list puts pending decisions first. Status updates keep rows in place until
 you reopen the picker. A closed session stays unavailable so you won't jump to
 a different checkout by mistake. Use **History** for older conversations.
 
+Enable **Desktop alerts while JetaProg is in the background** to see a brief
+pop-up for questions, approvals, failures and completed turns. This setting
+starts off and is saved per project. The pop-up omits task names, file paths,
+and prompt text. **Open session** returns to the originating checkout.
+**Dismiss** closes the alert and leaves any decision pending.
+
 ### Start a separate Git worktree
 
 Select **New worktree session** in the Agent tab strip. Give the task an optional

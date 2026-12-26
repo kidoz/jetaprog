@@ -109,6 +109,9 @@ internal data class AgentAttentionSnapshot(
     val need: AgentNeed?,
     val streaming: Boolean,
     val pendingFiles: Int,
+    val record: String?,
+    val lastTurn: String?,
+    val finished: Boolean,
     /** The task the session is on: its title, or the first thing the user asked. */
     val title: String?,
 )
@@ -120,6 +123,9 @@ internal fun agentAttentionSnapshot(state: AgentUiState): AgentAttentionSnapshot
         need = agentNeed(attention, state),
         streaming = state.isStreaming,
         pendingFiles = attention.pendingFiles,
+        record = state.activeRecordId,
+        lastTurn = state.turns.lastOrNull()?.id,
+        finished = state.finishedTurn(),
         title =
             state.telemetry.title?.takeIf { it.isNotBlank() } ?: sessionTitle(state.turns)?.takeIf { it.isNotBlank() },
     )

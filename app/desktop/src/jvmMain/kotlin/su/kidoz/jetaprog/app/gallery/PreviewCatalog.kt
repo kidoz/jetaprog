@@ -29,6 +29,7 @@ import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionTabs
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
+import su.kidoz.jetaprog.app.ui.agent.DesktopAlertCard
 import su.kidoz.jetaprog.app.ui.components.ActivityBadge
 import su.kidoz.jetaprog.app.ui.components.ActivityBar
 import su.kidoz.jetaprog.app.ui.components.ActivityBarItem
@@ -262,6 +263,17 @@ private fun AgentResumeConversationPreview() {
         su.kidoz.jetaprog.app.ui.agent.AgentRestorationNotice(
             su.kidoz.jetaprog.app.ui.agent.SessionRestoration.Pending,
         )
+    }
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun AgentDesktopAlertPreview() {
+    JetaProgTheme {
+        Box(Modifier.width(Dimensions.notificationWidth.dp)) {
+            DesktopAlertCard("Changes ready for review", {}, {})
+        }
     }
 }
 

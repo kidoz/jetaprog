@@ -22,6 +22,18 @@ class AgentPrefsStoreTest {
     }
 
     @Test
+    fun onlyLocalUserPreferencesCanEnableAlerts() =
+        runTest {
+            val file = projectDir.resolve(".jetaprog/agent-prefs.json")
+            file.parentFile.mkdirs()
+            file.writeText("""{"desktopAlerts":true}""")
+            val initial = store.load()
+            assertEquals(false, initial.desktopAlerts)
+            store.save(initial.copy(desktopAlerts = true))
+            assertEquals(true, AgentPrefsStore(JvmFileSystem(), projectDir.path).load().desktopAlerts)
+        }
+
+    @Test
     fun modelIdRoundTrips() =
         runTest {
             store.save(

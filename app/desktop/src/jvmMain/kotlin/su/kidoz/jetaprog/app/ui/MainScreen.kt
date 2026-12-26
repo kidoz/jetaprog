@@ -114,6 +114,7 @@ import su.kidoz.jetaprog.app.python.PythonToolsDialog
 import su.kidoz.jetaprog.app.python.PythonWorkbenchPanel
 import su.kidoz.jetaprog.app.python.pytestTargets
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutLoading
+import su.kidoz.jetaprog.app.ui.agent.AgentDesktopAlerts
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.AgentPerspective
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionPicker
@@ -945,6 +946,10 @@ private fun MainScreenContent(
     // that window when the user opens a session from a toast, and keeps the system informed
     // of what waits while the user is in another program.
     val systemAttention = LocalSystemAttention.current
+    AgentDesktopAlerts(session.agentSessionHost, session.agentAttention, systemAttention) {
+        window.focus()
+        onSelectedActivityItemChange(ActivityBarItem.AGENT)
+    }
     val selectActivityItem by rememberUpdatedState(onSelectedActivityItemChange)
     val agentAttention =
         remember(session, systemAttention) {
