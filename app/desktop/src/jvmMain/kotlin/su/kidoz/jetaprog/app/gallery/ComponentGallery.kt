@@ -35,9 +35,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.SavedLayout
+import su.kidoz.jetaprog.app.SplitTool
+import su.kidoz.jetaprog.app.ToolLeaf
+import su.kidoz.jetaprog.app.ToolPair
+import su.kidoz.jetaprog.app.WorkspaceRecovery
+import su.kidoz.jetaprog.app.WorkspaceSplit
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.agent.AgentSessionStatus
 import su.kidoz.jetaprog.app.agent.WorkspaceChange
+import su.kidoz.jetaprog.app.ui.WorkspaceLayoutDialog
+import su.kidoz.jetaprog.app.ui.WorkspaceSplitLayout
 import su.kidoz.jetaprog.app.ui.agent.ActivityDialog
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutSummary
 import su.kidoz.jetaprog.app.ui.agent.AgentChecksSection
@@ -87,6 +95,7 @@ import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
 import su.kidoz.jetaprog.editor.state.WorkspaceDiagnostic
 import su.kidoz.jetaprog.editor.syntax.Diagnostic
+import su.kidoz.jetaprog.project.state.PanelLayout
 
 /** A named color for the palette swatch grid. */
 private data class Swatch(
@@ -229,6 +238,10 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
                         ),
                 )
             }
+        }
+
+        GallerySection("Workspace · Split panes") {
+            WorkspaceSplitSpecimen()
         }
 
         GallerySection("Agent · Session tabs") {
@@ -747,6 +760,45 @@ internal fun BreakpointMarkerSample() {
                 BreakpointMarker(mark, conditional = mark == BreakpointMark.VERIFIED)
                 Text(if (mark == BreakpointMark.VERIFIED) "Verified with condition" else mark.label)
             }
+        }
+    }
+}
+
+/** Interactive split and presets without opening a project or starting a tool. */
+@Composable
+internal fun WorkspaceSplitSpecimen() {
+    var state by remember {
+        val group = ToolPair(ToolLeaf(SplitTool.BROWSER), ToolLeaf(SplitTool.DIFF), below = true)
+        mutableStateOf(WorkspaceRecovery(split = WorkspaceSplit().withPanes(group)))
+    }
+    var dialog by remember { mutableStateOf(false) }
+    val colors = LocalIntelliJColors.current
+    Box(Modifier.fillMaxWidth().height(Dimensions.popupSearchHeight.dp)) {
+        WorkspaceSplitLayout(
+            state.split,
+            Modifier.fillMaxSize(),
+            change = { state = state.copy(split = it) },
+            configure = { dialog = true },
+            secondary = { Text(it.label, color = colors.textPrimary) },
+        ) {
+            Text("Editor", color = colors.textPrimary)
+            IntelliJButton("Workspace Layouts…", onClick = { dialog = true })
+        }
+        if (dialog) {
+            WorkspaceLayoutDialog(
+                state,
+                apply = {
+                    state = state.copy(split = it)
+                    dialog = false
+                },
+                save = { state = state.saveLayout(SavedLayout(it, state.split, PanelLayout(), true)) },
+                restore = {
+                    state = state.copy(split = it.split)
+                    dialog = false
+                },
+                remove = { state = state.copy(layouts = state.layouts - it) },
+                dismiss = { dialog = false },
+            )
         }
     }
 }

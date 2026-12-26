@@ -443,3 +443,10 @@ private fun ProjectOpeningPreview() {
 private fun BreakpointMarkerPreview() {
     JetaProgTheme { BreakpointMarkerSample() }
 }
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun WorkspaceSplitPreview() {
+    JetaProgTheme { WorkspaceSplitSpecimen() }
+}

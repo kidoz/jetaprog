@@ -76,6 +76,9 @@ import su.kidoz.jetaprog.app.AppVersion
 import su.kidoz.jetaprog.app.PendingProjectTransition
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.ProjectWindows.ProjectWindow
+import su.kidoz.jetaprog.app.SavedLayout
+import su.kidoz.jetaprog.app.SplitTool
+import su.kidoz.jetaprog.app.WorkspaceSplit
 import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.build.DotNetSelection
@@ -113,6 +116,7 @@ import su.kidoz.jetaprog.app.python.PythonIntent
 import su.kidoz.jetaprog.app.python.PythonToolsDialog
 import su.kidoz.jetaprog.app.python.PythonWorkbenchPanel
 import su.kidoz.jetaprog.app.python.pytestTargets
+import su.kidoz.jetaprog.app.replace
 import su.kidoz.jetaprog.app.ui.agent.AgentActivityCenter
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutLoading
 import su.kidoz.jetaprog.app.ui.agent.AgentDesktopAlerts
@@ -488,7 +492,10 @@ internal fun MainScreen(window: ProjectWindow) {
         var selectedActivityItem by remember(currentSession) {
             mutableStateOf(
                 currentSession.panelLayout.value
-                    .restoredSidebar(),
+                    .restoredSidebar()
+                    ?.takeUnless {
+                        it == ActivityBarItem.AGENT && SplitTool.AGENT in currentSession.recovery.value.split
+                    },
             )
         }
         var compactItem by remember(currentSession, narrow) {
@@ -644,8 +651,20 @@ private fun MainScreenContent(
         val saved =
             session.panelLayout.value
                 .activeBottomPanel
-        mutableStateOf(BottomTab.entries.firstOrNull { it.name == saved })
+        mutableStateOf(
+            BottomTab.entries.firstOrNull {
+                it.name == saved &&
+                    !(it == BottomTab.TERMINAL && SplitTool.TERMINAL in session.recovery.value.split)
+            },
+        )
     }
+    var layoutDialog by remember(session) { mutableStateOf(false) }
+    val split by remember(session) { session.recovery.map { it.split }.distinctUntilChanged() }
+        .collectAsState(session.recovery.value.split)
+    val splitVisibility = remember(session) { SplitVisibility() }
+    val splitAgent = SplitTool.AGENT in split
+    val splitDiff = SplitTool.DIFF in split
+    val splitTerminal = SplitTool.TERMINAL in split
     val editor = session.editorViewModel.state.collectAsState()
     val editorTabs = remember(editor) { derivedStateOf { editor.value.tabs } }
     val workspace by remember(editor) { derivedStateOf { editor.value.workspaceEditor() } }
@@ -760,7 +779,7 @@ private fun MainScreenContent(
     val historyOpen = selectedBottomTab == BottomTab.VCS
     val historyState = rememberSaveableStateHolder()
     var previewRequested by remember(session) { mutableStateOf(false) }
-    val inVcs = changesOpen || historyOpen || previewRequested
+    val inVcs = changesOpen || historyOpen || previewRequested || splitDiff
     var requestedDiff by remember(session) { mutableStateOf<String?>(null) }
     var createdRoot by remember(session) { mutableStateOf<VcsRoot?>(null) }
     LaunchedEffect(session, inVcs, requestedDiff, createdRoot) {
@@ -894,18 +913,26 @@ private fun MainScreenContent(
     val compactTool =
         narrowWorkspace && selectedActivityItem in SIDEBAR_PANEL_ITEMS &&
             !(selectedActivityItem == ActivityBarItem.AGENT && !mainDocked)
-    val previewOpen = previewRequested && (gitState.selected != null || gitState.selectedCommitFile != null)
+    LaunchedEffect(session, splitAgent, selectedActivityItem) {
+        if (splitAgent && selectedActivityItem == ActivityBarItem.AGENT &&
+            SplitTool.AGENT in session.recovery.value.split
+        ) {
+            changeActivity(null)
+        }
+    }
+    val previewOpen =
+        !splitDiff && previewRequested && (gitState.selected != null || gitState.selectedCommitFile != null)
     val diffEditor =
         rememberDiffEditor(
             vcs.root.path,
             vcs.model,
-            gitState.selected.takeIf { previewOpen },
+            gitState.selected.takeIf { previewOpen || splitDiff },
             app.fileSystem,
             session.editorViewModel,
             rememberCoroutineScope(),
         )
     val showingEditor =
-        !previewOpen && !compactTool &&
+        !previewOpen && !compactTool && !(splitVisibility.single && splitVisibility.showTool) &&
             !(selectedActivityItem == ActivityBarItem.AGENT && !mainDocked)
 
     val lineCache = remember(showingEditor, workspace.activeDocumentUri) { EditorLineIndexCache() }
@@ -923,7 +950,12 @@ private fun MainScreenContent(
         val target = if (item == null && selectedActivityItem == ActivityBarItem.DEBUG) beforeDebug else item
         if (target == null && workspace.activeTabUri != null) editorFocusRequest++
         if (panelOnly) closeBottomPanel()
-        changeActivity(target)
+        if (target == ActivityBarItem.AGENT && splitAgent) {
+            splitVisibility.reveal(SplitTool.AGENT)
+            if (compactTool) changeActivity(null)
+        } else {
+            changeActivity(target)
+        }
     }
 
     LaunchedEffect(session) {
@@ -966,7 +998,12 @@ private fun MainScreenContent(
     var showingActivity by remember(session) { mutableStateOf(false) }
     var findingSession by remember(session) { mutableStateOf(false) }
     val agentUnseen by agentAttention.unseen.collectAsState()
-    val agentWindowShown = !panelOnly && selectedActivityItem == ActivityBarItem.AGENT
+    val agentWindowShown =
+        !panelOnly &&
+            (
+                selectedActivityItem == ActivityBarItem.AGENT ||
+                    (splitAgent && !compactTool && SplitTool.AGENT in splitVisibility.visible)
+            )
     // A session owns one checkout for its lifetime. Reading the path does not require the transcript.
     val activeAgentPath = agentViewModel.state.value.workspacePath
     LaunchedEffect(agentAttention, agentWindowShown, activeAgentPath) {
@@ -1038,7 +1075,13 @@ private fun MainScreenContent(
     val openTerminalTab: () -> Unit = {
         terminalFocusRequest++
         session.terminalViewModel.dispatch(TerminalIntent.EnsureTerminal)
-        selectedBottomTab = BottomTab.TERMINAL
+        if (splitTerminal) {
+            splitVisibility.reveal(SplitTool.TERMINAL)
+            if (compactTool) changeActivity(null)
+            closeBottomPanel()
+        } else {
+            selectedBottomTab = BottomTab.TERMINAL
+        }
     }
     val openBuildTab: () -> Unit = {
         selectedBottomTab = BottomTab.BUILD
@@ -1137,6 +1180,7 @@ private fun MainScreenContent(
 
     // Keep the bottom pane open whenever there is room for the editor above it.
     val revealEditor: () -> Unit = {
+        if (splitVisibility.single) splitVisibility.showTool = false
         previewRequested = false
         if (panelOnly) closeBottomPanel()
         if (narrowWorkspace) {
@@ -1148,8 +1192,13 @@ private fun MainScreenContent(
     val currentRevealEditor by rememberUpdatedState(revealEditor)
 
     val previewFile: () -> Unit = {
-        revealEditor()
-        previewRequested = true
+        if (splitDiff) {
+            splitVisibility.reveal(SplitTool.DIFF)
+            if (compactTool) changeActivity(null)
+        } else {
+            revealEditor()
+        }
+        previewRequested = !splitDiff
     }
     val openReviewFile: (String) -> Unit = { relativePath ->
         val fullPath = "${vcs.root.path}/$relativePath"
@@ -1467,6 +1516,13 @@ private fun MainScreenContent(
             }
         }
     }
+    val changeSplit: (WorkspaceSplit) -> Unit = { next ->
+        if (SplitTool.AGENT in next && selectedActivityItem == ActivityBarItem.AGENT) changeActivity(null)
+        if (SplitTool.TERMINAL in next && selectedBottomTab == BottomTab.TERMINAL) closeBottomPanel()
+        if (SplitTool.DIFF in next || splitDiff) previewRequested = false
+        if (next.tool != null && compactTool) changeActivity(null)
+        session.recovery.update { it.copy(split = next) }
+    }
     val performIdeAction: (String) -> Unit = { action ->
         when (action) {
             NavigationActions.GOTO_SUPER,
@@ -1540,6 +1596,10 @@ private fun MainScreenContent(
 
             AgentActions.PREVIOUS_SESSION -> {
                 cycleAgentSession(false)
+            }
+
+            ToolWindowActions.LAYOUTS -> {
+                layoutDialog = true
             }
 
             AgentActions.ACTIVITY -> {
@@ -1647,6 +1707,7 @@ private fun MainScreenContent(
                 },
                 onSettings = openSettings,
                 onCycleAgentSession = cycleAgentSession,
+                onLayouts = { layoutDialog = true },
                 onAgentActivity = { showingActivity = true },
                 onFindAgentSession = { findingSession = true },
                 onRevealUnseenAgentSession = agentAttention::revealFirstUnseen,
@@ -2177,7 +2238,65 @@ private fun MainScreenContent(
 
                     if (compactTool) return@main
                     // The undocked Agent occupies the editor area.
-                    Column(modifier = Modifier.weight(1f)) {
+                    WorkspaceSplitLayout(
+                        split,
+                        Modifier.weight(1f),
+                        changeSplit,
+                        configure = { layoutDialog = true },
+                        visibility = splitVisibility,
+                        secondary = { tool ->
+                            when (tool) {
+                                SplitTool.AGENT -> {
+                                    key(agentViewModel) {
+                                        AgentToolWindow(
+                                            viewModel = agentViewModel,
+                                            modifier = Modifier.fillMaxSize(),
+                                            checkoutLabel = checkoutLabel,
+                                            onSwitchCheckout = onSwitchCheckout,
+                                            layoutDocked = true,
+                                            mirrorLayout = { intent ->
+                                                mirrorLayout?.invoke(intent)
+                                                if (intent == AgentIntent.ExpandToPerspective) {
+                                                    changeSplit(
+                                                        split.withPanes(split.panes?.replace(SplitTool.AGENT, null)),
+                                                    )
+                                                    changeActivity(ActivityBarItem.AGENT)
+                                                }
+                                            },
+                                            workspaceSwitcher = workspaceSwitcher,
+                                            workspaceSwitcherActions = workspaceSwitcherActions,
+                                        )
+                                    }
+                                }
+
+                                SplitTool.TERMINAL -> {
+                                    WorkspaceTerminalPanel(
+                                        model = session.terminalViewModel,
+                                        onShellFocus = { session.editorViewModel.requestAutoSave() },
+                                        focusRequest = terminalFocusRequest,
+                                        projectPath = currentProjectPath,
+                                        onOpenFile = { path, position ->
+                                            session.editorViewModel.dispatch(terminalFileIntent(path, position))
+                                        },
+                                        onSettings = { app.settingsViewModel.dispatch(SettingsIntent.ShowTerminal) },
+                                    )
+                                }
+
+                                SplitTool.BROWSER -> {
+                                    WorkspaceBrowser(viewports.browser)
+                                }
+
+                                SplitTool.DIFF -> {
+                                    WorkspaceDiffPane(
+                                        session.recovery,
+                                        vcs,
+                                        diffEditor,
+                                        openReviewFile,
+                                    )
+                                }
+                            }
+                        },
+                    ) {
                         if (agentInPerspective) {
                             if (restoringCheckouts) {
                                 AgentCheckoutLoading(Modifier.fillMaxSize())
@@ -2732,7 +2851,10 @@ private fun MainScreenContent(
                     BottomPanel(
                         modifier = if (panelOnly) Modifier.weight(1f) else Modifier,
                         selectedTab = tab,
-                        initialHeight = session.panelLayout.value.bottomPanelHeight,
+                        initialHeight =
+                            session.panelLayout
+                                .collectAsState()
+                                .value.bottomPanelHeight,
                         reserveForAgent = agentWindowShown,
                         onHeightChange = { height ->
                             session.panelLayout.update { it.copy(bottomPanelHeight = height) }
@@ -3223,6 +3345,43 @@ private fun MainScreenContent(
             )
         }
 
+        if (layoutDialog) {
+            val recovery by session.recovery.collectAsState()
+            WorkspaceLayoutDialog(
+                recovery,
+                apply = { next ->
+                    splitVisibility.showTool = true
+                    changeSplit(next)
+                    layoutDialog = false
+                },
+                save = { name ->
+                    val saved = SavedLayout(name, split, session.panelLayout.value, mainDocked)
+                    session.recovery.update { it.saveLayout(saved) }
+                },
+                restore = { saved ->
+                    splitVisibility.showTool = true
+                    val panels = saved.panels
+                    session.panelLayout.value = panels
+                    val item = panels.restoredSidebar()
+                    val duplicate = SplitTool.AGENT in saved.split && item == ActivityBarItem.AGENT
+                    changeActivity(item.takeUnless { duplicate })
+                    selectedBottomTab =
+                        BottomTab.entries.firstOrNull {
+                            it.name == panels.activeBottomPanel &&
+                                !(it == BottomTab.TERMINAL && SplitTool.TERMINAL in saved.split)
+                        }
+                    val dock = if (saved.docked) AgentIntent.DockToToolWindow else AgentIntent.ExpandToPerspective
+                    agentViewModel.dispatch(dock)
+                    mirrorLayout?.invoke(dock)
+                    session.recovery.update { it.copy(split = saved.split) }
+                    previewRequested = false
+                    layoutDialog = false
+                },
+                remove = { saved -> session.recovery.update { it.copy(layouts = it.layouts - saved) } },
+                dismiss = { layoutDialog = false },
+            )
+        }
+
         if (showingActivity) {
             AgentActivityCenter(
                 session.agentSessionHost,
@@ -3706,6 +3865,7 @@ private fun IntelliJMenuBar(
     onCloseProject: () -> Unit,
     onSettings: () -> Unit,
     onCycleAgentSession: (Boolean) -> Unit,
+    onLayouts: () -> Unit,
     onAgentActivity: () -> Unit,
     onFindAgentSession: () -> Unit,
     onRevealUnseenAgentSession: () -> Unit,
@@ -3829,6 +3989,11 @@ private fun IntelliJMenuBar(
                     ) {
                         onCycleAgentSession(false)
                     },
+                    MenuEntry(
+                        "Workspace Layouts…",
+                        keymapShortcut(ToolWindowActions.LAYOUTS),
+                        onClick = onLayouts,
+                    ),
                     MenuEntry(
                         "Agent Activity Center",
                         keymapShortcut(AgentActions.ACTIVITY),

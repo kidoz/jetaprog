@@ -14,7 +14,41 @@ import su.kidoz.jetaprog.app.terminal.PersistentShell
 import su.kidoz.jetaprog.app.terminal.localPath
 import su.kidoz.jetaprog.app.viewmodel.TerminalState
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.project.state.PanelLayout
 import java.io.File
+
+internal enum class SplitTool(
+    val label: String,
+) {
+    AGENT("Agent"),
+    TERMINAL("Terminal"),
+    DIFF("Diff"),
+    BROWSER("Browser"),
+}
+
+@Serializable
+internal data class WorkspaceSplit(
+    val tool: SplitTool? = null,
+    val below: Boolean = false,
+    val percent: Int = 50,
+    val group: ToolPair? = null,
+) {
+    // Older layouts carry just the first tool. Keep that representation for single tools.
+    val panes: ToolPane? get() = group ?: tool?.let(::ToolLeaf)
+
+    operator fun contains(item: SplitTool): Boolean = item in panes?.tools.orEmpty()
+
+    fun withPanes(panes: ToolPane?): WorkspaceSplit =
+        copy(tool = panes?.tools?.firstOrNull(), group = panes as? ToolPair)
+}
+
+@Serializable
+internal data class SavedLayout(
+    val name: String,
+    val split: WorkspaceSplit,
+    val panels: PanelLayout,
+    val docked: Boolean,
+)
 
 @Serializable
 internal data class TerminalLocation(
@@ -31,8 +65,16 @@ internal data class TerminalLocations(
 
 @Serializable
 internal data class WorkspaceRecovery(
+    val split: WorkspaceSplit = WorkspaceSplit(),
+    val layouts: List<SavedLayout> = emptyList(),
     val terminals: TerminalLocations = TerminalLocations(),
-)
+    val diffRoot: String? = null,
+    val diffPath: String? = null,
+    val diffStaged: Boolean = false,
+) {
+    fun saveLayout(layout: SavedLayout): WorkspaceRecovery =
+        copy(layouts = layouts.filterNot { it.name.equals(layout.name, true) } + layout)
+}
 
 /** A terminal snapshot is a list of places, never a sequence of instructions or captured output. */
 internal fun TerminalState.locations(): TerminalLocations =

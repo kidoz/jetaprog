@@ -714,6 +714,9 @@ are willing to run.
 - Passwords are supplied separately and are not persisted in connection profiles
 
 ### Workspace persistence
+- [Workspace layouts](../how-to/workspace-layouts.md) save nested Agent, Terminal,
+  Diff and Browser panes, their sizes and docking. Drag pane handles to swap tools.
+  Drag tabs within the editor or terminal to reorder them
 - Ordinary terminal tabs remember local directories and custom labels. Choose
   [Persistent shell](../how-to/workspace-layouts.md#keep-a-shell-running-across-ide-restarts)
   to reconnect to a GNU Screen session after closing the IDE. Browser history stays in memory

@@ -140,7 +140,7 @@ public fun BottomPanel(
     reserveForAgent: Boolean = false,
     content: @Composable (BottomTab) -> Unit,
 ) {
-    var preferredHeight by remember { mutableStateOf(initialHeight?.dp) }
+    var preferredHeight by remember(initialHeight) { mutableStateOf(initialHeight?.dp) }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         // The shell grants the panel a fixed slot between the menu and status bar in short windows.

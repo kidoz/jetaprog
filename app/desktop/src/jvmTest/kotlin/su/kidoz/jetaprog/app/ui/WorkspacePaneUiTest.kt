@@ -1,11 +1,24 @@
 package su.kidoz.jetaprog.app.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import su.kidoz.jetaprog.app.SplitTool
+import su.kidoz.jetaprog.app.WorkspaceSplit
 import su.kidoz.jetaprog.app.ui.components.IntelliJEditorTabs
 import su.kidoz.jetaprog.app.ui.panels.TerminalPanel
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
@@ -16,6 +29,7 @@ import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.state.EditorTab
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class WorkspacePaneUiTest {
@@ -28,6 +42,39 @@ class WorkspacePaneUiTest {
             release()
         }
     }
+
+    @Test
+    fun nestResizeAndExchangeToolsAcrossBranches() =
+        runDesktopComposeUiTest(1440, 960) {
+            val state = mutableStateOf(WorkspaceSplit(SplitTool.AGENT))
+            setContent {
+                JetaProgTheme {
+                    WorkspaceSplitLayout(
+                        state.value,
+                        Modifier.fillMaxSize(),
+                        { state.value = it },
+                        {},
+                        { Text("${it.label} content") },
+                    ) { Text("Editor") }
+                }
+            }
+            onNodeWithContentDescription("Split Agent pane").performClick()
+            onNodeWithText("Open Terminal below").performClick()
+            val handle = onNodeWithContentDescription("Resize Agent and Terminal")
+            handle.performSemanticsAction(SemanticsActions.RequestFocus)
+            handle.performKeyInput { pressKey(Key.DirectionUp) }
+            assertTrue(checkNotNull(state.value.group).percent > 50)
+            onNodeWithContentDescription("Split Terminal pane").performClick()
+            onNodeWithText("Open Diff on right").performClick()
+            onNodeWithContentDescription("Move Agent pane").dragOnto(onNodeWithText("Diff content"))
+            assertEquals(listOf(SplitTool.DIFF, SplitTool.TERMINAL, SplitTool.AGENT), state.value.group?.tools)
+            onNodeWithContentDescription("Move Diff pane").dragOnto(onNodeWithText("Agent content"))
+            assertEquals(listOf(SplitTool.AGENT, SplitTool.TERMINAL, SplitTool.DIFF), state.value.group?.tools)
+            onNodeWithContentDescription("Close Terminal pane").performClick()
+            assertEquals(listOf(SplitTool.AGENT, SplitTool.DIFF), state.value.group?.tools)
+            onNodeWithContentDescription("Close Agent pane").performClick()
+            assertEquals(WorkspaceSplit(SplitTool.DIFF), state.value)
+        }
 
     @Test
     fun dragFileAndTerminalTabsByIdentity() =

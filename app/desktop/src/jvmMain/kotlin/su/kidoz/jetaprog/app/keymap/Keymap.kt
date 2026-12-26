@@ -298,6 +298,9 @@ public object AgentActions {
  * the View menu item does.
  */
 public object ToolWindowActions {
+    /** Open project-specific split tools and named workspace layouts. */
+    public const val LAYOUTS: String = "workspace.layouts"
+
     /** The Project tool window. */
     public const val PROJECT: String = "toolWindow.project"
 
@@ -384,6 +387,7 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         VcsActions.COMMIT to "Commit…",
         VcsActions.PUSH to "Push",
         VcsActions.UPDATE to "Update Project",
+        ToolWindowActions.LAYOUTS to "Workspace Layouts",
         ToolWindowActions.PROJECT to "Project Tool Window",
         ToolWindowActions.FIND_IN_FILES to "Find in Files Tool Window",
         ToolWindowActions.DEBUG to "Debug tools",
@@ -463,6 +467,7 @@ public object DefaultKeymap {
             VcsActions.PUSH to KeyboardShortcut(Key.K, ctrl = true, shift = true),
             VcsActions.UPDATE to KeyboardShortcut(Key.T, ctrl = true),
             // Terminal: IntelliJ's own chord, since Ctrl/Cmd+F12 is File Structure
+            ToolWindowActions.LAYOUTS to KeyboardShortcut(Key.J, ctrl = true, alt = true),
             ToolWindowActions.TERMINAL to KeyboardShortcut(Key.F12, alt = true),
             // Agent sessions: the chords IDEs use to cycle tabs
             AgentActions.NEXT_SESSION to KeyboardShortcut(Key.Tab, ctrl = true),
@@ -585,6 +590,7 @@ public class IdeActions(
                 VcsActions.COMMIT,
                 VcsActions.PUSH,
                 VcsActions.UPDATE,
+                ToolWindowActions.LAYOUTS,
                 ToolWindowActions.PROJECT,
                 ToolWindowActions.FIND_IN_FILES,
                 ToolWindowActions.DEBUG,

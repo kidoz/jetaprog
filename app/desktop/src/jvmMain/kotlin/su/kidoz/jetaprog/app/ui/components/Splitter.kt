@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -150,6 +151,7 @@ internal fun Modifier.workspaceResize(
     sidebar: Boolean,
     onDelta: (Dp) -> Unit,
     onReset: () -> Unit,
+    description: String? = null,
 ): Modifier {
     val interactions = remember { MutableInteractionSource() }
     val hovered by interactions.collectIsHoveredAsState()
@@ -165,7 +167,7 @@ internal fun Modifier.workspaceResize(
     return this
         .then(highlight)
         .semantics {
-            contentDescription = if (sidebar) "Resize sidebar" else "Resize bottom panel"
+            contentDescription = description ?: if (sidebar) "Resize sidebar" else "Resize bottom panel"
             onClick(label = "Reset size") {
                 reset()
                 true
@@ -214,6 +216,14 @@ internal fun ResizableSidebar(
     val minWidth = Dimensions.toolWindowMinWidth.dp
     // Keep fractional movements even when several events arrive in one frame.
     var preferred by remember(panelLayout, narrowWorkspace) { mutableStateOf(panelLayout.value.projectPanelWidth.dp) }
+    // A preset may resize an already visible sidebar. Ignore echoes of our own rounded drag events.
+    LaunchedEffect(panelLayout, narrowWorkspace) {
+        if (!narrowWorkspace) {
+            panelLayout.collect { saved ->
+                if (preferred.value.roundToInt() != saved.projectPanelWidth) preferred = saved.projectPanelWidth.dp
+            }
+        }
+    }
     val setWidth: (Dp) -> Unit = { width ->
         preferred = width
         if (!narrowWorkspace) {

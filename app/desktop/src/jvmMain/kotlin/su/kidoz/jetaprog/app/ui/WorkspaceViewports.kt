@@ -36,6 +36,7 @@ internal class WorkspaceViewports {
         var offset = 0
     }
 
+    val browser = BrowserHistory()
     val editors = mutableMapOf<DocumentUri, Editor>()
     val images = mutableMapOf<DocumentUri, ImageViewport>()
     var lastCaretSync: Long? = null

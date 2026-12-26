@@ -107,6 +107,9 @@ class ResponsiveLayoutUiTest {
             }
             assertWidth(PanelLayout().projectPanelWidth)
             assertEquals(PanelLayout().projectPanelWidth, layout.value.projectPanelWidth)
+            // Restoring a saved layout while the same sidebar stays open.
+            runOnIdle { layout.value = PanelLayout(projectPanelWidth = 360) }
+            assertWidth(360)
         }
 
     @Test
