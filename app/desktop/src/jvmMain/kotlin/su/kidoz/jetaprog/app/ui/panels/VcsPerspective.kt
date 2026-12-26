@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -49,6 +50,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,8 +66,10 @@ import su.kidoz.jetaprog.app.ui.editor.DiskComparisonScroll
 import su.kidoz.jetaprog.app.ui.rememberWorkspaceViewports
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
+import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.app.ui.theme.ligatureFeatures
 import su.kidoz.jetaprog.app.viewmodel.GitViewModel
 import su.kidoz.jetaprog.app.viewmodel.VcsReviewModel
 import su.kidoz.jetaprog.editor.syntax.highlighting.DarkSyntaxTheme
@@ -240,19 +244,21 @@ public fun VcsMainArea(
                 ImageDiff(image, state.imageRevision, unified)
                 return@Box
             }
-            DiffBody(
-                editing = editing,
-                review = review,
-                target = target,
-                cleanTree = state.staged.isEmpty() && state.unstaged.isEmpty(),
-                isDiffLoading = state.isDiffLoading || prepared == null,
-                isDiffLoaded = state.isDiffLoaded && prepared != null,
-                rawDiff = state.diff,
-                extension = extension,
-                viewMode = viewMode,
-                singlePaneNewFile = singlePaneNewFile,
-                listState = listState,
-            )
+            ProvideTextStyle(TextStyle(fontFeatureSettings = LocalAppearance.current.ligatureFeatures)) {
+                DiffBody(
+                    editing = editing,
+                    review = review,
+                    target = target,
+                    cleanTree = state.staged.isEmpty() && state.unstaged.isEmpty(),
+                    isDiffLoading = state.isDiffLoading || prepared == null,
+                    isDiffLoaded = state.isDiffLoaded && prepared != null,
+                    rawDiff = state.diff,
+                    extension = extension,
+                    viewMode = viewMode,
+                    singlePaneNewFile = singlePaneNewFile,
+                    listState = listState,
+                )
+            }
         }
     }
 }

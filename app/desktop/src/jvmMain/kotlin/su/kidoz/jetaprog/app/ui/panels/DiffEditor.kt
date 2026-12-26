@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -296,6 +297,7 @@ internal fun DiffLineField(
                     TextStyle(
                         color = palette.textPrimary,
                         fontFamily = JetaProgFonts.codeFont,
+                        fontFeatureSettings = LocalTextStyle.current.fontFeatureSettings,
                         fontSize = 14.sp,
                     ),
                 cursorBrush = SolidColor(palette.accent),

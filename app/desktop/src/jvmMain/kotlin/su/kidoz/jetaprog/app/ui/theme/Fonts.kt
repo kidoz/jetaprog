@@ -95,6 +95,10 @@ public fun codeFont(): FontFamily = JetaProgFonts.codeFont
 
 internal val LocalAppearance = compositionLocalOf { AppearanceSettings.DEFAULT }
 
+// Skiko parses bare four-character tags. Quoted CSS tags are silently ignored.
+internal val AppearanceSettings.ligatureFeatures: String
+    get() = if (fontLigatures) "liga 1, calt 1" else "liga 0, calt 0"
+
 internal val editorFontNames by lazy {
     val installed = GraphicsEnvironment.getLocalGraphicsEnvironment().availableFontFamilyNames.toSet()
     JetaProgFonts.editorFamilies.keys.toList() +
@@ -116,8 +120,7 @@ internal fun editorTextStyle(settings: AppearanceSettings = LocalAppearance.curr
                 ?: if (name in editorFontNames) FontFamily(name) else JetaProgFonts.codeFont
         TextStyle(
             fontFamily = family,
-            // Skiko parses bare four-character tags. Quoted CSS tags are silently ignored.
-            fontFeatureSettings = if (settings.fontLigatures) "liga 1, calt 1" else "liga 0, calt 0",
+            fontFeatureSettings = settings.ligatureFeatures,
             fontSize = size.sp,
             lineHeight = with(density) { height.roundToPx().toSp() },
             // Gutter, text, caret and overlays use the same untrimmed first and last row.
