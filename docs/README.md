@@ -17,7 +17,7 @@ editing a small Kotlin file and checking the saved result.
 - [Split the workspace and save layouts](how-to/workspace-layouts.md)
 - [Jump between projects, sessions and tools](how-to/jump-to-workspace.md)
 - [Open a remote workspace over SSH](how-to/remote-workspaces.md)
-- [Run SQL and compare results](how-to/database-console.md)
+- [Run database commands and compare results](how-to/database-console.md)
 - [View images in editor tabs](how-to/view-images.md)
 - [Save scratches, notes and snippets](how-to/scratches-notes-snippets.md)
 - [Build, test and debug Rust with Cargo](how-to/rust-cargo.md)

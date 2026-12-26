@@ -14,7 +14,7 @@ internal class DatabaseProfileStoreTest {
             val directory = Files.createTempDirectory("jetaprog-database-profiles").toFile()
             val file = directory.resolve("database-connections.json")
             val store = JvmDatabaseProfileStore(file)
-            val expected = listOf(profile(DatabaseDialect.POSTGRESQL))
+            val expected = DatabaseDialect.entries.map { DatabaseConnectionProfile.create(it) }
 
             assertTrue(store.save(expected).isSuccess)
             assertEquals(expected, store.load().getOrThrow())

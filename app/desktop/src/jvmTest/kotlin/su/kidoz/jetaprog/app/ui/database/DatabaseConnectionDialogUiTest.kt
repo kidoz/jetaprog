@@ -23,6 +23,79 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 class DatabaseConnectionDialogUiTest {
     @Test
+    fun starRocksCanOverrideACachedPasswordForTestAndSave() =
+        runComposeUiTest {
+            val initial = DatabaseConnectionProfile.create(DatabaseDialect.STARROCKS).copy(username = "root")
+            var testEmpty = false
+            var saveEmpty = false
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    DatabaseConnectionDialog(
+                        initialProfile = initial,
+                        isNew = false,
+                        hasStoredCredential = true,
+                        testState = ConnectionTestState.Idle,
+                        onTestConnection = { _, credential, empty -> testEmpty = credential == null && empty },
+                        onClearTestState = {},
+                        onSave = { _, credential, clear -> saveEmpty = credential == null && clear },
+                        onDismiss = {},
+                    )
+                }
+            }
+            onNodeWithText("Use empty password").performClick()
+            onNodeWithText("Test connection").performClick()
+            onNodeWithText("Save").performClick()
+            runOnIdle {
+                assertEquals(true, testEmpty)
+                assertEquals(true, saveEmpty)
+            }
+        }
+
+    @Test
+    fun nativeProfilesShowTheirOwnFieldsAndDefaults() {
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                var tested: DatabaseConnectionProfile? = null
+                val initial = DatabaseConnectionProfile.create()
+                setContent {
+                    JetaProgTheme(darkTheme = dark) {
+                        DatabaseConnectionDialog(
+                            initialProfile = initial,
+                            isNew = true,
+                            hasStoredCredential = false,
+                            testState = ConnectionTestState.Idle,
+                            onTestConnection = { profile, _, _ -> tested = profile },
+                            onClearTestState = {},
+                            onSave = { _, _, _ -> },
+                            onDismiss = {},
+                        )
+                    }
+                }
+                onNodeWithContentDescription("Database engine, PostgreSQL, collapsed").performClick()
+                onNodeWithText("MongoDB").performClick()
+                onNodeWithContentDescription("Port").assertTextContains("27017")
+                onNodeWithContentDescription("Authentication database").assertTextContains("admin")
+                onNode(isRoot() and hasAnyDescendant(hasText("New database connection")))
+                    .saveUiArtifacts("database-mongo-${if (dark) "dark" else "light"}")
+                onNodeWithText("Test connection").performClick()
+                runOnIdle { assertEquals(DatabaseDialect.MONGODB, tested?.dialect) }
+                onNodeWithContentDescription("Database engine, MongoDB, collapsed").performClick()
+                onNodeWithText("Redis").performClick()
+                onNodeWithContentDescription("Port").assertTextContains("6379")
+                onNodeWithContentDescription("Database index").assertTextContains("0")
+                onNodeWithContentDescription("Authentication database").assertDoesNotExist()
+                onNodeWithText("Test connection").performClick()
+                runOnIdle {
+                    assertEquals(DatabaseDialect.REDIS, tested?.dialect)
+                    assertEquals(true, tested?.readOnly)
+                }
+                onNode(isRoot() and hasAnyDescendant(hasText("New database connection")))
+                    .saveUiArtifacts("database-redis-${if (dark) "dark" else "light"}")
+            }
+        }
+    }
+
+    @Test
     fun engineMenuChangesDefaultsAndPreservesCustomFields() {
         for (dark in listOf(true, false)) {
             runComposeUiTest {

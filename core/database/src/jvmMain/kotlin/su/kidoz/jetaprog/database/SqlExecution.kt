@@ -15,6 +15,7 @@ public data class SqlParameters(
             sql: String,
             dialect: DatabaseDialect,
         ): SqlParameters {
+            if (!dialect.isSql) return SqlParameters(sql, emptyList())
             val mask = SqlStatementExtractor.executableText(sql, dialect)
             val names = mutableListOf<String>()
             var from = 0

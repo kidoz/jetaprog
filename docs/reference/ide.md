@@ -742,6 +742,8 @@ are willing to run.
 ### Database tools
 - PostgreSQL and StarRocks connection profiles, schema browsing, SQL execution,
   cancellation, and query results
+- [MongoDB and Redis](../how-to/database-console.md#browse-mongodb-and-redis)
+  connection profiles, collection and key previews, and native command consoles
 - Passwords are supplied separately and are not persisted in connection profiles
 
 ### Workspace persistence

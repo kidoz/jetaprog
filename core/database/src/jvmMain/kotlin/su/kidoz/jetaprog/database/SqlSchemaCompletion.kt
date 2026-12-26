@@ -20,6 +20,7 @@ public object SqlSchemaCompletion {
         dialect: DatabaseDialect,
         schemas: List<DatabaseSchema>,
     ): List<CompletionItem> {
+        if (!dialect.isSql) return emptyList()
         val clamped = caretOffset.coerceIn(0, sql.length)
         val beforeCaret = sql.substring(0, clamped)
         val qualifierChain = extractQualifierChain(beforeCaret)
@@ -245,6 +246,7 @@ public object SqlSchemaCompletion {
                 when (dialect) {
                     DatabaseDialect.POSTGRESQL -> POSTGRES_KEYWORDS
                     DatabaseDialect.STARROCKS -> STARROCKS_KEYWORDS
+                    else -> return
                 }
         keywords.forEach { kw ->
             out.putIfAbsent(

@@ -181,6 +181,10 @@ public data class DatabaseState(
     public val panelProfile: DatabaseConnectionProfile?
         get() = if (panelProfileId == null) selectedProfile else profiles.firstOrNull { it.id == panelProfileId }
 
+    /** Preserve any edited or executed query when the explorer selection changes. */
+    internal fun withStarter(): DatabaseState =
+        if (panelProfileId == null) copy(query = selectedProfile?.dialect.starter()) else this
+
     /** Currently selected connection profile. */
     public val selectedProfile: DatabaseConnectionProfile?
         get() = profiles.firstOrNull { it.id == selectedProfileId }
@@ -582,7 +586,7 @@ public class DatabaseViewModel(
                         isLoadingProfiles = false,
                         error = null,
                         isAuthError = false,
-                    )
+                    ).withStarter()
                 }
             }.onFailure(::fail)
     }
@@ -595,7 +599,7 @@ public class DatabaseViewModel(
                 error = null,
                 isAuthError = false,
                 pendingPasswordPrompt = null,
-            )
+            ).withStarter()
         }
     }
 
@@ -638,7 +642,7 @@ public class DatabaseViewModel(
                         dialogTestState = ConnectionTestState.Idle,
                         error = null,
                         isAuthError = false,
-                    )
+                    ).withStarter()
                 }
             }.onFailure(::fail)
     }
@@ -665,7 +669,7 @@ public class DatabaseViewModel(
                         pendingPasswordPrompt = pendingPasswordPrompt?.takeUnless { it.profileId == profileId },
                         error = null,
                         isAuthError = false,
-                    )
+                    ).withStarter()
                 }
             }.onFailure(::fail)
     }
@@ -815,11 +819,13 @@ public class DatabaseViewModel(
     private suspend fun handleSql(intent: SqlIntent) {
         when (intent) {
             is SqlIntent.BindPanel -> {
-                if (currentState.profiles.any {
-                        it.id == intent.id
-                    }
-                ) {
-                    updateState { copy(panelProfileId = intent.id, panelSchema = null) }
+                val target = currentState.profiles.firstOrNull { it.id == intent.id } ?: return
+                updateState {
+                    copy(
+                        query = if (panelProfileId == null) target.dialect.starter() else query,
+                        panelProfileId = intent.id,
+                        panelSchema = null,
+                    )
                 }
             }
 
@@ -889,10 +895,14 @@ public class DatabaseViewModel(
         ambiguous: Boolean,
     ) {
         if (currentState.isBusy) return
+        if (review.explain && !review.profile.dialect.isSql) {
+            emitEffect(DatabaseEffect.ShowMessage("Explain requires a SQL connection."))
+            return
+        }
         val choice = review.choices.singleOrNull()
         when {
             review.choices.isEmpty() -> {
-                emitEffect(DatabaseEffect.ShowMessage("Choose a SQL statement first."))
+                emitEffect(DatabaseEffect.ShowMessage("Choose a statement first."))
             }
 
             ambiguous || choice == null || choice.needsReview(review.profile, review.explain) -> {
@@ -995,7 +1005,7 @@ public class DatabaseViewModel(
                 selectedProfileId = profileId,
                 error = null,
                 isAuthError = false,
-            )
+            ).withStarter()
         }
     }
 
@@ -1011,7 +1021,13 @@ public class DatabaseViewModel(
         }
         consoleSequence += 1
         val uri = "$SQL_CONSOLE_URI_PREFIX${profile.id}/$consoleSequence"
-        val ext = if (profile.dialect == DatabaseDialect.STARROCKS) "starrocks.sql" else "pgsql"
+        val ext =
+            when (profile.dialect) {
+                DatabaseDialect.POSTGRESQL -> "pgsql"
+                DatabaseDialect.STARROCKS -> "starrocks.sql"
+                DatabaseDialect.MONGODB -> "mongo.json"
+                DatabaseDialect.REDIS -> "redis"
+            }
         val title = "${profile.name} #$consoleSequence.$ext"
         val starterContent = initialSql ?: defaultConsoleTemplate(profile)
         updateState {
@@ -1021,7 +1037,7 @@ public class DatabaseViewModel(
                 documentSchemas = if (schema == null) documentSchemas else documentSchemas + (uri to schema),
                 error = null,
                 isAuthError = false,
-            )
+            ).withStarter()
         }
         emitEffect(
             DatabaseEffect.OpenSqlConsole(
@@ -1064,6 +1080,7 @@ public class DatabaseViewModel(
     ) {
         if (currentState.isBusy) return
         val profile = selectedProfileOrFail() ?: return
+        if (!profile.dialect.isSql) return
         val sql = profile.dialect.showDdlQuery(schema, table)
         updateState { copy(query = sql, panelProfileId = profile.id, panelSchema = null) }
         runSqlStatement(profile, sql, recordInHistory = true)
@@ -1264,7 +1281,7 @@ public class DatabaseViewModel(
                     profileName = profile.name,
                     dialect = profile.dialect,
                     action = retryAction,
-                    reason = "Enter the session password for ${profile.username}@${profile.host}.",
+                    reason = "Enter the session password for ${profile.name} at ${profile.host}.",
                 )
             } else {
                 null
@@ -1369,6 +1386,10 @@ public class DatabaseViewModel(
 
         private fun defaultConsoleTemplate(profile: DatabaseConnectionProfile): String =
             when (profile.dialect) {
+                DatabaseDialect.MONGODB, DatabaseDialect.REDIS -> {
+                    profile.dialect.starter()
+                }
+
                 DatabaseDialect.POSTGRESQL -> {
                     "-- ${profile.name} (${profile.targetSummary()})\n" +
                         "-- Run the statement at the caret or the selection.\n\n" +
@@ -1394,6 +1415,9 @@ public class DatabaseViewModel(
                     message.contains("password authentication failed") ||
                     message.contains("no password supplied") ||
                     message.contains("access denied for user") ||
+                    message.contains("noauth ") ||
+                    message.contains("wrongpass ") ||
+                    message.contains("exception authenticating") ||
                     message.contains("authentication failed")
                 ) {
                     return true
@@ -1404,3 +1428,10 @@ public class DatabaseViewModel(
         }
     }
 }
+
+private fun DatabaseDialect?.starter(): String =
+    when (this) {
+        DatabaseDialect.MONGODB -> """{"listCollections": 1}"""
+        DatabaseDialect.REDIS -> "SCAN 0"
+        else -> "SELECT 1;"
+    }

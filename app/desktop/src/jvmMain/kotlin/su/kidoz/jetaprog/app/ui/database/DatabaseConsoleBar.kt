@@ -61,6 +61,8 @@ public fun languageIdForDialect(dialect: DatabaseDialect): LanguageId =
     when (dialect) {
         DatabaseDialect.POSTGRESQL -> LanguageId.POSTGRESQL
         DatabaseDialect.STARROCKS -> LanguageId.STARROCKS
+        DatabaseDialect.MONGODB -> LanguageId.JSON
+        DatabaseDialect.REDIS -> LanguageId.PLAIN_TEXT
     }
 
 /**
@@ -111,6 +113,12 @@ public fun DatabaseConsoleBar(
     documentUri: String? = null,
 ) {
     val colors = LocalIntelliJColors.current
+    val profiles =
+        if (documentUri?.startsWith(DatabaseViewModel.SQL_CONSOLE_URI_PREFIX) == false) {
+            databaseState.profiles.filter { it.dialect.isSql }
+        } else {
+            databaseState.profiles
+        }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         // A narrow editor (the default window with a side panel open) cannot fit everything: the
@@ -136,14 +144,14 @@ public fun DatabaseConsoleBar(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (attachedProfile != null && databaseState.profiles.isNotEmpty()) {
+                    if (attachedProfile != null && profiles.isNotEmpty()) {
                         // Tight widths drop the badge: the picker label already names the dialect.
                         if (!isTight) {
                             DialectBadge(dialect = attachedProfile.dialect)
                         }
                         IntelliJDropdown(
                             selectedItem = attachedProfile,
-                            items = databaseState.profiles,
+                            items = profiles,
                             onItemSelected = onSelectProfile,
                             enabled = owner == null || owner != documentUri,
                             accessibleLabel = "Connection",
@@ -171,10 +179,10 @@ public fun DatabaseConsoleBar(
                                 foreground = colors.textSecondary,
                             )
                         }
-                    } else if (databaseState.profiles.isNotEmpty()) {
+                    } else if (profiles.isNotEmpty()) {
                         IntelliJDropdown<DatabaseConnectionProfile?>(
                             selectedItem = null,
-                            items = databaseState.profiles,
+                            items = profiles,
                             onItemSelected = { it?.let(onSelectProfile) },
                             itemToString = { item ->
                                 item?.let { "[${it.dialect.shortBadge}] ${it.name}" } ?: "Choose connection"
@@ -220,11 +228,13 @@ public fun DatabaseConsoleBar(
                     icon = Icons.Default.PlayArrow,
                 )
 
-                IntelliJButton(
-                    text = "Explain",
-                    onClick = onExplain,
-                    enabled = canRun,
-                )
+                if (attachedProfile?.dialect?.isSql != false) {
+                    IntelliJButton(
+                        text = "Explain",
+                        onClick = onExplain,
+                        enabled = canRun,
+                    )
+                }
 
                 if (databaseState.isBusy && databaseState.operation != DatabaseOperation.TRANSACTION) {
                     IntelliJButton(

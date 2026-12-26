@@ -21,7 +21,7 @@ import java.sql.Types
 import java.util.Properties
 import java.util.concurrent.atomic.AtomicReference
 
-/** Cancellable JDBC operations used by connection tests, schema import, and SQL execution. */
+/** Cancellable database operations used by connection tests, schema import, and SQL execution. */
 public interface DatabaseExecutionService : Disposable {
     /** Opens and validates a connection, returning server and driver information. */
     public suspend fun testConnection(
@@ -29,14 +29,14 @@ public interface DatabaseExecutionService : Disposable {
         credential: DatabaseCredential,
     ): DatabaseConnectionInfo
 
-    /** Loads schemas (PostgreSQL) or catalog databases (StarRocks), tables, views, and columns. */
+    /** Loads the database object tree for the configured engine. */
     public suspend fun introspect(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential,
         includeSystemSchemas: Boolean = false,
     ): List<DatabaseSchema>
 
-    /** Executes one SQL statement and materializes at most [rowLimit] result rows. */
+    /** Executes one statement or native command and materializes at most [rowLimit] result rows. */
     public suspend fun execute(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential,
@@ -53,11 +53,11 @@ public interface DatabaseExecutionService : Disposable {
     }
 }
 
-/** Standard JDBC implementation with a single cancellable operation lane. */
+/** JDBC and native drivers with a single cancellable operation lane. */
 public class JvmDatabaseExecutionService internal constructor(
     private val connectionFactory: JdbcConnectionFactory,
 ) : DatabaseSessionService {
-    /** Creates a service backed by JDBC [DriverManager]. */
+    /** Creates a service backed by the bundled drivers. */
     public constructor() : this(DriverManagerJdbcConnectionFactory)
 
     private class Session(
@@ -69,13 +69,15 @@ public class JvmDatabaseExecutionService internal constructor(
     private val manual = AtomicReference<Session?>()
     private val operationMutex = Mutex()
     private val activeConnection = AtomicReference<Connection?>()
+    private val activeNative = AtomicReference<NativeDatabase?>()
     private val activeStatement = AtomicReference<Statement?>()
 
     override suspend fun testConnection(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential,
-    ): DatabaseConnectionInfo =
-        withConnection(profile, credential) { connection ->
+    ): DatabaseConnectionInfo {
+        if (!profile.dialect.isSql) return withNative(profile, credential) { it.testConnection() }
+        return withConnection(profile, credential) { connection ->
             val metadata = connection.metaData
             DatabaseConnectionInfo(
                 productName = metadata.databaseProductName,
@@ -83,14 +85,20 @@ public class JvmDatabaseExecutionService internal constructor(
                 driverName = metadata.driverName,
             )
         }
+    }
 
     override suspend fun introspect(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential,
         includeSystemSchemas: Boolean,
-    ): List<DatabaseSchema> =
-        withConnection(profile, credential) { connection ->
+    ): List<DatabaseSchema> {
+        if (!profile.dialect.isSql) return withNative(profile, credential) { it.introspect(MAX_TABLES_PER_SCHEMA) }
+        return withConnection(profile, credential) { connection ->
             when (profile.dialect) {
+                DatabaseDialect.MONGODB, DatabaseDialect.REDIS -> {
+                    error("Expected JDBC profile")
+                }
+
                 DatabaseDialect.POSTGRESQL -> {
                     introspectPostgres(connection.metaData, profile, includeSystemSchemas)
                 }
@@ -100,6 +108,7 @@ public class JvmDatabaseExecutionService internal constructor(
                 }
             }
         }
+    }
 
     override suspend fun execute(
         profile: DatabaseConnectionProfile,
@@ -162,6 +171,10 @@ public class JvmDatabaseExecutionService internal constructor(
         rowLimit: Int,
     ): DatabaseQueryResult {
         require(rowLimit > 0) { "Row limit must be positive" }
+        if (!profile.dialect.isSql) {
+            require(command.transaction == null && command.values.isEmpty() && !command.singleUpdate)
+            return withNative(profile, credential) { it.execute(command.sql.trim(), rowLimit) }
+        }
         require(SqlStatementExtractor.splitStatements(command.sql, profile.dialect).size == 1) {
             "Choose a single SQL statement"
         }
@@ -217,7 +230,36 @@ public class JvmDatabaseExecutionService internal constructor(
         }
     }
 
+    private suspend fun <T> withNative(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential,
+        block: (NativeDatabase) -> T,
+    ): T {
+        val errors = profile.validationErrors()
+        require(errors.isEmpty()) { errors.joinToString(". ") }
+        require(profile.sslMode in profile.dialect.sslModes) { "Choose Disable or Verify Full for TLS" }
+        return operationMutex.withLock {
+            runInterruptible(Dispatchers.IO) {
+                val client =
+                    when (profile.dialect) {
+                        DatabaseDialect.MONGODB -> MongoDatabaseClient(profile, credential)
+                        DatabaseDialect.REDIS -> RedisDatabaseClient(profile, credential)
+                        else -> error("Expected native profile")
+                    }
+                activeNative.set(client)
+                try {
+                    block(client)
+                } finally {
+                    if (activeNative.compareAndSet(client, null)) client.close()
+                }
+            }
+        }
+    }
+
     override fun cancel() {
+        activeNative.getAndSet(null)?.let { client ->
+            runCatching { client.close() }.onFailure { /* Best effort cancellation. */ }
+        }
         activeStatement.getAndSet(null)?.closeAfterCancel()
         activeConnection.getAndSet(null)?.closeQuietly()
     }
@@ -559,7 +601,6 @@ public class JvmDatabaseExecutionService internal constructor(
         const val MAX_TABLES_PER_SCHEMA = 500
         const val MAX_TOTAL_TABLES = 2_000
         const val MAX_COLUMNS_PER_TABLE = 500
-        const val MAX_CELL_LENGTH = 10_000
 
         fun isPostgresSystemSchema(name: String): Boolean {
             val normalized = name.lowercase()
@@ -578,18 +619,6 @@ public class JvmDatabaseExecutionService internal constructor(
         }
 
         fun elapsedMillis(startedAt: Long): Long = (System.nanoTime() - startedAt) / 1_000_000L
-
-        fun Any?.renderCellValue(onClip: () -> Unit): String? =
-            when (this) {
-                null -> null
-                is ByteArray -> joinToString(prefix = "0x", separator = "") { byte -> "%02x".format(byte) }
-                else -> toString()
-            }?.let { value ->
-                if (value.length <= MAX_CELL_LENGTH) return@let value
-                onClip()
-                val length = if (value[MAX_CELL_LENGTH - 1].isHighSurrogate()) MAX_CELL_LENGTH - 1 else MAX_CELL_LENGTH
-                value.take(length) + "…"
-            }
 
         fun Statement.collectWarnings(): List<String> =
             buildList {
@@ -628,6 +657,10 @@ private object DriverManagerJdbcConnectionFactory : JdbcConnectionFactory {
                 setProperty("user", profile.username)
                 setProperty("password", credential.value)
                 when (profile.dialect) {
+                    DatabaseDialect.MONGODB, DatabaseDialect.REDIS -> {
+                        error("Expected JDBC profile")
+                    }
+
                     DatabaseDialect.POSTGRESQL -> {
                         setProperty("connectTimeout", profile.connectTimeoutSeconds.toString())
                         setProperty("sslmode", profile.sslMode.postgresValue)

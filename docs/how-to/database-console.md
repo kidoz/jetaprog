@@ -1,7 +1,7 @@
-# Run SQL and compare results
+# Run database commands and compare results
 
-Open **Database** and add a PostgreSQL or StarRocks connection. Enter the
-server, username and password. **Test connection** checks the draft before
+Open **Database** and add a PostgreSQL, StarRocks, MongoDB or Redis connection.
+Enter the server and any required credentials. **Test connection** checks the draft before
 you save it. Passwords stay in memory for the session. **Duplicate connection**
 creates a separate profile without copying the password.
 
@@ -10,7 +10,75 @@ With another TLS mode, the IDE asks before sending a nonempty password.
 **Connect once** approves only the current connection attempt. Cancel to
 return to the connection settings.
 
-## Choose a target
+For a **StarRocks** account configured with an empty password, enter the
+username and leave **Password** blank. If the dialog shows **Saved for session**,
+select **Use empty password**. **Test connection** tries the empty password once.
+**Save** clears the previously cached password.
+
+## Browse MongoDB and Redis
+
+Each profile targets one MongoDB database or Redis database index. Choose
+**Load** to list up to 500 collections or keys. Expand the database and use
+the play button on an object to preview it. **Console** opens a command tab.
+The grid, row limit, history, pinning and CSV export work with both engines.
+History retains command text for the session, so enter credentials only in
+the connection dialog.
+
+New MongoDB and Redis profiles start read-only. For writes, clear **Read-only
+session** and save. Writable profiles ask you to review console commands.
+Changes take effect immediately. Use an account with the appropriate server
+permissions.
+
+### MongoDB
+
+The default port is 27017. Choose the database to browse and set
+**Authentication database** to the database that owns the user (default
+`admin`). Leave both credentials blank for an unauthenticated server.
+
+Run one JSON object at a time, selecting the object if the tab contains
+several. Put the operation first. For example, to find the ten most recent
+orders in a region, run the following command.
+
+```json
+{
+  "find": "orders",
+  "filter": {"region": "east"},
+  "sort": {"createdAt": -1},
+  "limit": 10
+}
+```
+
+- `find` also accepts `projection` and `skip`. Each result row contains a JSON document.
+- Use `{"listCollections": 1}`, `{"ping": 1}` or `{"count": "orders", "query": {"region": "east"}}`.
+- For single-document writes, use `insertOne` with `document`, `updateOne`
+  with `filter` and `update`, or `deleteOne` with `filter`. The operation's
+  value is the collection name. This console accepts these JSON commands only.
+
+### Redis
+
+Use a standalone server (default port 6379) and a nonnegative database index
+(default 0). Supply an ACL username when needed. For password-only
+authentication, leave **Username** blank.
+
+Run one command per line. Use JSON double quotes for arguments containing
+whitespace or escapes.
+
+```text
+SCAN 0 MATCH "orders:*"
+GET "orders:latest"
+HGETALL "orders:123"
+LRANGE "orders:queue" 0 9
+```
+
+- `SCAN 0` follows cursors up to the grid limit. The explorer uses the same
+  incremental scan. Filtering the explorer searches only loaded keys.
+- Other reads include `PING`, `DBSIZE`, `TYPE`, `TTL`, `EXISTS`, `HGET`, `HLEN`,
+  `LLEN`, `SCARD`, `SMEMBERS`, `ZCARD`, `ZRANGE` and `XRANGE key - +`.
+  Use a nonnegative start and an inclusive stop or `-1` for list and sorted
+  set ranges. The console displays text values.
+- Writes support `SET key value`, `HSET key field value` and `DEL key`.
+
+## Choose a SQL target
 
 1. Select the connection and choose **Load** to fetch metadata. Use **Sys** to
    include system schemas. To limit the load, edit the connection and enter

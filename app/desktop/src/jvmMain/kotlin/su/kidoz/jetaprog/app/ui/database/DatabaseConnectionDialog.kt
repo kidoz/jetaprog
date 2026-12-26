@@ -88,6 +88,7 @@ internal fun DatabaseConnectionDialog(
             database = profile.database.trim(),
             defaultSchema = profile.defaultSchema.trim(),
             username = profile.username.trim(),
+            authSource = profile.authSource.trim(),
             connectTimeoutSeconds = parsedTimeout ?: -1,
         )
     val fieldErrors = draftProfile.fieldValidationErrors()
@@ -133,6 +134,8 @@ internal fun DatabaseConnectionDialog(
                         onItemSelected = { dialect ->
                             if (profile.dialect != dialect) {
                                 profile = profile.withDialect(dialect, parsedPort)
+                                password = ""
+                                clearStoredPassword = hasStoredCredential && dialect != initialProfile.dialect
                                 portText = profile.port.toString()
                                 onClearTestState()
                             }
@@ -217,22 +220,36 @@ internal fun DatabaseConnectionDialog(
                                 profile = profile.copy(database = it)
                                 markEdited(DatabaseProfileField.DATABASE)
                             },
-                            label = "Database",
-                            placeholder = "postgres",
+                            label = if (profile.dialect == DatabaseDialect.REDIS) "Database index" else "Database",
+                            placeholder = profile.dialect.defaultDatabase,
                             error = fieldError(DatabaseProfileField.DATABASE),
                             modifier = Modifier.weight(1f),
                         )
-                        IntelliJTextField(
-                            value = profile.defaultSchema,
-                            onValueChange = {
-                                profile = profile.copy(defaultSchema = it)
-                                markEdited(DatabaseProfileField.DEFAULT_SCHEMA)
-                            },
-                            label = "Default schema (optional)",
-                            placeholder = "public",
-                            error = fieldError(DatabaseProfileField.DEFAULT_SCHEMA),
-                            modifier = Modifier.weight(1f),
-                        )
+                        if (profile.dialect == DatabaseDialect.MONGODB) {
+                            IntelliJTextField(
+                                value = profile.authSource,
+                                onValueChange = {
+                                    profile = profile.copy(authSource = it)
+                                    markEdited(DatabaseProfileField.AUTH_SOURCE)
+                                },
+                                label = "Authentication database",
+                                placeholder = "admin",
+                                error = fieldError(DatabaseProfileField.AUTH_SOURCE),
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else if (profile.dialect == DatabaseDialect.POSTGRESQL) {
+                            IntelliJTextField(
+                                value = profile.defaultSchema,
+                                onValueChange = {
+                                    profile = profile.copy(defaultSchema = it)
+                                    markEdited(DatabaseProfileField.DEFAULT_SCHEMA)
+                                },
+                                label = "Default schema (optional)",
+                                placeholder = "public",
+                                error = fieldError(DatabaseProfileField.DEFAULT_SCHEMA),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
 
@@ -244,7 +261,12 @@ internal fun DatabaseConnectionDialog(
                             markEdited(DatabaseProfileField.USERNAME)
                         },
                         label = "Username",
-                        placeholder = if (profile.dialect == DatabaseDialect.STARROCKS) "root" else "postgres",
+                        placeholder =
+                            when (profile.dialect) {
+                                DatabaseDialect.STARROCKS -> "root"
+                                DatabaseDialect.POSTGRESQL -> "postgres"
+                                else -> "Optional"
+                            },
                         error = fieldError(DatabaseProfileField.USERNAME),
                         modifier = Modifier.weight(1f),
                     )
@@ -260,6 +282,7 @@ internal fun DatabaseConnectionDialog(
                         placeholder =
                             when {
                                 !isNew && hasStoredCredential && !clearStoredPassword -> "Saved for session"
+                                profile.dialect == DatabaseDialect.STARROCKS -> "Empty password"
                                 else -> "Optional"
                             },
                         visualTransformation =
@@ -298,7 +321,7 @@ internal fun DatabaseConnectionDialog(
                                 clearStoredPassword = it
                                 onClearTestState()
                             },
-                            label = "Clear saved",
+                            label = "Use empty password",
                         )
                     }
                 }
@@ -309,7 +332,7 @@ internal fun DatabaseConnectionDialog(
                 ) {
                     IntelliJDropdown(
                         selectedItem = profile.sslMode,
-                        items = DatabaseSslMode.entries,
+                        items = profile.dialect.sslModes,
                         onItemSelected = {
                             profile = profile.copy(sslMode = it)
                             onClearTestState()
@@ -342,38 +365,37 @@ internal fun DatabaseConnectionDialog(
                     label = "Read-only session (recommended for production connections)",
                 )
 
-                var scope by remember(initialProfile) { mutableStateOf(profile.includedSchemas.joinToString(", ")) }
-                IntelliJTextField(
-                    value = scope,
-                    onValueChange = { input ->
-                        scope = input
-                        profile =
-                            profile.copy(
-                                includedSchemas =
-                                    input
-                                        .split(',')
-                                        .map { it.trim() }
-                                        .filter { it.isNotEmpty() }
-                                        .toSet(),
-                            )
-                        onClearTestState()
-                    },
-                    label =
-                        if (profile.dialect ==
-                            DatabaseDialect.POSTGRESQL
-                        ) {
-                            "Schemas to load"
-                        } else {
-                            "Databases to load"
+                if (profile.dialect.isSql) {
+                    var scope by remember(initialProfile) { mutableStateOf(profile.includedSchemas.joinToString(", ")) }
+                    IntelliJTextField(
+                        value = scope,
+                        onValueChange = { input ->
+                            scope = input
+                            profile =
+                                profile.copy(
+                                    includedSchemas =
+                                        input
+                                            .split(',')
+                                            .map { it.trim() }
+                                            .filter { it.isNotEmpty() }
+                                            .toSet(),
+                                )
+                            onClearTestState()
                         },
-                    placeholder = "Comma-separated names · empty for all eligible",
-                )
+                        label =
+                            if (profile.dialect ==
+                                DatabaseDialect.POSTGRESQL
+                            ) {
+                                "Schemas to load"
+                            } else {
+                                "Databases to load"
+                            },
+                        placeholder = "Comma-separated names · empty for all eligible",
+                    )
+                }
 
-                // Live JDBC URL preview
-                val previewUrl =
-                    draftProfile
-                        .copy(port = parsedPort ?: profile.dialect.defaultPort)
-                        .jdbcUrl()
+                val target = draftProfile.copy(port = parsedPort ?: profile.dialect.defaultPort)
+                val previewUrl = if (profile.dialect.isSql) target.jdbcUrl() else target.targetSummary()
                 Box(
                     modifier =
                         Modifier
@@ -602,12 +624,18 @@ private fun DatabaseConnectionProfile.withDialect(
         port = enteredPort?.takeUnless { it == dialect.defaultPort } ?: next.defaultPort,
         database =
             when {
-                next == DatabaseDialect.STARROCKS && database == "postgres" -> ""
-                next == DatabaseDialect.POSTGRESQL && database.isBlank() -> "postgres"
+                next == DatabaseDialect.REDIS -> next.defaultDatabase
+                database == dialect.defaultDatabase || database.isBlank() -> next.defaultDatabase
                 else -> database
             },
         catalog = catalog.ifBlank { DatabaseConnectionProfile.DEFAULT_STARROCKS_CATALOG },
-        sslMode = if (sslMode == dialect.defaultSslMode) next.defaultSslMode else sslMode,
+        readOnly = readOnly || !next.isSql,
+        sslMode =
+            when {
+                sslMode == dialect.defaultSslMode -> next.defaultSslMode
+                sslMode !in next.sslModes -> DatabaseSslMode.VERIFY_FULL
+                else -> sslMode
+            },
     )
 
 private const val MAX_PORT_DIGITS = 5

@@ -85,6 +85,27 @@ public object SqlStatementExtractor {
         dialect: DatabaseDialect = DatabaseDialect.POSTGRESQL,
     ): List<ExtractedSqlStatement> {
         val result = mutableListOf<ExtractedSqlStatement>()
+        if (!dialect.isSql) {
+            // A MongoDB command may span lines. Redis accepts one command per line.
+            var start = 0
+            while (start < sql.length) {
+                val end =
+                    if (dialect ==
+                        DatabaseDialect.REDIS
+                    ) {
+                        sql.indexOf('\n', start).takeIf { it >= 0 } ?: sql.length
+                    } else {
+                        sql.length
+                    }
+                val command = sql.substring(start, end).trim()
+                if (command.isNotEmpty()) {
+                    val offset = sql.indexOf(command, start)
+                    result += ExtractedSqlStatement(command, offset, offset + command.length)
+                }
+                start = end + 1
+            }
+            return result
+        }
         var stmtStart = 0
         scan(sql, dialect) { i ->
             if (sql[i] == ';') {

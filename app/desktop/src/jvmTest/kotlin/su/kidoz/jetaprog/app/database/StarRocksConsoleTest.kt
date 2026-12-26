@@ -29,6 +29,7 @@ internal class StarRocksConsoleTest {
             val service = JvmDatabaseExecutionService()
             val credential = DatabaseCredential.Empty
             try {
+                assertTrue(service.testConnection(profile, credential).driverName.isNotBlank())
                 val schema = service.introspect(profile, credential).single()
                 assertEquals("jetaprog_test", schema.name)
                 val table = schema.tables.single { it.name == "items" }

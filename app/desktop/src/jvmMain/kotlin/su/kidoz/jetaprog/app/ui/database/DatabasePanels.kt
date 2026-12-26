@@ -150,7 +150,7 @@ public fun DatabaseToolWindow(
             ToolWindowButton(
                 icon = Icons.Default.Terminal,
                 onClick = { dispatch(DatabaseIntent.OpenSqlConsole()) },
-                contentDescription = "New SQL console tab",
+                contentDescription = "New database console tab",
                 enabled = state.selectedProfile != null,
             )
             ToolWindowButton(
@@ -205,7 +205,10 @@ public fun DatabaseToolWindow(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.CenterVertically),
                 ) {
-                    Text("Connect to PostgreSQL or StarRocks", color = LocalIntelliJColors.current.textSecondary)
+                    Text(
+                        "Connect to PostgreSQL, StarRocks, MongoDB or Redis",
+                        color = LocalIntelliJColors.current.textSecondary,
+                    )
                     IntelliJButton("Add connection", onClick = addConnection, style = ButtonStyle.PRIMARY)
                 }
             } else {
@@ -458,6 +461,8 @@ internal fun DialectBadge(dialect: DatabaseDialect) {
         when (dialect) {
             DatabaseDialect.POSTGRESQL -> colors.infoMuted to colors.info
             DatabaseDialect.STARROCKS -> colors.warningMuted to colors.warning
+            DatabaseDialect.MONGODB -> colors.successMuted to colors.success
+            DatabaseDialect.REDIS -> colors.errorMuted to colors.error
         }
     Box(
         modifier =
@@ -593,11 +598,13 @@ private fun DatabaseSchemaTree(
                             },
                     modifier = Modifier.weight(1f),
                 )
-                IntelliJCheckbox(
-                    checked = includeSystemSchemas,
-                    onCheckedChange = { dispatch(DatabaseIntent.ToggleSystemSchemas(it)) },
-                    label = "Sys",
-                )
+                if (profile.dialect.isSql) {
+                    IntelliJCheckbox(
+                        checked = includeSystemSchemas,
+                        onCheckedChange = { dispatch(DatabaseIntent.ToggleSystemSchemas(it)) },
+                        label = "Sys",
+                    )
+                }
             }
         }
 
@@ -622,6 +629,10 @@ private fun DatabaseSchemaTree(
                     text =
                         if (loaded) {
                             "No schemas in scope. Edit connection to change scope."
+                        } else if (profile.dialect == DatabaseDialect.MONGODB) {
+                            "Click Load to browse MongoDB collections."
+                        } else if (profile.dialect == DatabaseDialect.REDIS) {
+                            "Click Load to browse Redis keys."
                         } else if (profile.dialect == DatabaseDialect.STARROCKS) {
                             "Click Load to browse StarRocks catalog databases and tables."
                         } else {
@@ -844,13 +855,20 @@ private fun SchemaTreeRow(
                 ToolWindowButton(
                     icon = Icons.Default.PlayArrow,
                     onClick = { onPreviewTable(node.schema, node.table) },
-                    contentDescription = "Preview 100 rows from ${node.table.name}",
+                    contentDescription =
+                        if (dialect.isSql) {
+                            "Preview 100 rows from ${node.table.name}"
+                        } else {
+                            "Preview ${node.table.name}"
+                        },
                 )
-                ToolWindowButton(
-                    icon = Icons.Default.Code,
-                    onClick = { onInspectDdl(node.schema, node.table) },
-                    contentDescription = "Inspect DDL for ${node.table.name}",
-                )
+                if (dialect.isSql) {
+                    ToolWindowButton(
+                        icon = Icons.Default.Code,
+                        onClick = { onInspectDdl(node.schema, node.table) },
+                        contentDescription = "Inspect DDL for ${node.table.name}",
+                    )
+                }
                 ToolWindowButton(
                     icon = Icons.Default.ContentCopy,
                     onClick = { onCopyQualifiedName(dialect.qualifyTableName(node.schema, node.table)) },
@@ -881,6 +899,7 @@ public fun DatabaseQueryResultsPanel(
         val compact = maxHeight < (Dimensions.databaseQueryEditorHeight * 4).dp
         val narrow = maxWidth < Dimensions.databaseConsoleBarCompactWidth.dp
         val showLimit = maxWidth >= Dimensions.databaseConsoleBarTightWidth.dp
+        val sql = state.panelProfile?.dialect?.isSql != false
         val running = state.operation == DatabaseOperation.EXECUTING
         val pinned = state.pinned?.takeIf { state.showPinned }
         val context = pinned?.run?.context ?: state.queryContext
@@ -965,11 +984,13 @@ public fun DatabaseQueryResultsPanel(
                             icon = Icons.Default.PlayArrow,
                         )
                     }
-                    IntelliJButton(
-                        text = "Explain",
-                        onClick = { dispatch(DatabaseIntent.ExplainQuery) },
-                        enabled = canRun,
-                    )
+                    if (sql) {
+                        IntelliJButton(
+                            text = "Explain",
+                            onClick = { dispatch(DatabaseIntent.ExplainQuery) },
+                            enabled = canRun,
+                        )
+                    }
                     if (state.isBusy && state.operation != DatabaseOperation.TRANSACTION) {
                         IntelliJButton(
                             text = "Stop",
@@ -995,21 +1016,28 @@ public fun DatabaseQueryResultsPanel(
                         value = state.query,
                         onValueChange = { dispatch(DatabaseIntent.UpdateQuery(it)) },
                         placeholder =
-                            bindings.label(EditorActions.RUN_SQL)?.let { "SQL · $it to run" } ?: "Enter SQL statement",
+                            if (sql) {
+                                bindings.label(EditorActions.RUN_SQL)?.let { "SQL · $it to run" }
+                                    ?: "Enter SQL statement"
+                            } else {
+                                "Enter a ${state.panelProfile?.dialect?.displayName} command"
+                            },
                         singleLine = false,
                         inputModifier =
-                            Modifier.semantics { contentDescription = "SQL statement" }.onPreviewKeyEvent { keyEvent ->
-                                val isRunShortcut =
-                                    keyEvent.type == KeyEventType.KeyDown &&
-                                        (manager?.findAction(keyEvent) ?: bindings.findAction(keyEvent)) ==
-                                        EditorActions.RUN_SQL
-                                if (isRunShortcut && canRun) {
-                                    dispatch(DatabaseIntent.ExecuteQuery)
-                                    true
-                                } else {
-                                    false
-                                }
-                            },
+                            Modifier
+                                .semantics { contentDescription = if (sql) "SQL statement" else "Database command" }
+                                .onPreviewKeyEvent { keyEvent ->
+                                    val isRunShortcut =
+                                        keyEvent.type == KeyEventType.KeyDown &&
+                                            (manager?.findAction(keyEvent) ?: bindings.findAction(keyEvent)) ==
+                                            EditorActions.RUN_SQL
+                                    if (isRunShortcut && canRun) {
+                                        dispatch(DatabaseIntent.ExecuteQuery)
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                },
                         modifier =
                             Modifier.fillMaxWidth().heightIn(
                                 max =
@@ -1059,7 +1087,7 @@ public fun DatabaseQueryResultsPanel(
                                 running && context?.explain == true -> "Explaining query…$target"
                                 running -> "Executing query…$target"
                                 state.queryStopped -> "Stop requested$target"
-                                state.panelProfile == null -> "Choose a connection to run SQL."
+                                state.panelProfile == null -> "Choose a connection to run a command."
                                 else -> "Run a query or preview a table from the Database explorer."
                             },
                         color = colors.textSecondary,
@@ -1276,6 +1304,8 @@ private fun compactTableType(rawType: String): String =
         "PARTITIONED TABLE" -> "part"
         "FOREIGN TABLE" -> "ext"
         "VIEW" -> "view"
+        "COLLECTION" -> "coll"
+        "KEY" -> "key"
         else -> "tbl"
     }
 

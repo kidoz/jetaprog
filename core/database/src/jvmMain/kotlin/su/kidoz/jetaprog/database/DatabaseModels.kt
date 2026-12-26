@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.database
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.UUID
 
 /** Database engines supported by the IDE database tools. */
@@ -30,12 +31,36 @@ public enum class DatabaseDialect(
         defaultPort = 9030,
         defaultSslMode = DatabaseSslMode.DISABLE,
     ),
+
+    /** MongoDB document database. */
+    MONGODB("MongoDB", "MG", 27017, DatabaseSslMode.DISABLE),
+
+    /** Redis key-value server. */
+    REDIS("Redis", "RD", 6379, DatabaseSslMode.DISABLE),
     ;
+
+    /** Whether the engine accepts SQL and supports JDBC console features. */
+    public val isSql: Boolean get() = this == POSTGRESQL || this == STARROCKS
+
+    /** Initial database name or Redis logical database index. */
+    public val defaultDatabase: String
+        get() =
+            when (this) {
+                POSTGRESQL -> "postgres"
+                STARROCKS -> ""
+                MONGODB -> "test"
+                REDIS -> "0"
+            }
+
+    /** TLS modes supported by the selected driver. */
+    public val sslModes: List<DatabaseSslMode>
+        get() = if (isSql) DatabaseSslMode.entries else listOf(DatabaseSslMode.DISABLE, DatabaseSslMode.VERIFY_FULL)
 
     /** Quotes a single SQL identifier using this dialect's quoting rules. */
     public fun quoteIdentifier(identifier: String): String =
         when (this) {
             POSTGRESQL -> "\"${identifier.replace("\"", "\"\"")}\""
+            MONGODB, REDIS -> JsonPrimitive(identifier).toString()
             STARROCKS -> "`${identifier.replace("`", "``")}`"
         }
 
@@ -45,6 +70,10 @@ public enum class DatabaseDialect(
         table: DatabaseTable,
     ): String =
         when (this) {
+            MONGODB, REDIS -> {
+                table.name
+            }
+
             POSTGRESQL -> {
                 "${quoteIdentifier(schema.name)}.${quoteIdentifier(table.name)}"
             }
@@ -64,12 +93,18 @@ public enum class DatabaseDialect(
         schema: DatabaseSchema,
         table: DatabaseTable,
         limit: Int = DEFAULT_PREVIEW_LIMIT,
-    ): String = "SELECT * FROM ${qualifyTableName(schema, table)} LIMIT $limit;"
+    ): String =
+        when (this) {
+            MONGODB -> """{"find": ${quoteIdentifier(table.name)}, "limit": $limit}"""
+            REDIS -> "PREVIEW ${quoteIdentifier(table.name)} $limit"
+            else -> "SELECT * FROM ${qualifyTableName(schema, table)} LIMIT $limit;"
+        }
 
     /** Builds a dialect-appropriate EXPLAIN query for [sql]. */
     public fun explainQuery(sql: String): String {
         val trimmed = sql.trim().trimEnd(';')
         return when (this) {
+            MONGODB, REDIS -> error("Explain requires SQL")
             POSTGRESQL -> "EXPLAIN (ANALYZE FALSE)\n$trimmed;"
             STARROCKS -> "EXPLAIN\n$trimmed;"
         }
@@ -81,6 +116,10 @@ public enum class DatabaseDialect(
         table: DatabaseTable,
     ): String =
         when (this) {
+            MONGODB, REDIS -> {
+                error("DDL requires SQL")
+            }
+
             POSTGRESQL -> {
                 val escapedSchema = schema.name.replace("'", "''")
                 val escapedTable = table.name.replace("'", "''")
@@ -155,6 +194,9 @@ public enum class DatabaseProfileField {
     /** Optional PostgreSQL default schema (`search_path`). */
     DEFAULT_SCHEMA,
 
+    /** Database used to authenticate MongoDB users. */
+    AUTH_SOURCE,
+
     /** Login username. */
     USERNAME,
 
@@ -187,12 +229,14 @@ public data class DatabaseConnectionProfile(
     val sslMode: DatabaseSslMode = DatabaseSslMode.DISABLE,
     /** Connection timeout in seconds. */
     val connectTimeoutSeconds: Int = 10,
-    /** Whether the JDBC connection should request read-only mode. */
-    val readOnly: Boolean = false,
+    /** Request read-only JDBC mode or disallow native write commands. */
+    val readOnly: Boolean = !dialect.isSql,
     /** Optional PostgreSQL initial schema (`currentSchema`); ignored by StarRocks. */
     val defaultSchema: String = "",
     /** Exact schema or database names to introspect. Empty loads all eligible names. */
     val includedSchemas: Set<String> = emptySet(),
+    /** MongoDB authentication database, independent of the database being browsed. */
+    val authSource: String = "admin",
 ) {
     /** Returns field-keyed validation errors, or an empty map when the profile is usable. */
     public fun fieldValidationErrors(): Map<DatabaseProfileField, String> =
@@ -206,7 +250,7 @@ public data class DatabaseConnectionProfile(
             if (port !in MIN_PORT..MAX_PORT) {
                 put(DatabaseProfileField.PORT, "Port must be between $MIN_PORT and $MAX_PORT")
             }
-            if (dialect == DatabaseDialect.POSTGRESQL && database.isBlank()) {
+            if (dialect != DatabaseDialect.STARROCKS && database.isBlank()) {
                 put(DatabaseProfileField.DATABASE, "Database is required")
             } else if (database.hasUnsupportedPathCharacters()) {
                 put(DatabaseProfileField.DATABASE, "Database contains unsupported URL characters")
@@ -223,7 +267,15 @@ public data class DatabaseConnectionProfile(
             if (dialect == DatabaseDialect.POSTGRESQL && defaultSchema.hasUnsupportedPathCharacters()) {
                 put(DatabaseProfileField.DEFAULT_SCHEMA, "Default schema contains unsupported URL characters")
             }
-            if (username.isBlank()) put(DatabaseProfileField.USERNAME, "Username is required")
+            if (dialect == DatabaseDialect.REDIS && (database.toIntOrNull() ?: -1) < 0) {
+                put(DatabaseProfileField.DATABASE, "Enter a nonnegative database index")
+            }
+            if (dialect == DatabaseDialect.MONGODB &&
+                (authSource.isBlank() || authSource.hasUnsupportedPathCharacters())
+            ) {
+                put(DatabaseProfileField.AUTH_SOURCE, "Enter a valid authentication database")
+            }
+            if (dialect.isSql && username.isBlank()) put(DatabaseProfileField.USERNAME, "Username is required")
             if (connectTimeoutSeconds !in MIN_TIMEOUT_SECONDS..MAX_TIMEOUT_SECONDS) {
                 put(
                     DatabaseProfileField.CONNECT_TIMEOUT,
@@ -238,6 +290,10 @@ public data class DatabaseConnectionProfile(
     /** Builds the JDBC URL for this profile without credentials. */
     public fun jdbcUrl(): String =
         when (dialect) {
+            DatabaseDialect.MONGODB, DatabaseDialect.REDIS -> {
+                error("This engine does not use JDBC")
+            }
+
             DatabaseDialect.POSTGRESQL -> {
                 "jdbc:postgresql://$host:$port/$database"
             }
@@ -252,7 +308,7 @@ public data class DatabaseConnectionProfile(
     /** Compact target summary displayed beneath the connection name. */
     public fun targetSummary(): String =
         when (dialect) {
-            DatabaseDialect.POSTGRESQL -> {
+            DatabaseDialect.POSTGRESQL, DatabaseDialect.MONGODB, DatabaseDialect.REDIS -> {
                 "$host:$port/$database"
             }
 
@@ -275,7 +331,8 @@ public data class DatabaseConnectionProfile(
                 dialect = dialect,
                 host = "localhost",
                 port = dialect.defaultPort,
-                database = if (dialect == DatabaseDialect.POSTGRESQL) "postgres" else "",
+                database = dialect.defaultDatabase,
+                readOnly = !dialect.isSql,
                 username = "",
                 sslMode = dialect.defaultSslMode,
             )
@@ -328,7 +385,7 @@ public data class DatabaseColumn(
     val ordinal: Int,
 )
 
-/** A table or view discovered through JDBC metadata. */
+/** A table, view, MongoDB collection or Redis key. */
 public data class DatabaseTable(
     /** Table name. */
     val name: String,
@@ -358,7 +415,7 @@ public data class DatabaseResultColumn(
     val typeName: String,
 )
 
-/** Result of a SQL statement. */
+/** Result of a database command. */
 public data class DatabaseQueryResult(
     /** Result-set columns, empty for update statements. */
     val columns: List<DatabaseResultColumn>,

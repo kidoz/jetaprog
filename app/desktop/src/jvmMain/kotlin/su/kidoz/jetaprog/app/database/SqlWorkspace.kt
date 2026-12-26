@@ -135,8 +135,12 @@ internal fun SqlChoice.needsReview(
     profile: DatabaseConnectionProfile,
     explain: Boolean,
 ): Boolean =
-    SqlParameters.parse(sql, profile.dialect).names.isNotEmpty() ||
-        (!explain && destructive.containsMatchIn(SqlStatementExtractor.executableText(sql, profile.dialect)))
+    if (!profile.dialect.isSql) {
+        !profile.readOnly
+    } else {
+        SqlParameters.parse(sql, profile.dialect).names.isNotEmpty() ||
+            (!explain && destructive.containsMatchIn(SqlStatementExtractor.executableText(sql, profile.dialect)))
+    }
 
 internal fun DatabaseQueryResult.canPin(): Boolean {
     var bytes = 0L

@@ -10,6 +10,8 @@ kotlin {
                 api(projects.core.common)
                 implementation(libs.coroutines.core)
                 implementation(libs.serialization.json)
+                implementation(libs.mongodb.driver)
+                implementation(libs.jedis)
                 runtimeOnly(libs.postgresql)
                 runtimeOnly(libs.starrocks.connector)
             }

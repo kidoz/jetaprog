@@ -19,7 +19,7 @@ project, navigate symbols, and run Gradle tasks.
   Bundled plugins cover Kotlin, Java, Python, Rust, Go, C#, C/C++, JavaScript, TypeScript, and more.
 - **Build and debug** with run configurations, a test runner, [breakpoints](docs/how-to/breakpoints.md), and watches.
 - **Project tools** include a [terminal](docs/reference/ide.md#integrated-terminal),
-  [Git and Mercurial](docs/how-to/git-history.md), and a [SQL console](docs/how-to/database-console.md).
+  [Git and Mercurial](docs/how-to/git-history.md), and a [database console](docs/how-to/database-console.md).
 - **Agent integration** lets you [connect agents over ACP](docs/how-to/acp-adapters.md),
   review their changes, and [configure MCP tools](docs/how-to/mcp.md).
 

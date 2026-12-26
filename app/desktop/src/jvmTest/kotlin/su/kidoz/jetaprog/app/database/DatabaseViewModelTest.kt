@@ -787,6 +787,63 @@ internal class DatabaseViewModelTest {
             vm.dispose()
         }
 
+    @Test
+    fun starRocksCanTestAndSaveAnEmptyPasswordOverACachedPassword() =
+        runBlocking {
+            val profile = DatabaseConnectionProfile.create(DatabaseDialect.STARROCKS).copy(username = "root")
+            val store = SessionDatabaseCredentialStore()
+            store.put(profile.id, DatabaseCredential.fromPassword("previous"))
+            val calls = mutableListOf<Boolean>()
+            val service =
+                FakeExecutionService(onTest = { _, credential ->
+                    calls += credential.hasPassword
+                    DatabaseConnectionInfo("StarRocks", "4", "JDBC")
+                })
+            val vm = DatabaseViewModel(InMemoryProfileStore(listOf(profile)), store, service)
+            try {
+                vm.perform(DatabaseIntent.TestProfileDraft(profile, null, useEmptyCredential = true))
+                awaitCondition { !vm.state.value.isBusy }
+                assertTrue(store.get(profile.id)?.hasPassword == true)
+                vm.perform(DatabaseIntent.SaveProfile(profile, null, clearCredential = true))
+                assertNull(store.get(profile.id))
+                vm.perform(DatabaseIntent.TestConnection)
+                awaitCondition { !vm.state.value.isBusy }
+                assertEquals(listOf(false, false), calls)
+                assertNull(vm.state.value.pendingPasswordPrompt)
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun nativeQueriesBypassSqlBindingAndWritableProfilesRequireReview() =
+        runBlocking {
+            val redis = DatabaseConnectionProfile.create(DatabaseDialect.REDIS)
+            val mongo = DatabaseConnectionProfile.create(DatabaseDialect.MONGODB).copy(readOnly = false)
+            val calls = mutableListOf<String>()
+            val service =
+                FakeExecutionService { _, _, command, _ ->
+                    calls += command
+                    DatabaseQueryResult(emptyList(), emptyList(), 1, 1, false, emptyList())
+                }
+            val vm =
+                DatabaseViewModel(InMemoryProfileStore(listOf(redis, mongo)), SessionDatabaseCredentialStore(), service)
+            try {
+                assertEquals("SCAN 0", vm.perform(DatabaseIntent.SelectProfile(redis.id)).query)
+                vm.perform(DatabaseIntent.ExecuteSql("GET session:owner", redis.id))
+                awaitCondition { !vm.state.value.isBusy }
+                assertEquals(listOf("GET session:owner"), calls)
+                val write = """{"insertOne":"items","document":{"value":"a;b"}}"""
+                val review = assertNotNull(vm.perform(DatabaseIntent.ExecuteSql(write, mongo.id)).review)
+                assertEquals(1, calls.size)
+                vm.perform(SqlIntent.Confirm(review, review.choices.single(), emptyMap()))
+                awaitCondition { !vm.state.value.isBusy }
+                assertEquals(write, calls.last())
+            } finally {
+                vm.dispose()
+            }
+        }
+
     private suspend fun awaitCondition(
         timeoutMs: Long = 3_000L,
         predicate: () -> Boolean,

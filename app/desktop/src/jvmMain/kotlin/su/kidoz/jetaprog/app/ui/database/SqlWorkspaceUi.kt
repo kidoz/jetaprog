@@ -163,7 +163,7 @@ internal fun SqlHistory(
                 search,
                 { search = it },
                 label = "Session history",
-                placeholder = "Search SQL or connection",
+                placeholder = "Search command or connection",
             )
             Column(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
@@ -279,7 +279,7 @@ internal fun SqlContextBar(
         }
         IntelliJButton("History", { history = true })
         if (profile != null) {
-            IntelliJButton("Reveal", reveal)
+            if (profile.dialect.isSql) IntelliJButton("Reveal", reveal)
             if (!profile.readOnly && profile.dialect == DatabaseDialect.POSTGRESQL && tx == null) {
                 IntelliJButton("Begin", { dispatch(SqlIntent.Begin(uri, profile.id)) }, enabled = !state.isBusy)
             }
@@ -343,7 +343,8 @@ internal fun ResultTabs(
         if (current?.choice?.source != null) {
             IntelliJButton(current.choice.location, { dispatch(SqlIntent.ShowSource(current.choice)) })
         }
-        if (state.transaction == null) IntelliJButton(if (showInput) "Hide SQL" else "SQL", toggleInput)
+        val inputLabel = if (state.panelProfile?.dialect?.isSql == false) "Command" else "SQL"
+        if (state.transaction == null) IntelliJButton(if (showInput) "Hide $inputLabel" else inputLabel, toggleInput)
         IntelliJButton("History", history)
         if (!showInput && !state.showPinned) {
             IntelliJButton("Clear", { dispatch(DatabaseIntent.ClearResult) }, enabled = !state.isBusy)
