@@ -70,9 +70,9 @@ jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 gradle-tooling-api = { module = "org.gradle:gradle-tooling-api", version.ref = "gradleToolingApi" }
 pty4j = { module = "org.jetbrains.pty4j:pty4j", version.ref = "pty4j" }
 
-# Kotlin Compiler
-kotlin-compiler-embeddable = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "kotlin" }
-kotlin-scripting-compiler-embeddable = { module = "org.jetbrains.kotlin:kotlin-scripting-compiler-embeddable", version.ref = "kotlin" }
+# Kotlin analysis
+kotlin-analysis-implementation = { module = "org.jetbrains.kotlin:kotlin-analysis-api-implementation", version.ref = "kotlin" }
+kotlin-analysis-api = { module = "org.jetbrains.kotlin:kotlin-analysis-api", version.ref = "kotlin" }
 
 # Testing
 compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test", version.ref = "compose" }

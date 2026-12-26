@@ -1,42 +1,34 @@
 package su.kidoz.jetaprog.plugins.kotlin.analysis
 
-import org.jetbrains.kotlin.CoreEnvironmentDeprecation
-import org.jetbrains.kotlin.K1Deprecation
-import org.jetbrains.kotlin.cli.common.config.addKotlinSourceRoot
-import org.jetbrains.kotlin.cli.common.messages.MessageCollector
-import org.jetbrains.kotlin.cli.create
-import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
-import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
-import org.jetbrains.kotlin.cli.jvm.compiler.NoScopeRecordCliBindingTrace
-import org.jetbrains.kotlin.cli.jvm.compiler.TopDownAnalyzerFacadeForJVM
-import org.jetbrains.kotlin.cli.jvm.config.addJvmClasspathRoots
-import org.jetbrains.kotlin.cli.jvm.configureJdkHomeFromSystemProperty
-import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
-import org.jetbrains.kotlin.com.intellij.psi.PsiElement
-import org.jetbrains.kotlin.com.intellij.psi.PsiFile
-import org.jetbrains.kotlin.com.intellij.psi.PsiManager
-import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-import org.jetbrains.kotlin.config.CommonConfigurationKeys
-import org.jetbrains.kotlin.config.CompilerConfiguration
-import org.jetbrains.kotlin.descriptors.ClassDescriptor
-import org.jetbrains.kotlin.descriptors.DeclarationDescriptor
-import org.jetbrains.kotlin.descriptors.FunctionDescriptor
-import org.jetbrains.kotlin.descriptors.PropertyDescriptor
-import org.jetbrains.kotlin.diagnostics.Diagnostic
-import org.jetbrains.kotlin.diagnostics.Severity
-import org.jetbrains.kotlin.diagnostics.rendering.DefaultErrorMessages
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFile
+import com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
+import org.jetbrains.kotlin.analysis.api.KaSession
+import org.jetbrains.kotlin.analysis.api.diagnostics.KaDiagnosticWithPsi
+import org.jetbrains.kotlin.analysis.api.diagnostics.KaSeverity
+import org.jetbrains.kotlin.analysis.api.diagnostics.diagnostics
+import org.jetbrains.kotlin.analysis.api.expressions.expressionType
+import org.jetbrains.kotlin.analysis.api.resolution.resolveSuccessfulSymbol
+import org.jetbrains.kotlin.analysis.api.scopes.scope
+import org.jetbrains.kotlin.analysis.api.session.analyze
+import org.jetbrains.kotlin.analysis.api.signatures.KaCallableSignature
+import org.jetbrains.kotlin.analysis.api.signatures.KaFunctionSignature
+import org.jetbrains.kotlin.analysis.api.signatures.KaVariableSignature
+import org.jetbrains.kotlin.analysis.api.symbols.KaNamedClassSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaNamedFunctionSymbol
+import org.jetbrains.kotlin.analysis.api.types.KaClassType
+import org.jetbrains.kotlin.analysis.api.types.KaFlexibleType
+import org.jetbrains.kotlin.analysis.api.types.KaType
+import org.jetbrains.kotlin.analysis.api.types.KaTypeParameterType
+import org.jetbrains.kotlin.analysis.api.types.isMarkedNullable
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
-import org.jetbrains.kotlin.psi.KtReferenceExpression
-import org.jetbrains.kotlin.resolve.BindingContext
-import org.jetbrains.kotlin.resolve.DescriptorToSourceUtils
-import org.jetbrains.kotlin.types.KotlinType
 import su.kidoz.jetaprog.common.Disposable
 import java.io.File
-import java.nio.file.Files
 
 /** Severity of a semantic diagnostic. */
 public enum class KotlinDiagnosticSeverity {
@@ -90,20 +82,10 @@ public data class KotlinSemanticDiagnostic(
 )
 
 /**
- * Classpath-aware Kotlin analysis (Phase 2).
- *
- * Configures the embedded compiler with the project classpath (resolved from the
- * Gradle import via [classpathProvider]) and the host JDK, then runs frontend
- * analysis to surface semantic diagnostics and member completions that the
- * parser-only [KotlinPsiAnalyzer] cannot produce.
- *
- * The expensive compiler environment (classpath/JDK indexing) is built once per
- * classpath and reused; each analysis only rewrites and reparses the backing
- * source file. The environment is rebuilt when the classpath changes. Immutable
- * results are cached by content, so repeated requests skip analysis entirely.
- * Access is serialized.
+ * Resolves editor buffers with the standalone K2 Analysis API. Reuses module snapshots
+ * across edits and keeps all PSI, symbols and types inside the serialized analysis boundary.
  */
-@OptIn(K1Deprecation::class)
+@OptIn(KaExperimentalApi::class)
 public class KotlinSemanticAnalyzer(
     private val classpathProvider: (String?) -> List<String> = { emptyList() },
 ) : Disposable,
@@ -114,22 +96,25 @@ public class KotlinSemanticAnalyzer(
     @Volatile
     private var disposed = false
 
-    /**
-     * Compiler environments keyed by classpath hash. Classpaths are resolved per
-     * module, so a single slot rebuilt the environment (JDK and jar indexing)
-     * every time analysis alternated between two modules.
-     */
+    private data class Source(
+        val file: File,
+        val modified: Long,
+        val length: Long,
+    )
+
+    private data class Snapshot(
+        val classpath: List<String>,
+        val sources: List<Source>,
+    )
+
     private val sessions =
-        object : LinkedHashMap<Int, Session>(MAX_SESSIONS, LOAD_FACTOR, true) {
-            override fun removeEldestEntry(eldest: Map.Entry<Int, Session>): Boolean {
+        object : LinkedHashMap<Snapshot, KotlinAnalysisSession>(MAX_SESSIONS, LOAD_FACTOR, true) {
+            override fun removeEldestEntry(eldest: Map.Entry<Snapshot, KotlinAnalysisSession>): Boolean {
                 if (size <= MAX_SESSIONS) return false
                 eldest.value.close()
                 return true
             }
         }
-
-    private val diagnosticsCache = lruCache<String, List<KotlinSemanticDiagnostic>>(CACHE_SIZE)
-    private val completionCache = lruCache<String, List<KotlinDeclaration>>(CACHE_SIZE)
 
     /**
      * Whether a classpath is available. Semantic analysis without a classpath
@@ -151,15 +136,9 @@ public class KotlinSemanticAnalyzer(
         contextFiles: List<String> = emptyList(),
     ): List<KotlinSemanticDiagnostic> =
         synchronized(lock) {
-            if (disposed) return@synchronized emptyList()
-            diagnosticsCache.getOrPut("${contextFiles.hashCode()}:${cacheKey(text, filePath)}") {
-                withAnalysis(text, contextFiles, filePath) { file, _, bindingContext ->
-                    bindingContext.diagnostics
-                        .all()
-                        .filter { it.psiElement.containingFile == file }
-                        .mapNotNull { diagnostic -> diagnostic.toSemanticDiagnostic(file.textLength) }
-                } ?: emptyList()
-            }
+            withAnalysis(text, contextFiles, filePath) { file, _ ->
+                file.diagnostics().map { it.toSemanticDiagnostic(file.textLength) }.toList()
+            }.orEmpty()
         }
 
     /**
@@ -173,19 +152,16 @@ public class KotlinSemanticAnalyzer(
         filePath: String? = null,
     ): List<KotlinDeclaration> =
         synchronized(lock) {
-            if (disposed) return@synchronized emptyList()
-            completionCache.getOrPut("$offset@${cacheKey(text, filePath)}") {
-                withAnalysis(text, filePath = filePath) { file, _, bindingContext ->
-                    val receiver = findReceiver(file, offset) ?: return@withAnalysis emptyList()
-                    val type =
-                        bindingContext.get(BindingContext.EXPRESSION_TYPE_INFO, receiver)?.type
-                            ?: return@withAnalysis emptyList()
-                    type.memberScope
-                        .getContributedDescriptors()
-                        .mapNotNull { it.toDeclaration() }
-                        .distinctBy { it.name to it.kind }
-                } ?: emptyList()
-            }
+            withAnalysis(text, filePath = filePath) { file, _ ->
+                val scope = findReceiver(file, offset)?.expressionType?.scope ?: return@withAnalysis emptyList()
+                val members = scope.getCallableSignatures().mapNotNull { it.toDeclaration() }
+                val classifiers =
+                    scope.getClassifierSymbols().filterIsInstance<KaNamedClassSymbol>().map {
+                        val name = it.name.asString()
+                        KotlinDeclaration(name, KotlinSymbolKind.CLASS, name)
+                    }
+                (members + classifiers).distinctBy { it.name to it.kind }.toList()
+            }.orEmpty()
         }
 
     /**
@@ -218,15 +194,19 @@ public class KotlinSemanticAnalyzer(
         filePath: String? = null,
     ): KotlinCrossFileDefinition? =
         synchronized(lock) {
-            withAnalysis(text, contextFiles, filePath) { file, _, bindingContext ->
+            withAnalysis(text, contextFiles, filePath) { file, context ->
                 val reference =
                     PsiTreeUtil.getParentOfType(
                         file.findElementAt(offset.coerceIn(0, maxOf(0, file.textLength - 1))),
-                        KtReferenceExpression::class.java,
+                        KtNameReferenceExpression::class.java,
                         false,
                     ) ?: return@withAnalysis null
-                val target = bindingContext.get(BindingContext.REFERENCE_TARGET, reference) ?: return@withAnalysis null
-                val declaration = DescriptorToSourceUtils.descriptorToDeclaration(target) ?: return@withAnalysis null
+                val declaration = reference.resolveSuccessfulSymbol()?.psi ?: return@withAnalysis null
+                if (declaration.containingFile != file &&
+                    declaration.containingFile !in context
+                ) {
+                    return@withAnalysis null
+                }
                 val range = (declaration as? KtNamedDeclaration)?.nameIdentifier?.textRange ?: declaration.textRange
                 if (declaration.containingFile == file) {
                     KotlinCrossFileDefinition(null, range.startOffset, range.endOffset)
@@ -260,8 +240,9 @@ public class KotlinSemanticAnalyzer(
         filePath: String? = null,
     ): List<KotlinReference> =
         synchronized(lock) {
-            withAnalysis(text, contextFiles, filePath) { file, context, bindingContext ->
-                val target = targetDeclarationAt(file, bindingContext, offset) ?: return@withAnalysis emptyList()
+            withAnalysis(text, contextFiles, filePath, includeBuffer = true) { file, context ->
+                val target = targetDeclarationAt(file, offset) ?: return@withAnalysis emptyList()
+                if (target.containingFile != file && target.containingFile !in context) return@withAnalysis emptyList()
                 val results = mutableListOf<KotlinReference>()
 
                 val targetRange =
@@ -278,7 +259,8 @@ public class KotlinSemanticAnalyzer(
                     PsiTreeUtil
                         .findChildrenOfType(analyzed, KtNameReferenceExpression::class.java)
                         .forEach { reference ->
-                            if (!reference.resolvesTo(target, bindingContext)) return@forEach
+                            val resolved = reference.resolveSuccessfulSymbol()?.psi ?: return@forEach
+                            if (resolved != target && resolved.parent != target) return@forEach
                             val range = reference.textRange
                             results +=
                                 KotlinReference(
@@ -297,9 +279,9 @@ public class KotlinSemanticAnalyzer(
      * caret when it sits on a declaration name, otherwise the declaration that
      * the reference under the caret binds to.
      */
+    context(session: KaSession)
     private fun targetDeclarationAt(
         file: KtFile,
-        bindingContext: BindingContext,
         offset: Int,
     ): PsiElement? {
         val anchor = offset.coerceIn(0, maxOf(0, file.textLength - 1))
@@ -309,25 +291,13 @@ public class KotlinSemanticAnalyzer(
         if (declaration?.nameIdentifier?.textRange?.containsOffset(offset) == true) return declaration
 
         val reference =
-            PsiTreeUtil.getParentOfType(element, KtReferenceExpression::class.java, false) ?: return null
-        val descriptor = bindingContext.get(BindingContext.REFERENCE_TARGET, reference) ?: return null
-        return DescriptorToSourceUtils.descriptorToDeclaration(descriptor)
-    }
-
-    private fun KtNameReferenceExpression.resolvesTo(
-        target: PsiElement,
-        bindingContext: BindingContext,
-    ): Boolean {
-        val descriptor = bindingContext.get(BindingContext.REFERENCE_TARGET, this) ?: return false
-        val declaration = DescriptorToSourceUtils.descriptorToDeclaration(descriptor) ?: return false
-        // A constructor call resolves to the constructor; treat it as a use of
-        // the class that declares it.
-        return declaration == target || declaration.parent == target
+            PsiTreeUtil.getParentOfType(element, KtNameReferenceExpression::class.java, false) ?: return null
+        return reference.resolveSuccessfulSymbol()?.psi
     }
 
     /**
-     * Path of this file, or null when it is [main] — the throwaway file backing
-     * the analyzed text, whose temp path is meaningless to callers.
+     * Path of this file, or null when it is [main] — the in-memory file backing
+     * the analyzed text, whose virtual path is meaningless to callers.
      */
     private fun PsiFile?.pathRelativeTo(main: KtFile): String? =
         when {
@@ -335,34 +305,33 @@ public class KotlinSemanticAnalyzer(
             else -> virtualFile?.path
         }
 
-    @OptIn(org.jetbrains.kotlin.K1Deprecation::class)
-    @Suppress("DEPRECATION_ERROR")
     private fun <R> withAnalysis(
         text: String,
         contextFiles: List<String> = emptyList(),
         filePath: String? = null,
-        block: (KtFile, List<KtFile>, BindingContext) -> R,
+        includeBuffer: Boolean = false,
+        block: context(KaSession) (KtFile, List<KtFile>) -> R,
     ): R? {
         if (disposed) return null
-        val active = session(classpathProvider(filePath))
-        val file = active.reparse(text) ?: return null
-        val context = contextFiles.mapNotNull { active.loadFile(it) }.filter { it != file }
-        val bindingContext =
-            TopDownAnalyzerFacadeForJVM
-                .analyzeFilesWithJavaIntegration(
-                    active.environment.project,
-                    listOf(file) + context,
-                    NoScopeRecordCliBindingTrace(active.environment.project),
-                    active.environment.configuration,
-                    active.environment::createPackagePartProvider,
-                ).bindingContext
-        return block(file, context, bindingContext)
-    }
-
-    private fun session(classpath: List<String>): Session {
-        val key = classpath.hashCode()
-        sessions[key]?.let { return it }
-        return Session.create(classpath, key).also { sessions[key] = it }
+        val classpath = classpathProvider(filePath).toList()
+        val files =
+            contextFiles
+                .distinct()
+                .filter { it != filePath }
+                .map(::File)
+                .filter(File::isFile)
+        // Reverse references need siblings to see the unsaved buffer as part of the module.
+        // Ordinary requests can reuse the same snapshot with a fresh in-memory editor file.
+        if (includeBuffer && files.isNotEmpty()) {
+            return KotlinAnalysisSession(classpath, files, text).use { session ->
+                val file = session.editorFile(text)
+                analyze(file) { block(file, session.files - file) }
+            }
+        }
+        val snapshot = Snapshot(classpath, files.map { Source(it, it.lastModified(), it.length()) })
+        val session = sessions.getOrPut(snapshot) { KotlinAnalysisSession(classpath, files) }
+        val file = session.editorFile(text)
+        return analyze(file) { block(file, session.files) }
     }
 
     private fun findReceiver(
@@ -375,89 +344,62 @@ public class KotlinSemanticAnalyzer(
         return qualified.receiverExpression
     }
 
-    private fun DeclarationDescriptor.toDeclaration(): KotlinDeclaration? {
-        val simpleName = name.takeUnless { it.isSpecial }?.asString() ?: return null
+    context(session: KaSession)
+    private fun KaCallableSignature<*>.toDeclaration(): KotlinDeclaration? {
+        val type = returnType.renderSimpleType()
         return when (this) {
-            is FunctionDescriptor -> {
-                KotlinDeclaration(
-                    name = simpleName,
-                    kind = KotlinSymbolKind.FUNCTION,
-                    typeName = returnType?.renderSimpleType(),
-                    signature = renderSignature(),
-                )
-            }
-
-            is PropertyDescriptor -> {
-                KotlinDeclaration(
-                    name = simpleName,
-                    kind = KotlinSymbolKind.PROPERTY,
-                    typeName = type.renderSimpleType(),
-                )
-            }
-
-            is ClassDescriptor -> {
-                KotlinDeclaration(
-                    name = simpleName,
-                    kind = KotlinSymbolKind.CLASS,
-                    typeName = simpleName,
-                )
-            }
-
-            else -> {
-                null
-            }
-        }
-    }
-
-    private fun FunctionDescriptor.renderSignature(): String =
-        valueParameters.joinToString(prefix = "(", postfix = ")") { param ->
-            val paramType = param.type.renderSimpleType()
-            if (paramType != null) "${param.name.asString()}: $paramType" else param.name.asString()
-        }
-
-    private fun KotlinType.renderSimpleType(): String? {
-        val typeName =
-            constructor.declarationDescriptor
-                ?.name
-                ?.takeUnless { it.isSpecial }
-                ?.asString() ?: return null
-        val typeArgs =
-            arguments
-                .takeIf { it.isNotEmpty() }
-                ?.joinToString(prefix = "<", postfix = ">") { projection ->
-                    if (projection.isStarProjection) {
-                        "*"
-                    } else {
-                        projection.type.renderSimpleType() ?: "*"
+            is KaFunctionSignature<*> -> {
+                val name = (symbol as? KaNamedFunctionSymbol)?.name?.asString() ?: return null
+                val signature =
+                    valueParameters.joinToString(prefix = "(", postfix = ")") {
+                        val param = it.name.asString()
+                        it.returnType.renderSimpleType()?.let { typeName -> "$param: $typeName" } ?: param
                     }
-                }.orEmpty()
-        val nullability = if (isMarkedNullable) "?" else ""
-        return "$typeName$typeArgs$nullability"
+                KotlinDeclaration(name, KotlinSymbolKind.FUNCTION, type, signature)
+            }
+
+            is KaVariableSignature<*> -> {
+                KotlinDeclaration(name.asString(), KotlinSymbolKind.PROPERTY, type)
+            }
+        }
     }
 
-    private fun Diagnostic.toSemanticDiagnostic(textLength: Int): KotlinSemanticDiagnostic? {
-        val mappedSeverity =
-            when (severity) {
-                Severity.ERROR -> KotlinDiagnosticSeverity.ERROR
-                Severity.WARNING -> KotlinDiagnosticSeverity.WARNING
-                Severity.INFO -> KotlinDiagnosticSeverity.INFO
+    context(session: KaSession)
+    private fun KaType.renderSimpleType(): String? {
+        val name =
+            when (this) {
+                is KaClassType -> classId.shortClassName.asString()
+                is KaTypeParameterType -> name.asString()
+                is KaFlexibleType -> return lowerBound.renderSimpleType()
                 else -> return null
             }
-        val range = textRanges.firstOrNull() ?: psiElement.textRange
+        val arguments =
+            (this as? KaClassType)
+                ?.typeArguments
+                ?.takeIf { it.isNotEmpty() }
+                ?.joinToString(prefix = "<", postfix = ">") {
+                    it.type?.renderSimpleType() ?: "*"
+                }.orEmpty()
+        return name + arguments + if (isMarkedNullable) "?" else ""
+    }
+
+    private fun KaDiagnosticWithPsi<*>.toSemanticDiagnostic(textLength: Int): KotlinSemanticDiagnostic {
+        val mappedSeverity =
+            when (severity) {
+                KaSeverity.ERROR -> KotlinDiagnosticSeverity.ERROR
+                KaSeverity.WARNING -> KotlinDiagnosticSeverity.WARNING
+                KaSeverity.INFO -> KotlinDiagnosticSeverity.INFO
+            }
+        val range = textRanges.firstOrNull() ?: psi.textRange
         val start = range.startOffset.coerceIn(0, textLength)
         return KotlinSemanticDiagnostic(
-            message = DefaultErrorMessages.render(this),
+            message = defaultMessage,
             startOffset = start,
             endOffset = range.endOffset.coerceIn(start + 1, maxOf(start + 1, textLength)),
             severity = mappedSeverity,
-            factoryName = factory.name,
+            factoryName = factoryName,
         )
     }
-
-    private fun cacheKey(
-        text: String,
-        filePath: String?,
-    ): String = "${classpathProvider(filePath).hashCode()}:${text.hashCode()}:${text.length}"
 
     override fun dispose() {
         disposed = true
@@ -469,80 +411,11 @@ public class KotlinSemanticAnalyzer(
         synchronized(lock) {
             sessions.values.forEach { it.close() }
             sessions.clear()
-            diagnosticsCache.clear()
-            completionCache.clear()
-        }
-    }
-
-    /**
-     * A reusable compiler environment bound to a specific classpath. The
-     * expensive classpath/JDK indexing is done once; each analysis writes a
-     * freshly named file into the session's source-root directory (avoiding any
-     * stale virtual-file content cache) and parses it through the shared project.
-     */
-    private class Session(
-        private val disposable: org.jetbrains.kotlin.com.intellij.openapi.Disposable,
-        val environment: KotlinCoreEnvironment,
-        private val sourceDir: File,
-        val classpathKey: Int,
-    ) {
-        private var counter = 0
-        private var previousFile: File? = null
-
-        fun reparse(text: String): KtFile? {
-            val file = File(sourceDir, "semantic_${counter++}.kt")
-            file.writeText(text)
-            previousFile?.delete()
-            previousFile = file
-            val virtualFile = environment.findLocalFile(file.absolutePath) ?: return null
-            return PsiManager.getInstance(environment.project).findFile(virtualFile) as? KtFile
-        }
-
-        /** Loads an on-disk source file into the session for context analysis. */
-        fun loadFile(path: String): KtFile? {
-            val virtualFile = environment.findLocalFile(path) ?: return null
-            return PsiManager.getInstance(environment.project).findFile(virtualFile) as? KtFile
-        }
-
-        fun close() {
-            Disposer.dispose(disposable)
-            sourceDir.deleteRecursively()
-        }
-
-        companion object {
-            @OptIn(CoreEnvironmentDeprecation::class)
-            fun create(
-                classpath: List<String>,
-                classpathKey: Int,
-            ): Session {
-                val disposable = Disposer.newDisposable("KotlinSemanticSession")
-                val sourceDir = Files.createTempDirectory("jetaprog-semantics").toFile()
-                val configuration =
-                    CompilerConfiguration.create(messageCollector = MessageCollector.NONE).apply {
-                        put(CommonConfigurationKeys.MODULE_NAME, "jetaprog-kotlin-semantics")
-                        configureJdkHomeFromSystemProperty()
-                        addJvmClasspathRoots(classpath.map(::File).filter { it.exists() })
-                        addKotlinSourceRoot(sourceDir.absolutePath)
-                    }
-                val environment =
-                    KotlinCoreEnvironment.createForProduction(
-                        disposable,
-                        configuration,
-                        EnvironmentConfigFiles.JVM_CONFIG_FILES,
-                    )
-                return Session(disposable, environment, sourceDir, classpathKey)
-            }
         }
     }
 
     private companion object {
-        private const val CACHE_SIZE = 32
         private const val MAX_SESSIONS = 3
         private const val LOAD_FACTOR = 0.75f
-
-        private fun <K, V> lruCache(maxSize: Int): MutableMap<K, V> =
-            object : LinkedHashMap<K, V>(maxSize, LOAD_FACTOR, true) {
-                override fun removeEldestEntry(eldest: Map.Entry<K, V>): Boolean = size > maxSize
-            }
     }
 }

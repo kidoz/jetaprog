@@ -41,4 +41,16 @@ class KotlinSemanticDiagnosticsContextTest {
         assertEquals(listOf("UNRESOLVED_REFERENCE"), alone.map { it.factoryName })
         assertTrue(withContext.isEmpty(), "expected no errors with context but got: $withContext")
     }
+
+    @Test
+    fun editsToSiblingSourcesInvalidateTheSnapshot() {
+        val sibling = File(root, "Sibling.kt")
+        sibling.writeText("fun helper() = 1")
+        val source = "fun use(): Int = helper()"
+        val files = listOf(sibling.absolutePath)
+        assertTrue(analyzer.diagnostics(source, contextFiles = files).isEmpty())
+        sibling.writeText("fun replacement() = 1")
+        val diagnostics = analyzer.diagnostics(source, contextFiles = files)
+        assertTrue(diagnostics.any { it.factoryName == "UNRESOLVED_REFERENCE" })
+    }
 }

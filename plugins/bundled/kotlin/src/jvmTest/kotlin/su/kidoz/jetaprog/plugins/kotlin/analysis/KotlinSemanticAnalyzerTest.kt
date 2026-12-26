@@ -104,4 +104,49 @@ class KotlinSemanticAnalyzerTest {
         assertTrue("length" in byName, "expected String members from the classpath, got ${byName.keys}")
         assertEquals("Int", byName["length"]?.typeName)
     }
+
+    @Test
+    fun kotlin25FeaturesUseCompilerDiagnostics() {
+        val source =
+            """
+            class Point(val line: Int, val column: Int)
+            const val LABEL = " File ".trim()
+            fun read(point: Point): Int {
+                (val column, val line) = point
+                return line + column
+            }
+            """.trimIndent()
+        assertEquals(emptyList(), analyzer.diagnostics(source))
+        val definition = assertNotNull(analyzer.definition(source, source.lastIndexOf("column")))
+        assertEquals(source.indexOf("column, val line"), definition.startOffset)
+        val invalid = source.replace("val column, val line", "val missing, val line")
+        assertTrue(analyzer.diagnostics(invalid).any { it.severity == KotlinDiagnosticSeverity.ERROR })
+    }
+
+    @Test
+    fun warnsAtIgnoredResultAndAcceptsConsumedResult() {
+        val source =
+            """
+            @MustUseReturnValues
+            class Position {
+                fun offset(): Position = Position()
+            }
+            fun move(p: Position) { p.offset() }
+            """.trimIndent()
+        val warning = analyzer.diagnostics(source).single()
+        assertEquals(KotlinDiagnosticSeverity.WARNING, warning.severity)
+        assertTrue(warning.startOffset in source.lastIndexOf("p.offset")..source.lastIndexOf("offset"))
+        assertEquals(emptyList(), analyzer.diagnostics(source.replace("{ p.offset() }", "= p.offset()")))
+    }
+
+    @Test
+    fun completionUsesTheReceiverTypeAfterIdleRelease() {
+        val text = "val pick = listOf(42).get(0)"
+        val offset = text.indexOf("get")
+        repeat(2) {
+            val members = analyzer.memberCompletions(text, offset)
+            assertEquals("Int", members.first { it.name == "get" }.typeName)
+            analyzer.clearCaches()
+        }
+    }
 }

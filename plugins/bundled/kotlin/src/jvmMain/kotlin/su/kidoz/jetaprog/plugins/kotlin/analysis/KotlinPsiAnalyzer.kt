@@ -1,15 +1,10 @@
 package su.kidoz.jetaprog.plugins.kotlin.analysis
 
-import org.jetbrains.kotlin.CoreEnvironmentDeprecation
-import org.jetbrains.kotlin.cli.common.messages.MessageCollector
-import org.jetbrains.kotlin.cli.create
-import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
-import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
-import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
-import org.jetbrains.kotlin.com.intellij.psi.PsiErrorElement
-import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-import org.jetbrains.kotlin.config.CommonConfigurationKeys
-import org.jetbrains.kotlin.config.CompilerConfiguration
+import com.intellij.openapi.util.Disposer
+import com.intellij.psi.PsiErrorElement
+import com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.analysis.api.standalone.buildStandaloneAnalysisAPISession
+import org.jetbrains.kotlin.platform.jvm.JvmPlatforms
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtConstantExpression
 import org.jetbrains.kotlin.psi.KtExpression
@@ -59,11 +54,7 @@ public data class KotlinSyntaxError(
 /**
  * In-process Kotlin source analysis backed by the embedded Kotlin compiler's PSI.
  *
- * This is the parser-level foundation (Phase 1): it builds a [KtFile] from source
- * text and exposes syntax errors and in-file declarations without semantic
- * resolution. Classpath-aware, type-aware analysis is layered on top later via
- * the Kotlin Analysis API.
- *
+ * Syntax and declaration requests need no project classpath or semantic session.
  * The underlying IntelliJ core is not thread-safe, so all PSI access is
  * serialized.
  */
@@ -71,21 +62,13 @@ public class KotlinPsiAnalyzer : Disposable {
     private val parentDisposable = Disposer.newDisposable("KotlinPsiAnalyzer")
     private val lock = Any()
 
-    // KotlinCoreEnvironment remains the PSI entry point until the K2 Analysis API is wired in.
-    @OptIn(CoreEnvironmentDeprecation::class)
-    private val environment: KotlinCoreEnvironment by lazy {
-        val configuration =
-            CompilerConfiguration.create(messageCollector = MessageCollector.NONE).apply {
-                put(CommonConfigurationKeys.MODULE_NAME, "jetaprog-kotlin-analysis")
+    private val psiFactory: KtPsiFactory by lazy {
+        val session =
+            buildStandaloneAnalysisAPISession(parentDisposable) {
+                buildKtModuleProvider { platform = JvmPlatforms.defaultJvmPlatform }
             }
-        KotlinCoreEnvironment.createForProduction(
-            parentDisposable,
-            configuration,
-            EnvironmentConfigFiles.JVM_CONFIG_FILES,
-        )
+        KtPsiFactory(session.project, markGenerated = false)
     }
-
-    private val psiFactory: KtPsiFactory by lazy { KtPsiFactory(environment.project, markGenerated = false) }
 
     /**
      * Parses [text] and returns any syntax errors found by the parser.

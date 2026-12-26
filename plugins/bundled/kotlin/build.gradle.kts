@@ -19,9 +19,10 @@ kotlin {
         jvmMain {
             dependencies {
                 implementation(projects.core.platform)
-                // Kotlin compiler for parsing and semantic analysis
-                implementation(libs.kotlin.compiler.embeddable)
-                implementation(libs.kotlin.scripting.compiler.embeddable)
+                // K2 standalone analysis and PSI parsing
+                implementation(libs.kotlin.analysis.api)
+                // Expose the compiler's AnalysisFlags at compile time. The API already supplies this jar at runtime.
+                compileOnly(libs.kotlin.analysis.implementation)
                 // Embedded LSP server
                 implementation(projects.lsp.server)
                 implementation(libs.kotlin.logging)
