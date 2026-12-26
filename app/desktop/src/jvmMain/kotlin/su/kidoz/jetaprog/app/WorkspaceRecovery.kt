@@ -86,7 +86,7 @@ internal data class WorkspaceRecovery(
 /** A terminal snapshot is a list of places, never a sequence of instructions or captured output. */
 internal fun TerminalState.locations(): TerminalLocations =
     TerminalLocations(
-        tabs.map { tab ->
+        tabs.filterNot { it.remote }.map { tab ->
             TerminalLocation(
                 tab.directorySource ?: tab.reportedDirectory ?: tab.workingDirectory,
                 tab.customName,
@@ -94,7 +94,7 @@ internal fun TerminalState.locations(): TerminalLocations =
                 tab.navigationId,
             )
         },
-        activeTabIndex,
+        activeTabIndex - tabs.take(activeTabIndex.coerceAtLeast(0)).count { it.remote },
     )
 
 /** Only restore existing local directories. A missing worktree falls back to the project. */

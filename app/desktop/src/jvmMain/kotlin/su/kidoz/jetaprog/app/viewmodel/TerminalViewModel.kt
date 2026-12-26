@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.TerminalLocations
+import su.kidoz.jetaprog.app.remote.SSH_PROFILE
 import su.kidoz.jetaprog.app.terminal.PersistentShell
 import su.kidoz.jetaprog.app.terminal.PtyTerminalBackend
 import su.kidoz.jetaprog.app.terminal.TerminalBackend
@@ -91,6 +92,8 @@ public data class TerminalTab(
     val cursorRow: Int = 0,
     val runningProgram: String? = null,
     val customName: String? = null,
+    /** Explicit SSH sessions must not be restored as local shells. */
+    val remote: Boolean = false,
     /** Image placements use the original line IDs and are hidden during filtered search. */
     val images: List<TerminalPlacement> = emptyList(),
     // Keep the header steady while a program moves the hidden cursor to repaint its output.
@@ -398,6 +401,7 @@ public class TerminalViewModel(
                     previous?.navigationId ?: java.util.UUID
                         .randomUUID()
                         .toString(),
+                remote = profile.id == SSH_PROFILE,
                 customName = previous?.customName ?: "$name $id".takeIf { intent.name != "Terminal" },
                 workingDirectory = cwd,
                 options = preferences.options,

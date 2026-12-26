@@ -255,6 +255,7 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
             }
         }
 
+        GallerySection("Workspace · Remote workspaces") { RemoteWorkspaceSpecimen() }
         GallerySection("Workspace · Jump results") {
             WorkspaceResultsSpecimen()
         }

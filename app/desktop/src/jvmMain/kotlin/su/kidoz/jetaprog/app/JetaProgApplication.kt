@@ -31,6 +31,8 @@ import su.kidoz.jetaprog.app.notification.NotificationAction
 import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.notification.NotificationSeverity
 import su.kidoz.jetaprog.app.plugin.PluginDialogRequests
+import su.kidoz.jetaprog.app.remote.RemoteCopies
+import su.kidoz.jetaprog.app.remote.SshTransport
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.dialogs.filepicker.FilePickerViewModel
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
@@ -111,6 +113,8 @@ public class JetaProgApplication(
      * The process executor instance.
      */
     public val processExecutor: JvmProcessExecutor = JvmProcessExecutor()
+
+    internal val remoteCopies by lazy { RemoteCopies(SshTransport(processExecutor)) }
 
     /** The embedded server is replaced, including its authentication token, on every open. */
     public var mcpServer: EmbeddedMcpServer = newProjectMcpServer(mcpPort)

@@ -45,6 +45,10 @@ public class WelcomeViewModel(
                 emitEffect(WelcomeEffect.BrowseToOpen)
             }
 
+            WelcomeIntent.Remote -> {
+                emitEffect(WelcomeEffect.ShowRemote)
+            }
+
             is WelcomeIntent.Clone -> {
                 emitEffect(WelcomeEffect.StartClone)
             }

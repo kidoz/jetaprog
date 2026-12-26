@@ -122,6 +122,7 @@ import su.kidoz.jetaprog.app.python.PythonIntent
 import su.kidoz.jetaprog.app.python.PythonToolsDialog
 import su.kidoz.jetaprog.app.python.PythonWorkbenchPanel
 import su.kidoz.jetaprog.app.python.pytestTargets
+import su.kidoz.jetaprog.app.remote.RemoteWorkspaceDialog
 import su.kidoz.jetaprog.app.replace
 import su.kidoz.jetaprog.app.ui.agent.AgentActivityCenter
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutLoading
@@ -399,6 +400,8 @@ internal fun MainScreen(window: ProjectWindow) {
         }
     }
 
+    var welcomeRemote by remember(app) { mutableStateOf(false) }
+
     // Handle Welcome Hub effects
     LaunchedEffect(app) {
         app.welcomeViewModel.effects.collect { effect ->
@@ -413,6 +416,10 @@ internal fun MainScreen(window: ProjectWindow) {
 
                 is WelcomeEffect.BrowseToOpen -> {
                     openProjectFromWelcome()
+                }
+
+                WelcomeEffect.ShowRemote -> {
+                    welcomeRemote = true
                 }
 
                 is WelcomeEffect.StartClone -> {
@@ -456,6 +463,12 @@ internal fun MainScreen(window: ProjectWindow) {
                 modifier = Modifier.fillMaxSize(),
             )
             NotificationOverlay(center = app.notificationCenter)
+            if (welcomeRemote) {
+                RemoteWorkspaceDialog(window, onOpen = { path ->
+                    welcomeRemote = false
+                    coroutineScope.launch { window.requestOpen(path) }
+                }, onDismiss = { welcomeRemote = false })
+            }
             SettingsDialog(
                 state = welcomeSettingsState,
                 onIntent = { intent -> app.settingsViewModel.dispatch(intent) },
@@ -1006,6 +1019,14 @@ private fun MainScreenContent(
             )
         }
     var creatingWorktree by remember(session) { mutableStateOf(false) }
+    var remoteDialog by remember(session) { mutableStateOf(false) }
+    var remoteProject by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(session) {
+        if (File(session.projectPath).name.startsWith("SSH-")) {
+            val copies = app.remoteCopies
+            remoteProject = copies.saved().any { copies.directory(it).path == session.projectPath }
+        }
+    }
     var pullPath by remember(session) { mutableStateOf<String?>(null) }
     val github by session.github.states.collectAsState()
     var automationRuns by remember(session) { mutableStateOf<Boolean?>(null) }
@@ -1562,6 +1583,10 @@ private fun MainScreenContent(
                 openFile()
             }
 
+            FileActions.REMOTE -> {
+                remoteDialog = true
+            }
+
             FileActions.OPEN_PROJECT -> {
                 openProject()
             }
@@ -1824,6 +1849,7 @@ private fun MainScreenContent(
                 onAgentActivity = { showingActivity = true },
                 onAgentUsage = { showingUsage = true },
                 onAutomation = { automationRuns = false },
+                onRemote = { remoteDialog = true },
                 onPullRequest = { pullPath = activeAgentPath },
                 onFindAgentSession = { findingSession = true },
                 onRevealUnseenAgentSession = agentAttention::revealFirstUnseen,
@@ -3282,6 +3308,7 @@ private fun MainScreenContent(
             Row(Modifier.fillMaxWidth()) {
                 Box(Modifier.weight(1f)) {
                     WorkspaceStatusBar(
+                        onRemote = if (remoteProject) ({ remoteDialog = true }) else null,
                         editor = editor,
                         javaLabel = javaScope?.effective(editorSettings.languages.javaLevels)?.javaLabel,
                         pythonLabel = if (pythonPath != null) python?.environment?.label ?: "Python" else null,
@@ -3473,6 +3500,27 @@ private fun MainScreenContent(
                 session.recovery.value.layouts
                     .find { it.name == template.layout }
             if (layout != null) restoreLayout(layout) else onSelectedActivityItemChange(ActivityBarItem.AGENT)
+        }
+        if (remoteDialog) {
+            RemoteWorkspaceDialog(
+                window,
+                onOpen = { path ->
+                    remoteDialog = false
+                    if (path != session.projectPath) coroutineScope.launch { window.requestOpen(path) }
+                },
+                onDismiss = { remoteDialog = false },
+                onTerminal = { target ->
+                    remoteDialog = false
+                    coroutineScope.launch {
+                        if (session.workspaceTrust.allow(reconsider = true) && app.session.value === session) {
+                            val profile = target.terminal()
+                            session.terminalViewModel
+                                .dispatch(TerminalIntent.CreateTerminal(name = profile.name, profile = profile))
+                            openTerminalTab()
+                        }
+                    }
+                },
+            )
         }
         pullPath?.let { path ->
             val host = session.agentSessionHost
@@ -3826,6 +3874,7 @@ private fun WorkspaceEditorTabs(
 /** Read the live buffer and caret here so a column change only updates the status and editor. */
 @Composable
 private fun WorkspaceStatusBar(
+    onRemote: (() -> Unit)?,
     javaLabel: String?,
     pythonLabel: String?,
     onPythonClick: () -> Unit,
@@ -3844,6 +3893,7 @@ private fun WorkspaceStatusBar(
 ) {
     val editorState = editor.value
     IntelliJStatusBar(
+        onRemoteClick = onRemote,
         lineEnding =
             if (showingEditor && editorState.activeDocumentUri != null) {
                 remember(lineCache, editorState.content) { lineCache.index(editorState.content).lineEnding }
@@ -4108,6 +4158,7 @@ private fun IntelliJMenuBar(
     onAgentActivity: () -> Unit,
     onAgentUsage: () -> Unit,
     onAutomation: () -> Unit,
+    onRemote: () -> Unit,
     onPullRequest: () -> Unit,
     onFindAgentSession: () -> Unit,
     onRevealUnseenAgentSession: () -> Unit,
@@ -4148,6 +4199,7 @@ private fun IntelliJMenuBar(
             onNewWindow = { window.openNewWindow() },
             onNewProject = onNewProject,
             onOpenProject = onOpenProject,
+            onRemote = onRemote,
             onOpenFile = onOpenFile,
             onSave = onSave,
             onSaveAs = onSaveAs,

@@ -66,6 +66,7 @@ public fun FileMenu(
     onOpenRecent: (String) -> Unit,
     modifier: Modifier = Modifier,
     recentActions: RecentProjectActions? = null,
+    onRemote: (() -> Unit)? = null,
     shortcut: (String) -> String? = { DefaultKeymap.getShortcut(it)?.toDisplayString(DefaultKeymap.isMac) },
 ) {
     MenuBarItem(
@@ -76,6 +77,7 @@ public fun FileMenu(
                 MenuEntry("New Project...", onClick = onNewProject),
                 MenuEntry("New Window", onClick = onNewWindow),
                 MenuEntry("Open Project...", shortcut(FileActions.OPEN_PROJECT), onClick = onOpenProject),
+                onRemote?.let { MenuEntry("Remote Workspaces…", shortcut(FileActions.REMOTE), onClick = it) },
                 MenuEntry(
                     "Recent Projects",
                     enabled = recentProjects.isNotEmpty(),

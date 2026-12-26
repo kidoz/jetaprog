@@ -80,6 +80,7 @@ public fun IntelliJStatusBar(
     onLanguageClick: (() -> Unit)? = null,
     onProblemsClick: (() -> Unit)? = null,
     onBuildClick: (() -> Unit)? = null,
+    onRemoteClick: (() -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val full = maxWidth >= Dimensions.fullStatusWidth.dp
@@ -98,6 +99,9 @@ public fun IntelliJStatusBar(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (onRemoteClick != null) {
+                    StatusBarItem(text = "SSH · Local copy", onClick = onRemoteClick)
+                }
                 if (isBuilding) {
                     StatusBarItem(
                         icon = Icons.Default.Sync,

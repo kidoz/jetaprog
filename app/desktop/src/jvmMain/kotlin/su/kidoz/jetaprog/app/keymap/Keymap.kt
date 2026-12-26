@@ -236,6 +236,9 @@ public object FileActions {
     /** Opens the picker for another project. */
     public const val OPEN_PROJECT: String = "file.openProject"
 
+    /** Open and synchronize remote workspaces over SSH. */
+    public const val REMOTE: String = "file.remoteWorkspaces"
+
     /** Opens the Settings dialog. */
     public const val SETTINGS: String = "file.settings"
 }
@@ -388,6 +391,7 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         FileActions.SAVE_AS to "Save As…",
         FileActions.OPEN_FILE to "Open File…",
         FileActions.OPEN_PROJECT to "Open Project…",
+        FileActions.REMOTE to "Remote Workspaces",
         FileActions.SETTINGS to "Settings…",
         ProjectTreeActions.COPY to "Copy Files in Project Tree",
         ProjectTreeActions.PASTE to "Paste Files in Project Tree",
@@ -470,6 +474,7 @@ public object DefaultKeymap {
             FileActions.SAVE_AS to KeyboardShortcut(Key.S, ctrl = true, shift = true),
             FileActions.OPEN_FILE to KeyboardShortcut(Key.O, ctrl = true),
             FileActions.OPEN_PROJECT to KeyboardShortcut(Key.O, ctrl = true, shift = true),
+            FileActions.REMOTE to KeyboardShortcut(Key.R, ctrl = true, alt = true, shift = true),
             FileActions.SETTINGS to KeyboardShortcut(Key.Comma, ctrl = true),
             // Run menu, as its items advertise them
             EditorActions.RUN_SQL to KeyboardShortcut(Key.Enter, ctrl = true),
@@ -603,6 +608,7 @@ public class IdeActions(
                 FileActions.SAVE_AS,
                 FileActions.OPEN_FILE,
                 FileActions.OPEN_PROJECT,
+                FileActions.REMOTE,
                 FileActions.SETTINGS,
                 RunActions.RUN,
                 RunActions.DEBUG,

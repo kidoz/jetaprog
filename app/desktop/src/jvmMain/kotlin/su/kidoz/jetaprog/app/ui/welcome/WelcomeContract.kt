@@ -104,6 +104,9 @@ public sealed interface WelcomeIntent : Intent {
     /** Clone a remote repository. */
     public data object Clone : WelcomeIntent
 
+    /** Compare a remote folder over SSH. */
+    public data object Remote : WelcomeIntent
+
     /** Update the search query. */
     public data class Search(
         val query: String,
@@ -147,6 +150,9 @@ public sealed interface WelcomeEffect : Effect {
 
     /** Request the host to start a clone-repository flow. */
     public data object StartClone : WelcomeEffect
+
+    /** Show the SSH workspace picker. */
+    public data object ShowRemote : WelcomeEffect
 
     /** Request the host to open the project at [path] in a new window. */
     public data class OpenInNewWindow(

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
@@ -88,6 +89,12 @@ private val actions =
             "Download a Git repository and open it locally.",
             Icons.Filled.AccountTree,
             WelcomeIntent.Clone,
+        ),
+        StartAction(
+            "Remote Workspaces",
+            "Connect over SSH and open a local working copy.",
+            Icons.Filled.Cloud,
+            WelcomeIntent.Remote,
         ),
     )
 

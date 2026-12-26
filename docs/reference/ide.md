@@ -726,6 +726,9 @@ are willing to run.
 - Passwords are supplied separately and are not persisted in connection profiles
 
 ### Workspace persistence
+- [Remote Workspaces](../how-to/remote-workspaces.md) keeps local working copies
+  of remote text files. Select **SSH · Local copy** to compare saved files,
+  transfer changes or start a terminal in the remote directory.
 - [Jump to Workspace](../how-to/jump-to-workspace.md) remembers pinned destinations
   and the last 40 distinct jumps for each project
 - [Workspace layouts](../how-to/workspace-layouts.md) save nested Agent, Terminal,

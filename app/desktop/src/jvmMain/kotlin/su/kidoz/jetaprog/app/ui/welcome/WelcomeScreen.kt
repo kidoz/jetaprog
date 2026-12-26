@@ -579,6 +579,7 @@ private fun WelcomeActions(onIntent: (WelcomeIntent) -> Unit) {
         icon = Icons.Filled.AccountTree,
         modifier = Modifier.height(Dimensions.inputHeight.dp),
     )
+    IntelliJButton("SSH…", { onIntent(WelcomeIntent.Remote) }, modifier = Modifier.height(Dimensions.inputHeight.dp))
 }
 
 @Composable

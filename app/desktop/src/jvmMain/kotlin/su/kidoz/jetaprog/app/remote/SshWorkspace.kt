@@ -1,0 +1,191 @@
+package su.kidoz.jetaprog.app.remote
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import su.kidoz.jetaprog.platform.process.ProcessConfig
+import su.kidoz.jetaprog.platform.process.ProcessExecutor
+import su.kidoz.jetaprog.settings.model.TerminalProfile
+import java.security.MessageDigest
+import java.text.Normalizer
+
+internal const val MAX_FILE_BYTES = 1024 * 1024
+internal const val MAX_TOTAL_BYTES = 12 * MAX_FILE_BYTES
+internal const val MAX_FILES = 1500
+internal const val SSH_PROFILE = "jetaprog.remote.ssh"
+private const val TIMEOUT_MS = 60000L
+private const val MAX_PORT = 65535
+private val excluded =
+    listOf("node_modules", "vendor", "target", "dist", "build", "out", "__pycache__", "id_rsa", "id_ed25519")
+private val suffixes = listOf(".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")
+private val destination = Regex("""(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*""")
+private val reserved = Regex("""(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?""")
+private val helper by lazy {
+    checkNotNull(SshEndpoint::class.java.getResourceAsStream("/ssh/workspace.py")).bufferedReader().use {
+        it.readText()
+    }
+}
+
+internal fun String.digest(): String = MessageDigest.getInstance("SHA-256").digest(encodeToByteArray()).toHexString()
+
+internal fun allowedSegment(name: String): Boolean =
+    name.isNotEmpty() && !name.startsWith('.') && !name.endsWith(' ') && !name.endsWith('.') &&
+        name.none { it.isISOControl() || it in "/\\:*?\"<>|" } && !reserved.matches(name) &&
+        name !in excluded && suffixes.none { name.endsWith(it, true) }
+
+private fun String.quoted(): String = "'" + replace("'", "'\\''") + "'"
+
+@Serializable
+internal data class SshEndpoint(
+    val host: String,
+    val folder: String,
+    val port: String = "",
+) {
+    val label: String get() = host + port.takeIf { it.isNotBlank() }?.let { ":$it" }.orEmpty() + " · $folder"
+    val id: String get() = Json.encodeToString(this).digest()
+    val problem: String? get() =
+        when {
+            !destination.matches(host) -> "Enter an SSH alias, hostname or user@host."
+
+            port.isNotEmpty() && port.toIntOrNull() !in 1..MAX_PORT -> "Use a port from 1 to 65535 or leave it blank."
+
+            !folder.startsWith("/") || folder.trim('/') == "" || folder.any { it.isISOControl() } ||
+                folder.split('/').any { it == ".." || it == "." } -> "Enter an absolute remote project folder."
+
+            else -> null
+        }
+
+    private fun arguments(terminal: Boolean): List<String> {
+        require(problem == null) { problem.orEmpty() }
+        return buildList {
+            add(if (terminal) "-tt" else "-T")
+            addAll(listOf("-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10"))
+            addAll(listOf("-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no"))
+            if (port.isNotEmpty()) addAll(listOf("-p", port))
+            add(host)
+        }
+    }
+
+    fun terminal(): TerminalProfile {
+        val command = "cd ${folder.quoted()} && exec \"\$SHELL\" -i"
+        return TerminalProfile(
+            id = SSH_PROFILE,
+            name = "SSH · $host",
+            executable = "ssh",
+            arguments = (arguments(true) + command).joinToString("\n"),
+        )
+    }
+
+    fun transferCommand(): List<String> = listOf("ssh") + arguments(false) + "python3 -c ${helper.quoted()}"
+}
+
+@Serializable
+internal data class RemoteText(
+    val path: String,
+    val text: String,
+    val executable: Boolean = false,
+) {
+    val hash: String get() = text.digest()
+}
+
+@Serializable
+internal data class Upload(
+    val path: String,
+    val text: String,
+    val executable: Boolean,
+    val expected: String?,
+)
+
+@Serializable
+private data class Transfer(
+    val root: String,
+    val upload: Upload?,
+    val resolved: String?,
+    val maxBytes: Int,
+    val maxTotal: Int,
+    val maxFiles: Int,
+    val excluded: List<String>,
+    val suffixes: List<String>,
+)
+
+@Serializable
+internal data class RemoteSnapshot(
+    val resolved: String = "",
+    val files: List<RemoteText> = emptyList(),
+    val skipped: Int = 0,
+    val error: String? = null,
+    val uploaded: Boolean = false,
+) {
+    fun validated(): RemoteSnapshot {
+        error?.let { error(it.take(200)) }
+        check(resolved.startsWith("/") && resolved != "/" && files.size <= MAX_FILES) { "Invalid workspace response." }
+        val names = mutableSetOf<String>()
+        var bytes = 0
+        for (file in files) {
+            val size = file.text.encodeToByteArray().size
+            bytes += size
+            val key = Normalizer.normalize(file.path, Normalizer.Form.NFC).lowercase()
+            check(file.path.split('/').all(::allowedSegment) && names.add(key)) {
+                "Remote filenames are unsupported or overlap. Choose another directory."
+            }
+            check(size <= MAX_FILE_BYTES && bytes <= MAX_TOTAL_BYTES && '\u0000' !in file.text) {
+                "Invalid remote text."
+            }
+        }
+        return this
+    }
+}
+
+/** OpenSSH handles identity selection and the known-hosts store. Only JSON goes to stdin. */
+internal class SshTransport(
+    private val processes: ProcessExecutor,
+) {
+    suspend fun exchange(
+        target: SshEndpoint,
+        upload: Upload? = null,
+        resolved: String? = null,
+    ): RemoteSnapshot =
+        withContext(Dispatchers.IO) {
+            val request =
+                Transfer(
+                    target.folder,
+                    upload,
+                    resolved,
+                    MAX_FILE_BYTES,
+                    MAX_TOTAL_BYTES,
+                    MAX_FILES,
+                    excluded,
+                    suffixes,
+                )
+            val config =
+                ProcessConfig(
+                    command = target.transferCommand(),
+                    timeoutMillis = TIMEOUT_MS,
+                    standardInput = Json.encodeToString(request),
+                )
+            val result =
+                processes.executeRaw(config).getOrElse {
+                    if (it is CancellationException) throw it
+                    error("Could not run OpenSSH. Check installation and connection timeout.")
+                }
+            if (!result.isSuccess) {
+                val reason =
+                    when {
+                        "host key" in result.stderr.lowercase() -> "Verify the host key in OpenSSH before connecting."
+                        "Permission denied" in result.stderr -> "Check your SSH key or agent and remote permissions."
+                        "python3" in result.stderr -> "The remote host needs Python 3."
+                        else -> "Unable to connect. Check the SSH alias, port and remote folder."
+                    }
+                error(reason)
+            }
+            val snapshot =
+                try {
+                    Json.decodeFromString<RemoteSnapshot>(result.stdout)
+                } catch (_: IllegalArgumentException) {
+                    error("Unexpected SSH response. Check Python 3 and shell startup output.")
+                }
+            snapshot.validated().also { check(it.uploaded == (upload != null)) { "Unexpected transfer response." } }
+        }
+}
