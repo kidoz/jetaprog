@@ -160,12 +160,10 @@ public class PieceTableBuffer private constructor(
     }
 
     override fun positionToOffset(position: TextPosition): Int {
+        (val line, val column) = position
         val lineStarts = getLineStarts()
-        val line = position.line.coerceIn(0, lineStarts.size - 1)
-        val lineStart = lineStarts[line]
-        val lineLen = getLineLength(line)
-        val column = position.column.coerceIn(0, lineLen)
-        return lineStart + column
+        val clampedLine = line.coerceIn(0, lineStarts.lastIndex)
+        return lineStarts[clampedLine] + column.coerceIn(0, getLineLength(clampedLine))
     }
 
     override fun insert(
