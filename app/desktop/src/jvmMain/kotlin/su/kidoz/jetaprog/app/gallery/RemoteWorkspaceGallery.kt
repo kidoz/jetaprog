@@ -8,17 +8,33 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
 import su.kidoz.jetaprog.app.remote.ChatLine
 import su.kidoz.jetaprog.app.remote.ChatStatus
+import su.kidoz.jetaprog.app.remote.ConnectionCheck
+import su.kidoz.jetaprog.app.remote.DashboardActions
+import su.kidoz.jetaprog.app.remote.DashboardIntent
+import su.kidoz.jetaprog.app.remote.DashboardState
+import su.kidoz.jetaprog.app.remote.EnvironmentActions
+import su.kidoz.jetaprog.app.remote.EnvironmentPanel
+import su.kidoz.jetaprog.app.remote.EnvironmentState
+import su.kidoz.jetaprog.app.remote.FileReview
+import su.kidoz.jetaprog.app.remote.HostResources
+import su.kidoz.jetaprog.app.remote.PortForward
 import su.kidoz.jetaprog.app.remote.RemoteChange
 import su.kidoz.jetaprog.app.remote.RemoteChatPanel
 import su.kidoz.jetaprog.app.remote.RemoteChatState
+import su.kidoz.jetaprog.app.remote.RemoteDashboardPanel
+import su.kidoz.jetaprog.app.remote.RemoteFileReview
+import su.kidoz.jetaprog.app.remote.RemoteMergePanel
 import su.kidoz.jetaprog.app.remote.RemotePanel
 import su.kidoz.jetaprog.app.remote.RemotePlan
 import su.kidoz.jetaprog.app.remote.RemoteRunDialog
+import su.kidoz.jetaprog.app.remote.RemoteService
 import su.kidoz.jetaprog.app.remote.RemoteSnapshot
 import su.kidoz.jetaprog.app.remote.RemoteState
 import su.kidoz.jetaprog.app.remote.RemoteText
+import su.kidoz.jetaprog.app.remote.SavedWorkspace
 import su.kidoz.jetaprog.app.remote.SshEndpoint
 import su.kidoz.jetaprog.app.remote.SyncDirection
+import su.kidoz.jetaprog.app.remote.SyncSummary
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.configuration.ConfigurationState
@@ -80,4 +96,112 @@ internal fun RemoteChatSpecimen() {
 @Composable
 private fun RemoteChatPreview() {
     JetaProgTheme { RemoteChatSpecimen() }
+}
+
+@Composable
+internal fun RemoteDashboardSpecimen() {
+    val studio = SshEndpoint("dev@studio", "/srv/shop")
+    val lab = SshEndpoint("lab", "/srv/analytics")
+    val time = remember { System.currentTimeMillis() }
+    var state by remember {
+        mutableStateOf(
+            DashboardState(
+                workspaces =
+                    listOf(
+                        SavedWorkspace(studio, "shop", true, SyncSummary(time, 2, 1, 0, 0, 3)),
+                        SavedWorkspace(lab, "analytics", true, SyncSummary(time, 0, 0, 1, 0, 0)),
+                    ),
+                loading = false,
+                selected = studio,
+                checks =
+                    mapOf(
+                        studio to ConnectionCheck(time, 84),
+                        lab to ConnectionCheck(time, failure = "Check your SSH key or agent."),
+                    ),
+            ),
+        )
+    }
+    var visible by remember { mutableStateOf(true) }
+    if (visible) {
+        val actions =
+            DashboardActions(
+                dispatch = {
+                    when (it) {
+                        is DashboardIntent.Search -> state = state.copy(query = it.query)
+                        is DashboardIntent.Select -> state = state.copy(selected = it.target)
+                        else -> Unit
+                    }
+                },
+                dismiss = { visible = false },
+                workspaces = {},
+                agent = { _, _ -> },
+            )
+        RemoteDashboardPanel(state, "shop", mapOf("shop" to RemoteChatState(status = ChatStatus.BUSY)), actions)
+    } else {
+        IntelliJButton("Remote Dashboard", { visible = true })
+    }
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteDashboardPreview() {
+    JetaProgTheme { RemoteDashboardSpecimen() }
+}
+
+@Composable
+internal fun RemoteEnvironmentSpecimen() {
+    val gib = 1024L * 1024 * 1024
+    val resources = HostResources(8, 1.28, 240 * gib, 82 * gib, 16 * gib, 6 * gib, false)
+    EnvironmentPanel(
+        SshEndpoint("dev@studio", "/srv/shop"),
+        EnvironmentState(resources, remember { System.currentTimeMillis() }, monitoring = true),
+        listOf(PortForward(8080, 3000, listening = true, clients = 2)),
+        listOf(RemoteService(1, "api", "SSH · studio · Shop API", true, null)),
+        EnvironmentActions({}, {}, {}, {}, {}, {}),
+    )
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteEnvironmentPreview() {
+    JetaProgTheme { RemoteEnvironmentSpecimen() }
+}
+
+@Composable
+internal fun RemoteReviewSpecimen() {
+    val review =
+        FileReview(
+            RemoteChange("src/Shop.kt", "local", "remote", SyncDirection.CONFLICT),
+            "fun total(items: List<Item>): Int {\n    val tax = 5\n    return items.sumOf { it.cost } + tax\n}",
+            "fun total(items: List<Item>): Int {\n    val tax = 10\n    return items.sumOf { it.cost } + tax\n}",
+        )
+    RemoteFileReview(RemoteState(SshEndpoint("dev@studio", "/srv/shop"), review = review), {}, {})
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteReviewPreview() {
+    JetaProgTheme { RemoteReviewSpecimen() }
+}
+
+@Composable
+internal fun RemoteMergeSpecimen() {
+    val review =
+        FileReview(
+            RemoteChange("src/Shop.kt", "local", "remote", SyncDirection.CONFLICT),
+            "val tax = 7\nval price = 100\nval city = \"Paris\"\n",
+            "val tax = 8\nval price = 120\nval city = \"Rome\"\n",
+            "val tax = 5\nval price = 100\nval city = \"Rome\"\n",
+        )
+    RemoteMergePanel(RemoteState(SshEndpoint("dev@studio", "/srv/shop"), review = review), {}) {}
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteMergePreview() {
+    JetaProgTheme { RemoteMergeSpecimen() }
 }

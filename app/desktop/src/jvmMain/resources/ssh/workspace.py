@@ -2,7 +2,9 @@
 import hashlib
 import json
 import os
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 
@@ -37,6 +39,23 @@ def read(path):
         return data.decode("utf-8")
     except UnicodeDecodeError:
         return None
+
+
+def verify(expected):
+    if root != request["resolved"]:
+        fail("The remote directory moved. Compare again.")
+    for path, digest in expected.items():
+        parts = path.split("/")
+        if not all(name and allowed(name) for name in parts):
+            fail("Unsupported remote path.")
+        parent = "."
+        for name in parts[:-1]:
+            parent = os.path.join(parent, name)
+            if not stat.S_ISDIR(os.lstat(parent).st_mode):
+                fail("A remote directory changed. Compare again.")
+        text = read(path) if os.path.lexists(path) else None
+        if text is None or hashlib.sha256(text.encode("utf-8")).hexdigest() != digest:
+            fail("A remote file changed. Compare again before downloading.")
 
 
 def upload(change):
@@ -76,6 +95,35 @@ def upload(change):
             os.unlink(temp)
 
 
+def memory():
+    try:
+        if sys.platform.startswith("linux"):
+            with open("/proc/meminfo", encoding="ascii") as info:
+                values = {row[0]: int(row[1]) * 1024 for row in map(str.split, info)
+                          if row[0] in ("MemTotal:", "MemAvailable:")}
+            return values["MemTotal:"], values["MemAvailable:"]
+        if sys.platform == "darwin":
+            total = int(subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.memsize"], timeout=2))
+            stats = subprocess.check_output(["/usr/bin/vm_stat"], timeout=2).decode("ascii").splitlines()
+            page_size = int(stats[0].split("page size of ")[1].split()[0])
+            free = next(int(line.split()[2].rstrip(".")) for line in stats if line.startswith("Pages free:"))
+            return total, free * page_size
+    except (OSError, KeyError, ValueError, IndexError, StopIteration, subprocess.SubprocessError):
+        pass
+    return None, None
+
+
+def resources():
+    disk = shutil.disk_usage(root)
+    total, available = memory()
+    try:
+        load = os.getloadavg()[0]
+    except (AttributeError, OSError):
+        load = None
+    return {"cores": os.cpu_count(), "load": load, "diskTotal": disk.total, "diskFree": disk.free,
+            "memoryTotal": total, "memoryAvailable": available, "freeOnly": sys.platform == "darwin"}
+
+
 def scan():
     files = []
     skipped = 0
@@ -105,6 +153,13 @@ try:
             fail("The remote directory moved. Compare again.")
         upload(request["upload"])
         result = {"uploaded": True}
+    elif request.get("verify"):
+        verify(request["verify"])
+        result = {"verified": True}
+    elif request.get("resources"):
+        result = {"resources": resources()}
+    elif request.get("probe"):
+        result = {}
     else:
         result = scan()
     result["resolved"] = root

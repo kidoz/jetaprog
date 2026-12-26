@@ -114,6 +114,32 @@ class RemoteWorkspaceUiTest {
                 awaitLabel("Open SSH terminal")
                 onNodeWithText("Close").performClick()
                 onNodeWithText("File").performSemanticsAction(SemanticsActions.OnClick)
+                onNodeWithText("Remote Dashboard…").performSemanticsAction(SemanticsActions.OnClick)
+                awaitLabel("Check SSH")
+                onNodeWithText("SSH · Not checked").assertIsDisplayed()
+                val terminal =
+                    window.app.session.value
+                        ?.currentTerminal
+                onNodeWithText("Environment…").performClick()
+                awaitLabel("Host resources")
+                onNodeWithText("Forward port").assertIsNotEnabled()
+                onNodeWithText("Run over SSH…").performClick()
+                awaitLabel("Start build")
+                onNodeWithText("Cancel").performClick()
+                awaitLabel("Host resources")
+                assertEquals(
+                    terminal,
+                    window.app.session.value
+                        ?.currentTerminal,
+                )
+                onNodeWithText("Dashboard").performClick()
+                awaitLabel("Check SSH")
+                onNodeWithText("Workspaces…").performClick()
+                awaitLabel("Open SSH terminal")
+                onNodeWithText("Dashboard").performClick()
+                awaitLabel("View agent")
+                onNodeWithText("Close").performClick()
+                onNodeWithText("File").performSemanticsAction(SemanticsActions.OnClick)
                 onNodeWithText("Remote Workspaces…").performSemanticsAction(SemanticsActions.OnClick)
                 awaitLabel("Open SSH terminal")
                 onNodeWithText("Connect and compare").assertIsDisplayed()
@@ -136,6 +162,13 @@ class RemoteWorkspaceUiTest {
                 onRoot().saveUiArtifacts("remote-chat-window")
                 onNodeWithText("Local agent").performClick()
                 onNodeWithText("SSH agent").assertIsDisplayed()
+                onNodeWithText("SSH · Local copy").performClick()
+                awaitLabel("Dashboard")
+                onNodeWithText("Dashboard").performClick()
+                awaitLabel("View agent")
+                onNodeWithText("View agent").performClick()
+                awaitLabel("Remote ACP executable")
+                onNodeWithText("Connect").assertIsDisplayed()
             } finally {
                 runOnIdle { visible.value = false }
                 waitForIdle()

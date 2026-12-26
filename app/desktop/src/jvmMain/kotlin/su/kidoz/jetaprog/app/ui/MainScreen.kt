@@ -1024,7 +1024,7 @@ private fun MainScreenContent(
             )
         }
     var creatingWorktree by remember(session) { mutableStateOf(false) }
-    var remoteDialog by remember(session) { mutableStateOf(false) }
+    var remoteDialog by remember(session) { mutableStateOf<String?>(null) }
     var remoteProject by remember(session) { mutableStateOf<SshEndpoint?>(null) }
     var runRemote by remember(session) { mutableStateOf(false) }
     LaunchedEffect(session) {
@@ -1589,8 +1589,12 @@ private fun MainScreenContent(
                 openFile()
             }
 
+            FileActions.REMOTE_DASHBOARD -> {
+                remoteDialog = FileActions.REMOTE_DASHBOARD
+            }
+
             FileActions.REMOTE -> {
-                remoteDialog = true
+                remoteDialog = FileActions.REMOTE
             }
 
             FileActions.OPEN_PROJECT -> {
@@ -1606,7 +1610,7 @@ private fun MainScreenContent(
             }
 
             RunActions.REMOTE -> {
-                if (remoteProject != null) runRemote = true else remoteDialog = true
+                if (remoteProject != null) runRemote = true else remoteDialog = FileActions.REMOTE
             }
 
             RunActions.DEBUG -> {
@@ -1859,7 +1863,8 @@ private fun MainScreenContent(
                 onAgentActivity = { showingActivity = true },
                 onAgentUsage = { showingUsage = true },
                 onAutomation = { automationRuns = false },
-                onRemote = { remoteDialog = true },
+                onRemote = { remoteDialog = FileActions.REMOTE },
+                onDashboard = { remoteDialog = FileActions.REMOTE_DASHBOARD },
                 onRunRemote = if (remoteProject != null) ({ runRemote = true }) else null,
                 onPullRequest = { pullPath = activeAgentPath },
                 onFindAgentSession = { findingSession = true },
@@ -3326,7 +3331,7 @@ private fun MainScreenContent(
             Row(Modifier.fillMaxWidth()) {
                 Box(Modifier.weight(1f)) {
                     WorkspaceStatusBar(
-                        onRemote = if (remoteProject != null) ({ remoteDialog = true }) else null,
+                        onRemote = if (remoteProject != null) ({ remoteDialog = FileActions.REMOTE }) else null,
                         editor = editor,
                         javaLabel = javaScope?.effective(editorSettings.languages.javaLevels)?.javaLabel,
                         pythonLabel = if (pythonPath != null) python?.environment?.label ?: "Python" else null,
@@ -3520,7 +3525,7 @@ private fun MainScreenContent(
             if (layout != null) restoreLayout(layout) else onSelectedActivityItemChange(ActivityBarItem.AGENT)
         }
         val launchSsh: (TerminalProfile) -> Unit = { profile ->
-            remoteDialog = false
+            remoteDialog = null
             runRemote = false
             coroutineScope.launch {
                 if (session.workspaceTrust.allow(reconsider = true) && app.session.value === session) {
@@ -3530,19 +3535,20 @@ private fun MainScreenContent(
                 }
             }
         }
-        if (remoteDialog) {
+        if (remoteDialog != null) {
             RemoteWorkspaceDialog(
                 window,
                 onOpen = { path ->
-                    remoteDialog = false
+                    remoteDialog = null
                     if (path != session.projectPath) coroutineScope.launch { window.requestOpen(path) }
                 },
-                onDismiss = { remoteDialog = false },
+                onDismiss = { remoteDialog = null },
+                startDashboard = remoteDialog == FileActions.REMOTE_DASHBOARD,
                 onTerminal = { target -> launchSsh(target.terminal()) },
                 onRunRemote =
                     remoteProject?.let {
                         {
-                            remoteDialog = false
+                            remoteDialog = null
                             runRemote = true
                         }
                     },
@@ -3557,7 +3563,7 @@ private fun MainScreenContent(
                     onRun = { launchSsh(target.terminal(it)) },
                     onCompare = {
                         runRemote = false
-                        remoteDialog = true
+                        remoteDialog = FileActions.REMOTE
                     },
                     onDismiss = { runRemote = false },
                 )
@@ -4200,6 +4206,7 @@ private fun IntelliJMenuBar(
     onAgentUsage: () -> Unit,
     onAutomation: () -> Unit,
     onRemote: () -> Unit,
+    onDashboard: () -> Unit,
     onRunRemote: (() -> Unit)?,
     onPullRequest: () -> Unit,
     onFindAgentSession: () -> Unit,
@@ -4242,6 +4249,7 @@ private fun IntelliJMenuBar(
             onNewProject = onNewProject,
             onOpenProject = onOpenProject,
             onRemote = onRemote,
+            onDashboard = onDashboard,
             onOpenFile = onOpenFile,
             onSave = onSave,
             onSaveAs = onSaveAs,

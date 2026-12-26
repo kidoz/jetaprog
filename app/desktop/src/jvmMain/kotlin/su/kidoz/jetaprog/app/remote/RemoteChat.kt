@@ -97,6 +97,8 @@ internal sealed interface ChatIntent {
 
     data object Connect : ChatIntent
 
+    data object Resume : ChatIntent
+
     data object New : ChatIntent
 
     data object Disconnect : ChatIntent
@@ -174,6 +176,12 @@ internal class RemoteChat(
 
                 is ChatIntent.Decide -> {
                     if (intent.request === current.approval) link?.answer(intent)
+                }
+
+                ChatIntent.Resume -> {
+                    if (current.status == ChatStatus.OFFLINE && current.canResume) {
+                        saved?.session?.let { connect(current.adapter, it) }
+                    }
                 }
 
                 ChatIntent.Connect, ChatIntent.New -> {

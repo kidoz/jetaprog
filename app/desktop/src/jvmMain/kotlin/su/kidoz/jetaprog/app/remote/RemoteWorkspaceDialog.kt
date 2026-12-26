@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.remote
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -9,8 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -19,10 +19,14 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +36,7 @@ import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.ProjectWindows.ProjectWindow
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
@@ -48,6 +53,9 @@ internal data class RemoteState(
     val target: SshEndpoint = SshEndpoint("", ""),
     val saved: List<SshEndpoint> = emptyList(),
     val plan: RemotePlan? = null,
+    val excluded: Set<String> = emptySet(),
+    val review: FileReview? = null,
+    val recovery: List<Recovery>? = null,
     val busy: String? = null,
     val notice: String? = null,
     val error: String? = null,
@@ -56,6 +64,34 @@ internal data class RemoteState(
 internal sealed interface RemoteIntent {
     data class Edit(
         val target: SshEndpoint,
+    ) : RemoteIntent
+
+    data class Select(
+        val path: String?,
+        val included: Boolean,
+    ) : RemoteIntent
+
+    data class Review(
+        val change: RemoteChange,
+    ) : RemoteIntent
+
+    data object Back : RemoteIntent
+
+    data class Resolve(
+        val review: FileReview,
+        val source: SyncSource,
+    ) : RemoteIntent
+
+    data class Merge(
+        val review: FileReview,
+        val result: String,
+    ) : RemoteIntent
+
+    data object Backups : RemoteIntent
+
+    data class Restore(
+        val entry: Recovery,
+        val source: SyncSource,
     ) : RemoteIntent
 
     data object Compare : RemoteIntent
@@ -72,6 +108,7 @@ internal class RemoteModel(
     private val copies: RemoteCopies,
     private val scope: CoroutineScope,
     private val dirty: (File) -> Boolean,
+    private val reload: (File, List<File>) -> Unit = { _, _ -> },
     private val onOpen: (File, List<File>) -> Unit,
 ) {
     val state = MutableStateFlow(RemoteState())
@@ -97,6 +134,47 @@ internal class RemoteModel(
                     return
                 }
 
+                is RemoteIntent.Select -> {
+                    val paths =
+                        plan
+                            ?.downloads
+                            .orEmpty()
+                            .filter { intent.path == null || it.path == intent.path }
+                            .map { it.path }
+                            .toSet()
+                    val excluded = if (intent.included) before.excluded - paths else before.excluded + paths
+                    state.value = before.copy(excluded = excluded)
+                    return
+                }
+
+                RemoteIntent.Back -> {
+                    state.value = before.copy(review = null, recovery = null, error = null)
+                    return
+                }
+
+                is RemoteIntent.Review -> {
+                    "Reading saved file…"
+                }
+
+                is RemoteIntent.Resolve -> {
+                    if (before.review !== intent.review) return
+                    "Resolving ${intent.review.change.path}…"
+                }
+
+                is RemoteIntent.Merge -> {
+                    if (before.review !== intent.review) return
+                    "Saving and uploading the merge…"
+                }
+
+                RemoteIntent.Backups -> {
+                    "Reading backups…"
+                }
+
+                is RemoteIntent.Restore -> {
+                    if (intent.entry !in before.recovery.orEmpty()) return
+                    "Restoring local file…"
+                }
+
                 RemoteIntent.Compare -> {
                     "Comparing…"
                 }
@@ -119,7 +197,9 @@ internal class RemoteModel(
 
                     RemoteIntent.Download -> {
                         val preview = checkNotNull(plan)
-                        val updated = copies.download(preview, dirty)
+                        val selected = preview.downloads.map { it.path }.toSet() - before.excluded
+                        val updated = copies.download(preview, selected, dirty)
+                        reload(preview.directory, updated)
                         onOpen(preview.directory, updated)
                     }
 
@@ -130,7 +210,51 @@ internal class RemoteModel(
                         state.updateAfterCompare(copies.compare(target), message)
                     }
 
-                    is RemoteIntent.Edit -> {
+                    is RemoteIntent.Review -> {
+                        val review = copies.review(checkNotNull(plan), intent.change)
+                        state.update { it.copy(review = review) }
+                    }
+
+                    is RemoteIntent.Resolve -> {
+                        val change = intent.review.change
+                        val preview = checkNotNull(plan)
+                        val updated = copies.resolve(preview, change, intent.source, dirty)
+                        if (updated.isNotEmpty()) reload(preview.directory, updated)
+                        val message = "Resolved ${change.path}"
+                        state.update { it.copy(notice = message, plan = null, review = null) }
+                        state.updateAfterCompare(copies.compare(target), message)
+                    }
+
+                    is RemoteIntent.Merge -> {
+                        val preview = checkNotNull(plan)
+                        val change = intent.review.change
+                        var written: File? = null
+                        try {
+                            copies.merge(preview, change, intent.result, { written = it }, dirty)
+                        } catch (failure: Exception) {
+                            if (failure is CancellationException || written == null) throw failure
+                            error("Local merge saved. Compare again to verify the upload. Backups are available.")
+                        } finally {
+                            written?.let { reload(preview.directory, listOf(it)) }
+                        }
+                        val message = "Merged ${change.path}"
+                        state.update { it.copy(notice = message, plan = null, review = null) }
+                        state.updateAfterCompare(copies.compare(target), message)
+                    }
+
+                    RemoteIntent.Backups -> {
+                        val recovery = copies.recovery(target)
+                        state.update { it.copy(recovery = recovery) }
+                    }
+
+                    is RemoteIntent.Restore -> {
+                        val file = copies.restore(target, intent.entry, intent.source, dirty)
+                        reload(copies.directory(target), listOf(file))
+                        val message = "Restored ${intent.entry.backup.path} locally. Compare again before uploading."
+                        state.update { it.copy(plan = null, recovery = null, notice = message) }
+                    }
+
+                    is RemoteIntent.Edit, is RemoteIntent.Select, RemoteIntent.Back -> {
                         return@launch
                     }
                 }
@@ -139,7 +263,12 @@ internal class RemoteModel(
             } catch (failure: Exception) {
                 val reason = if (failure is IllegalStateException) failure.message else null
                 state.update {
-                    it.copy(plan = null, error = reason ?: "Could not sync files. Check permissions and compare again.")
+                    val message = reason ?: "Could not sync files. Check permissions and compare again."
+                    if (intent is RemoteIntent.Merge && it.review != null) {
+                        it.copy(error = message)
+                    } else {
+                        it.copy(plan = null, review = null, recovery = null, error = message)
+                    }
                 }
             } finally {
                 state.update { it.copy(busy = null) }
@@ -151,7 +280,8 @@ internal class RemoteModel(
         plan: RemotePlan,
         message: String?,
     ) {
-        update { it.copy(plan = plan, notice = message) }
+        val paths = plan.downloads.map { it.path }.toSet()
+        update { it.copy(plan = plan, notice = message, excluded = it.excluded.intersect(paths)) }
     }
 }
 
@@ -162,7 +292,9 @@ internal fun RemoteWorkspaceDialog(
     onDismiss: () -> Unit,
     onTerminal: ((SshEndpoint) -> Unit)? = null,
     onRunRemote: (() -> Unit)? = null,
+    startDashboard: Boolean = false,
 ) {
+    var dashboard by remember { mutableStateOf(startDashboard) }
     val scope = rememberCoroutineScope()
     val current =
         window.app.session.value
@@ -176,7 +308,7 @@ internal fun RemoteWorkspaceDialog(
                         (tab.isDirty || tab.replacementPreview != null) && File(tab.uri.value.filePath()) == file
                     }
                 }
-            }) { root, changed ->
+            }, reload = { root, changed ->
                 window.workspaceWindows.forEach { owner ->
                     val project = owner.app.session.value
                     if (project != null && project.projectPath == root.path) {
@@ -188,13 +320,30 @@ internal fun RemoteWorkspaceDialog(
                         changed.filter { it in open }.forEach { editor.dispatch(EditorIntent.ReloadFile(it.path)) }
                     }
                 }
-                onOpen(root.path)
-            }
+            }) { root, _ -> onOpen(root.path) }
         }
-    LaunchedEffect(model) { model.load(current) }
     val state by model.state.collectAsState()
     val matched = state.target in state.saved && current != null && copies.directory(state.target).path == current
-    RemotePanel(state, model::dispatch, onDismiss, onTerminal?.takeIf { matched }, onRunRemote?.takeIf { matched })
+    if (dashboard) {
+        RemoteDashboard(window, onOpen, onDismiss) { target ->
+            dashboard = false
+            if (target != null) {
+                model.dispatch(RemoteIntent.Edit(target))
+                if (target.problem == null) model.dispatch(RemoteIntent.Compare)
+            }
+        }
+    } else {
+        LaunchedEffect(model) { model.load(current) }
+        RemotePanel(
+            state,
+            model::dispatch,
+            onDismiss,
+            onTerminal?.takeIf { matched },
+            onRunRemote?.takeIf { matched },
+        ) {
+            dashboard = true
+        }
+    }
 }
 
 private fun RemotePlan.summary(): String {
@@ -215,6 +364,7 @@ internal fun RemotePanel(
     onDismiss: () -> Unit,
     onTerminal: ((SshEndpoint) -> Unit)? = null,
     onRunRemote: (() -> Unit)? = null,
+    onDashboard: (() -> Unit)? = null,
 ) {
     val colors = LocalIntelliJColors.current
     val space = Arrangement.spacedBy(Spacing.sm.dp)
@@ -222,125 +372,179 @@ internal fun RemotePanel(
     val target = state.target
     val plan = state.plan
 
+    val list = rememberLazyListState()
+    if (state.recovery != null) {
+        RecoveryPanel(state, dispatch)
+        return
+    }
+    if (state.review != null) {
+        RemoteFileReview(state, dispatch, onDismiss)
+        return
+    }
+
     fun edit(value: SshEndpoint) = dispatch(RemoteIntent.Edit(value))
     DialogOverlay(true, onDismiss) {
         DialogContainer(
             Modifier.width(Dimensions.popupUsagesWidth.dp).heightIn(max = Dimensions.dialogSettingsHeight.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = space) {
                 Text(
                     "Remote Workspaces",
                     Modifier.weight(1f),
                     color = colors.textPrimary,
                     style = MaterialTheme.typography.titleMedium,
                 )
+                onDashboard?.let { IntelliJButton("Dashboard", it, enabled = idle) }
                 IntelliJButton(if (idle) "Close" else "Cancel", onDismiss)
             }
-            Column(
-                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            LazyColumn(
+                Modifier.weight(1f, fill = false),
+                state = list,
                 verticalArrangement = space,
             ) {
-                if (state.saved.isNotEmpty()) {
-                    IntelliJDropdown(
-                        state.saved.find { it == target },
-                        listOf(null) + state.saved,
-                        { edit(it ?: SshEndpoint("", "")) },
-                        Modifier.fillMaxWidth(),
-                        label = "Saved workspaces",
-                        itemToString = { it?.label ?: "New connection" },
-                        enabled = idle,
-                    )
-                }
-                Row(horizontalArrangement = space) {
-                    IntelliJTextField(
-                        target.host,
-                        { edit(target.copy(host = it)) },
-                        Modifier.weight(3f),
-                        label = "SSH host",
-                        placeholder = "user@host or SSH alias",
-                        enabled = idle,
-                    )
-                    IntelliJTextField(
-                        target.port,
-                        { edit(target.copy(port = it)) },
-                        Modifier.weight(1f),
-                        label = "Port",
-                        placeholder = "Config",
-                        enabled = idle,
-                    )
-                }
-                IntelliJTextField(
-                    target.folder,
-                    { edit(target.copy(folder = it)) },
-                    label = "Remote folder",
-                    placeholder = "/home/user/project",
-                    enabled = idle,
-                )
-                Text(
-                    "Uses OpenSSH keys and verified hosts. The remote shell needs Python 3.",
-                    color = colors.textSecondary,
-                )
-                Text(
-                    "Compare reads UTF-8 files into memory. Hidden files, links and common build folders are excluded.",
-                    color = colors.textSecondary,
-                )
-                if (target.host.isNotEmpty() && target.folder.isNotEmpty()) {
-                    target.problem?.let { Text(it, color = colors.warning) }
-                }
-                FlowRow(horizontalArrangement = space, verticalArrangement = space) {
-                    IntelliJButton(
-                        if (plan == null) "Connect and compare" else "Compare again",
-                        { dispatch(RemoteIntent.Compare) },
-                        enabled = idle && target.problem == null,
-                        style = if (plan == null) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY,
-                    )
-                    if (onTerminal != null) IntelliJButton("Open SSH terminal", { onTerminal(target) }, enabled = idle)
-                    if (onRunRemote != null) IntelliJButton("Run over SSH…", onRunRemote, enabled = idle)
-                }
-                state.busy?.let { Text(it, color = colors.textSecondary) }
-                state.notice?.let { Text(it, color = colors.success) }
-                state.error?.let { Text(it, color = colors.error) }
-                if (plan != null) {
-                    HorizontalDivider(color = colors.border)
-                    Text(plan.summary(), color = colors.textPrimary)
-                    Text(
-                        "Edits, builds and agents use the local copy. Upload saved files individually. " +
-                            "Conflicts and deletions stay untouched.",
-                        color = colors.textSecondary,
-                    )
-                    val label =
-                        when {
-                            plan.downloads.isNotEmpty() -> "Download ${plan.downloads.size} and open"
-                            onTerminal == null -> "Open local copy"
-                            else -> "Done"
+                item {
+                    Column(verticalArrangement = space) {
+                        if (state.saved.isNotEmpty()) {
+                            IntelliJDropdown(
+                                state.saved.find { it == target },
+                                listOf(null) + state.saved,
+                                { edit(it ?: SshEndpoint("", "")) },
+                                Modifier.fillMaxWidth(),
+                                label = "Saved workspaces",
+                                itemToString = { it?.label ?: "New connection" },
+                                enabled = idle,
+                            )
                         }
-                    IntelliJButton(
-                        label,
-                        { dispatch(RemoteIntent.Download) },
-                        style = ButtonStyle.PRIMARY,
-                        enabled = idle,
-                    )
-                    if (plan.changes.isNotEmpty()) {
-                        LazyColumn(
-                            Modifier.heightIn(max = Dimensions.popupSearchHeight.dp),
+                        Row(horizontalArrangement = space) {
+                            IntelliJTextField(
+                                target.host,
+                                { edit(target.copy(host = it)) },
+                                Modifier.weight(3f),
+                                label = "SSH host",
+                                placeholder = "user@host or SSH alias",
+                                enabled = idle,
+                            )
+                            IntelliJTextField(
+                                target.port,
+                                { edit(target.copy(port = it)) },
+                                Modifier.weight(1f),
+                                label = "Port",
+                                placeholder = "Config",
+                                enabled = idle,
+                            )
+                        }
+                        IntelliJTextField(
+                            target.folder,
+                            { edit(target.copy(folder = it)) },
+                            label = "Remote folder",
+                            placeholder = "/home/user/project",
+                            enabled = idle,
+                        )
+                        Text(
+                            "Uses OpenSSH keys and verified hosts. The remote shell needs Python 3.",
+                            color = colors.textSecondary,
+                        )
+                        Text(
+                            "Compare reads UTF-8 files into memory. Hidden files, links and common build folders are excluded.",
+                            color = colors.textSecondary,
+                        )
+                        if (target.host.isNotEmpty() && target.folder.isNotEmpty()) {
+                            target.problem?.let { Text(it, color = colors.warning) }
+                        }
+                        FlowRow(horizontalArrangement = space, verticalArrangement = space) {
+                            IntelliJButton(
+                                if (plan == null) "Connect and compare" else "Compare again",
+                                { dispatch(RemoteIntent.Compare) },
+                                enabled = idle && target.problem == null,
+                                style = if (plan == null) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY,
+                            )
+                            if (onTerminal !=
+                                null
+                            ) {
+                                IntelliJButton("Open SSH terminal", { onTerminal(target) }, enabled = idle)
+                            }
+                            if (target in state.saved || plan != null) {
+                                IntelliJButton("Backups…", { dispatch(RemoteIntent.Backups) }, enabled = idle)
+                            }
+                            if (onRunRemote != null) IntelliJButton("Run over SSH…", onRunRemote, enabled = idle)
+                        }
+                        state.busy?.let { Text(it, color = colors.textSecondary) }
+                        state.notice?.let { Text(it, color = colors.success) }
+                        state.error?.let { Text(it, color = colors.error) }
+                        if (plan != null) {
+                            HorizontalDivider(color = colors.border)
+                            Text(plan.summary(), color = colors.textPrimary)
+                            Text(
+                                "Select incoming files to download. Review conflicting versions individually. " +
+                                    "Deletions are never transferred.",
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
+                }
+                if (plan != null) {
+                    stickyHeader {
+                        val incoming = plan.downloads
+                        val count = incoming.count { it.path !in state.excluded }
+                        val label =
+                            when {
+                                count > 0 -> "Download $count and open"
+                                onTerminal == null -> "Open local copy"
+                                else -> "Done"
+                            }
+                        FlowRow(
+                            Modifier.fillMaxWidth().background(colors.toolWindowBackground),
+                            horizontalArrangement = space,
                             verticalArrangement = space,
                         ) {
-                            items(plan.changes, key = { it.path }) { change ->
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = space) {
-                                    Text(change.path, Modifier.weight(1f), color = colors.textPrimary)
-                                    if (change.direction == SyncDirection.PUSH) {
-                                        IntelliJButton(
-                                            "Upload",
-                                            { dispatch(RemoteIntent.Push(change)) },
-                                            enabled = idle,
-                                        )
-                                    } else {
-                                        val incoming = change.direction == SyncDirection.PULL
-                                        val tint = if (incoming) colors.textSecondary else colors.warning
-                                        Text(change.direction.label, color = tint)
-                                    }
-                                }
+                            IntelliJButton(
+                                label,
+                                { dispatch(RemoteIntent.Download) },
+                                style = ButtonStyle.PRIMARY,
+                                enabled = idle,
+                            )
+                            if (incoming.size > 1) {
+                                val all = count == incoming.size
+                                IntelliJButton(
+                                    if (all) "Clear selection" else "Select all",
+                                    { dispatch(RemoteIntent.Select(null, !all)) },
+                                    enabled = idle,
+                                )
                             }
+                        }
+                    }
+                    items(plan.changes, key = { it.path }) { change ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = space) {
+                            if (change.direction == SyncDirection.PULL) {
+                                IntelliJCheckbox(
+                                    change.path !in state.excluded,
+                                    { dispatch(RemoteIntent.Select(change.path, it)) },
+                                    enabled = idle,
+                                    accessibleLabel = "Download ${change.path}",
+                                )
+                            }
+                            Text(change.path, Modifier.weight(1f), color = colors.textPrimary)
+                            if (!change.reviewable) {
+                                Text("Unsupported local file", color = colors.warning)
+                                return@Row
+                            }
+                            if (change.direction == SyncDirection.PUSH) {
+                                IntelliJButton(
+                                    "Upload",
+                                    { dispatch(RemoteIntent.Push(change)) },
+                                    enabled = idle,
+                                )
+                            } else {
+                                val tint = if (change.needsResolution) colors.warning else colors.textSecondary
+                                Text(change.direction.label, color = tint)
+                            }
+                            val action = if (change.needsResolution) "Resolve…" else "Diff"
+                            IntelliJButton(
+                                action,
+                                { dispatch(RemoteIntent.Review(change)) },
+                                modifier = Modifier.semantics { contentDescription = "$action ${change.path}" },
+                                enabled = idle,
+                            )
                         }
                     }
                 }

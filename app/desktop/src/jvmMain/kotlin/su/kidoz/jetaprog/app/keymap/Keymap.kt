@@ -239,6 +239,9 @@ public object FileActions {
     /** Open and synchronize remote workspaces over SSH. */
     public const val REMOTE: String = "file.remoteWorkspaces"
 
+    /** Inspect saved SSH workspaces and their running agents. */
+    public const val REMOTE_DASHBOARD: String = "file.remoteDashboard"
+
     /** Opens the Settings dialog. */
     public const val SETTINGS: String = "file.settings"
 }
@@ -395,6 +398,7 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         FileActions.OPEN_FILE to "Open File…",
         FileActions.OPEN_PROJECT to "Open Project…",
         FileActions.REMOTE to "Remote Workspaces",
+        FileActions.REMOTE_DASHBOARD to "Remote Dashboard",
         FileActions.SETTINGS to "Settings…",
         ProjectTreeActions.COPY to "Copy Files in Project Tree",
         ProjectTreeActions.PASTE to "Paste Files in Project Tree",
@@ -479,6 +483,7 @@ public object DefaultKeymap {
             FileActions.OPEN_FILE to KeyboardShortcut(Key.O, ctrl = true),
             FileActions.OPEN_PROJECT to KeyboardShortcut(Key.O, ctrl = true, shift = true),
             FileActions.REMOTE to KeyboardShortcut(Key.R, ctrl = true, alt = true, shift = true),
+            FileActions.REMOTE_DASHBOARD to KeyboardShortcut(Key.D, ctrl = true, alt = true, shift = true),
             FileActions.SETTINGS to KeyboardShortcut(Key.Comma, ctrl = true),
             // Run menu, as its items advertise them
             EditorActions.RUN_SQL to KeyboardShortcut(Key.Enter, ctrl = true),
@@ -614,6 +619,7 @@ public class IdeActions(
                 FileActions.OPEN_FILE,
                 FileActions.OPEN_PROJECT,
                 FileActions.REMOTE,
+                FileActions.REMOTE_DASHBOARD,
                 FileActions.SETTINGS,
                 RunActions.RUN,
                 RunActions.REMOTE,

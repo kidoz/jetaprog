@@ -87,6 +87,7 @@ public fun CommandPaletteHost(
                             NavigationActions.NAVIGATION_BAR,
                             FileActions.SETTINGS,
                             FileActions.OPEN_PROJECT,
+                            FileActions.REMOTE_DASHBOARD,
                             FileActions.OPEN_FILE,
                             FileActions.SAVE,
                             FileActions.SAVE_AS,

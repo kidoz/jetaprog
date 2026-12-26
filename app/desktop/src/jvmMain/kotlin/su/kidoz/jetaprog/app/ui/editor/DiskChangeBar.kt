@@ -686,7 +686,7 @@ private fun ComparisonSummary(
 }
 
 @Composable
-private fun comparisonGutterWidth(rows: Int): Dp {
+internal fun comparisonGutterWidth(rows: Int): Dp {
     val style = LocalTextStyle.current.copy(fontFamily = JetaProgFonts.codeFont)
     val width = rememberTextMeasurer().measure(rows.toString(), style).size.width
     return with(LocalDensity.current) {
@@ -695,7 +695,7 @@ private fun comparisonGutterWidth(rows: Int): Dp {
 }
 
 @Composable
-private fun ComparisonRow(
+internal fun ComparisonRow(
     diff: DiskDiff,
     index: Int,
     selected: Boolean,

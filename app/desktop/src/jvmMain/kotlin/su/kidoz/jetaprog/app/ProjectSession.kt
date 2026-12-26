@@ -135,6 +135,7 @@ import su.kidoz.jetaprog.app.refactoring.RenamePlan
 import su.kidoz.jetaprog.app.refactoring.RenamePreparation
 import su.kidoz.jetaprog.app.refactoring.UNSUPPORTED_RENAME_MESSAGE
 import su.kidoz.jetaprog.app.refactoring.prepareCSharpRename
+import su.kidoz.jetaprog.app.remote.PortForwards
 import su.kidoz.jetaprog.app.remote.RemoteChat
 import su.kidoz.jetaprog.app.remote.SshEndpoint
 import su.kidoz.jetaprog.app.tooling.NativeBuildDiagnosticsPublisher
@@ -1237,6 +1238,8 @@ public class ProjectSession(
     private val recoveryStore = WorkspaceRecoveryStore(projectPath, fileSystem)
     internal val recovery = recoveryStore.state
 
+    private val terminalInstance = MutableStateFlow<TerminalViewModel?>(null)
+    internal val activeTerminal = terminalInstance.asStateFlow()
     private val terminalDelegate =
         lazy {
             TerminalViewModel(
@@ -1245,6 +1248,7 @@ public class ProjectSession(
                 editorAppearance = { settingsService.getCurrentSettings().appearance },
             ).also { model ->
                 model.restore(recovery.value.terminals)
+                terminalInstance.value = model
                 sessionScope.launch {
                     model.state.map { it.locations() }.distinctUntilChanged().collect { tabs ->
                         recovery.update { it.copy(terminals = tabs) }
@@ -1395,11 +1399,14 @@ public class ProjectSession(
 
     /** The agent a new chat launches on the main checkout; new worktrees start with this choice. */
     private val agentChoice: AgentChoice = AgentChoice()
-    private var sshChat: RemoteChat? = null
+    internal val portForwards = PortForwards(sessionScope) { workspaceTrust.allow(reconsider = true) }
+
+    private val sshChat = MutableStateFlow<RemoteChat?>(null)
+    internal val currentRemoteChat = sshChat.asStateFlow()
 
     /** Shared across the docked, split and full-width Agent panels. Opening one never starts SSH. */
     internal fun remoteChat(target: SshEndpoint): RemoteChat {
-        sshChat?.let {
+        sshChat.value?.let {
             check(it.target == target)
             return it
         }
@@ -1408,7 +1415,7 @@ public class ProjectSession(
             sessionScope,
             projectUserData(projectPath).resolve("ssh-agent.json"),
             trust = { workspaceTrust.allow(reconsider = true) },
-        ).also { sshChat = it }
+        ).also { sshChat.value = it }
     }
 
     /** Creates each linked worktree, and looks after it once its session ends. */
@@ -2740,7 +2747,8 @@ public class ProjectSession(
         }
         github.shutdown()
         automation.shutdown()
-        sshChat?.shutdown()
+        portForwards.shutdown()
+        sshChat.value?.shutdown()
         agentSessionHost.shutdown()
         maven.cancel()
         gradle.tools.dispose()

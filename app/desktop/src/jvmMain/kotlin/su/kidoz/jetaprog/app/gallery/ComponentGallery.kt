@@ -256,6 +256,10 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
         }
 
         GallerySection("Agent · SSH conversation") { RemoteChatSpecimen() }
+        GallerySection("Workspace · SSH merge") { RemoteMergeSpecimen() }
+        GallerySection("Workspace · SSH file review") { RemoteReviewSpecimen() }
+        GallerySection("Workspace · Remote environment") { RemoteEnvironmentSpecimen() }
+        GallerySection("Workspace · Remote dashboard") { RemoteDashboardSpecimen() }
         GallerySection("Workspace · Remote workspaces") { RemoteWorkspaceSpecimen() }
         GallerySection("Workspace · Jump results") {
             WorkspaceResultsSpecimen()

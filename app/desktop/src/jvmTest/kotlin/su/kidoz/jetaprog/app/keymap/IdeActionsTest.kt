@@ -31,6 +31,11 @@ class IdeActionsTest {
                 actions.tap(Key.O, isCtrlPressed = true, isShiftPressed = true),
                 platform,
             )
+            assertEquals(
+                FileActions.REMOTE_DASHBOARD,
+                actions.tap(Key.D, isCtrlPressed = true, isAltPressed = true, isShiftPressed = true),
+                platform,
+            )
             assertEquals(FileActions.SETTINGS, actions.tap(Key.Comma, isCtrlPressed = true), platform)
             assertEquals(FileActions.SETTINGS, actions.tap(Key.Comma, isMetaPressed = true), platform)
         }

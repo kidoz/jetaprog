@@ -84,6 +84,12 @@ internal data class SshEndpoint(
             arguments(false) + launch.preview
     }
 
+    fun forwardCommand(port: Int): List<String> {
+        require(port in 1..MAX_PORT)
+        return listOf("ssh", "-W", "127.0.0.1:$port", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2") +
+            arguments(false)
+    }
+
     fun transferCommand(): List<String> = listOf("ssh") + arguments(false) + "python3 -c ${helper.quoted()}"
 }
 
@@ -114,6 +120,9 @@ private data class Transfer(
     val maxFiles: Int,
     val excluded: List<String>,
     val suffixes: List<String>,
+    val probe: Boolean,
+    val resources: Boolean,
+    val verify: Map<String, String>,
 )
 
 @Serializable
@@ -123,6 +132,8 @@ internal data class RemoteSnapshot(
     val skipped: Int = 0,
     val error: String? = null,
     val uploaded: Boolean = false,
+    val verified: Boolean = false,
+    val resources: HostResources? = null,
 ) {
     fun validated(): RemoteSnapshot {
         error?.let { error(it.take(200)) }
@@ -152,6 +163,9 @@ internal class SshTransport(
         target: SshEndpoint,
         upload: Upload? = null,
         resolved: String? = null,
+        probe: Boolean = false,
+        resources: Boolean = false,
+        verify: Map<String, String> = emptyMap(),
     ): RemoteSnapshot =
         withContext(Dispatchers.IO) {
             val request =
@@ -164,6 +178,9 @@ internal class SshTransport(
                     MAX_FILES,
                     excluded,
                     suffixes,
+                    probe,
+                    resources,
+                    verify,
                 )
             val config =
                 ProcessConfig(
@@ -192,6 +209,11 @@ internal class SshTransport(
                 } catch (_: IllegalArgumentException) {
                     error("Unexpected SSH response. Check Python 3 and shell startup output.")
                 }
-            snapshot.validated().also { check(it.uploaded == (upload != null)) { "Unexpected transfer response." } }
+            snapshot.validated().also {
+                check(it.uploaded == (upload != null) && it.verified == verify.isNotEmpty()) {
+                    "Unexpected transfer response."
+                }
+                if (resolved != null) check(it.resolved == resolved) { "Remote folder changed. Compare again." }
+            }
         }
 }
