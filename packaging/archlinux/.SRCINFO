@@ -4,7 +4,7 @@ pkgbase = jetaprog-git
 	pkgrel = 1
 	url = https://github.com/kidoz/jetaprog
 	arch = x86_64
-	license = MIT
+	license = Apache-2.0
 	makedepends = git
 	makedepends = java-environment=25
 	depends = alsa-lib

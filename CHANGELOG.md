@@ -39,6 +39,8 @@
 
 ### Changed
 
+- JetaProg has moved from MIT to the [Apache License, Version 2.0](LICENSE).
+  Versions already released under MIT remain available under those terms.
 - The desktop app now uses Compose Multiplatform and Material 3 version 1.13.0.
 - JetaProg now builds and runs on JDK 25 LTS. Desktop packages bundle the Java 25 runtime.
 - Find in Files groups matches by file, shows surrounding text, and reports both

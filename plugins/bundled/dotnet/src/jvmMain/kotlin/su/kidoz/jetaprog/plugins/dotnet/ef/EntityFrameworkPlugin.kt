@@ -112,6 +112,7 @@ public class EntityFrameworkPlugin internal constructor(
                 id = PLUGIN_ID,
                 name = "Entity Framework Core Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "Entity Framework Core migrations, database updates and DbContext inspection",
                 activationEvents = EfCommand.entries.map { "onCommand:${it.id}" },
                 contributes =

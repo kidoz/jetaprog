@@ -370,6 +370,7 @@ public class DotNetPlugin(
                 id = PLUGIN_ID,
                 name = ".NET Language Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = ".NET support with Roslyn LSP and dotnet CLI integration",
                 activationEvents = LANGUAGES.map { "onLanguage:${it.id}" } + COMMANDS.map { "onCommand:${it.command}" },
                 contributes = Contributions(commands = COMMANDS, languages = LANGUAGES),

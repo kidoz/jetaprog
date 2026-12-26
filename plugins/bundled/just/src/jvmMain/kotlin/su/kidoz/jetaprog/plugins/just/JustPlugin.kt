@@ -191,6 +191,7 @@ public class JustPlugin(
                 id = PLUGIN_ID,
                 name = "just",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = PLUGIN_DESCRIPTION,
                 activationEvents = listOf("onLanguage:just") + COMMANDS.map { (id, _) -> "onCommand:$id" },
                 contributes =

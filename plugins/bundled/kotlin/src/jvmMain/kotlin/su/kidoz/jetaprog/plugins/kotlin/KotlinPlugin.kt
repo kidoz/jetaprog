@@ -265,6 +265,7 @@ public class KotlinPlugin(
                 id = PLUGIN_ID,
                 name = "Kotlin Language Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "Kotlin language support including code completion, navigation, and formatting",
                 activationEvents = listOf("onLanguage:kotlin"),
                 contributes =

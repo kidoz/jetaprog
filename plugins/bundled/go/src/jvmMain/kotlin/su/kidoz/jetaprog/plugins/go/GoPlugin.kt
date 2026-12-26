@@ -262,6 +262,7 @@ public class GoPlugin(
                 id = PLUGIN_ID,
                 name = "Go Language Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = PLUGIN_DESCRIPTION,
                 activationEvents = listOf("onLanguage:go"),
                 contributes =

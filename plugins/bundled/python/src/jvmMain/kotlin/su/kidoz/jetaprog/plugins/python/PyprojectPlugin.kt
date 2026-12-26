@@ -104,6 +104,7 @@ public class PyprojectPlugin :
                 id = "su.kidoz.jetaprog.pyproject",
                 name = "Python project metadata",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "Completion, validation and script navigation in pyproject.toml",
                 activationEvents = listOf("onFileName:pyproject.toml"),
             )

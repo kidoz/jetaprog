@@ -189,6 +189,7 @@ public class DotPrologPlugin internal constructor(
                 id = PLUGIN_ID,
                 name = "DotProlog Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "Analyze, run, debug and test Prolog files and .NET projects",
                 activationEvents = COMMANDS.map { "onCommand:${it.command}" },
                 contributes =

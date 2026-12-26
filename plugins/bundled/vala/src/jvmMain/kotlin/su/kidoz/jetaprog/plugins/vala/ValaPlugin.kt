@@ -88,6 +88,7 @@ public class ValaPlugin(
                 id = PLUGIN_ID,
                 name = "Vala Language Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "Vala language support with Language Server integration",
                 activationEvents = listOf("onLanguage:vala", "onLanguage:vapi"),
                 contributes =

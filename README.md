@@ -2,7 +2,7 @@
   <img src="packaging/branding/readme-banner.png" alt="JetaProg" width="360">
 </p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-7F52FF.svg?logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Compose Multiplatform](https://img.shields.io/badge/Compose-1.13.0-4285F4.svg?logo=jetpackcompose&logoColor=white)](https://www.jetbrains.com/compose-multiplatform/)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-informational.svg)](#build--run)
@@ -42,8 +42,14 @@ On the welcome screen, choose **Open** and select a project folder, or follow
 Use `./gradlew build` for a full build and `./gradlew :app:desktop:packageDistributionForCurrentOS`
 to create a native installer. See [testing and quality checks](docs/reference/ide.md#testing--quality-gates).
 
+## License
+
+The JetaProg IDE, core libraries, plugin SDK and bundled plugins are licensed
+under the [Apache License, Version 2.0](LICENSE). Third-party code and fonts
+retain their own licenses. See [use of the JetaProg name and logo](packaging/branding/README.md#name-and-logo).
+
 ---
 
-[IDE reference](docs/reference/ide.md) · [Report a security issue](SECURITY.md) · [MIT License](LICENSE)
+[IDE reference](docs/reference/ide.md) · [Report a security issue](SECURITY.md)
 
 Copyright (c) 2026 Aleksandr Pavlov &lt;ckidoz@gmail.com&gt;

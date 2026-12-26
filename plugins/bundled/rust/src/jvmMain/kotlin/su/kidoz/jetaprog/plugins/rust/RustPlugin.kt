@@ -489,6 +489,7 @@ public class RustPlugin(
                 id = "su.kidoz.jetaprog.rust",
                 name = "Rust Language Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "Rust language support with rust-analyzer and Cargo integration",
                 activationEvents = listOf("onLanguage:rust"),
                 contributes =

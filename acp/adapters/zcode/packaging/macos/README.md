@@ -30,6 +30,6 @@ sessions reported by the bundled CLI. It supports text, file links, embedded
 text, images on vision models, models and reasoning levels, tool progress,
 questions, context usage, /compact, Stop and MCP.
 
-JetaProg source is distributed under the included MIT license.
+JetaProg source is distributed under the included Apache License, Version 2.0.
 Dependencies in lib retain their respective licenses. This package does
 not include ZCode Desktop, Java, a model or credentials.

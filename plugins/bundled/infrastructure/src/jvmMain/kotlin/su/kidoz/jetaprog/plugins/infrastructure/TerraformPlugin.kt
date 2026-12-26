@@ -153,6 +153,7 @@ public class TerraformPlugin(
                 id = "su.kidoz.jetaprog.terraform",
                 name = "Terraform",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "Module completion, terraform-ls and saved configuration validation",
                 activationEvents = listOf("onLanguage:terraform", "onLanguage:terraform-vars", "onCommand:$VALIDATE"),
                 contributes =

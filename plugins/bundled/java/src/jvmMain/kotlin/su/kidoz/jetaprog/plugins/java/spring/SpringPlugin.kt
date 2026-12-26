@@ -112,6 +112,7 @@ public class SpringPlugin :
                 id = PLUGIN_ID,
                 name = "Spring Boot and Micronaut Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "Module-specific Spring Boot and Micronaut configuration completion and hover",
                 activationEvents =
                     listOf(

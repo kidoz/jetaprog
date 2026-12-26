@@ -148,6 +148,7 @@ public class MesonPlugin(
                 id = PLUGIN_ID,
                 name = "Meson Build Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "Configure, build, test and install Meson projects",
                 activationEvents = commands.map { (id, _) -> "onCommand:$id" },
                 contributes =

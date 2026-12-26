@@ -7,7 +7,7 @@ pkgrel=1
 pkgdesc="Modern cross-platform IDE built with Kotlin and Compose Multiplatform, with an embedded MCP server"
 arch=('x86_64')
 url="https://github.com/kidoz/jetaprog"
-license=('MIT')
+license=('Apache-2.0')
 # The application image bundles its own jlink-ed Java runtime, so no Java
 # package is needed at run time - only the native libraries that runtime,
 # Skiko and pty4j link against.

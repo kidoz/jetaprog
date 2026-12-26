@@ -127,6 +127,7 @@ public class KotlinMultiplatformPlugin :
                 id = PLUGIN_ID,
                 name = "Kotlin Multiplatform Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "Kotlin Multiplatform detection, target discovery, and Gradle task commands",
                 activationEvents = commands.map { "onCommand:${it.command}" },
                 contributes = Contributions(commands = commands),

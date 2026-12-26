@@ -48,6 +48,7 @@ public class CPlugin(
                 id = PLUGIN_ID,
                 name = "C Language Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "C23 language support with clangd, clang-format and CMake/Meson integration",
                 activationEvents = listOf("onLanguage:c"),
                 contributes =

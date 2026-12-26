@@ -90,6 +90,7 @@ public class CMakePlugin(
                 id = PLUGIN_ID,
                 name = "CMake Script Language Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "Optional CMake language server integration using neocmakelsp when installed",
                 activationEvents = listOf("onLanguage:cmake"),
                 contributes =

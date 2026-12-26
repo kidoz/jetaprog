@@ -109,6 +109,7 @@ public class JavaPlugin(
                 id = PLUGIN_ID,
                 name = "Java Language Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "Java support with Eclipse JDT LS, navigation, diagnostics, and formatting",
                 activationEvents = listOf("onLanguage:java"),
                 contributes =

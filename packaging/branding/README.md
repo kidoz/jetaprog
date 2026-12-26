@@ -1,5 +1,14 @@
 # JetaProg brand assets
 
+## Name and logo
+
+You can refer to JetaProg to describe the origin of a fork or a plugin's
+compatibility. Use distinct branding for independent distributions and avoid
+implying that JetaProg publishes or endorses them. Section 6 of the
+[Apache License](../../LICENSE) covers trademark use.
+
+## Artwork
+
 The geometric J and code slash carry forward the original application's identity.
 The flat charcoal tile and steel-blue mark use the IDE palette: `background`
 (`#1A1B1E`), `accent` (`#5B9BD5`), and `editorIdentifier` (`#D7DBE0`). The mark keeps

@@ -49,6 +49,7 @@ public class CppPlugin(
                 id = PLUGIN_ID,
                 name = "C++ Language Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "C++26 language support with clangd, clang-format and CMake/Meson integration",
                 activationEvents = listOf("onLanguage:cpp"),
                 contributes =

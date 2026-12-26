@@ -123,6 +123,7 @@ public class JavaScriptTypeScriptPlugin(
                 id = PLUGIN_ID,
                 name = "JavaScript and TypeScript Language Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "JavaScript and TypeScript support with LSP diagnostics, navigation, and Prettier",
                 activationEvents =
                     listOf(

@@ -160,6 +160,7 @@ public class PythonPlugin(
                 id = "su.kidoz.jetaprog.python",
                 name = "Python Language Support",
                 version = "1.0.0",
+                license = "Apache-2.0",
                 description = "Python language support with LSP, Ruff, and FastAPI/Pydantic/structguru tools",
                 activationEvents = listOf("onLanguage:python", "onLanguage:dotenv", "onFileName:requirements.txt"),
                 contributes =
