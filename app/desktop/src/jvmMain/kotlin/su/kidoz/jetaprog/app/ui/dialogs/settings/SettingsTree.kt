@@ -260,7 +260,7 @@ private fun getSubItems(category: SettingsCategory): List<String> =
         SettingsCategory.APPEARANCE -> listOf("Theme", "Font", "UI Scale")
         SettingsCategory.EDITOR -> editorSections
         SettingsCategory.LANGUAGES -> listOf(".NET", "Java", "Kotlin", "Vala", "LSP Servers")
-        SettingsCategory.TOOLS -> listOf("Build Systems", "MCP Servers", "External Tools", "Terminal")
+        SettingsCategory.TOOLS -> listOf("Build Systems", "MCP Servers", "External Tools", "Terminal", "Automation")
         SettingsCategory.PLUGINS -> emptyList()
         SettingsCategory.PERFORMANCE -> emptyList()
         SettingsCategory.KEYMAP -> listOf("Shortcuts")

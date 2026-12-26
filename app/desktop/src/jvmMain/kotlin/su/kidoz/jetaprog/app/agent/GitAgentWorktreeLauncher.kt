@@ -337,4 +337,5 @@ internal data class WorktreePlan(
     val bases: Map<String, String>,
     val included: List<String>,
     val issue: GitHubIssue? = null,
+    val template: su.kidoz.jetaprog.app.WorkflowTemplate? = null,
 )

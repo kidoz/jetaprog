@@ -187,6 +187,11 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
             AgentCommunicationSpecimen()
         }
 
+        GallerySection("Agent · Workspace automation") {
+            Box(Modifier.width(Dimensions.popupUsagesWidth.dp).height(Dimensions.dialogSettingsHeight.dp)) {
+                WorkspaceAutomationSpecimen()
+            }
+        }
         GallerySection("Agent · Usage and cost") { AgentUsageSpecimen() }
 
         GallerySection("Agent · Task panel and telemetry") {

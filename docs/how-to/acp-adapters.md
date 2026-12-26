@@ -74,6 +74,43 @@ models or cover only the current connection, depending on the provider.
 Repeated reports replace the previous value. Currencies and credits stay
 separate. Use the provider's billing records for actual charges.
 
+### Automate workspaces
+
+Open **View → Workspace Automation…** or **Settings → Tools → Automation**.
+Templates are private to this project on this computer. **Save template**
+applies immediately, independently of the Settings dialog's Apply button.
+
+1. Name the template, for example **Fix bug**. Optionally select a saved
+   layout and enter instructions for the agent.
+2. Enter setup commands for new worktrees and build or test commands for
+   checks. For example, a Gradle project might use `./gradlew test` as its
+   only check. Choose whether to run checks automatically after successful
+   agent turns and whether to open review with the result. Save the template.
+3. In **View → Workspace Automation…**, select **New worktree…** to preview
+   the commands and create a checkout. You can also choose a template in
+   **New Worktree**. Setup runs there once. Quick worktrees skip templates.
+4. To work in the current checkout, choose **Use in chat**. This skips
+   setup and appends the instructions to the draft. Review and send it
+   yourself. **Run checks** runs the selected checks once.
+
+Commands require project trust. Review the scripts on the selected branch
+before running them. Each nonblank line starts a fresh shell in the checkout
+(`/bin/sh` or `cmd.exe`) with a 30-minute limit. A failed line stops the run.
+Use a script for steps that must share shell variables. Keep secrets out of
+templates. Issue titles and task names never become shell arguments.
+
+Automatic checks wait for the last queued prompt. To turn them off, choose
+**Disable automatic checks** in **Templates**. Changing chats, editing or
+deleting the template, closing the project, or cancelling or failing setup
+also disables them. Reopening the project never starts a workflow.
+
+Choose **Agent Activity Center → Workflows** to inspect output, cancel a
+running command or retry a failed or cancelled run. Retry uses the original
+checkout and requires that it remain open and the template remain unchanged.
+After a failed setup, reapply the template to enable automatic checks again.
+JetaProg retains 20 recent summaries. The last 16,000 characters of each
+log are available only while the project stays open.
+
 ### Start a separate Git worktree
 
 Select **New worktree session** in the Agent tab strip. Give the task an optional

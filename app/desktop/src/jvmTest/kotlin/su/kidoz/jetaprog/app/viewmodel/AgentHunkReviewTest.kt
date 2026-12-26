@@ -22,6 +22,8 @@ import su.kidoz.jetaprog.acp.protocol.ToolCallContent
 import su.kidoz.jetaprog.acp.protocol.ToolCallStatus
 import su.kidoz.jetaprog.acp.protocol.ToolKind
 import su.kidoz.jetaprog.acp.protocol.WriteTextFileRequest
+import su.kidoz.jetaprog.app.WorkflowBinding
+import su.kidoz.jetaprog.app.WorkflowTemplate
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.Block
 import su.kidoz.jetaprog.app.ui.agent.DiffDecision
@@ -68,6 +70,8 @@ private class HunkReviewTransport : AcpTransport {
     private val opened = AtomicInteger()
     private val closures = Semaphore(0)
 
+    var stopReason = "end_turn"
+
     fun finishTurn() {
         promptGate.trySend(Unit)
     }
@@ -89,7 +93,7 @@ private class HunkReviewTransport : AcpTransport {
 
             "session/prompt" -> {
                 promptGate.receive()
-                inbound.send("""{"jsonrpc":"2.0","id":$id,"result":{"stopReason":"end_turn"}}""")
+                inbound.send("""{"jsonrpc":"2.0","id":$id,"result":{"stopReason":"$stopReason"}}""")
             }
         }
     }
@@ -175,6 +179,33 @@ class AgentHunkReviewTest {
         Dispatchers.resetMain()
         projectDir.deleteRecursively()
     }
+
+    @Test
+    fun checksFollowOnlyCompletedLiveTurnsAndStopAtANewChat() =
+        runTest {
+            val vm = connectedViewModel()
+            var calls = 0
+            val template = WorkflowTemplate("Check", checks = "echo test", automatic = true)
+            vm.workflow.value = WorkflowBinding(template) { calls++ }
+            startTurn(vm) { assertEquals(0, calls) }
+            assertEquals(1, calls)
+            vm.showWorkflowReview(vm.workflowGeneration, "Check · Passed")
+            runCurrent()
+            assertTrue(vm.state.value.reviewVisible)
+            assertEquals("Check · Passed", vm.state.value.reviewNotice)
+            transport.stopReason = "cancelled"
+            startTurn(vm) {}
+            assertTrue(vm.state.value.interrupted)
+            assertEquals(1, calls)
+            transport.stopReason = "end_turn"
+            startTurn(vm) { vm.workflow.value = null }
+            assertEquals(1, calls)
+            vm.workflow.value = WorkflowBinding(template) { calls++ }
+            vm.dispatch(AgentIntent.NewChat)
+            runCurrent()
+            assertNull(vm.workflow.value)
+            assertEquals(1, calls)
+        }
 
     @Test
     fun revertingOneHunkRestoresOnlyItsLinesAndKeepsSiblingsPending() =

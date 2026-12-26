@@ -86,6 +86,7 @@ import su.kidoz.jetaprog.acp.protocol.WaitForTerminalExitRequest
 import su.kidoz.jetaprog.acp.protocol.WaitForTerminalExitResponse
 import su.kidoz.jetaprog.acp.protocol.WriteTextFileRequest
 import su.kidoz.jetaprog.app.AppVersion
+import su.kidoz.jetaprog.app.WorkflowBinding
 import su.kidoz.jetaprog.app.agent.AGENT_BUSY_NOTICE
 import su.kidoz.jetaprog.app.agent.AgentApprovals
 import su.kidoz.jetaprog.app.agent.AgentBackend
@@ -428,7 +429,22 @@ public class AgentSessionViewModel(
     private var recoverySaveDirty = false
 
     /** Invalidates completions belonging to an abandoned turn. */
+    @Volatile
     private var turnGeneration = 0
+    internal val workflowGeneration: Int get() = turnGeneration
+    internal val workflow = MutableStateFlow<WorkflowBinding?>(null)
+
+    internal fun showWorkflowReview(
+        generation: Int,
+        summary: String,
+    ) {
+        scope.launch {
+            if (generation == turnGeneration && !state.value.isStreaming) {
+                showReview(clearComposer = false)
+                if (generation == turnGeneration) _state.update { it.copy(reviewNotice = summary) }
+            }
+        }
+    }
 
     /** Drops mention results that belong to an older `@` query. */
     private var mentionSearchJob: Job? = null
@@ -1819,6 +1835,7 @@ public class AgentSessionViewModel(
                 expectedQueueVersion = expectedQueueVersion,
             )
                 ?: return false
+        val binding = workflow.value
         try {
             val body = promptWithContext(wirePrompt ?: text, attachments, javaLevels)
             val wireText = promptWithInstructions(instructions, claim.transcript + body)
@@ -1843,6 +1860,14 @@ public class AgentSessionViewModel(
                     _state.update { it.copy(stopState = AgentStopState.CONFIRMED) }
                 }
                 endTurn()
+                val finished = state.value
+                if (binding != null && binding === workflow.value && claim.generation == turnGeneration &&
+                    result.stopReason == StopReason.END_TURN && !finished.interrupted && finished.error == null &&
+                    !finished.isStreaming && finished.questions.isEmpty() &&
+                    finished.stopState == AgentStopState.NONE && finished.queuedPrompts.isEmpty()
+                ) {
+                    binding.verify()
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -4802,6 +4827,7 @@ public class AgentSessionViewModel(
     }
 
     private fun clearFileMemory() {
+        workflow.value = null
         workspaceReviewEpoch++
         workspaceRequest++
         workspaceBaselineAttempted = false

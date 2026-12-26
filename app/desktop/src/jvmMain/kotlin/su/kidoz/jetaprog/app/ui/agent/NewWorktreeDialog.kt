@@ -21,6 +21,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.WorkflowTemplate
 import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.GitHubIssue
 import su.kidoz.jetaprog.app.agent.WorktreePlan
@@ -43,8 +44,11 @@ internal fun NewWorktreeDialog(
     prepare: suspend () -> Result<WorktreePlan>,
     create: suspend (WorktreePlan, String, String) -> Result<AgentWorktree>,
     onDismiss: () -> Unit,
+    templates: List<WorkflowTemplate> = emptyList(),
+    initialTemplate: WorkflowTemplate? = null,
     lookup: (suspend (WorktreePlan, String) -> Result<GitHubIssue>)? = null,
 ) {
+    var template by remember { mutableStateOf(initialTemplate) }
     var fromIssue by remember { mutableStateOf(false) }
     var number by remember { mutableStateOf("") }
     var issueError by remember { mutableStateOf<String?>(null) }
@@ -148,6 +152,27 @@ internal fun NewWorktreeDialog(
                                 ready.bases.getValue(it).take(SHORT_COMMIT)
                         },
                     )
+                    if (templates.isNotEmpty()) {
+                        IntelliJDropdown(
+                            template,
+                            listOf(null) + templates,
+                            { template = it },
+                            Modifier.fillMaxWidth(),
+                            label = "Template",
+                            enabled = !busy,
+                            itemToString = { it?.name ?: "No template" },
+                        )
+                        template?.let {
+                            if (it.instructions.isNotBlank()) {
+                                Text(
+                                    "Unsent draft · ${it.instructions}",
+                                    color = colors.textSecondary,
+                                )
+                            }
+                            if (it.setup.isNotBlank()) Text("Run on creation\n${it.setup}", color = colors.textPrimary)
+                            if (it.automatic) Text("Run after agent turns\n${it.checks}", color = colors.textPrimary)
+                        }
+                    }
                     Text(ready.tree.branch, color = colors.textPrimary)
                     Text(ready.tree.path, color = colors.textSecondary)
                     Text("Ignored files to copy · ${ready.included.size}", color = colors.textSecondary)
@@ -166,7 +191,7 @@ internal fun NewWorktreeDialog(
                             if (ready != null && !busy) {
                                 busy = true
                                 scope.launch {
-                                    val result = create(ready, ref, name)
+                                    val result = create(ready.copy(template = template), ref, name)
                                     busy = false
                                     result.fold({ onDismiss() }, { error = it.message ?: "Creation failed." })
                                 }

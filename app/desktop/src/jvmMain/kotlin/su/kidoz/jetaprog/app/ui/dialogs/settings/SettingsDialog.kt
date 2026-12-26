@@ -94,6 +94,7 @@ public fun SettingsDialog(
     onIntent: (SettingsIntent) -> Unit,
     modifier: Modifier = Modifier,
     pluginReports: Flow<PluginReport>? = null,
+    automation: (@Composable () -> Unit)? = null,
     javaSettings: (@Composable () -> Unit)? = null,
 ) {
     if (!state.isVisible) return
@@ -208,6 +209,7 @@ public fun SettingsDialog(
                                     state = state,
                                     onIntent = onIntent,
                                     javaSettings = javaSettings,
+                                    automation = automation,
                                     pluginReports = pluginReports,
                                     modifier =
                                         Modifier
@@ -416,6 +418,7 @@ private fun ScopeSelector(
 private fun SettingsPanel(
     state: SettingsState,
     onIntent: (SettingsIntent) -> Unit,
+    automation: (@Composable () -> Unit)?,
     javaSettings: (@Composable () -> Unit)?,
     pluginReports: Flow<PluginReport>?,
     modifier: Modifier = Modifier,
@@ -472,7 +475,16 @@ private fun SettingsPanel(
             }
 
             SettingsCategory.TOOLS -> {
-                if (state.selectedSubItem == "Terminal") {
+                if (state.selectedSubItem == "Automation") {
+                    if (automation != null) {
+                        automation()
+                    } else {
+                        Text(
+                            "Open a project to manage its templates.",
+                            color = LocalIntelliJColors.current.textSecondary,
+                        )
+                    }
+                } else if (state.selectedSubItem == "Terminal") {
                     if (state.activeScope == SettingsScope.USER) {
                         TerminalSettingsPanel(state.effectiveSettings.tools.terminal, onIntent)
                     } else {

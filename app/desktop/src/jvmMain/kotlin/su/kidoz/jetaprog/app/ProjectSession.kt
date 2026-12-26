@@ -1363,6 +1363,16 @@ public class ProjectSession(
      */
     private var agentHostSlot: AgentSessionHost? = null
 
+    internal val automation =
+        WorkspaceAutomation(
+            sessionScope,
+            recovery,
+            processes,
+            trusted = { workspaceTrust.trusted },
+            ownerAt = { agentHostSlot?.sessionAt(it) },
+            reportFailure = { notificationCenter.error(title = "Workspace Automation", message = it) },
+        )
+
     /** The agent a new chat launches on the main checkout; new worktrees start with this choice. */
     private val agentChoice: AgentChoice = AgentChoice()
 
@@ -1413,6 +1423,7 @@ public class ProjectSession(
             loadCheckouts = agentCheckoutStore::load,
             saveCheckouts = agentCheckoutStore::save,
             onWorktreeClosed = { path -> worktreeWatchers.remove(path)?.cancel() },
+            stopWorkflows = { path -> automation.cancel(path)?.join() },
             openWorktree = ::worktreeAgent,
             // What a closing worktree holds decides whether its folder goes.
             leftoversOf = { tree -> worktreeLauncher.leftovers(projectPath, tree).getOrNull() },
@@ -2673,6 +2684,7 @@ public class ProjectSession(
         if (libraryDelegate.isInitialized()) {
             library.dispose()
         }
+        automation.shutdown()
         agentSessionHost.shutdown()
         maven.cancel()
         gradle.tools.dispose()

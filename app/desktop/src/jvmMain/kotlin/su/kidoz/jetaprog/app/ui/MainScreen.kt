@@ -80,6 +80,7 @@ import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.ProjectWindows.ProjectWindow
 import su.kidoz.jetaprog.app.SavedLayout
 import su.kidoz.jetaprog.app.SplitTool
+import su.kidoz.jetaprog.app.WorkflowTemplate
 import su.kidoz.jetaprog.app.WorkspaceSplit
 import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.app.agent.AgentCheckout
@@ -132,6 +133,8 @@ import su.kidoz.jetaprog.app.ui.agent.AgentUsageDashboard
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
 import su.kidoz.jetaprog.app.ui.agent.NewWorktreeDialog
+import su.kidoz.jetaprog.app.ui.agent.ProjectTemplates
+import su.kidoz.jetaprog.app.ui.agent.WorkspaceAutomationDialog
 import su.kidoz.jetaprog.app.ui.agent.WorktreeCloseDialog
 import su.kidoz.jetaprog.app.ui.agent.checkoutSummary
 import su.kidoz.jetaprog.app.ui.agent.dockAgentToToolWindow
@@ -1000,6 +1003,8 @@ private fun MainScreenContent(
             )
         }
     var creatingWorktree by remember(session) { mutableStateOf(false) }
+    var automationRuns by remember(session) { mutableStateOf<Boolean?>(null) }
+    var worktreeTemplate by remember(session) { mutableStateOf<WorkflowTemplate?>(null) }
     var showingUsage by remember(session) { mutableStateOf(false) }
     var showingActivity by remember(session) { mutableStateOf(false) }
     var findingSession by remember(session) { mutableStateOf(false) }
@@ -1614,6 +1619,10 @@ private fun MainScreenContent(
                 layoutDialog = true
             }
 
+            AgentActions.AUTOMATION -> {
+                automationRuns = false
+            }
+
             AgentActions.USAGE -> {
                 showingUsage = true
             }
@@ -1805,6 +1814,7 @@ private fun MainScreenContent(
                 onLayouts = { layoutDialog = true },
                 onAgentActivity = { showingActivity = true },
                 onAgentUsage = { showingUsage = true },
+                onAutomation = { automationRuns = false },
                 onFindAgentSession = { findingSession = true },
                 onRevealUnseenAgentSession = agentAttention::revealFirstUnseen,
                 onNavigateFromEditor = navigateFromEditor,
@@ -3339,6 +3349,7 @@ private fun MainScreenContent(
         SettingsDialog(
             state = settingsState,
             pluginReports = session.pluginReports,
+            automation = { ProjectTemplates(session) },
             javaSettings = {
                 LaunchedEffect(session) { session.requestJavaLevels() }
                 val editable = settingsState.activeScope == SettingsScope.WORKSPACE
@@ -3424,20 +3435,80 @@ private fun MainScreenContent(
             )
         }
 
+        val restoreLayout: (SavedLayout) -> Unit = { saved ->
+            splitVisibility.showTool = true
+            val panels = saved.panels
+            session.panelLayout.value = panels
+            val item = panels.restoredSidebar()
+            val duplicate = SplitTool.AGENT in saved.split && item == ActivityBarItem.AGENT
+            changeActivity(item.takeUnless { duplicate })
+            selectedBottomTab =
+                BottomTab.entries.firstOrNull {
+                    it.name == panels.activeBottomPanel &&
+                        !(it == BottomTab.TERMINAL && SplitTool.TERMINAL in saved.split)
+                }
+            val dock = if (saved.docked) AgentIntent.DockToToolWindow else AgentIntent.ExpandToPerspective
+            val target = session.agentSessionHost.active.value
+            target.dispatch(dock)
+            if (target !== session.agentSessionViewModel) session.agentSessionViewModel.dispatch(dock)
+            session.recovery.update { it.copy(split = saved.split) }
+            previewRequested = false
+            layoutDialog = false
+        }
+
+        val restoreTemplate: (WorkflowTemplate) -> Unit = { template ->
+            val layout =
+                session.recovery.value.layouts
+                    .find { it.name == template.layout }
+            if (layout != null) restoreLayout(layout) else onSelectedActivityItemChange(ActivityBarItem.AGENT)
+        }
+        automationRuns?.let { runs ->
+            WorkspaceAutomationDialog(
+                session,
+                runs,
+                onNew = {
+                    automationRuns = null
+                    worktreeTemplate = it
+                    creatingWorktree = true
+                },
+                onApply = { template ->
+                    automationRuns = null
+                    session.automation.apply(agentViewModel, template, newTree = false)
+                    if (template.instructions.isNotBlank()) {
+                        val draft = template.draft(agentViewModel.state.value.composerInput)
+                        agentViewModel.dispatch(AgentIntent.SetComposerInput(draft.orEmpty()))
+                    }
+                    restoreTemplate(template)
+                },
+                onDismiss = { automationRuns = null },
+            )
+        }
         if (creatingWorktree) {
             val host = session.agentSessionHost
             val original = remember(host) { host.active.value }
             NewWorktreeDialog(
+                templates = session.recovery.value.templates,
+                initialTemplate = worktreeTemplate,
                 prepare = { session.worktreeLauncher.prepare(session.projectPath) },
                 lookup = session.worktreeLauncher::lookupIssue,
                 create = { plan, ref, name ->
                     session.worktreeLauncher
                         .createNamed(session.projectPath, plan, ref, name)
                         .onSuccess {
-                            host.attach(it, activate = original === host.active.value, initialDraft = plan.issue?.draft)
+                            val draft = plan.template?.draft(plan.issue?.draft) ?: plan.issue?.draft
+                            host.attach(it, activate = original === host.active.value, initialDraft = draft)
+                            val owner = host.sessionAt(it.path)
+                            val template = plan.template
+                            if (owner != null && template != null) {
+                                session.automation.apply(owner, template, newTree = true)
+                                if (owner === host.active.value) restoreTemplate(template)
+                            }
                         }
                 },
-                onDismiss = { creatingWorktree = false },
+                onDismiss = {
+                    creatingWorktree = false
+                    worktreeTemplate = null
+                },
             )
         }
 
@@ -3454,25 +3525,7 @@ private fun MainScreenContent(
                     val saved = SavedLayout(name, split, session.panelLayout.value, mainDocked)
                     session.recovery.update { it.saveLayout(saved) }
                 },
-                restore = { saved ->
-                    splitVisibility.showTool = true
-                    val panels = saved.panels
-                    session.panelLayout.value = panels
-                    val item = panels.restoredSidebar()
-                    val duplicate = SplitTool.AGENT in saved.split && item == ActivityBarItem.AGENT
-                    changeActivity(item.takeUnless { duplicate })
-                    selectedBottomTab =
-                        BottomTab.entries.firstOrNull {
-                            it.name == panels.activeBottomPanel &&
-                                !(it == BottomTab.TERMINAL && SplitTool.TERMINAL in saved.split)
-                        }
-                    val dock = if (saved.docked) AgentIntent.DockToToolWindow else AgentIntent.ExpandToPerspective
-                    agentViewModel.dispatch(dock)
-                    mirrorLayout?.invoke(dock)
-                    session.recovery.update { it.copy(split = saved.split) }
-                    previewRequested = false
-                    layoutDialog = false
-                },
+                restore = restoreLayout,
                 remove = { saved -> session.recovery.update { it.copy(layouts = it.layouts - saved) } },
                 dismiss = { layoutDialog = false },
             )
@@ -3495,6 +3548,10 @@ private fun MainScreenContent(
                 gitState.branch,
                 agentUnseen.paths,
                 onDismiss = { showingActivity = false },
+                onWorkflows = {
+                    showingActivity = false
+                    automationRuns = true
+                },
                 onUsage = {
                     showingActivity = false
                     showingUsage = true
@@ -3980,6 +4037,7 @@ private fun IntelliJMenuBar(
     onLayouts: () -> Unit,
     onAgentActivity: () -> Unit,
     onAgentUsage: () -> Unit,
+    onAutomation: () -> Unit,
     onFindAgentSession: () -> Unit,
     onRevealUnseenAgentSession: () -> Unit,
     onNavigateFromEditor: (String) -> Unit,
@@ -4111,6 +4169,11 @@ private fun IntelliJMenuBar(
                         "Agent Activity Center",
                         keymapShortcut(AgentActions.ACTIVITY),
                         onClick = onAgentActivity,
+                    ),
+                    MenuEntry(
+                        "Workspace Automation…",
+                        keymapShortcut(AgentActions.AUTOMATION),
+                        onClick = onAutomation,
                     ),
                     MenuEntry(
                         "Agent Usage and Cost…",

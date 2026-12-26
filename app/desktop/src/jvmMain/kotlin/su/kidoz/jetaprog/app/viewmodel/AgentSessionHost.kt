@@ -87,6 +87,7 @@ public sealed interface WorktreeClose {
  * @param main The session for the project the user opened.
  * @param loadCheckouts Loads and validates saved checkouts without creating new ones.
  * @param saveCheckouts Persists tab changes for this project.
+ * @param stopWorkflows Stops project commands before closing the checkout.
  * @param onWorktreeClosed Optional cleanup hook invoked when a worktree session is closed or shut down.
  * @param leftoversOf Counts what a worktree holds that the main checkout lacks; null when that cannot be told.
  * @param removeWorktree Removes the folder of a worktree, and reports whether its branch left with it.
@@ -101,6 +102,7 @@ public class AgentSessionHost(
     private val leftoversOf: suspend (AgentWorktree) -> WorktreeLeftovers? = { null },
     private val removeWorktree: suspend (AgentWorktree) -> Result<Boolean> = { Result.success(true) },
     private val listWorktrees: suspend () -> List<AgentWorktree> = { emptyList() },
+    private val stopWorkflows: suspend (String) -> Unit = {},
     private val openWorktree: (AgentWorktree) -> AgentSessionViewModel,
 ) : Disposable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -325,6 +327,7 @@ public class AgentSessionHost(
         }
         persistTabs()
         try {
+            stopWorkflows(entry.tree.path)
             entry.session.shutdown()
         } finally {
             onWorktreeClosed(entry.tree.path)
@@ -432,11 +435,11 @@ public class AgentSessionHost(
     }
 
     /** The open session that edits [path]: Main for the project path, otherwise the worktree at that path. */
-    private fun sessionAt(path: String): AgentSessionViewModel? =
+    internal fun sessionAt(path: String): AgentSessionViewModel? =
         if (path == main.state.value.workspacePath) {
             main
         } else {
-            worktreeEntries.firstOrNull { it.tree.path == path }?.session
+            worktrees.value.firstOrNull { it.tree.path == path }?.session
         }
 
     private fun publishWorktrees() {

@@ -76,6 +76,8 @@ internal data class WorkspaceRecovery(
     val diffPath: String? = null,
     val diffStaged: Boolean = false,
     val jumps: JumpHistory = JumpHistory(),
+    val templates: List<WorkflowTemplate> = emptyList(),
+    val workflowHistory: List<WorkflowRun> = emptyList(),
 ) {
     fun saveLayout(layout: SavedLayout): WorkspaceRecovery =
         copy(layouts = layouts.filterNot { it.name.equals(layout.name, true) } + layout)
