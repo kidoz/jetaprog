@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.adapter.EditorServiceBridge
@@ -1221,13 +1222,23 @@ public class ProjectSession(
         }
     }
 
+    private val recoveryStore = WorkspaceRecoveryStore(projectPath, fileSystem)
+    internal val recovery = recoveryStore.state
+
     private val terminalDelegate =
         lazy {
             TerminalViewModel(
                 defaultWorkingDirectory = projectPath,
                 settings = { settingsService.getCurrentSettings().tools.terminal },
                 editorAppearance = { settingsService.getCurrentSettings().appearance },
-            )
+            ).also { model ->
+                model.restore(recovery.value.terminals)
+                sessionScope.launch {
+                    model.state.map { it.locations() }.distinctUntilChanged().collect { tabs ->
+                        recovery.update { it.copy(terminals = tabs) }
+                    }
+                }
+            }
         }
 
     /** The panel and terminal commands share one model until project shutdown. */
@@ -1916,7 +1927,14 @@ public class ProjectSession(
         report(ProjectOpeningStage.LOADING_PLUGINS)
         withContext(Dispatchers.Default) { initializeProjectServices() }
         report(ProjectOpeningStage.RESTORING_WORKSPACE)
+        recoveryStore.load()
         restoreWorkspaceState()
+        sessionScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            recovery.drop(1).collectLatest {
+                delay(500)
+                if (!recoveryStore.save()) notificationCenter.warning("Could not save workspace layout")
+            }
+        }
     }
 
     private fun configureUnloading(settings: PerformanceSettings) {
@@ -2464,6 +2482,8 @@ public class ProjectSession(
         if (File(filePath).isAbsolute) filePath else "$projectPath/$filePath"
 
     private suspend fun saveWorkspaceState() {
+        currentTerminal?.let { model -> recovery.update { it.copy(terminals = model.state.value.locations()) } }
+        if (!recoveryStore.save()) notificationCenter.warning("Could not save workspace layout")
         val editorState = editorViewModel.state.value
         val existing =
             projectDirectoryService

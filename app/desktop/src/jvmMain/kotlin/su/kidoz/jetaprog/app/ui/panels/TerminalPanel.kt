@@ -109,6 +109,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import su.kidoz.jetaprog.app.terminal.PersistentShell
 import su.kidoz.jetaprog.app.terminal.TerminalColor
 import su.kidoz.jetaprog.app.terminal.TerminalInputMode
 import su.kidoz.jetaprog.app.terminal.TerminalLines
@@ -215,7 +216,12 @@ public fun TerminalPanel(
     state.tabs.firstOrNull { it.id == pendingClose }?.let { tab ->
         ConfirmationDialog(
             title = "Close ${tab.displayName}?",
-            message = "Closing this tab stops its shell and any running command.",
+            message =
+                if (tab.persistentId != null && !PersistentShell.available) {
+                    "GNU Screen is unavailable. Removing this tab cannot stop its shell."
+                } else {
+                    "Closing this tab stops its shell and any running command."
+                },
             confirmLabel = "Close terminal",
             onConfirm = {
                 pendingClose = null
@@ -248,7 +254,7 @@ public fun TerminalPanel(
             onTabRename = { id, name -> onIntent(TerminalIntent.RenameTerminal(id, name)) },
             onTabClose = { tabId ->
                 val tab = state.tabs.first { it.id == tabId }
-                if (tab.isRunning && tab.options.confirmClose) {
+                if (tab.persistentId != null || (tab.isRunning && tab.options.confirmClose)) {
                     pendingClose = tabId
                 } else {
                     onIntent(TerminalIntent.CloseTerminal(tabId))
@@ -256,7 +262,9 @@ public fun TerminalPanel(
             },
             onNewTerminal = { onIntent(TerminalIntent.CreateTerminal()) },
             profilePicker = {
-                TerminalProfilePicker(settings, onSettings) { onIntent(TerminalIntent.CreateTerminal(profile = it)) }
+                TerminalProfilePicker(settings, onSettings, { onIntent(TerminalIntent.CreatePersistent) }) {
+                    onIntent(TerminalIntent.CreateTerminal(profile = it))
+                }
             },
             onClear = { onIntent(TerminalIntent.ClearOutput) },
             onKill = { onIntent(TerminalIntent.KillProcess) },
@@ -281,7 +289,33 @@ public fun TerminalPanel(
         }
 
         // Terminal content
-        if (activeTab != null) {
+        if (activeTab?.restored == true) {
+            Column(
+                Modifier.weight(1f).fillMaxWidth().padding(Spacing.md.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.CenterVertically),
+            ) {
+                Text(
+                    activeTab.workingDirectory,
+                    color = LocalIntelliJColors.current.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                )
+                val persistent = activeTab.persistentId != null
+                val hint =
+                    if (persistent) {
+                        "Reconnect to the existing GNU Screen session."
+                    } else {
+                        "Session ended. No commands will be replayed."
+                    }
+                Text(hint, color = LocalIntelliJColors.current.textSecondary)
+                activeTab.errorMessages.lastOrNull()?.let { Text(it, color = LocalIntelliJColors.current.error) }
+                IntelliJButton(
+                    if (persistent) "Reconnect" else "Start new shell",
+                    onClick = { onIntent(TerminalIntent.StartRestored(activeTab.id)) },
+                )
+            }
+        } else if (activeTab != null) {
             TerminalContent(
                 projectPath = projectPath.takeIf { onOpenFile != null },
                 onOpenFile = onOpenFile,
@@ -337,6 +371,7 @@ private fun ResizeHandle(onResize: (Float) -> Unit) {
 private fun TerminalProfilePicker(
     settings: () -> TerminalSettings,
     onSettings: (() -> Unit)?,
+    onPersistent: () -> Unit,
     onSelect: (TerminalProfile) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -357,6 +392,15 @@ private fun TerminalProfilePicker(
                             shortcut = if (profile.id == saved.defaultProfileId) "Default" else null,
                         )
                     }.toMutableList()
+            if (PersistentShell.available) {
+                entries +=
+                    IdeContextMenuItem(
+                        "Persistent shell",
+                        onPersistent,
+                        shortcut = "Survives IDE exit",
+                        startsGroup = true,
+                    )
+            }
             if (profiles == null) {
                 entries += IdeContextMenuItem("Looking for shells…", {}, enabled = false)
             } else if (onSettings != null) {

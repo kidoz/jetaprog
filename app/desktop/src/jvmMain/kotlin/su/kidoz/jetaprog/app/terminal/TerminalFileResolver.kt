@@ -141,7 +141,7 @@ internal class TerminalFileResolver(
 private val machineName by lazy { runCatching { InetAddress.getLocalHost().hostName }.getOrNull() }
 private val windowsDrive = Regex("""^[a-zA-Z]:/""")
 
-private fun localPath(value: String): Path? {
+internal fun localPath(value: String): Path? {
     val uri = value.startsWith("file:", ignoreCase = true)
     var path =
         if (uri) {

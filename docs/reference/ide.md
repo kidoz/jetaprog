@@ -714,6 +714,9 @@ are willing to run.
 - Passwords are supplied separately and are not persisted in connection profiles
 
 ### Workspace persistence
+- Ordinary terminal tabs remember local directories and custom labels. Choose
+  [Persistent shell](../how-to/workspace-layouts.md#keep-a-shell-running-across-ide-restarts)
+  to reconnect to a GNU Screen session after closing the IDE. Browser history stays in memory
 - Restores open tabs and their cursors, active tab, panel layout, tree expansion,
   recent files, and search/replace histories
 - Unsaved document contents are not persisted as workspace state

@@ -16,6 +16,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import su.kidoz.jetaprog.app.TerminalLocation
+import su.kidoz.jetaprog.app.TerminalLocations
+import su.kidoz.jetaprog.app.locations
 import su.kidoz.jetaprog.app.terminal.TerminalBackend
 import su.kidoz.jetaprog.app.terminal.TerminalBackendOutput
 import su.kidoz.jetaprog.app.terminal.codexUpload
@@ -46,6 +49,68 @@ class TerminalViewModelTest {
     fun tearDown() {
         Dispatchers.resetMain()
     }
+
+    @Test
+    fun movingATerminalKeepsTheActiveIdentityAndPersistsTheNewOrder() {
+        val model = TerminalViewModel()
+        try {
+            model.restore(TerminalLocations(listOf(TerminalLocation("/a"), TerminalLocation("/b")), 1))
+            val tabs = model.state.value.tabs
+            model.dispatch(TerminalIntent.MoveTab(tabs.last().id, tabs.first().id))
+            assertEquals(tabs.last(), model.state.value.activeTab)
+            assertEquals(
+                listOf("/b", "/a"),
+                model.state.value
+                    .locations()
+                    .tabs
+                    .map { it.directory },
+            )
+            assertEquals(0, model.state.value.activeTabIndex)
+        } finally {
+            model.dispose()
+        }
+    }
+
+    @Test
+    fun restoredSessionsStayDormantUntilExplicitRestartInTheRecordedDirectory() =
+        runTest {
+            val backend = FakeTerminalBackend()
+            val launched = mutableListOf<String>()
+            val model =
+                TerminalViewModel(
+                    backendFactory = {
+                        launched += it
+                        Result.success(backend)
+                    },
+                    ioDispatcher = UnconfinedTestDispatcher(),
+                )
+            val path = File(".").canonicalPath
+            model.restore(TerminalLocations(listOf(TerminalLocation(path), TerminalLocation(path, "Tests")), 1))
+            model.dispatch(TerminalIntent.SetVisibility(true))
+            model.dispatch(TerminalIntent.EnsureTerminal)
+            model.dispatch(TerminalIntent.SendInput("ignored"))
+            assertTrue(launched.isEmpty())
+            val id = checkNotNull(model.state.value.activeTab).id
+            repeat(2) { model.dispatch(TerminalIntent.StartRestored(id)) }
+            assertEquals(listOf(path), launched)
+            assertTrue(backend.writes.isEmpty())
+            assertEquals(
+                "Tests",
+                model.state.value.activeTab
+                    ?.customName,
+            )
+            assertTrue(
+                model.state.value.tabs
+                    .first()
+                    .restored,
+            )
+            assertTrue(
+                model.state.value.tabs
+                    .last()
+                    .isRunning,
+            )
+            model.dispose()
+        }
 
     @Test
     fun backendFinishedAfterTabCloseIsDisposedWithoutBeingCollected() =

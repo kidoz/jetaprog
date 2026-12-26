@@ -16,6 +16,7 @@ internal data class TerminalScreenSnapshot(
     val isCursorVisible: Boolean = true,
     val title: String? = null,
     val directory: String? = null,
+    val directorySource: String? = null,
     val lastCommandExit: Int? = null,
 )
 
@@ -196,6 +197,7 @@ internal class TerminalEmulator(
             isCursorVisible = isCursorVisible,
             title = title,
             directory = directory,
+            directorySource = directorySource,
             lastCommandExit = lastCommandExit,
         )
     }

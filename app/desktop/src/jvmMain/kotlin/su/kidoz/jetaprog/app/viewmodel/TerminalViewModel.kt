@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.app.TerminalLocations
+import su.kidoz.jetaprog.app.terminal.PersistentShell
 import su.kidoz.jetaprog.app.terminal.PtyTerminalBackend
 import su.kidoz.jetaprog.app.terminal.TerminalBackend
 import su.kidoz.jetaprog.app.terminal.TerminalBackendOutput
@@ -74,6 +76,12 @@ public data class TerminalTab(
     val options: TerminalOptions = TerminalOptions(),
     val editorAppearance: AppearanceSettings? = null,
     val reportedDirectory: String? = null,
+    /** Original local path or OSC 7 URI, including its authority. */
+    val directorySource: String? = null,
+    /** A restored tab stays idle until an explicit start or reconnect. */
+    val restored: Boolean = false,
+    /** Local GNU Screen session explicitly created for this tab. */
+    val persistentId: String? = null,
     val lastCommandExit: Int? = null,
     val cursorRow: Int = 0,
     val runningProgram: String? = null,
@@ -180,6 +188,14 @@ public sealed interface TerminalIntent {
     /** Open the first shell on explicit request, keeping any existing tabs. */
     public data object EnsureTerminal : TerminalIntent
 
+    /** Start a shell that remains available after project and IDE shutdown. */
+    public data object CreatePersistent : TerminalIntent
+
+    /** Connect a persistent tab or start a fresh system shell for a regular restored tab. */
+    public data class StartRestored(
+        val id: Int,
+    ) : TerminalIntent
+
     /** Track the embedded panel without starting or stopping a shell. */
     public data class SetVisibility(
         /** Whether the terminal panel is currently displayed. */
@@ -280,6 +296,8 @@ public class TerminalViewModel(
     private suspend fun handleIntent(intent: TerminalIntent) {
         when (intent) {
             TerminalIntent.EnsureTerminal -> ensureTerminal()
+            TerminalIntent.CreatePersistent -> createPersistent()
+            is TerminalIntent.StartRestored -> startRestored(intent.id)
             is TerminalIntent.SetVisibility -> _state.update { it.copy(isVisible = intent.visible) }
             is TerminalIntent.CreateTerminal -> createTerminal(intent)
             is TerminalIntent.CloseTerminal -> closeTerminal(intent.tabId)
@@ -298,6 +316,26 @@ public class TerminalViewModel(
         }
     }
 
+    private suspend fun createPersistent() {
+        val intent =
+            TerminalIntent.CreateTerminal(
+                workingDirectory = defaultWorkingDirectory,
+                profile = TerminalProfile(),
+            )
+        createTerminal(intent, persistentId = PersistentShell.newId())
+    }
+
+    private suspend fun startRestored(id: Int) {
+        val tab = _state.value.tabs.firstOrNull { it.id == id && it.restored } ?: return
+        val directory =
+            withContext(ioDispatcher) {
+                tab.workingDirectory.takeIf { File(it).isDirectory } ?: defaultWorkingDirectory
+            }
+        if (_state.value.tabs.none { it.id == tab.id && it.restored } || disposed) return
+        val fresh = TerminalIntent.CreateTerminal(workingDirectory = directory, profile = TerminalProfile())
+        createTerminal(fresh, tab)
+    }
+
     private fun sendMouseInput(intent: TerminalIntent.SendMouseInput) {
         // A cancelled drag can finish after a tab switch or after the CLI has returned to the shell.
         val tab = _state.value.tabs.firstOrNull { it.id == intent.tabId } ?: return
@@ -308,8 +346,29 @@ public class TerminalViewModel(
         if (_state.value.tabs.isEmpty()) createTerminal(TerminalIntent.CreateTerminal())
     }
 
-    private suspend fun createTerminal(intent: TerminalIntent.CreateTerminal) {
-        val id = nextTabId++
+    internal fun restore(locations: TerminalLocations) {
+        if (_state.value.tabs.isNotEmpty() || locations.tabs.isEmpty()) return
+        val tabs =
+            locations.tabs.map { location ->
+                val id = nextTabId++
+                TerminalTab(
+                    id,
+                    if (location.persistentId == null) "Terminal $id" else "Persistent $id",
+                    location.directory,
+                    customName = location.label,
+                    restored = true,
+                    persistentId = location.persistentId,
+                )
+            }
+        _state.value = TerminalState(tabs, locations.active.coerceIn(tabs.indices))
+    }
+
+    private suspend fun createTerminal(
+        intent: TerminalIntent.CreateTerminal,
+        previous: TerminalTab? = null,
+        persistentId: String? = previous?.persistentId,
+    ) {
+        val id = previous?.id ?: nextTabId++
         val preferences = settings()
         val profile = intent.profile ?: preferences.defaultProfile()
         val cwd = intent.workingDirectory ?: profile.workingDirectory(defaultWorkingDirectory)
@@ -327,8 +386,9 @@ public class TerminalViewModel(
         val tab =
             TerminalTab(
                 id = id,
-                name = "$name $id",
-                customName = "$name $id".takeIf { intent.name != "Terminal" },
+                name = if (persistentId == null) "$name $id" else "Persistent $id",
+                persistentId = persistentId,
+                customName = previous?.customName ?: "$name $id".takeIf { intent.name != "Terminal" },
                 workingDirectory = cwd,
                 options = preferences.options,
                 editorAppearance = if (preferences.options.useEditorFont) editorAppearance() else null,
@@ -336,15 +396,20 @@ public class TerminalViewModel(
             ).applySnapshot(emulator.snapshot())
 
         _state.update { state ->
-            val newTabs = state.tabs + tab
+            val newTabs =
+                if (previous == null) {
+                    state.tabs + tab
+                } else {
+                    state.tabs.map { if (it.id == id) tab else it }
+                }
             state.copy(
                 tabs = newTabs,
-                activeTabIndex = newTabs.size - 1,
+                activeTabIndex = if (previous == null) newTabs.lastIndex else state.activeTabIndex,
                 isVisible = true,
             )
         }
 
-        startTerminalBackend(id, cwd, profile, preferences)
+        startTerminalBackend(id, cwd, profile, preferences, persistentId, previous == null)
     }
 
     private fun TerminalProfile.workingDirectory(root: String): String {
@@ -357,7 +422,22 @@ public class TerminalViewModel(
         }
     }
 
-    private fun closeTerminal(tabId: Int) {
+    private suspend fun endPersistent(tabId: Int): Boolean {
+        val session =
+            _state.value.tabs
+                .firstOrNull { it.id == tabId }
+                ?.persistentId ?: return true
+        val stopped = withContext(ioDispatcher) { runCatching { PersistentShell.end(session) }.getOrDefault(false) }
+        if (stopped) {
+            updateTab(tabId) { it.copy(persistentId = null) }
+        } else {
+            appendError(tabId, "Could not end the persistent shell. Check GNU Screen.")
+        }
+        return stopped
+    }
+
+    private suspend fun closeTerminal(tabId: Int) {
+        if (PersistentShell.available && !endPersistent(tabId)) return
         inputQueues.remove(tabId)?.cancel()
         terminalEmulators.remove(tabId)
         val backend = terminalBackends.remove(tabId)
@@ -415,12 +495,17 @@ public class TerminalViewModel(
         workingDirectory: String,
         profile: TerminalProfile,
         preferences: TerminalSettings,
+        persistentId: String?,
+        create: Boolean,
     ) {
         // Protect the return to Main too, so shutdown cannot discard a newly started backend
         // before the disposal check below takes ownership of it.
         val backendResult =
             withContext(NonCancellable) {
-                withContext(ioDispatcher) {
+                withContext(ioDispatcher) backend@{
+                    if (persistentId != null) {
+                        return@backend PersistentShell.attach(persistentId, workingDirectory, create)
+                    }
                     backendFactory?.invoke(workingDirectory)
                         ?: PtyTerminalBackend.start(
                             workingDirectory,
@@ -434,6 +519,9 @@ public class TerminalViewModel(
         val input = inputQueues[tabId]
         if (input == null) {
             backendResult.getOrNull()?.dispose()
+            if (persistentId != null && create && !disposed) {
+                withContext(ioDispatcher) { runCatching { PersistentShell.end(persistentId) } }
+            }
             return
         }
         if (backendResult.isFailure) {
@@ -442,7 +530,14 @@ public class TerminalViewModel(
                 tabId = tabId,
                 message = "Failed to start terminal: ${backendResult.exceptionOrNull()?.message}",
             )
-            updateTab(tabId) { it.copy(isRunning = false) }
+            val expired = backendResult.exceptionOrNull() is PersistentShell.Ended
+            updateTab(tabId) {
+                it.copy(
+                    isRunning = false,
+                    restored = persistentId != null,
+                    persistentId = persistentId.takeUnless { expired },
+                )
+            }
             return
         }
 
@@ -488,7 +583,18 @@ public class TerminalViewModel(
                             false
                         }
                     if (exit is TerminalBackendOutput.Exited) {
-                        updateTab(tabId) { it.copy(isRunning = false, exitCode = exit.exitCode) }
+                        val ended =
+                            persistentId != null &&
+                                withContext(ioDispatcher) {
+                                    runCatching { !PersistentShell.exists(persistentId) }.getOrDefault(false)
+                                }
+                        updateTab(tabId) {
+                            it.copy(
+                                isRunning = false,
+                                exitCode = exit.exitCode,
+                                persistentId = it.persistentId.takeUnless { ended },
+                            )
+                        }
                     }
                 } catch (cancellation: CancellationException) {
                     throw cancellation
@@ -502,7 +608,14 @@ public class TerminalViewModel(
                     if (terminalBackends.remove(tabId) != null) {
                         backendJobs.remove(tabId)
                         terminalEmulators[tabId]?.clearTitle()
-                        updateTab(tabId) { it.copy(isRunning = false, runningProgram = null, terminalTitle = null) }
+                        updateTab(tabId) {
+                            it.copy(
+                                isRunning = false,
+                                runningProgram = null,
+                                terminalTitle = null,
+                                restored = persistentId != null,
+                            )
+                        }
                         backend.dispose()
                     }
                 }
@@ -533,8 +646,9 @@ public class TerminalViewModel(
         _state.update { it.copy(isVisible = !it.isVisible) }
     }
 
-    private fun killCurrentProcess() {
+    private suspend fun killCurrentProcess() {
         val activeTab = _state.value.activeTab ?: return
+        if (!endPersistent(activeTab.id)) return
         val backend = terminalBackends[activeTab.id]
 
         inputQueues.remove(activeTab.id)?.cancel()
@@ -639,6 +753,7 @@ public class TerminalViewModel(
             applicationKeypad = snapshot.inputMode.applicationKeypad,
             terminalTitle = snapshot.title?.takeUnless { it.isCommandPromptTitle() },
             reportedDirectory = snapshot.directory.takeIf { options.shellIntegration },
+            directorySource = snapshot.directorySource.takeIf { options.shellIntegration },
             lastCommandExit = snapshot.lastCommandExit.takeIf { options.shellIntegration },
             revision = revision + 1,
         )
