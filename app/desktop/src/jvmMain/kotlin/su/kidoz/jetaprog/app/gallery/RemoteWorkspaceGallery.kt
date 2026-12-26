@@ -31,6 +31,7 @@ import su.kidoz.jetaprog.app.remote.RemoteChange
 import su.kidoz.jetaprog.app.remote.RemoteChatPanel
 import su.kidoz.jetaprog.app.remote.RemoteChatState
 import su.kidoz.jetaprog.app.remote.RemoteDashboardPanel
+import su.kidoz.jetaprog.app.remote.RemoteEdit
 import su.kidoz.jetaprog.app.remote.RemoteExplorerPanel
 import su.kidoz.jetaprog.app.remote.RemoteFileReview
 import su.kidoz.jetaprog.app.remote.RemoteMergePanel
@@ -282,4 +283,18 @@ internal fun RemoteExplorerSpecimen() {
 @Composable
 private fun RemoteExplorerPreview() {
     JetaProgTheme { RemoteExplorerSpecimen() }
+}
+
+@Composable
+internal fun RemoteEditSpecimen() {
+    val file = RemoteText("src/Cart.kt", "fun total() = 25\n")
+    val state = ExplorerState(preview = file, edit = RemoteEdit("fun total() = 27\n"))
+    RemoteExplorerPanel(SshEndpoint("dev@studio", "/srv/shop"), state) {}
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteEditPreview() {
+    JetaProgTheme { RemoteEditSpecimen() }
 }

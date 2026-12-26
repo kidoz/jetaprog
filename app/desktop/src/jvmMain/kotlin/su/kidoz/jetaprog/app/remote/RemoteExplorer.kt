@@ -60,6 +60,8 @@ internal data class ExplorerState(
     val selected: Map<String, Int> = emptyMap(),
     val previews: Map<String, String> = emptyMap(),
     val preview: RemoteText? = null,
+    val edit: RemoteEdit? = null,
+    val history: List<RemoteEditBackup>? = null,
     val reviewing: Boolean = false,
     val review: RemotePlan? = null,
     val unsaved: Set<String> = emptySet(),
@@ -119,7 +121,7 @@ internal sealed interface ExplorerIntent : RemoteIntent {
     data object Cancel : ExplorerIntent
 }
 
-/** Navigation reads one page at a time. Only preview and review fetch remote text. */
+/** Navigation reads directory metadata one page at a time. */
 internal class RemoteExplorer(
     private val state: MutableStateFlow<RemoteState>,
     private val copies: RemoteCopies,
@@ -129,6 +131,7 @@ internal class RemoteExplorer(
     private val onOpen: (File, List<File>) -> Unit,
 ) {
     private var worker: Job? = null
+    private val editor = RemoteEditor(::refreshWorkspace, copies, ::publish, ::request)
 
     private fun publish(explorer: ExplorerState?) {
         state.update { it.copy(explorer = explorer) }
@@ -148,10 +151,10 @@ internal class RemoteExplorer(
                         action()
                     } catch (cancelled: CancellationException) {
                         val message =
-                            if (before.review == null) {
-                                "Cancelled."
-                            } else {
-                                "Download cancelled. Check Pending sync for interrupted files."
+                            when {
+                                before.edit != null -> "Cancelled. Review the remote file before saving again."
+                                before.review != null -> "Download cancelled. Check Pending sync for interrupted files."
+                                else -> "Cancelled."
                             }
                         publish(waiting.copy(busy = null, error = message))
                         throw cancelled
@@ -159,7 +162,9 @@ internal class RemoteExplorer(
                         val reason =
                             (failure as? IllegalStateException)?.message
                                 ?: "Unable to browse files. Check the connection."
-                        waiting.copy(busy = null, error = reason)
+                        val message =
+                            if (before.edit == null) reason else "$reason Your draft is still open."
+                        waiting.copy(busy = null, error = message)
                     }
                 publish(result)
             }
@@ -244,6 +249,22 @@ internal class RemoteExplorer(
         }
     }
 
+    // A transfer can create a recovery entry even if interrupted before the first write.
+    private suspend fun refreshWorkspace(
+        target: SshEndpoint,
+        invalidatePlan: Boolean,
+    ) {
+        val saved = state.value.saved
+        val updated = if (target in saved) saved else withContext(NonCancellable) { copies.saved() }
+        state.update {
+            if (invalidatePlan) {
+                it.copy(plan = null, saved = updated, excluded = emptySet())
+            } else {
+                it.copy(saved = updated)
+            }
+        }
+    }
+
     private fun download(
         target: SshEndpoint,
         before: ExplorerState,
@@ -256,10 +277,7 @@ internal class RemoteExplorer(
                 try {
                     copies.download(plan, paths, dirty)
                 } finally {
-                    // A first transfer can create a recovery entry before any local file is written.
-                    val saved = state.value.saved
-                    val updated = if (target in saved) saved else withContext(NonCancellable) { copies.saved() }
-                    state.update { it.copy(plan = null, saved = updated, excluded = emptySet()) }
+                    refreshWorkspace(target, invalidatePlan = true)
                 }
             reload(plan.directory, files.filterNot(dirty))
             val label = if (files.size == 1) "Downloaded 1 file" else "Downloaded ${files.size} files"
@@ -292,7 +310,15 @@ internal class RemoteExplorer(
             if (intent == ExplorerIntent.Cancel) worker?.cancel()
             return
         }
+        if (before.edit != null || before.history != null) {
+            editor.dispatch(before, target, intent)
+            return
+        }
         when (intent) {
+            is RemoteEditIntent -> {
+                editor.dispatch(before, target, intent)
+            }
+
             ExplorerIntent.Back -> {
                 when {
                     before.preview != null -> publish(before.copy(preview = null, error = null))

@@ -134,16 +134,21 @@ def verify(expected):
 
 def upload(change):
     parts = change["path"].split("/")
-    if not all(name and allowed(name) for name in parts):
+    if not all(portable(name) for name in parts):
         fail("Unsupported remote path.")
-    for name in parts[:-1]:
-        if not os.path.lexists(name):
-            os.mkdir(name)
-        if not stat.S_ISDIR(os.lstat(name).st_mode):
-            fail("A remote directory changed. Compare again.")
-        os.chdir(name)
-    name = parts[-1]
     expected = change.get("expected")
+    if expected is not None:
+        # Replacing a reviewed file must never recreate a removed directory.
+        with directory_fd("/".join(parts[:-1])) as parent:
+            os.fchdir(parent)
+    else:
+        for name in parts[:-1]:
+            if not os.path.lexists(name):
+                os.mkdir(name)
+            if not stat.S_ISDIR(os.lstat(name).st_mode):
+                fail("A remote directory changed. Compare again.")
+            os.chdir(name)
+    name = parts[-1]
     text = change["text"].encode("utf-8")
     if len(text) > limit:
         fail("This file exceeds the upload limit.")
@@ -159,10 +164,14 @@ def upload(change):
             except FileExistsError:
                 fail("A remote file appeared. Compare again.")
         else:
-            current = read(name) if os.path.lexists(name) else None
+            info = os.lstat(name) if os.path.lexists(name) else None
+            current = read(name) if info is not None else None
             if current is None or hashlib.sha256(current.encode("utf-8")).hexdigest() != expected:
-                fail("The remote file changed. Compare again before uploading.")
-            os.chmod(temp, os.lstat(name).st_mode & 0o777)
+                fail("The remote file changed. Review it again before saving.")
+            os.chmod(temp, info.st_mode & 0o777)
+            latest = os.lstat(name)
+            if not os.path.samestat(info, latest) or info.st_ctime_ns != latest.st_ctime_ns:
+                fail("The remote file changed. Review it again before saving.")
             os.replace(temp, name)
     finally:
         if os.path.exists(temp):

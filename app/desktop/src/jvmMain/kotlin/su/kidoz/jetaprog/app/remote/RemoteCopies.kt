@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.remote
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -297,6 +298,83 @@ internal class RemoteCopies(
         withContext(Dispatchers.IO) {
             record(endpoint, resolved)
             transport.exchange(endpoint, resolved = resolved, paths = listOf(path)).files.single()
+        }
+
+    private fun SshEndpoint.editHistory(): File = home().checked("remote-edits.json")
+
+    private fun SshEndpoint.edits(): List<RemoteEditBackup> {
+        val file = editHistory()
+        return if (file.exists()) Json.decodeFromString<List<RemoteEditBackup>>(file.readText()) else emptyList()
+    }
+
+    suspend fun editHistory(
+        target: SshEndpoint,
+        resolved: String,
+        path: String,
+    ): List<RemoteEditBackup> =
+        withContext(Dispatchers.IO) {
+            writes.withLock {
+                record(target, resolved)
+                target.edits().filter { it.path == path && it.resolved == resolved }
+            }
+        }
+
+    /** Persist both versions before any upload, including when its acknowledgement might be lost. */
+    suspend fun backUpEdit(
+        target: SshEndpoint,
+        resolved: String,
+        original: RemoteText,
+        text: String,
+        saving: Boolean,
+    ) {
+        withContext(Dispatchers.IO) {
+            require(original.path.split('/').all(::allowedSegment))
+            require(original.text.remoteTextProblem() == null && text.remoteTextProblem() == null)
+            require(original.text != text)
+            writes.withLock {
+                val previous = record(target, resolved)
+                val entry =
+                    RemoteEditBackup(original.path, resolved, original.text, text, System.currentTimeMillis(), saving)
+                val history =
+                    target.edits().filterNot {
+                        it.path == entry.path && it.resolved == resolved && it.original == entry.original &&
+                            it.text == text
+                    }
+                val data = Json.encodeToString((listOf(entry) + history).take(5))
+                privateFiles.writeText(target.editHistory().path, data).getOrThrow()
+                if (!target.record().exists() || (saving && previous.summary != null)) {
+                    save(previous.copy(summary = null))
+                }
+            }
+        }
+    }
+
+    /** Edit only the reviewed remote version. The local working copy and sync base stay unchanged. */
+    suspend fun saveRemote(
+        target: SshEndpoint,
+        resolved: String,
+        original: RemoteText,
+        text: String,
+    ): RemoteText =
+        withContext(Dispatchers.IO) {
+            try {
+                backUpEdit(target, resolved, original, text, saving = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                throw IllegalStateException("Local backup failed. Nothing was sent.", failure)
+            }
+            val change = Upload(original.path, text, original.executable, original.hash)
+            try {
+                transport.exchange(target, upload = change, resolved = resolved)
+                val saved = preview(target, resolved, original.path)
+                check(saved.text == text) { "The remote file changed after saving." }
+                saved
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: IllegalStateException) {
+                throw IllegalStateException("Save unconfirmed. ${failure.message} Review again.", failure)
+            }
         }
 
     suspend fun selection(

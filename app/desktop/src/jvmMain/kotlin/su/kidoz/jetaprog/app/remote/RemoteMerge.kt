@@ -173,10 +173,12 @@ internal fun mergePlan(
     return MergePlan(base, blocks)
 }
 
-internal fun String.mergeProblem(): String? =
+internal fun String.mergeProblem(): String? = remoteTextProblem("The merge result exceeds 1 MiB.")
+
+internal fun String.remoteTextProblem(tooLarge: String = "The file exceeds 1 MiB."): String? =
     when {
         '\u0000' in this || !Charsets.UTF_8.newEncoder().canEncode(this) -> "Use valid UTF-8 text without NUL."
-        encodeToByteArray().size > MAX_FILE_BYTES -> "The merge result exceeds 1 MiB."
+        encodeToByteArray().size > MAX_FILE_BYTES -> tooLarge
         else -> null
     }
 

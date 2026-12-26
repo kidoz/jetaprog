@@ -72,6 +72,9 @@ internal fun RemoteExplorerPanel(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = space) {
                     val title =
                         when {
+                            state.history != null -> "Edit history"
+                            state.edit?.latest != null -> "Review remote save"
+                            state.edit != null -> "Edit remote file"
                             state.reviewing -> "Review downloads"
                             state.preview != null -> "Read-only preview"
                             else -> "Remote files"
@@ -85,6 +88,9 @@ internal fun RemoteExplorerPanel(
                     val action =
                         when {
                             state.busy != null -> "Cancel"
+                            state.edit?.latest != null -> "Back to editor"
+                            state.edit?.discarding == true -> "Cancel"
+                            state.edit != null || state.history != null -> "Back to preview"
                             state.reviewing || state.preview != null -> "Back to folder"
                             else -> "Back to workspace"
                         }
@@ -97,6 +103,14 @@ internal fun RemoteExplorerPanel(
                 when {
                     state.busy != null -> {
                         Text(state.busy, color = colors.textSecondary)
+                    }
+
+                    state.history != null -> {
+                        EditHistory(checkNotNull(state.preview), state.history, dispatch)
+                    }
+
+                    state.edit != null -> {
+                        RemoteEditPanel(checkNotNull(state.preview), state.edit, dispatch)
                     }
 
                     state.reviewing -> {
@@ -266,11 +280,19 @@ private fun ColumnScope.FilePreview(
             fontFamily = JetaProgFonts.codeFont,
         )
     }
-    IntelliJCheckbox(
-        file.path in state.selected,
-        { dispatch(ExplorerIntent.Pick(file.path, it)) },
-        label = "Include in download",
-    )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        IntelliJButton("Edit remote file…", { dispatch(RemoteEditIntent.Start) })
+        IntelliJButton("Edit history…", { dispatch(RemoteEditIntent.History) })
+        IntelliJCheckbox(
+            file.path in state.selected,
+            { dispatch(ExplorerIntent.Pick(file.path, it)) },
+            label = "Include in download",
+        )
+    }
 }
 
 @Composable

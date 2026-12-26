@@ -260,6 +260,7 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
         GallerySection("Workspace · Pending sync") { PendingSyncSpecimen() }
         GallerySection("Workspace · Sync queue") { RemoteQueueSpecimen() }
         GallerySection("Workspace · Remote files") { RemoteExplorerSpecimen() }
+        GallerySection("Workspace · Remote editor") { RemoteEditSpecimen() }
         GallerySection("Workspace · SSH file review") { RemoteReviewSpecimen() }
         GallerySection("Workspace · Remote environment") { RemoteEnvironmentSpecimen() }
         GallerySection("Workspace · Remote dashboard") { RemoteDashboardSpecimen() }

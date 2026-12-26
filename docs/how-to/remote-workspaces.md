@@ -15,11 +15,13 @@ terminal task or **View → Agent → SSH agent** for a remote conversation.
    projects, or **File → Remote Workspaces…** in an open project.
 3. Enter an SSH alias, hostname or `user@host` and an absolute folder such as
    `/srv/shop`. Leave the port blank to use your OpenSSH configuration.
-4. Choose **Browse files…** to [pick files by folder](#browse-remote-files).
+4. Choose **Browse files…** to [pick files by folder](#browse-remote-files)
+   or [edit a file on the host](#edit-a-remote-file).
    For a full comparison, choose **Connect and compare**. This reads eligible
    remote text into memory and compares it with saved local files. Review the
    paths and skipped count.
-5. Select the files to keep locally, then choose **Download … and open**.
+5. After a full comparison, select the files to keep locally, then choose
+   **Download … and open**.
    JetaProg saves only the checked incoming files, then
    opens the copy as a project. Review the project before granting trust.
 
@@ -45,12 +47,43 @@ even when the full remote tree exceeds the sync limits.
    If a file changed since its preview, preview it again before downloading.
    If a file is missing or unsupported, choose **Remove** and **Check again**.
 5. Check the count on **Download** and click it to save those files locally.
-   Choose **Open local copy** to open the project. This workflow never uploads
-   files. Review the project before granting trust.
+   Choose **Open local copy** to open the project. Review the project before
+   granting trust.
 
 The [file exclusions and size limits](#scope-and-storage) apply to the
 selection and the resulting local copy. If a download stops, use
 [Pending sync](#recover-pending-work) to retry just the selected paths.
+
+## Edit a remote file
+
+1. Choose **Browse files…**, click a filename and choose **Edit remote file…**.
+   The editor loads the entire UTF-8 file, even when the preview was truncated.
+   You can edit existing text files up to 1 MiB without downloading a project.
+2. Make changes and choose **Review save…**. Compare the latest text from
+   the host on the left with your edits on the right. **Show whitespace**
+   helps you check line endings. **Back to editor** keeps your edits.
+3. If the file changed on the host, saving is blocked. Review those changes,
+   choose **Use latest as base** and incorporate the changes you want to keep.
+   This keeps your draft intact. You must merge the text yourself.
+   Choose **Review save…** again.
+4. Check the host, folder and filename. **Save over SSH** saves both versions
+   locally, checks the remote version again, replaces the file and reads it
+   back to verify the text. The local working copy and its open tabs stay
+   unchanged. Use **Review downloads…** to bring the change into that copy.
+
+### Recover a remote edit
+
+Choose **Keep draft locally** to leave the editor without uploading. To
+recover an edit, reopen the same file in **Browse files…** and choose
+**Edit history…**. **Open original** loads the earlier remote text and
+**Open draft** loads your proposed text. Both open in the editor for review.
+Only **Save over SSH** writes to the host.
+
+If a save is unconfirmed, choose **Review save…** to check the host.
+If the text already matches, JetaProg returns to the preview without another
+upload. If the file was removed, the editor cannot recreate it. Keep a draft
+locally before closing. History is available from the preview once the file
+is readable again.
 
 ## Check saved workspaces
 
@@ -314,6 +347,9 @@ Each connection has an `SSH-` project folder and a sibling `connection.json`
 with the destination, folder paths, port, file hashes and last review counts
 and time. The following local records sit beside the project.
 `merge-bases.json` caches up to 12 MiB of common text for future comparisons.
+`remote-edits.json` holds the five most recent distinct remote edit pairs
+across the workspace, including kept drafts and save attempts. It contains
+the original and proposed text. History entries can outlive a session.
 `recovery.json` holds the recovery entries. Files named `draft-*.json` can
 contain edited source text. Each workspace can hold 12 MiB of draft records.
 Files named `upload-*.json` and `download-*.json` contain paths and hashes

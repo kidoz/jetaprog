@@ -33,20 +33,27 @@ internal class ExplorerHost(
     val waiting = CompletableDeferred<Unit>()
     val release = CompletableDeferred<Unit>()
     var pauseListing = false
+    var allowUpload = false
+    var loseReply = false
+    val uploads get() = requests.count { it["upload"] is JsonObject }
 
     override suspend fun executeRaw(config: ProcessConfig): Result<ProcessResult> {
         val request = Json.parseToJsonElement(checkNotNull(config.standardInput)).jsonObject
         requests.add(request)
         val listing = request["listing"] is JsonObject
+        val uploading = request["upload"] is JsonObject
+        check(!uploading || allowUpload)
         check(
-            listing || request.getValue("paths").jsonArray.isNotEmpty() ||
+            listing || uploading || request.getValue("paths").jsonArray.isNotEmpty() ||
                 request.getValue("verify").jsonObject.isNotEmpty(),
         )
         if (listing && pauseListing) {
             waiting.complete(Unit)
             release.await()
         }
-        return host.executeRaw(config)
+        val result = host.executeRaw(config)
+        if (uploading && loseReply) return Result.failure(IllegalStateException("Lost acknowledgement"))
+        return result
     }
 
     fun reads(): List<String> =

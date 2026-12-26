@@ -751,6 +751,9 @@ are willing to run.
   of remote text files. You can
   [browse remote files](../how-to/remote-workspaces.md#browse-remote-files),
   preview text and download selected files without a full comparison.
+  [Edit a remote file](../how-to/remote-workspaces.md#edit-a-remote-file)
+  to review and save text directly over SSH. **Edit history…** lets you
+  [recover a draft or original](../how-to/remote-workspaces.md#recover-a-remote-edit).
   Select **SSH · Local copy** to
   [review changes side by side](../how-to/remote-workspaces.md#review-and-transfer-files),
   [queue uploads and downloads](../how-to/remote-workspaces.md#queue-multiple-transfers),

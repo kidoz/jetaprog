@@ -87,7 +87,11 @@ internal fun RemoteFileReview(
                 if (result == null) {
                     Text("Comparing saved versions…", color = colors.textSecondary)
                 } else {
-                    ReviewLines(review, result)
+                    ReviewLines(
+                        result,
+                        if (review.localText == null) "Local · missing" else "Local · saved",
+                        if (review.remoteText == null) "Remote · missing or excluded" else "Remote · snapshot",
+                    )
                     HorizontalDivider(color = colors.border)
                     val selected = choice
                     when {
@@ -147,9 +151,10 @@ internal fun RemoteFileReview(
 }
 
 @Composable
-private fun ColumnScope.ReviewLines(
-    review: FileReview,
+internal fun ColumnScope.ReviewLines(
     diff: DiskDiff,
+    left: String,
+    right: String,
 ) {
     val colors = LocalIntelliJColors.current
     val space = Arrangement.spacedBy(Spacing.sm.dp)
@@ -176,13 +181,13 @@ private fun ColumnScope.ReviewLines(
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = space) {
         Text(
-            if (review.localText == null) "Local · missing" else "Local · saved",
+            left,
             Modifier.weight(1f),
             color = colors.textPrimary,
             style = MaterialTheme.typography.titleSmall,
         )
         Text(
-            if (review.remoteText == null) "Remote · missing or excluded" else "Remote · snapshot",
+            right,
             Modifier.weight(1f),
             color = colors.textPrimary,
             style = MaterialTheme.typography.titleSmall,
