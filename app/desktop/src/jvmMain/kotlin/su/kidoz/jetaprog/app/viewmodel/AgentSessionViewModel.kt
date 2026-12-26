@@ -5023,16 +5023,20 @@ public class AgentSessionViewModel(
     // AcpClientHandler
     // ------------------------------------------------------------------------
 
+    private fun invalidParams(message: String): Nothing = throw AcpRequestException(AcpError.INVALID_PARAMS, message)
+
+    private fun invalidRequest(message: String): Nothing = throw AcpRequestException(AcpError.INVALID_REQUEST, message)
+
     override suspend fun createElicitation(request: CreateElicitationRequest): CreateElicitationResponse {
         val schema = request.requestedSchema
         if (request.mode != "form" || schema == null) {
-            throw AcpRequestException(AcpError.INVALID_PARAMS, "A form schema is required")
+            invalidParams("A form schema is required")
         }
         if (request.sessionId != null && request.sessionId != sessionId) {
-            throw AcpRequestException(AcpError.INVALID_PARAMS, "Question belongs to an inactive session")
+            invalidParams("Question belongs to an inactive session")
         }
         if (request.sessionId == null && request.requestId == null) {
-            throw AcpRequestException(AcpError.INVALID_PARAMS, "Question requires a session or request scope")
+            invalidParams("Question requires a session or request scope")
         }
         if (_state.value.stopState == AgentStopState.STOPPING) return CreateElicitationResponse("cancel")
         textBatcher.flush()
@@ -5044,7 +5048,7 @@ public class AgentSessionViewModel(
                 form.question(id, request.message)
             } catch (_: Exception) {
                 protocolDiagnostic(AcpDiagnostic.UNSUPPORTED_OR_MALFORMED_UPDATE)
-                throw AcpRequestException(AcpError.INVALID_PARAMS, "Unsupported or malformed question schema")
+                invalidParams("Unsupported or malformed question schema")
             }
         val response = CompletableDeferred<CreateElicitationResponse>()
         pendingQuestions[id] = form to response
@@ -5140,18 +5144,12 @@ public class AgentSessionViewModel(
             }
 
             PermissionPolicy.NEVER -> {
-                throw AcpRequestException(
-                    code = AcpError.INVALID_REQUEST,
-                    message = "The user denied reading ${File(path).name}",
-                )
+                invalidRequest("The user denied reading ${File(path).name}")
             }
 
             PermissionPolicy.ASK -> {
                 if (!approveDirectRead(path)) {
-                    throw AcpRequestException(
-                        code = AcpError.INVALID_REQUEST,
-                        message = "The user denied reading ${File(path).name}",
-                    )
+                    invalidRequest("The user denied reading ${File(path).name}")
                 }
             }
         }
@@ -5174,11 +5172,8 @@ public class AgentSessionViewModel(
         requireActiveTurn(request.sessionId)
         val path = guardedPath(request.path)
         if (isEditorDirty(path)) {
-            throw AcpRequestException(
-                code = AcpError.INVALID_REQUEST,
-                message = "${File(
-                    path,
-                ).name} has unsaved editor changes. Save or revert them before the agent writes it.",
+            invalidRequest(
+                "${File(path).name} has unsaved editor changes. Save or revert them before the agent writes it.",
             )
         }
         // A permission request for this edit was already granted, in which case the
@@ -5195,7 +5190,7 @@ public class AgentSessionViewModel(
                 approveDirectWrite(path, request)
             }
         if (write == null) {
-            throw AcpRequestException(AcpError.INVALID_REQUEST, "The user denied writing ${File(path).name}")
+            invalidRequest("The user denied writing ${File(path).name}")
         }
         // Never hold the write lock while the user is deciding. Two approvals can target the same file.
         writeMutex.withLock {
@@ -5203,16 +5198,13 @@ public class AgentSessionViewModel(
             val before = captureSnapshot(path)
             requireActiveTurn(request.sessionId)
             if (generation != turnGeneration || guardedPath(request.path) != path || isEditorDirty(path)) {
-                throw AcpRequestException(
-                    AcpError.INVALID_REQUEST,
-                    "The turn, file path or unsaved editor contents changed.",
-                )
+                invalidRequest("The turn, file path or unsaved editor contents changed.")
             }
             val correction = write.correction
             if (correction != null && (before != correction.baseline || javaBuildLevel(path) != correction.level)) {
                 val message = "Java fix blocked. The file or build level changed. Request a new write."
                 _state.update { it.copy(reviewNotice = message) }
-                throw AcpRequestException(AcpError.INVALID_REQUEST, message)
+                invalidRequest(message)
             }
             fileSystem.writeText(path, write.content).getOrThrow()
             invalidateCheckEvidence()
@@ -5242,20 +5234,14 @@ public class AgentSessionViewModel(
     override suspend fun createTerminal(request: CreateTerminalRequest): CreateTerminalResponse {
         requireActiveTurn(request.sessionId)
         if (request.command.isBlank()) {
-            throw AcpRequestException(
-                code = AcpError.INVALID_PARAMS,
-                message = "Terminal command must not be blank",
-            )
+            invalidParams("Terminal command must not be blank")
         }
         val root = guardedPath(".")
         val cwd = request.cwd?.takeIf { it.isNotBlank() }?.let(::guardedPath) ?: root
         val commandLine = request.approvalText(cwd, root)
         val approved = request.env.isEmpty() && approvals.consume(ApprovedCommand(request.command, request.args, cwd))
         if (!approved && !approveDirectExecute(commandLine, request.env.isNotEmpty())) {
-            throw AcpRequestException(
-                code = AcpError.INVALID_REQUEST,
-                message = "The user denied running $commandLine",
-            )
+            invalidRequest("The user denied running $commandLine")
         }
         checkpoints.noteCommand()
         val terminalId =

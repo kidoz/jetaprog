@@ -28,10 +28,14 @@ internal fun AgentUiState.transcriptContext(agentId: String): String {
     for (turn in turns.asReversed()) {
         if (remaining == 0) break
         when (turn) {
-            is Turn.User -> add("User", turn.text)
+            is Turn.User -> {
+                add("User", turn.text)
+            }
 
-            is Turn.Agent -> for (block in turn.blocks.asReversed()) {
-                if (block is Block.Text && !block.thought) add("Assistant", block.text)
+            is Turn.Agent -> {
+                for (block in turn.blocks.asReversed()) {
+                    if (block is Block.Text && !block.thought) add("Assistant", block.text)
+                }
             }
         }
     }

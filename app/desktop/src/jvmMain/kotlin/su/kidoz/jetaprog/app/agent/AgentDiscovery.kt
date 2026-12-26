@@ -209,15 +209,21 @@ private fun claudeCatalogEntry(
 ): AgentCatalogEntry {
     val backend =
         when (preference) {
-            null, "", "native" -> AgentBackend.CLAUDE_NATIVE
+            null, "", "native" -> {
+                AgentBackend.CLAUDE_NATIVE
+            }
 
-            "text" -> AgentBackend.CLAUDE_TEXT
+            "text" -> {
+                AgentBackend.CLAUDE_TEXT
+            }
 
-            else -> return AgentCatalogEntry(
-                CLAUDE_AGENT_ID,
-                "Claude",
-                "Unset JETAPROG_CLAUDE_ADAPTER to use Claude Code.",
-            )
+            else -> {
+                return AgentCatalogEntry(
+                    CLAUDE_AGENT_ID,
+                    "Claude",
+                    "Unset JETAPROG_CLAUDE_ADAPTER to use Claude Code.",
+                )
+            }
         }
     return embeddedEntry(CLAUDE_AGENT_ID, "Claude", claude, backend, CLAUDE_MISSING_DETAIL)
 }

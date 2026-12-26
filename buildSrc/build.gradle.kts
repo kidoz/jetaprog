@@ -22,5 +22,5 @@ dependencies {
     implementation("org.jetbrains.kotlin:compose-compiler-gradle-plugin:$kotlinVersion")
     implementation("org.jetbrains.compose:compose-gradle-plugin:$composeVersion")
     implementation("org.jlleitschuh.gradle:ktlint-gradle:$ktlintVersion")
-    implementation("io.gitlab.arturbosch.detekt:detekt-gradle-plugin:$detektVersion")
+    implementation("dev.detekt:detekt-gradle-plugin:$detektVersion")
 }

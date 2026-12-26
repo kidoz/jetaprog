@@ -1,10 +1,13 @@
-build:
-  maxIssues: 0
-
 style:
-  UnusedImports:
+  # Preserve the 1.x rule set for escaped strings in protocol and test fixtures.
+  StringShouldBeRawString:
+    active: false
+  UnusedImport:
     active: true
-  UnusedPrivateMember:
+  UnusedPrivateFunction:
+    active: true
+    allowedNames: "(_|ignored|expected|serialVersionUID)"
+  UnusedPrivateProperty:
     active: true
     allowedNames: "(_|ignored|expected|serialVersionUID)"
   UnusedPrivateClass:
@@ -17,8 +20,6 @@ style:
   MaxLineLength:
     active: false
   MagicNumber:
-    active: false
-  UseCheckOrError:
     active: false
   ReturnCount:
     active: false

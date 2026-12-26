@@ -4,7 +4,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     id("org.jlleitschuh.gradle.ktlint")
-    id("io.gitlab.arturbosch.detekt")
+    id("dev.detekt")
 }
 
 val catalog = extensions.getByType<VersionCatalogsExtension>().named("libs")
@@ -43,20 +43,15 @@ detekt {
             exclude("**/generated/**")
         },
     )
-    buildUponDefaultConfig = true
+    buildUponDefaultConfig.set(true)
     config.setFrom(rootProject.files("config/detekt/detekt.yml"))
-    parallel = true
+    parallel.set(true)
 }
 
-tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
-    // Detekt 1.23.8's embedded compiler supports targets through 22. These
-    // source-only checks need no JDK classpath and run independently of the application toolchain.
-    jvmTarget = "22"
-    jdkHome.unset()
-    jdkHome.unsetConvention()
+tasks.withType<dev.detekt.gradle.Detekt>().configureEach {
+    failOnSeverity.set(dev.detekt.gradle.extensions.FailOnSeverity.Warning)
     reports {
         html.required.set(true)
-        xml.required.set(false)
-        txt.required.set(false)
+        checkstyle.required.set(false)
     }
 }
