@@ -30,6 +30,10 @@ import su.kidoz.jetaprog.app.ui.agent.DiffLineKind
 import su.kidoz.jetaprog.app.ui.agent.PermissionKind
 import su.kidoz.jetaprog.app.ui.agent.PermissionPolicy
 import su.kidoz.jetaprog.app.ui.agent.Turn
+import su.kidoz.jetaprog.app.ui.agent.changedAfterFeedback
+import su.kidoz.jetaprog.app.ui.agent.comparisons
+import su.kidoz.jetaprog.app.ui.agent.latestDiffs
+import su.kidoz.jetaprog.app.ui.agent.reviewRows
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import java.io.File
@@ -423,6 +427,86 @@ class AgentHunkReviewTest {
             assertEquals("x\nold", target.readText())
         }
 
+    @Test
+    fun feedbackAndReviewPointsFollowConfirmedWritesAndSurviveReopening() =
+        runTest {
+            val vm = connectedViewModel()
+            val path = target.path
+            editAsAgent(vm, "original", "accepted") { reportToolDiff(it, "original", "accepted") }
+            vm.dispatch(AgentIntent.AcceptReviewFile(path))
+            runCurrent()
+            assertEquals(
+                "Kept",
+                vm.state.value
+                    .reviewRows()
+                    .single()
+                    .statusLabel,
+            )
+            editAsAgent(vm, "accepted", "draft") { reportToolDiff(it, "accepted", "draft") }
+            vm.dispatch(AgentIntent.ShowReview)
+            runCurrent()
+            vm.dispatch(AgentIntent.AddReviewComment(path, "", "Improve the fallback"))
+            runCurrent()
+            vm.dispatch(AgentIntent.ComposeReviewFeedback)
+            runCurrent()
+            assertNull(
+                vm.state.value.reviewRevisions
+                    .getValue(path)
+                    .feedback,
+            )
+            val prompt = vm.state.value.composerInput
+            assertTrue(prompt.contains("Improve the fallback"))
+            startTurn(vm, prompt) {
+                vm.writeTextFile(WriteTextFileRequest("s1", path, "revised"))
+                reportToolDiff(vm, "draft", "revised")
+            }
+
+            fun verifyRevision(owner: AgentSessionViewModel) {
+                val state = owner.state.value
+                assertNull(state.reviewRows().single().statusLabel)
+                val pairs = state.comparisons(path, state.latestDiffs()[path])
+                assertTrue(pairs.changedAfterFeedback())
+                assertEquals("draft", pairs.single { it.label == "Before feedback" }.before.text)
+                assertEquals("accepted", pairs.single { it.label == "Last review" }.before.text)
+                assertTrue(pairs.all { it.after.text == "revised" })
+            }
+            verifyRevision(vm)
+            val id = assertNotNull(vm.state.value.activeRecordId)
+            vm.shutdown()
+            viewModels.remove(vm)
+            val reopened = connectedViewModel()
+            reopened.dispatch(AgentIntent.RestoreSession(id))
+            runCurrent()
+            verifyRevision(reopened)
+            reopened.dispatch(AgentIntent.DismissReviewFile(path))
+            runCurrent()
+            assertTrue(path in reopened.state.value.reviewConflicts)
+            assertEquals("revised", target.readText())
+            reopened.dispatch(AgentIntent.AcceptReviewFile(path))
+            runCurrent()
+            reopened.dispatch(AgentIntent.RestoreSession(id))
+            runCurrent()
+            assertEquals(
+                "Kept",
+                reopened.state.value
+                    .reviewRows()
+                    .single()
+                    .statusLabel,
+            )
+            assertEquals(
+                "revised",
+                reopened.state.value.reviewRevisions
+                    .getValue(path)
+                    .reviewed
+                    ?.text,
+            )
+            assertNull(
+                reopened.state.value.reviewRevisions
+                    .getValue(path)
+                    .feedback,
+            )
+        }
+
     private fun connectedViewModel(): AgentSessionViewModel =
         AgentSessionViewModel(
             projectPath = projectPath,
@@ -476,13 +560,14 @@ class AgentHunkReviewTest {
     /** Opens a streaming turn, the only state in which an agent file write is accepted, then ends it. */
     private suspend fun kotlinx.coroutines.test.TestScope.startTurn(
         vm: AgentSessionViewModel,
+        prompt: String = "Edit the file",
         edit: suspend () -> Unit,
     ) {
         vm.dispatch(AgentIntent.EnsureConnected)
         runCurrent()
         vm.dispatch(AgentIntent.SetPermission(PermissionKind.EDIT, PermissionPolicy.AUTO))
         runCurrent()
-        vm.dispatch(AgentIntent.Send("Edit the file"))
+        vm.dispatch(AgentIntent.Send(prompt))
         runCurrent()
         edit()
         runCurrent()

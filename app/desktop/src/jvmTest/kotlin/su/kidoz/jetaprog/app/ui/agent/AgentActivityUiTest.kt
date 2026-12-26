@@ -70,7 +70,11 @@ class AgentActivityUiTest {
                     )
                 val rows =
                     mutableStateOf(
-                        listOf(SessionActivity(task), SessionActivity(failed), SessionActivity(done, finished = true)),
+                        listOf(
+                            SessionActivity(task),
+                            SessionActivity(failed, reviewed = 3),
+                            SessionActivity(done, finished = true),
+                        ),
                     )
                 val opened = mutableListOf<Pair<String, ActivityTarget>>()
                 val alerts = mutableStateOf(false)
@@ -92,6 +96,7 @@ class AgentActivityUiTest {
                 runOnIdle { rows.value = rows.value.drop(1) }
                 onNodeWithText("No sessions in this group").assertIsDisplayed()
                 onNodeWithText("Failed 1").performClick()
+                onNodeWithText("3 of 5 reviewed").performScrollTo().assertIsDisplayed()
                 onNodeWithText("Failed checks").performScrollTo().performClick()
                 onNodeWithText("Review (2)").performScrollTo().performClick()
                 onNodeWithText("Finished 1").performClick()

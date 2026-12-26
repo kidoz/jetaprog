@@ -208,7 +208,9 @@ import su.kidoz.jetaprog.app.ui.agent.Presence
 import su.kidoz.jetaprog.app.ui.agent.QueuedFollowUp
 import su.kidoz.jetaprog.app.ui.agent.REVIEW_BUSY_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.ReviewComment
+import su.kidoz.jetaprog.app.ui.agent.ReviewRevision
 import su.kidoz.jetaprog.app.ui.agent.ReviewScope
+import su.kidoz.jetaprog.app.ui.agent.ReviewVersion
 import su.kidoz.jetaprog.app.ui.agent.SELECTION_TEST_PROMPT
 import su.kidoz.jetaprog.app.ui.agent.SessionRestoration
 import su.kidoz.jetaprog.app.ui.agent.ToolStatus
@@ -219,6 +221,7 @@ import su.kidoz.jetaprog.app.ui.agent.WORKTREE_UNAVAILABLE_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.WorkspaceReviewState
 import su.kidoz.jetaprog.app.ui.agent.attachNote
 import su.kidoz.jetaprog.app.ui.agent.bringableRelativePaths
+import su.kidoz.jetaprog.app.ui.agent.captureFeedback
 import su.kidoz.jetaprog.app.ui.agent.chipLabel
 import su.kidoz.jetaprog.app.ui.agent.commandExitCode
 import su.kidoz.jetaprog.app.ui.agent.composeFeedback
@@ -238,6 +241,7 @@ import su.kidoz.jetaprog.app.ui.agent.instructionChip
 import su.kidoz.jetaprog.app.ui.agent.isPlanMode
 import su.kidoz.jetaprog.app.ui.agent.isSafeRelative
 import su.kidoz.jetaprog.app.ui.agent.judgeGoal
+import su.kidoz.jetaprog.app.ui.agent.latestDiffs
 import su.kidoz.jetaprog.app.ui.agent.mentionQuery
 import su.kidoz.jetaprog.app.ui.agent.parseBringCommand
 import su.kidoz.jetaprog.app.ui.agent.parseGoalCommand
@@ -249,9 +253,13 @@ import su.kidoz.jetaprog.app.ui.agent.promptWithContext
 import su.kidoz.jetaprog.app.ui.agent.promptWithInstructions
 import su.kidoz.jetaprog.app.ui.agent.recheckNotes
 import su.kidoz.jetaprog.app.ui.agent.relativeCheckoutPath
+import su.kidoz.jetaprog.app.ui.agent.restoreRevisions
 import su.kidoz.jetaprog.app.ui.agent.restoredGoal
 import su.kidoz.jetaprog.app.ui.agent.restoredGoalNotice
 import su.kidoz.jetaprog.app.ui.agent.reviewFiles
+import su.kidoz.jetaprog.app.ui.agent.reviewRows
+import su.kidoz.jetaprog.app.ui.agent.reviewVersion
+import su.kidoz.jetaprog.app.ui.agent.savedRevisions
 import su.kidoz.jetaprog.app.ui.agent.sessionTitle
 import su.kidoz.jetaprog.app.ui.agent.summarizeSession
 import su.kidoz.jetaprog.app.ui.agent.toAgentConfigOption
@@ -2005,6 +2013,7 @@ public class AgentSessionViewModel(
             _state.update {
                 it.copy(
                     activeRecordId = recordId,
+                    reviewRevisions = it.captureFeedback(text),
                     turns =
                         it.turns +
                             Turn.User(userId, visibleText, "now", context) +
@@ -2464,7 +2473,7 @@ public class AgentSessionViewModel(
         clearComposer: Boolean,
         target: String? = null,
     ) {
-        val files = reviewFiles(_state.value.turns)
+        val files = _state.value.reviewRows()
         _state.update {
             it.copy(
                 reviewVisible = true,
@@ -3520,6 +3529,7 @@ public class AgentSessionViewModel(
                 live = false,
                 interrupted = _state.value.interrupted,
             )
+        val disk = checkpoints.persistedDisk()
         return AgentSessionRecord(
             id = id,
             title =
@@ -3536,9 +3546,10 @@ public class AgentSessionViewModel(
             status = summary.status,
             goal = _state.value.goal?.let { persistedGoal(it, now()) },
             checkpoints = checkpoints.persistedCheckpoints(),
-            checkpointDisk = checkpoints.persistedDisk(),
+            checkpointDisk = disk,
             agentId = activeLaunch.id,
             pendingReviews = pendingReviewRecords(),
+            reviewRevisions = _state.value.savedRevisions(disk),
             failure = _state.value.error,
             interrupted = _state.value.interrupted || _state.value.isStreaming,
         )
@@ -3935,6 +3946,7 @@ public class AgentSessionViewModel(
                 turns =
                     turns + reviewTurns.mapIndexed { index, turn -> turn.copy(id = ids[record.messages.size + index]) },
                 historyVisible = false,
+                reviewRevisions = record.restoreRevisions(),
                 error = record.failure,
                 errorFromHistory = record.failure != null,
                 interrupted = record.interrupted,
@@ -4512,10 +4524,17 @@ public class AgentSessionViewModel(
         }
     }
 
-    private fun finishFileReview(
+    private suspend fun finishFileReview(
         path: String,
         decision: DiffDecision,
     ) {
+        val stateBefore = _state.value
+        val reviewed =
+            if (decision == DiffDecision.ACCEPTED) {
+                stateBefore.reviewVersion(path, stateBefore.latestDiffs()[path])
+            } else {
+                fileReview.contents()[path]?.let { ReviewVersion(it) }
+            }
         mutateBlocks { block ->
             if (block is Block.Diff && block.decision == DiffDecision.PROPOSED &&
                 resolvedPath(block.absolutePath) == path
@@ -4525,7 +4544,14 @@ public class AgentSessionViewModel(
                 block
             }
         }
-        _state.update { it.copy(reviewConflicts = it.reviewConflicts - path, reviewNotice = null) }
+        _state.update { state ->
+            state.copy(
+                reviewRevisions =
+                    state.reviewRevisions + (path to ReviewRevision(decision == DiffDecision.ACCEPTED, reviewed)),
+                reviewConflicts = state.reviewConflicts - path,
+                reviewNotice = null,
+            )
+        }
         publishReviewCounts()
         persistReviewDecision()
     }
@@ -4561,19 +4587,21 @@ public class AgentSessionViewModel(
     }
 
     /** Review decisions also persist for transcript-only sessions, without rewriting their messages. */
-    private fun persistReviewDecision() {
+    private suspend fun persistReviewDecision() {
         if (_state.value.restoration == null || _state.value.restoration == SessionRestoration.Resumed) {
             persistConversation()
             return
         }
         val id = recordId ?: return
         val pending = pendingReviewRecords()
-        val summary = summarizeSession(_state.value.turns, false, _state.value.error, false, _state.value.interrupted)
-        scope.launch {
-            historyMutex.withLock {
-                val saved = historyStore.list().firstOrNull { it.id == id } ?: return@withLock
-                historyStore.save(saved.copy(pendingReviews = pending, status = summary.status))
-            }
+        val state = _state.value
+        val summary = summarizeSession(state.turns, false, state.error, false, state.interrupted)
+        historyMutex.withLock {
+            val saved = historyStore.list().firstOrNull { it.id == id } ?: return@withLock
+            val revisions = state.savedRevisions(saved.checkpointDisk)
+            historyStore.save(
+                saved.copy(pendingReviews = pending, reviewRevisions = revisions, status = summary.status),
+            )
         }
     }
 
@@ -4603,7 +4631,13 @@ public class AgentSessionViewModel(
                     )
                 }
             }
-        _state.update { it.copy(reviewCounts = counts, reviewFileHunks = hunks) }
+        _state.update {
+            it.copy(
+                reviewCounts = counts,
+                reviewFileHunks = hunks,
+                reviewContents = fileReview.contents(),
+            )
+        }
     }
 
     /**
@@ -4665,6 +4699,7 @@ public class AgentSessionViewModel(
                     invalidateCheckEvidence()
                     checkpoints.noteDisk(path, snapshot)
                     fileReview.drop(path)
+                    _state.update { it.copy(reviewRevisions = it.reviewRevisions - path) }
                     publishReviewCounts()
                     restored += fileName(path)
                     restoredPaths += path
@@ -4759,7 +4794,15 @@ public class AgentSessionViewModel(
         _state.update { it.copy(workspaceReview = WorkspaceReviewState(), reviewScope = ReviewScope.AGENT) }
         fileReview.clear()
         javaReview.refresh(emptyMap())
-        _state.update { it.copy(reviewCounts = emptyMap(), reviewConflicts = emptyMap()) }
+        _state.update {
+            it.copy(
+                reviewCounts = emptyMap(),
+                reviewConflicts = emptyMap(),
+                reviewContents = emptyMap(),
+                reviewRevisions = emptyMap(),
+                reviewFileHunks = emptyMap(),
+            )
+        }
         checkpoints.clear()
     }
 

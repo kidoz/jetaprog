@@ -857,6 +857,10 @@ public data class AgentUiState(
     val reviewScope: ReviewScope = ReviewScope.AGENT,
     /** Read-only Git review of the active checkout. */
     val workspaceReview: WorkspaceReviewState = WorkspaceReviewState(),
+    /** Per-file progress and revision checkpoints in this conversation. */
+    val reviewRevisions: Map<String, ReviewRevision> = emptyMap(),
+    /** Latest IDE-observed file contents, including null for a deletion. */
+    val reviewContents: Map<String, String?> = emptyMap(),
     /** Exact net counts for files with complete IDE-observed baselines. */
     val reviewCounts: Map<String, ReviewDelta> = emptyMap(),
     /** Compatibility findings for pending full-file Java writes in this checkout. */

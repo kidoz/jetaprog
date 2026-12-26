@@ -977,6 +977,7 @@ internal fun ReviewCard(
     onRecheck: ((String) -> Unit)? = null,
     verification: (@Composable () -> Unit)? = null,
     showHeader: Boolean = true,
+    revisionActions: (@Composable (ReviewFile) -> Unit)? = null,
     fileHunks: Map<String, List<AgentReviewHunk>> = emptyMap(),
     onKeepHunk: ((path: String, hunkIndex: Int) -> Unit)? = null,
     onRevertHunk: ((path: String, hunkIndex: Int) -> Unit)? = null,
@@ -1099,6 +1100,7 @@ internal fun ReviewCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    revisionActions?.invoke(file)
                     file.conflict?.let { notice ->
                         Text(
                             text = notice,

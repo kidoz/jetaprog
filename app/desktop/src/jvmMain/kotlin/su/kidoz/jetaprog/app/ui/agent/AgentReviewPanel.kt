@@ -143,10 +143,12 @@ internal fun AgentReviewPanel(
                 }
                 AgentChecksSection(checks, state.workspacePath, owner = state.activeRecordId, dispatch = dispatch)
             }
-            val ordered =
-                files.sortedWith(
-                    compareBy<ReviewFile> { it.pendingBlockIds.isEmpty() }.thenBy { it.key != state.reviewTarget },
-                )
+            val diffs = remember(state.turns) { state.latestDiffs() }
+            val comparisons =
+                remember(files, diffs, state.reviewContents, state.reviewRevisions) {
+                    files.associate { it.key to state.comparisons(it.key, diffs[it.key]) }
+                }
+            val ordered = reviewNavigator(files, state.reviewTarget, comparisons)
             ReviewCard(
                 files = ordered,
                 onRecheck = { dispatch(AgentIntent.RecheckRevert(it)) },
@@ -161,6 +163,16 @@ internal fun AgentReviewPanel(
                         .filterIsInstance<Block.Diff>()
                         .firstOrNull { it.absolutePath == path }
                         ?.let { dispatch(AgentIntent.OpenDiff(it.id)) }
+                        ?: dispatch(AgentIntent.OpenFileLocation(path))
+                },
+                revisionActions = { file ->
+                    if (file.pendingBlockIds.isNotEmpty()) {
+                        RevisionActions(
+                            file.key,
+                            comparisons[file.key].orEmpty(),
+                            state.reviewRevisions[file.key]?.kept != null,
+                        )
+                    }
                 },
                 fileHunks = state.reviewFileHunks,
                 onKeepHunk = { path, hunkIndex -> dispatch(AgentIntent.KeepReviewHunk(path, hunkIndex)) },
@@ -174,7 +186,12 @@ internal fun AgentReviewPanel(
                         showOutputLabel = true,
                     )
                     ReviewEvidence(state, checks, dispatch)
-                    if (!state.isStreaming) ReviewBatchActions(ordered, dispatch)
+                    // Batch decisions validate the whole pending set. Never include a hidden file.
+                    if (!state.isStreaming &&
+                        files.count { it.statusLabel == null } == ordered.count { it.statusLabel == null }
+                    ) {
+                        ReviewBatchActions(ordered, dispatch)
+                    }
                 },
             )
         } else {

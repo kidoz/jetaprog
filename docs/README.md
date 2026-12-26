@@ -25,6 +25,7 @@ editing a small Kotlin file and checking the saved result.
 - [Use C# and the .NET ecosystem](how-to/csharp-dotnet.md)
 - [Write and debug DotProlog](how-to/dotprolog.md)
 - [Connect coding agents over ACP](how-to/acp-adapters.md)
+- [Review agent revisions](how-to/acp-adapters.md#review-agent-revisions)
 - [Configure MCP connections and tools](how-to/mcp.md)
 - [Preview Java compatibility fixes over MCP](reference/ide.md#java-compatibility-fixes-over-mcp)
 

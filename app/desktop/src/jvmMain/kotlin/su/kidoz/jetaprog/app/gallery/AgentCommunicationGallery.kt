@@ -23,7 +23,11 @@ import su.kidoz.jetaprog.app.ui.agent.JavaFindingPager
 import su.kidoz.jetaprog.app.ui.agent.JavaFindingRows
 import su.kidoz.jetaprog.app.ui.agent.JavaFindings
 import su.kidoz.jetaprog.app.ui.agent.ReviewComment
+import su.kidoz.jetaprog.app.ui.agent.ReviewProgress
 import su.kidoz.jetaprog.app.ui.agent.ReviewScope
+import su.kidoz.jetaprog.app.ui.agent.ReviewVersion
+import su.kidoz.jetaprog.app.ui.agent.RevisionActions
+import su.kidoz.jetaprog.app.ui.agent.RevisionPair
 import su.kidoz.jetaprog.app.ui.editor.NavigationHintBar
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
@@ -55,6 +59,18 @@ internal fun AgentCommunicationSpecimen() {
                 question = question.copy(answers = question.answers + (intent.field to intent.values))
             }
         }, Dimensions.popupCompletionMaxHeight.dp)
+        ReviewProgress(2, 3)
+        RevisionActions(
+            "src/Parser.kt",
+            listOf(
+                RevisionPair(
+                    "Before feedback",
+                    ReviewVersion("return parse(head)"),
+                    ReviewVersion("if (head == null) return Token.EOF\nreturn parse(head)"),
+                ),
+            ),
+            changedSinceReview = true,
+        )
         var findings by remember { mutableStateOf(JavaFindingPage(1, 12)) }
         JavaFindingPager(findings, "src/Names.java") { findings = findings.copy(number = it) }
         var showHint by remember { mutableStateOf(true) }

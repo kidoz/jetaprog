@@ -423,8 +423,13 @@ internal fun AgentSurfaceContent(
                                 state = state,
                                 dispatch = dispatch,
                                 files =
-                                    remember(state.turns, state.reviewCounts, state.reviewConflicts) {
-                                        reviewFiles(state.turns, state.reviewCounts, state.reviewConflicts)
+                                    remember(
+                                        state.turns,
+                                        state.reviewCounts,
+                                        state.reviewConflicts,
+                                        state.reviewRevisions,
+                                    ) {
+                                        state.reviewRows()
                                     },
                                 checks = checks,
                                 pendingAnnotation = pendingAnnotation,

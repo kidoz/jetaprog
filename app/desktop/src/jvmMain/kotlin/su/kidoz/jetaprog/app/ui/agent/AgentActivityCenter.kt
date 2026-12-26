@@ -41,6 +41,7 @@ internal enum class ActivityTarget { CHAT, REVIEW, CHECKS }
 internal data class SessionActivity(
     val summary: AgentCheckoutSummary,
     val finished: Boolean = false,
+    val reviewed: Int = 0,
 )
 
 internal enum class ActivityFilter(
@@ -99,7 +100,11 @@ internal fun AgentActivityCenter(
                         state.workspacePath in unseen,
                     )
                 val failed = state.failedChecks().isNotEmpty()
-                SessionActivity(summary.copy(failedCheck = failed), state.finishedTurn() && !failed)
+                val reviewed =
+                    remember(state.turns, state.reviewRevisions) {
+                        state.reviewRows().count { it.pendingBlockIds.isEmpty() }
+                    }
+                SessionActivity(summary.copy(failedCheck = failed), state.finishedTurn() && !failed, reviewed)
             }
         }
     ActivityDialog(
@@ -215,6 +220,9 @@ private fun ActivityRow(
                 row.activitySummary,
                 "${row.queuedCount} queued".takeIf { row.queuedCount > 0 },
             )
+        if (row.pendingFiles + item.reviewed > 0) {
+            ReviewProgress(item.reviewed, item.reviewed + row.pendingFiles)
+        }
         Text(context.joinToString(" · "), color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(row.path, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         FlowRow(

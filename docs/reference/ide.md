@@ -609,6 +609,9 @@ To check breakpoints, local variables and stepping with both SDKs, set
 - Structured agent forms with editable answers and explicit send/decline/cancel controls
 - File and line-range review comments collected into an editable revision request;
   collected comments persist with the conversation draft
+- [Incremental review](../how-to/acp-adapters.md#review-agent-revisions) tracks
+  completed file decisions and compares revisions side by side. The Agent Activity
+  Center shows progress for each open session with recorded changes.
 - [Configure MCP connections and tools](../how-to/mcp.md) in Settings → Tools.
   Choose which IDE tools and resources clients can use, review external servers
   for agent sessions, follow definitions and references, and track Gradle results by run ID.

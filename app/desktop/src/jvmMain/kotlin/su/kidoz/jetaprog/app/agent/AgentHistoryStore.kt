@@ -114,6 +114,26 @@ public data class AgentSessionRecord(
     val failure: String? = null,
     /** Whether execution stopped before normal completion, independently of pending review. */
     val interrupted: Boolean = false,
+    /** File decisions and references to this record's existing checkpoint disk entries. */
+    val reviewRevisions: Map<String, AgentReviewBookmark> = emptyMap(),
+)
+
+/**
+ * Display-only progress for a single file. Indices always refer to the same conversation record.
+ *
+ * @property kept True after Keep, false after Revert, absent before the first decision.
+ * @property reviewed Checkpoint after the last file decision.
+ * @property feedback Checkpoint at submission of the latest feedback on the file.
+ * @property latest Pending revision at save time.
+ * @property previous Previous edit when its text matches a recorded checkpoint.
+ */
+@Serializable
+public data class AgentReviewBookmark(
+    val kept: Boolean? = null,
+    val reviewed: Int? = null,
+    val feedback: Int? = null,
+    val latest: Int? = null,
+    val previous: Int? = null,
 )
 
 /**

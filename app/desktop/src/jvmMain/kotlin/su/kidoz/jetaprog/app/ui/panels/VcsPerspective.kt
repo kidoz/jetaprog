@@ -551,7 +551,7 @@ private fun DiffStat(
 
 @Composable
 @Suppress("LongParameterList")
-private fun SideBySideDiffColumns(
+internal fun SideBySideDiffColumns(
     review: DiffReview,
     editing: DiffEditor?,
     extension: String,

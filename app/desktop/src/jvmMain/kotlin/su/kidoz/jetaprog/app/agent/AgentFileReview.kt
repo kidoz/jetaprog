@@ -160,6 +160,9 @@ internal class AgentFileReview {
                 file.after.content?.let { path to it }
             }.toMap()
 
+    /** Observed text for read-only comparisons, independent of the pending revert baseline. */
+    fun contents(): Map<String, String?> = files.mapValues { it.value.after.content }
+
     /** Clears all review data when the conversation changes. */
     fun clear() {
         files.clear()

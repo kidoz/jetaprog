@@ -97,6 +97,39 @@ If the original lines are missing or ambiguous, the note shows **Needs recheck**
 Select the file and enter the new line range above the note, then choose
 **Reattach**. Recheck any text already copied to the composer before sending.
 
+### Review agent revisions
+
+Open **View → Agent Activity Center** and choose **Review** on a session with
+pending files. You can also enter `/review` in the agent composer and select
+**Agent changes**. The progress bar counts files with a completed Keep or
+Revert decision. A new edit to a reviewed file makes it pending again.
+
+1. Choose **Since review** to hide completed files. The arrows beside the
+   filters focus one pending file at a time. Choose **All files** to return
+   to the full list.
+2. To request a revision, add a comment under **Review feedback** and choose
+   **Preview in composer**. Send the message with the file reference and
+   comment intact. Previewing a draft alone leaves the comparison unchanged.
+3. After the agent edits that file, choose **After feedback** to see pending
+   files whose recorded text changed since you sent feedback. This label
+   indicates a change. Check the result before resolving the note.
+4. Choose **Compare revisions**. The latest recorded text appears on the
+   right. Choose **Before feedback**, **Last review** or **Previous edit**
+   on the left when available. Use the difference arrows to move between
+   separate changes.
+
+Comparisons are read-only. The viewer identifies agent-reported text, which
+can be a fragment. Large comparisons may require opening the file directly.
+**Keep file** acknowledges all pending edits to that file. **Revert file**
+still uses the original pending baseline and checks for conflicting edits.
+Changing the comparison or filter leaves those actions unchanged.
+
+Reopening the conversation restores file decisions and pending items.
+Comparison points refer to existing file checkpoints in
+[private session history](../reference/ide.md#project-permissions-and-agent-data).
+Text supplied only in an agent report is available for comparison during the
+live session. A saved comparison does not enable Revert after reopening.
+
 ## Choose a model
 
 1. Select an agent. Click **Connect** if shown, or resume a saved chat.
