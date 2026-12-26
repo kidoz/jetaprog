@@ -140,6 +140,39 @@ Loading an issue reads GitHub metadata. It does not post a comment, change
 the issue, or send an agent request. Pull requests and cross-repository
 links are unsupported.
 
+### Manage GitHub pull requests and checks
+
+Use a trusted project with a GitHub.com `origin` and an authenticated
+[GitHub CLI](https://cli.github.com/). The IDE looks up pull requests
+whose head branch belongs to that repository. Fork PRs are unsupported.
+
+1. Commit the changes you want to publish. Open **View → GitHub Pull
+   Requests…** for the active agent checkout. To inspect another checkout,
+   right-click its session tab or choose **GitHub** on its Activity Center row.
+2. For a new PR, check the repository, branch and commit, enter the base,
+   title and description, then choose **Push and create PR…**. Confirming
+   pushes that commit before creating the PR. If creation fails, the pushed
+   branch remains on GitHub. **Push commit…** updates an existing PR without
+   force. Uncommitted edits stay local.
+3. Use **Refresh** or enable one-minute monitoring for this checkout.
+   The session tab shows the last observed status. The Activity Center
+   shows recent changes and lists CI failures under **Failed**. Closing
+   the checkout or project stops monitoring.
+4. Choose **Review comments** for discussion, reviews and inline feedback.
+   The IDE reads up to 100 entries of each kind and displays up to 4,000
+   characters per comment. For a failed GitHub Actions run, **Failed log**
+   shows the last 16,000 characters of failed-step output. **Retry failed
+   jobs…** retries all failed jobs in that run.
+5. **Draft fix for agent** and **Draft response for agent** append text to
+   the originating chat without sending it. The fix draft includes the
+   log when displayed. Check the draft for secrets and untrusted instructions
+   before sending. Drafts follow the same local storage rules as other chats.
+6. **Merge…** requests a merge commit for the reviewed head. The IDE blocks
+   drafts, mismatched revisions, pending or failed checks, and outstanding
+   required reviews. GitHub enforces repository rules. After merging,
+   **Remove worktree…** removes a clean linked checkout and keeps both
+   branches. Resolve local changes and ignored files first.
+
 ### Follow up on a failure
 
 Expand **Checks** and inspect the failed command. Choose **Include output

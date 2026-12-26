@@ -207,7 +207,13 @@ internal class GitHubWorkspace(
                     return current
                 }
             }
-        return current.refreshed(client.load(path), message)
+        return try {
+            current.refreshed(client.load(path), message)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            current.copy(notice = message, error = "Status unavailable. Refresh before taking another action.")
+        }
     }
 
     @Synchronized

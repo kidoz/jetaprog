@@ -308,7 +308,12 @@ internal class GitHubPulls(
                 put("title", request.title.trim())
                 put("body", request.body)
             }
-        target.api("/pulls", "POST", payload.toString())
+        try {
+            target.api("/pulls", "POST", payload.toString())
+        } catch (failure: IllegalStateException) {
+            if (failure is CancellationException) throw failure
+            error("Pushed ${report.revision}. Could not confirm PR creation. Refresh and check the base and access.")
+        }
     }
 
     suspend fun publish(report: PullReport) {

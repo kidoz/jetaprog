@@ -27,6 +27,7 @@ editing a small Kotlin file and checking the saved result.
 - [Connect coding agents over ACP](how-to/acp-adapters.md)
 - [Check agent usage and cost](how-to/acp-adapters.md#check-agent-usage-and-cost)
 - [Automate workspaces](how-to/acp-adapters.md#automate-workspaces)
+- [Manage GitHub pull requests and checks](how-to/acp-adapters.md#manage-github-pull-requests-and-checks)
 - [Review agent revisions](how-to/acp-adapters.md#review-agent-revisions)
 - [Configure MCP connections and tools](how-to/mcp.md)
 - [Preview Java compatibility fixes over MCP](reference/ide.md#java-compatibility-fixes-over-mcp)

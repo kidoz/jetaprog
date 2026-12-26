@@ -612,6 +612,9 @@ To check breakpoints, local variables and stepping with both SDKs, set
 - [Workspace Automation](../how-to/acp-adapters.md#automate-workspaces)
   combines saved layouts and agent drafts with worktree setup and project checks.
   The Agent Activity Center shows runs, logs and retry controls under **Workflows**.
+- [GitHub Pull Requests](../how-to/acp-adapters.md#manage-github-pull-requests-and-checks)
+  shows remote checks and review comments for each agent checkout. It can
+  prepare a follow-up draft and monitor CI from the session tabs.
 - Structured agent forms with editable answers and explicit send/decline/cancel controls
 - File and line-range review comments collected into an editable revision request;
   collected comments persist with the conversation draft

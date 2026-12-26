@@ -43,7 +43,7 @@ internal data class GitHubIssue(
 internal suspend fun ProcessExecutor.originRepository(root: String): String {
     val result = execute(listOf("git", "remote", "get-url", "origin"), workingDirectory = root).getOrThrow()
     return githubRepository(result.stdout).takeIf { result.isSuccess }
-        ?: error("Set a GitHub.com origin to load issues.")
+        ?: error("Set origin to a GitHub.com repository.")
 }
 
 /** Only send a validated number and repository to gh. Never forward a pasted URL or issue body. */

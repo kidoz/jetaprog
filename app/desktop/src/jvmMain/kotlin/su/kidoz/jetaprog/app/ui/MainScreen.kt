@@ -3515,6 +3515,7 @@ private fun MainScreenContent(
                         if (host.sessionAt(path) === owner) {
                             val current = owner.state.value.composerInput
                             val draft = if (current.isBlank()) text else current + "\n\n" + text
+                            owner.dispatch(AgentIntent.HideReview)
                             owner.dispatch(AgentIntent.SetComposerInput(draft))
                             host.reveal(path)
                             onSelectedActivityItemChange(ActivityBarItem.AGENT)
