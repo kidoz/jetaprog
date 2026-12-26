@@ -5,6 +5,11 @@ import su.kidoz.jetaprog.editor.syntax.LexerState
 import su.kidoz.jetaprog.editor.syntax.Token
 import su.kidoz.jetaprog.editor.syntax.TokenList
 import su.kidoz.jetaprog.editor.syntax.TokenType
+import kotlin.text.unicode.ExperimentalUnicodeApi
+import kotlin.text.unicode.isLetter
+import kotlin.text.unicode.isLetterOrDigit
+import kotlin.text.unicode.isUpperCase
+import kotlin.text.unicode.codePointAt as unicodePointAt
 
 /**
  * Lexer for the Kotlin programming language.
@@ -214,6 +219,7 @@ public class KotlinLexer : Lexer {
         return tokens to currentState
     }
 
+    @OptIn(ExperimentalUnicodeApi::class)
     private fun nextToken(
         text: String,
         pos: Int,
@@ -280,7 +286,7 @@ public class KotlinLexer : Lexer {
             }
 
             // Identifiers and keywords
-            char.isLetter() || char == '_' -> {
+            char == '_' || text.unicodePointAt(pos).isLetter() -> {
                 consumeIdentifier(text, pos, line, baseOffset)
             }
 
@@ -540,19 +546,10 @@ public class KotlinLexer : Lexer {
         line: Int,
         baseOffset: Int,
     ): Triple<Token, LexerState, Int> {
-        var length = 1 // @
-        // Handle use-site targets like @file: @get: @set:
-        while (pos + length < text.length && (text[pos + length].isLetterOrDigit() || text[pos + length] == '_')) {
-            length++
-        }
-        // Handle annotation with colon (use-site target)
-        if (pos + length < text.length && text[pos + length] == ':') {
-            length++
-            // Consume the actual annotation name after the colon
-            while (pos + length < text.length && (text[pos + length].isLetterOrDigit() || text[pos + length] == '_')) {
-                length++
-            }
-        }
+        var end = identifierEnd(text, pos + 1)
+        // A use-site target such as @get: precedes the annotation name.
+        if (text.getOrNull(end) == ':') end = identifierEnd(text, end + 1)
+        val length = end - pos
         return Triple(
             Token(TokenType.ANNOTATION, baseOffset + pos, length, line),
             LexerState.Initial,
@@ -641,25 +638,35 @@ public class KotlinLexer : Lexer {
         return length
     }
 
+    // Classify whole code points while retaining UTF-16 offsets for the editor.
+    @OptIn(ExperimentalUnicodeApi::class)
+    private fun identifierEnd(
+        text: String,
+        start: Int,
+    ): Int {
+        var index = start
+        while (index < text.length) {
+            val point = text.unicodePointAt(index)
+            if (text[index] != '_' && !point.isLetterOrDigit()) break
+            index += point.size
+        }
+        return index
+    }
+
+    @OptIn(ExperimentalUnicodeApi::class)
     private fun consumeIdentifier(
         text: String,
         pos: Int,
         line: Int,
         baseOffset: Int,
     ): Triple<Token, LexerState, Int> {
-        var length = 0
-        while (pos + length < text.length &&
-            (text[pos + length].isLetterOrDigit() || text[pos + length] == '_')
-        ) {
-            length++
-        }
-
+        val length = identifierEnd(text, pos) - pos
         val word = text.substring(pos, pos + length)
         val type =
             when {
                 word in KEYWORDS -> if (word in MODIFIERS) TokenType.MODIFIER else TokenType.KEYWORD
 
-                word.first().isUpperCase() -> TokenType.TYPE
+                word.unicodePointAt(0).isUpperCase() -> TokenType.TYPE
 
                 // Check if followed by ( - indicates function call
                 pos + length < text.length && text[pos + length] == '(' -> TokenType.FUNCTION
