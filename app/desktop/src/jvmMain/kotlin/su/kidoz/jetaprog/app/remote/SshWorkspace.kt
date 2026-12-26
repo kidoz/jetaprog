@@ -35,7 +35,7 @@ internal fun allowedSegment(name: String): Boolean =
         name.none { it.isISOControl() || it in "/\\:*?\"<>|" } && !reserved.matches(name) &&
         name !in excluded && suffixes.none { name.endsWith(it, true) }
 
-private fun String.quoted(): String = "'" + replace("'", "'\\''") + "'"
+internal fun String.quoted(): String = "'" + replace("'", "'\\''") + "'"
 
 @Serializable
 internal data class SshEndpoint(
@@ -68,14 +68,20 @@ internal data class SshEndpoint(
         }
     }
 
-    fun terminal(): TerminalProfile {
-        val command = "cd ${folder.quoted()} && exec \"\$SHELL\" -i"
+    fun terminal(launch: RemoteCommand? = null): TerminalProfile {
+        val command = launch?.preview ?: "cd ${folder.quoted()} && exec \"\$SHELL\" -i"
         return TerminalProfile(
             id = SSH_PROFILE,
-            name = "SSH · $host",
+            name = if (launch == null) "SSH · $host" else "SSH · $host · ${launch.label}",
             executable = "ssh",
             arguments = (arguments(true) + command).joinToString("\n"),
         )
+    }
+
+    fun agentCommand(adapter: String): List<String> {
+        val launch = RemoteAgent.CUSTOM.command(this, adapter)
+        return listOf("ssh", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2") +
+            arguments(false) + launch.preview
     }
 
     fun transferCommand(): List<String> = listOf("ssh") + arguments(false) + "python3 -c ${helper.quoted()}"

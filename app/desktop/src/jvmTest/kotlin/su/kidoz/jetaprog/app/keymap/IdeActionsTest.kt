@@ -40,6 +40,11 @@ class IdeActionsTest {
     fun runMenuChordsTriggerTheirMenuActions() {
         classicResolvers().forEach { (platform, actions) ->
             assertEquals(RunActions.RUN, actions.tap(Key.F10, isShiftPressed = true), platform)
+            assertEquals(
+                RunActions.REMOTE,
+                actions.tap(Key.F10, isCtrlPressed = true, isAltPressed = true, isShiftPressed = true),
+                platform,
+            )
             assertEquals(RunActions.DEBUG, actions.tap(Key.F9, isShiftPressed = true), platform)
             assertEquals(RunActions.STOP, actions.tap(Key.F2, isCtrlPressed = true), platform)
             assertEquals(RunActions.STOP, actions.tap(Key.F2, isMetaPressed = true), platform)

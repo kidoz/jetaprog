@@ -91,6 +91,7 @@ public fun CommandPaletteHost(
                             FileActions.SAVE,
                             FileActions.SAVE_AS,
                             RunActions.RUN,
+                            RunActions.REMOTE,
                             RunActions.DEBUG,
                             RunActions.STOP,
                         )

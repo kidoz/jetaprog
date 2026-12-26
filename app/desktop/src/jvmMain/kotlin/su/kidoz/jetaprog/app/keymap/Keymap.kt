@@ -250,6 +250,9 @@ public object RunActions {
     /** Runs the selected run configuration. */
     public const val RUN: String = "run.run"
 
+    /** Opens the remote task picker without executing a command. */
+    public const val REMOTE: String = "run.remote"
+
     /** Debugs the selected run configuration. */
     public const val DEBUG: String = "run.debug"
 
@@ -397,6 +400,7 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         ProjectTreeActions.PASTE to "Paste Files in Project Tree",
         EditorActions.RUN_SQL to "Run SQL Statement",
         RunActions.RUN to "Run",
+        RunActions.REMOTE to "Run over SSH",
         RunActions.DEBUG to "Start debugging",
         RunActions.STOP to "Stop",
         RunActions.TOGGLE_BREAKPOINT to "Toggle Line Breakpoint",
@@ -479,6 +483,7 @@ public object DefaultKeymap {
             // Run menu, as its items advertise them
             EditorActions.RUN_SQL to KeyboardShortcut(Key.Enter, ctrl = true),
             RunActions.RUN to KeyboardShortcut(Key.F10, shift = true),
+            RunActions.REMOTE to KeyboardShortcut(Key.F10, ctrl = true, alt = true, shift = true),
             RunActions.DEBUG to KeyboardShortcut(Key.F9, shift = true),
             RunActions.STOP to KeyboardShortcut(Key.F2, ctrl = true),
             RunActions.TOGGLE_BREAKPOINT to KeyboardShortcut(Key.F8, ctrl = true),
@@ -611,6 +616,7 @@ public class IdeActions(
                 FileActions.REMOTE,
                 FileActions.SETTINGS,
                 RunActions.RUN,
+                RunActions.REMOTE,
                 RunActions.DEBUG,
                 RunActions.STOP,
                 VcsActions.COMMIT,

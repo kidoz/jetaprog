@@ -135,6 +135,8 @@ import su.kidoz.jetaprog.app.refactoring.RenamePlan
 import su.kidoz.jetaprog.app.refactoring.RenamePreparation
 import su.kidoz.jetaprog.app.refactoring.UNSUPPORTED_RENAME_MESSAGE
 import su.kidoz.jetaprog.app.refactoring.prepareCSharpRename
+import su.kidoz.jetaprog.app.remote.RemoteChat
+import su.kidoz.jetaprog.app.remote.SshEndpoint
 import su.kidoz.jetaprog.app.tooling.NativeBuildDiagnosticsPublisher
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.app.ui.agent.isCheckInput
@@ -426,7 +428,7 @@ public class ProjectSession(
             buildSystems.meson.executable.ifBlank { "meson" },
         )
     }
-    private val executionOrchestrator =
+    internal val executionOrchestrator =
         ExecutionOrchestrator(
             processExecutor = processes,
             scope = sessionScope,
@@ -1393,6 +1395,21 @@ public class ProjectSession(
 
     /** The agent a new chat launches on the main checkout; new worktrees start with this choice. */
     private val agentChoice: AgentChoice = AgentChoice()
+    private var sshChat: RemoteChat? = null
+
+    /** Shared across the docked, split and full-width Agent panels. Opening one never starts SSH. */
+    internal fun remoteChat(target: SshEndpoint): RemoteChat {
+        sshChat?.let {
+            check(it.target == target)
+            return it
+        }
+        return RemoteChat(
+            target,
+            sessionScope,
+            projectUserData(projectPath).resolve("ssh-agent.json"),
+            trust = { workspaceTrust.allow(reconsider = true) },
+        ).also { sshChat = it }
+    }
 
     /** Creates each linked worktree, and looks after it once its session ends. */
     internal val worktreeLauncher: GitAgentWorktreeLauncher = GitAgentWorktreeLauncher(processes, fileSystem)
@@ -2723,6 +2740,7 @@ public class ProjectSession(
         }
         github.shutdown()
         automation.shutdown()
+        sshChat?.shutdown()
         agentSessionHost.shutdown()
         maven.cancel()
         gradle.tools.dispose()

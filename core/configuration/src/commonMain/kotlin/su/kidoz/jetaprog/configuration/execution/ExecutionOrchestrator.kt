@@ -357,6 +357,33 @@ public class ExecutionOrchestrator(
             },
         )
 
+    /**
+     * Prepare the main process for a different host without probing local tools or starting tasks.
+     * Returns null for launches requiring local services. Callers must map paths, handle environment
+     * requirements and check before-launch tasks separately. Gradle uses the POSIX project wrapper.
+     */
+    public fun portableProcess(
+        settings: ConfigurationSettings,
+        workspacePath: String,
+    ): ProcessConfig? =
+        when (settings) {
+            is ConfigurationSettings.Gradle -> buildGradleConfig(settings, workspacePath, "./gradlew")
+
+            is ConfigurationSettings.Python,
+            is ConfigurationSettings.Uv,
+            is ConfigurationSettings.CargoBuild,
+            is ConfigurationSettings.CargoRun,
+            is ConfigurationSettings.CargoTest,
+            is ConfigurationSettings.CargoClippy,
+            is ConfigurationSettings.Go,
+            is ConfigurationSettings.Node,
+            is ConfigurationSettings.Application,
+            is ConfigurationSettings.ShellScript,
+            -> buildProcessConfig(settings, workspacePath)
+
+            else -> null
+        }
+
     private fun buildProcessConfig(
         settings: ConfigurationSettings,
         workspacePath: String,
@@ -427,11 +454,12 @@ public class ExecutionOrchestrator(
     private fun buildGradleConfig(
         settings: ConfigurationSettings.Gradle,
         workspacePath: String,
+        executable: String? = null,
     ): ProcessConfig {
         val workingDirectory = settings.workingDirectory ?: workspacePath
         val command =
             buildList {
-                add(gradleCommand(workingDirectory))
+                add(executable ?: gradleCommand(workingDirectory))
                 add(settings.taskPath)
                 addAll(settings.arguments)
                 settings.jvmArguments.forEach { add("-D$it") }

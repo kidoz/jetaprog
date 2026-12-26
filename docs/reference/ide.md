@@ -747,7 +747,11 @@ are willing to run.
 ### Workspace persistence
 - [Remote Workspaces](../how-to/remote-workspaces.md) keeps local working copies
   of remote text files. Select **SSH · Local copy** to compare saved files,
-  transfer changes or start a terminal in the remote directory.
+  transfer changes or start a terminal in the remote directory. Use
+  [Run over SSH](../how-to/remote-workspaces.md#run-on-the-host) to start a
+  build, a supported run configuration or an interactive agent CLI on the host.
+  [SSH agent](../how-to/remote-workspaces.md#chat-with-an-agent-over-ssh) opens
+  an ACP conversation in the Agent panel and can resume it after a disconnect.
 - [Jump to Workspace](../how-to/jump-to-workspace.md) remembers pinned destinations
   and the last 40 distinct jumps for each project
 - [Workspace layouts](../how-to/workspace-layouts.md) save nested Agent, Terminal,

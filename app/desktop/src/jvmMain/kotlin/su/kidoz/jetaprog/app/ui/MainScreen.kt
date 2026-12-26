@@ -122,7 +122,11 @@ import su.kidoz.jetaprog.app.python.PythonIntent
 import su.kidoz.jetaprog.app.python.PythonToolsDialog
 import su.kidoz.jetaprog.app.python.PythonWorkbenchPanel
 import su.kidoz.jetaprog.app.python.pytestTargets
+import su.kidoz.jetaprog.app.remote.AgentLocation
+import su.kidoz.jetaprog.app.remote.RemoteRunDialog
 import su.kidoz.jetaprog.app.remote.RemoteWorkspaceDialog
+import su.kidoz.jetaprog.app.remote.SshEndpoint
+import su.kidoz.jetaprog.app.remote.remoteCommand
 import su.kidoz.jetaprog.app.replace
 import su.kidoz.jetaprog.app.ui.agent.AgentActivityCenter
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutLoading
@@ -304,6 +308,7 @@ import su.kidoz.jetaprog.editor.state.WorkspaceDiagnostic
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.EditorSettings
 import su.kidoz.jetaprog.settings.model.JavaLevelOverride
+import su.kidoz.jetaprog.settings.model.TerminalProfile
 import su.kidoz.jetaprog.vcs.GitChangeType
 import java.awt.Desktop
 import java.awt.Toolkit
@@ -1020,11 +1025,12 @@ private fun MainScreenContent(
         }
     var creatingWorktree by remember(session) { mutableStateOf(false) }
     var remoteDialog by remember(session) { mutableStateOf(false) }
-    var remoteProject by remember(session) { mutableStateOf(false) }
+    var remoteProject by remember(session) { mutableStateOf<SshEndpoint?>(null) }
+    var runRemote by remember(session) { mutableStateOf(false) }
     LaunchedEffect(session) {
         if (File(session.projectPath).name.startsWith("SSH-")) {
             val copies = app.remoteCopies
-            remoteProject = copies.saved().any { copies.directory(it).path == session.projectPath }
+            remoteProject = copies.saved().find { copies.directory(it).path == session.projectPath }
         }
     }
     var pullPath by remember(session) { mutableStateOf<String?>(null) }
@@ -1599,6 +1605,10 @@ private fun MainScreenContent(
                 runActiveConfiguration()
             }
 
+            RunActions.REMOTE -> {
+                if (remoteProject != null) runRemote = true else remoteDialog = true
+            }
+
             RunActions.DEBUG -> {
                 debugActiveConfiguration()
             }
@@ -1850,6 +1860,7 @@ private fun MainScreenContent(
                 onAgentUsage = { showingUsage = true },
                 onAutomation = { automationRuns = false },
                 onRemote = { remoteDialog = true },
+                onRunRemote = if (remoteProject != null) ({ runRemote = true }) else null,
                 onPullRequest = { pullPath = activeAgentPath },
                 onFindAgentSession = { findingSession = true },
                 onRevealUnseenAgentSession = agentAttention::revealFirstUnseen,
@@ -2246,16 +2257,18 @@ private fun MainScreenContent(
                                         AgentCheckoutLoading(panelModifier)
                                     } else {
                                         key(agentViewModel) {
-                                            AgentToolWindow(
-                                                viewModel = agentViewModel,
-                                                modifier = panelModifier,
-                                                checkoutLabel = checkoutLabel,
-                                                onSwitchCheckout = onSwitchCheckout,
-                                                layoutDocked = mainDocked,
-                                                mirrorLayout = mirrorLayout,
-                                                workspaceSwitcher = workspaceSwitcher,
-                                                workspaceSwitcherActions = workspaceSwitcherActions,
-                                            )
+                                            AgentLocation(session, remoteProject, panelModifier) { agentModifier ->
+                                                AgentToolWindow(
+                                                    viewModel = agentViewModel,
+                                                    modifier = agentModifier,
+                                                    checkoutLabel = checkoutLabel,
+                                                    onSwitchCheckout = onSwitchCheckout,
+                                                    layoutDocked = mainDocked,
+                                                    mirrorLayout = mirrorLayout,
+                                                    workspaceSwitcher = workspaceSwitcher,
+                                                    workspaceSwitcherActions = workspaceSwitcherActions,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -2392,24 +2405,27 @@ private fun MainScreenContent(
                             when (tool) {
                                 SplitTool.AGENT -> {
                                     key(agentViewModel) {
-                                        AgentToolWindow(
-                                            viewModel = agentViewModel,
-                                            modifier = Modifier.fillMaxSize(),
-                                            checkoutLabel = checkoutLabel,
-                                            onSwitchCheckout = onSwitchCheckout,
-                                            layoutDocked = true,
-                                            mirrorLayout = { intent ->
-                                                mirrorLayout?.invoke(intent)
-                                                if (intent == AgentIntent.ExpandToPerspective) {
-                                                    changeSplit(
-                                                        split.withPanes(split.panes?.replace(SplitTool.AGENT, null)),
-                                                    )
-                                                    changeActivity(ActivityBarItem.AGENT)
-                                                }
-                                            },
-                                            workspaceSwitcher = workspaceSwitcher,
-                                            workspaceSwitcherActions = workspaceSwitcherActions,
-                                        )
+                                        AgentLocation(session, remoteProject, Modifier.fillMaxSize()) { agentModifier ->
+                                            AgentToolWindow(
+                                                viewModel = agentViewModel,
+                                                modifier = agentModifier,
+                                                checkoutLabel = checkoutLabel,
+                                                onSwitchCheckout = onSwitchCheckout,
+                                                layoutDocked = true,
+                                                mirrorLayout = { intent ->
+                                                    mirrorLayout?.invoke(intent)
+                                                    if (intent == AgentIntent.ExpandToPerspective) {
+                                                        changeSplit(
+                                                            split
+                                                                .withPanes(split.panes?.replace(SplitTool.AGENT, null)),
+                                                        )
+                                                        changeActivity(ActivityBarItem.AGENT)
+                                                    }
+                                                },
+                                                workspaceSwitcher = workspaceSwitcher,
+                                                workspaceSwitcherActions = workspaceSwitcherActions,
+                                            )
+                                        }
                                     }
                                 }
 
@@ -2446,16 +2462,18 @@ private fun MainScreenContent(
                                 AgentCheckoutLoading(Modifier.fillMaxSize())
                             } else {
                                 key(agentViewModel) {
-                                    AgentPerspective(
-                                        viewModel = agentViewModel,
-                                        modifier = Modifier.fillMaxSize(),
-                                        checkoutLabel = checkoutLabel,
-                                        onSwitchCheckout = onSwitchCheckout,
-                                        layoutDocked = mainDocked,
-                                        mirrorLayout = mirrorLayout,
-                                        workspaceSwitcher = workspaceSwitcher,
-                                        workspaceSwitcherActions = workspaceSwitcherActions,
-                                    )
+                                    AgentLocation(session, remoteProject, Modifier.fillMaxSize()) { agentModifier ->
+                                        AgentPerspective(
+                                            viewModel = agentViewModel,
+                                            modifier = agentModifier,
+                                            checkoutLabel = checkoutLabel,
+                                            onSwitchCheckout = onSwitchCheckout,
+                                            layoutDocked = mainDocked,
+                                            mirrorLayout = mirrorLayout,
+                                            workspaceSwitcher = workspaceSwitcher,
+                                            workspaceSwitcherActions = workspaceSwitcherActions,
+                                        )
+                                    }
                                 }
                             }
                         } else if (previewOpen) {
@@ -3308,7 +3326,7 @@ private fun MainScreenContent(
             Row(Modifier.fillMaxWidth()) {
                 Box(Modifier.weight(1f)) {
                     WorkspaceStatusBar(
-                        onRemote = if (remoteProject) ({ remoteDialog = true }) else null,
+                        onRemote = if (remoteProject != null) ({ remoteDialog = true }) else null,
                         editor = editor,
                         javaLabel = javaScope?.effective(editorSettings.languages.javaLevels)?.javaLabel,
                         pythonLabel = if (pythonPath != null) python?.environment?.label ?: "Python" else null,
@@ -3501,6 +3519,17 @@ private fun MainScreenContent(
                     .find { it.name == template.layout }
             if (layout != null) restoreLayout(layout) else onSelectedActivityItemChange(ActivityBarItem.AGENT)
         }
+        val launchSsh: (TerminalProfile) -> Unit = { profile ->
+            remoteDialog = false
+            runRemote = false
+            coroutineScope.launch {
+                if (session.workspaceTrust.allow(reconsider = true) && app.session.value === session) {
+                    session.terminalViewModel
+                        .dispatch(TerminalIntent.CreateTerminal(name = profile.name, profile = profile))
+                    openTerminalTab()
+                }
+            }
+        }
         if (remoteDialog) {
             RemoteWorkspaceDialog(
                 window,
@@ -3509,18 +3538,30 @@ private fun MainScreenContent(
                     if (path != session.projectPath) coroutineScope.launch { window.requestOpen(path) }
                 },
                 onDismiss = { remoteDialog = false },
-                onTerminal = { target ->
-                    remoteDialog = false
-                    coroutineScope.launch {
-                        if (session.workspaceTrust.allow(reconsider = true) && app.session.value === session) {
-                            val profile = target.terminal()
-                            session.terminalViewModel
-                                .dispatch(TerminalIntent.CreateTerminal(name = profile.name, profile = profile))
-                            openTerminalTab()
+                onTerminal = { target -> launchSsh(target.terminal()) },
+                onRunRemote =
+                    remoteProject?.let {
+                        {
+                            remoteDialog = false
+                            runRemote = true
                         }
-                    }
-                },
+                    },
             )
+        }
+        if (runRemote) {
+            remoteProject?.let { target ->
+                RemoteRunDialog(
+                    target,
+                    configurationState,
+                    prepare = { session.executionOrchestrator.remoteCommand(it, session.projectPath, target) },
+                    onRun = { launchSsh(target.terminal(it)) },
+                    onCompare = {
+                        runRemote = false
+                        remoteDialog = true
+                    },
+                    onDismiss = { runRemote = false },
+                )
+            }
         }
         pullPath?.let { path ->
             val host = session.agentSessionHost
@@ -4159,6 +4200,7 @@ private fun IntelliJMenuBar(
     onAgentUsage: () -> Unit,
     onAutomation: () -> Unit,
     onRemote: () -> Unit,
+    onRunRemote: (() -> Unit)?,
     onPullRequest: () -> Unit,
     onFindAgentSession: () -> Unit,
     onRevealUnseenAgentSession: () -> Unit,
@@ -4441,6 +4483,7 @@ private fun IntelliJMenuBar(
             entries =
                 listOf(
                     MenuEntry("Run", keymapShortcut(RunActions.RUN), onClick = onRun),
+                    onRunRemote?.let { MenuEntry("Run over SSH…", keymapShortcut(RunActions.REMOTE), onClick = it) },
                     MenuEntry("Start debugging", keymapShortcut(RunActions.DEBUG), onClick = onDebug),
                     MenuEntry("Stop", keymapShortcut(RunActions.STOP), onClick = onStop),
                     MenuEntry(

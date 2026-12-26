@@ -161,6 +161,7 @@ internal fun RemoteWorkspaceDialog(
     onOpen: (String) -> Unit,
     onDismiss: () -> Unit,
     onTerminal: ((SshEndpoint) -> Unit)? = null,
+    onRunRemote: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val current =
@@ -193,7 +194,7 @@ internal fun RemoteWorkspaceDialog(
     LaunchedEffect(model) { model.load(current) }
     val state by model.state.collectAsState()
     val matched = state.target in state.saved && current != null && copies.directory(state.target).path == current
-    RemotePanel(state, model::dispatch, onDismiss, onTerminal?.takeIf { matched })
+    RemotePanel(state, model::dispatch, onDismiss, onTerminal?.takeIf { matched }, onRunRemote?.takeIf { matched })
 }
 
 private fun RemotePlan.summary(): String {
@@ -213,6 +214,7 @@ internal fun RemotePanel(
     dispatch: (RemoteIntent) -> Unit,
     onDismiss: () -> Unit,
     onTerminal: ((SshEndpoint) -> Unit)? = null,
+    onRunRemote: (() -> Unit)? = null,
 ) {
     val colors = LocalIntelliJColors.current
     val space = Arrangement.spacedBy(Spacing.sm.dp)
@@ -293,6 +295,7 @@ internal fun RemotePanel(
                         style = if (plan == null) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY,
                     )
                     if (onTerminal != null) IntelliJButton("Open SSH terminal", { onTerminal(target) }, enabled = idle)
+                    if (onRunRemote != null) IntelliJButton("Run over SSH…", onRunRemote, enabled = idle)
                 }
                 state.busy?.let { Text(it, color = colors.textSecondary) }
                 state.notice?.let { Text(it, color = colors.success) }
