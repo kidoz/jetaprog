@@ -16,6 +16,21 @@ import kotlin.test.assertIs
 
 class JavaConfigurationDiscoveryTest {
     @Test
+    fun duplicateScriptNamesMatchGradleDefaults() =
+        runTest {
+            val files =
+                mapOf(
+                    "/workspace/settings.gradle" to "rootProject.name = 'active'",
+                    "/workspace/settings.gradle.kts" to "rootProject.name = \"inactive\"",
+                    "/workspace/build.gradle" to "plugins { id 'java' }",
+                    "/workspace/build.gradle.kts" to "plugins { application }",
+                )
+            val project = ProjectDetector(MapFileSystem(files)).detectPrimaryProject("/workspace")
+            assertEquals("active", project?.projectName)
+            assertEquals("/workspace/build.gradle", project?.detectionFile)
+        }
+
+    @Test
     fun `Gradle Java application discovers run debug and test configurations`() =
         runTest {
             val fileSystem =

@@ -44,6 +44,25 @@ class JvmGradleWrapperGeneratorTest {
             awaitDaemonExit(pid)
         }
 
+    @Test
+    fun mixedDslImportModelsOnlyOpenBuildScripts() =
+        runBlocking {
+            projectDir.resolve("settings.gradle").writeText("rootProject.name = 'mixed'\ninclude 'lib'")
+            val script = projectDir.resolve("lib/build.gradle.kts")
+            script.parentFile.mkdirs()
+            script.writeText("plugins { java }\ntasks.register(\"probe\")")
+            val other = projectDir.resolve("unused.gradle.kts").apply { writeText("error(\"unused\")") }
+            JvmGradleWrapperGenerator().generate(projectDir.path, GradleWrapperSpec("9.7.0")).getOrThrow()
+            val importer = GradleProjectImporter { listOf(script.path, other.path) }
+            val model = importer.import(projectDir.path).getOrThrow()
+            assertEquals("mixed", model.rootName)
+            assertTrue(model.tasks.any { it.path == ":lib:probe" && it.description == null })
+            assertEquals(setOf(script.path), model.scripts.keys)
+            val inputs = model.scripts.getValue(script.path)
+            assertTrue(inputs.classpath.isNotEmpty())
+            assertContains(inputs.implicitImports, "org.gradle.api.Project")
+        }
+
     private suspend fun awaitDaemonExit(pid: File) {
         val daemon = ProcessHandle.of(pid.readText().trim().toLong()).orElse(null) ?: return
         withTimeout(10_000) {

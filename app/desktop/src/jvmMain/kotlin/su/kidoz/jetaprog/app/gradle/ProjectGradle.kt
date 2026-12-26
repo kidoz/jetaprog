@@ -15,6 +15,7 @@ import su.kidoz.jetaprog.app.viewmodel.GradleViewModel
 import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionEvent
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionService
+import su.kidoz.jetaprog.build.gradle.importer.GradleImportModel
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
 import su.kidoz.jetaprog.build.gradle.state.GradleState
 import su.kidoz.jetaprog.common.Disposable
@@ -49,6 +50,27 @@ internal class ProjectGradle(
             busy = { state.value.isRunning || syncState.value == GradleSyncState.Syncing },
             idleDelay = 5.minutes,
         )
+
+    fun imported(model: GradleImportModel) {
+        state.update { current ->
+            val project = current.project ?: return@update current
+            val tasks = model.tasks.ifEmpty { project.tasks }
+            val subprojects =
+                tasks
+                    .mapNotNull { task ->
+                        task.path
+                            .removePrefix(":")
+                            .substringBeforeLast(':', "")
+                            .takeIf { it.isNotEmpty() }
+                            ?.replace(':', '/')
+                    }.distinct()
+                    .sorted()
+            current.copy(
+                project = project.copy(name = model.rootName, tasks = tasks, subprojects = subprojects),
+                tasksDiscovered = current.tasksDiscovered || model.tasks.isNotEmpty(),
+            )
+        }
+    }
 
     fun showPanel() {
         if (state.value.project == null) return

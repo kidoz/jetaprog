@@ -53,6 +53,8 @@ class FileIconUiTest {
                 "query.sr.sql" to "SR",
                 "query.sql" to "SQL",
                 "build.gradle.kts" to "Gr",
+                "settings.gradle" to "Gr",
+                "example.groovy" to "Gy",
                 "pod.yaml" to "Y",
                 "main.tf" to "TF",
                 "dev.auto.tfvars" to "TF",

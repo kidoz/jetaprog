@@ -1668,8 +1668,8 @@ public class ConfigurationViewModel internal constructor(
     private fun isJavaProject(root: File): Boolean {
         if (File(root, "src/main/java").exists()) return true
         val buildFile =
-            File(root, "build.gradle.kts").takeIf(File::exists)
-                ?: File(root, "build.gradle").takeIf(File::exists)
+            File(root, "build.gradle").takeIf(File::exists)
+                ?: File(root, "build.gradle.kts").takeIf(File::exists)
                 ?: File(root, "pom.xml").takeIf(File::exists)
                 ?: return false
         return runCatching {
@@ -1701,8 +1701,8 @@ public class ConfigurationViewModel internal constructor(
         val buildFile =
             when (buildTool) {
                 JavaBuildTool.GRADLE -> {
-                    File(root, "build.gradle.kts").takeIf(File::exists)
-                        ?: File(root, "build.gradle").takeIf(File::exists)
+                    File(root, "build.gradle").takeIf(File::exists)
+                        ?: File(root, "build.gradle.kts").takeIf(File::exists)
                 }
 
                 JavaBuildTool.MAVEN -> {

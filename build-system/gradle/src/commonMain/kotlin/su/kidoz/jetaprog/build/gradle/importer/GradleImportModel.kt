@@ -1,5 +1,15 @@
 package su.kidoz.jetaprog.build.gradle.importer
 
+import su.kidoz.jetaprog.build.gradle.GradleTask
+
+/** Analysis inputs for a single Kotlin DSL script, separate from application dependencies. */
+public data class GradleScriptModel(
+    /** Gradle API, plugins and generated accessors visible to this script. */
+    val classpath: List<String>,
+    /** Imports contributed by the target Gradle distribution. */
+    val implicitImports: List<String>,
+)
+
 /**
  * A single module derived from the Gradle build model.
  *
@@ -55,6 +65,12 @@ public data class GradleImportModel(
     val jdkName: String? = null,
     /** The language level reported by Gradle, if available. */
     val languageLevel: String? = null,
+    /** Task metadata from Gradle, including tasks without descriptions. */
+    val tasks: List<GradleTask> = emptyList(),
+    /** Open Kotlin DSL scripts keyed by absolute file path. */
+    val scripts: Map<String, GradleScriptModel> = emptyMap(),
+    /** Existing project build files selected by Gradle. */
+    val buildFiles: List<String> = emptyList(),
 )
 
 /** Java compilation inputs reported during the existing trusted Gradle import. */

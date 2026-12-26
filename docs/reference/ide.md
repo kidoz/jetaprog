@@ -91,6 +91,25 @@ trigger dependencies, groups, hit counts, temporary breakpoints and logpoints.
 - Run-configuration system (JetBrains-style)
 - Integrated terminal and build-output panels
 
+### Gradle scripts
+
+Use Groovy (`*.gradle`) and Kotlin (`*.gradle.kts`) in the same project.
+The editor highlights both and suggests names for build, settings and init
+scripts without running Gradle. For instance, type `incl` in settings or
+`impl` inside a project's `dependencies` block.
+
+In a project build script, type `libs.` to browse the default
+`gradle/libs.versions.toml` catalog. Use **Go to Declaration** on an alias
+such as `libs.my.tool` to open its `my-tool` entry. This also works for
+`libs.plugins`, `libs.bundles` and `libs.versions`.
+
+For additional Kotlin DSL suggestions, open the relevant build or root
+settings scripts, then choose **Build → Reload Gradle Project**. If you
+trust the build, approve the Gradle request. Sync loads the script classpath
+and implicit imports from compatible wrappers. Reload after editing build
+logic to refresh them. Offline suggestions remain available if sync fails
+or you decline. Dynamic plugin extensions may require manual entry.
+
 ### Run configurations and Tomcat
 
 Open **Edit run configurations** from the toolbar. Use **+** to add a configuration.

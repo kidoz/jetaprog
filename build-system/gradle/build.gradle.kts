@@ -16,6 +16,11 @@ kotlin {
         jvmMain {
             dependencies {
                 implementation(libs.gradle.tooling.api)
+                // This small model API ships with Gradle separately from the Tooling API client.
+                val distribution = requireNotNull(gradle.gradleHomeDir)
+                implementation(
+                    files(distribution.resolve("lib/gradle-kotlin-dsl-tooling-models-${gradle.gradleVersion}.jar")),
+                )
                 implementation(libs.kotlin.logging)
             }
         }

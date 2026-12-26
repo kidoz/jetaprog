@@ -202,9 +202,10 @@ public class JvmGradleTaskRunner(
         val groupPattern = Regex("""^(.+?) tasks$""")
         // The separator dash must be surrounded by whitespace so section underlines
         // ("--------") and prose ("Type-safe project accessors...") never parse as tasks.
-        val taskPattern = Regex("""^($GRADLE_TASK_PATH_PATTERN)\s+-\s+(.+)$""")
+        val taskPattern = Regex("""^($GRADLE_TASK_PATH_PATTERN)(?:\s+-\s+(.+))?$""")
 
         for (line in output.lines()) {
+            if (line.isBlank()) currentGroup = null
             groupPattern.matchEntire(line)?.let { match ->
                 currentGroup = match.groupValues[1].trim()
                 return@let
@@ -212,7 +213,8 @@ public class JvmGradleTaskRunner(
 
             taskPattern.matchEntire(line)?.let { match ->
                 val taskPath = match.groupValues[1]
-                val description = match.groupValues[2].trim()
+                val description = match.groups[2]?.value?.trim()
+                if (!GradleTaskPath.isValid(taskPath) || (description == null && currentGroup == null)) return@let
                 val taskName = taskPath.substringAfterLast(":")
 
                 tasks.add(
@@ -233,18 +235,18 @@ public class JvmGradleTaskRunner(
         tasks
             .mapNotNull { task ->
                 task.path
-                    .takeIf { it.startsWith(":") && it.count { character -> character == ':' } > 1 }
+                    .removePrefix(":")
+                    .takeIf { ':' in it }
                     ?.substringBeforeLast(":")
-                    ?.removePrefix(":")
                     ?.replace(':', '/')
             }.distinct()
             .sorted()
 
     private fun parseProjectName(projectPath: String): String {
         val settingsFile =
-            File(projectPath, "settings.gradle.kts")
+            File(projectPath, "settings.gradle")
                 .takeIf { it.exists() }
-                ?: File(projectPath, "settings.gradle")
+                ?: File(projectPath, "settings.gradle.kts")
                     .takeIf { it.exists() }
 
         if (settingsFile != null) {

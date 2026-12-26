@@ -60,8 +60,9 @@ internal fun fileBadgeFor(
 ): Pair<Color, String> {
     val name = fileName.substringAfterLast('/').substringAfterLast('\\').lowercase()
     if (name.endsWith(".sln") || name.endsWith(".slnx")) return palette.fileIconGradle to "SL"
-    if (name.endsWith(".gradle.kts")) return palette.fileIconGradle to "Gr"
+    if (name.endsWith(".gradle.kts") || name.endsWith(".gradle")) return palette.fileIconGradle to "Gr"
     return when (LanguageDefinitionRegistry.detect(name)) {
+        LanguageId.GROOVY -> palette.info to "Gy"
         LanguageId.KOTLIN -> palette.iconKotlin to "K"
         LanguageId.JAVA -> palette.iconJava to "J"
         LanguageId.JAVASCRIPT -> palette.fileIconJavascript to "JS"
@@ -122,7 +123,6 @@ private fun otherFileBadge(
 
         else -> {
             when (name.substringAfterLast('.', "")) {
-                "gradle" -> palette.fileIconGradle to "Gr"
                 "properties" -> palette.fileIconData to "P"
                 "sh", "zsh", "bash" -> palette.success to "$"
                 "txt" -> palette.textSecondary to "T"

@@ -12,6 +12,12 @@ internal object BuiltinLanguageDefinitions {
     val all: List<LanguageDefinition> =
         listOf(
             LanguageDefinition(
+                id = LanguageId.GROOVY,
+                extensions = listOf("groovy", "gradle"),
+                aliases = listOf("Groovy"),
+                lexerId = "groovy",
+            ),
+            LanguageDefinition(
                 id = LanguageId.KOTLIN,
                 extensions = listOf("kt", "kts"),
                 aliases = listOf("Kotlin"),

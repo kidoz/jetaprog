@@ -10,6 +10,7 @@ import su.kidoz.jetaprog.editor.syntax.dockerfile.DockerfileLexer
 import su.kidoz.jetaprog.editor.syntax.gitignore.GitignoreLexer
 import su.kidoz.jetaprog.editor.syntax.go.GoLexer
 import su.kidoz.jetaprog.editor.syntax.gomod.GoModLexer
+import su.kidoz.jetaprog.editor.syntax.groovy.GroovyLexer
 import su.kidoz.jetaprog.editor.syntax.java.JavaLexer
 import su.kidoz.jetaprog.editor.syntax.javascript.JavaScriptLexer
 import su.kidoz.jetaprog.editor.syntax.javascript.TypeScriptLexer
@@ -47,6 +48,7 @@ public object BuiltinLexers {
         LexerRegistry.register(GoModLexer(GoModLexer.WORK_LANGUAGE_ID))
         LexerRegistry.register(GoModLexer(GoModLexer.SUM_LANGUAGE_ID))
         LexerRegistry.register(JavaLexer())
+        LexerRegistry.register(GroovyLexer())
         LexerRegistry.register(JavaScriptLexer())
         LexerRegistry.register(TypeScriptLexer())
         LexerRegistry.register(JsonLexer())

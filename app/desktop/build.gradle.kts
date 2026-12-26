@@ -86,6 +86,7 @@ kotlin {
                 implementation(libs.markdown.renderer)
                 implementation(libs.markdown.renderer.m3)
                 implementation(libs.jsvg)
+                implementation(libs.tomlj)
 
                 implementation(libs.coroutines.core)
                 implementation(libs.coroutines.swing)

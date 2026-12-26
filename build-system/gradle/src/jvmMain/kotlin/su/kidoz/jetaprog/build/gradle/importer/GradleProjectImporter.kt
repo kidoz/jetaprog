@@ -14,6 +14,8 @@ import org.gradle.tooling.model.idea.IdeaProject
 import org.gradle.tooling.model.idea.IdeaSingleEntryLibraryDependency
 import org.gradle.tooling.model.idea.IdeaSourceDirectory
 import su.kidoz.jetaprog.build.gradle.GradleDaemonJavaHome
+import su.kidoz.jetaprog.build.gradle.GradleTask
+import su.kidoz.jetaprog.build.gradle.GradleTaskPath
 import su.kidoz.jetaprog.build.gradle.withGradleConnection
 import java.io.File
 import kotlin.io.path.createTempDirectory
@@ -29,7 +31,9 @@ private val logger = KotlinLogging.logger {}
  * and inter-module dependencies — the editor-neutral source of truth that
  * replaces hand-maintained `.jetaprog` metadata.
  */
-public class GradleProjectImporter : GradleModelImporter {
+public class GradleProjectImporter(
+    private val openScripts: () -> List<String> = { emptyList() },
+) : GradleModelImporter {
     private val cancellationLock = Any()
 
     @Volatile
@@ -62,7 +66,10 @@ public class GradleProjectImporter : GradleModelImporter {
                             request.withArguments("--init-script", script.path, "-PjetaprogJavaLevels=${output.path}")
                         }
                         val ideaProject = request.get()
-                        Result.success(mapModel(ideaProject, rootDir, readCompilations(output)))
+                        val model = mapModel(ideaProject, rootDir, readCompilations(output))
+                        val scripts =
+                            connection.scriptModels(rootDir, model.buildFiles, openScripts(), cancellation.token())
+                        Result.success(model.copy(scripts = scripts))
                     } finally {
                         temp.deleteRecursively()
                     }
@@ -107,6 +114,21 @@ public class GradleProjectImporter : GradleModelImporter {
             modules = modules,
             jdkName = ideaProject.jdkName,
             languageLevel = ideaProject.languageLevel?.level,
+            buildFiles =
+                ideaProject.modules
+                    .mapNotNull {
+                        it.gradleProject.buildScript.sourceFile
+                            ?.takeIf(File::isFile)
+                            ?.absolutePath
+                    }.distinct(),
+            tasks =
+                ideaProject.modules
+                    .flatMap { module ->
+                        module.gradleProject.tasks.filter { GradleTaskPath.isValid(it.path) }.map {
+                            GradleTask(it.path, it.name, it.group, it.description)
+                        }
+                    }.distinctBy { it.path }
+                    .sortedBy { it.path },
         )
     }
 

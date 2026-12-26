@@ -4,6 +4,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import su.kidoz.jetaprog.app.ui.editor.toSpanStyle
+import su.kidoz.jetaprog.editor.language.LanguageDefinitionRegistry
 import su.kidoz.jetaprog.editor.syntax.BuiltinLexers
 import su.kidoz.jetaprog.editor.syntax.LexerRegistry
 import su.kidoz.jetaprog.editor.syntax.highlighting.SyntaxTheme
@@ -73,7 +74,10 @@ internal fun highlightDiffLine(
     theme: SyntaxTheme,
 ): AnnotatedString {
     if (text.isEmpty()) return AnnotatedString(text)
-    val languageId = EXTENSION_LANGUAGE_IDS[extension.lowercase()] ?: return AnnotatedString(text)
+    val languageId =
+        EXTENSION_LANGUAGE_IDS[extension.lowercase()]
+            ?: LanguageDefinitionRegistry.detectByExtension(extension)?.let(LanguageDefinitionRegistry::lexerIdFor)
+            ?: return AnnotatedString(text)
     val lexer = LexerRegistry.get(languageId) ?: return AnnotatedString(text)
 
     return buildAnnotatedString {

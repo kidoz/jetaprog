@@ -56,6 +56,7 @@ public class GradleViewModel internal constructor(
 
     private var buildJob: Job? = null
     private var buildStartTime: Long = 0
+    private var diagnostics = GradleDiagnosticsParser.Stream()
 
     public fun dispatch(intent: GradleIntent) {
         viewModelScope.launch {
@@ -133,6 +134,7 @@ public class GradleViewModel internal constructor(
             )
         }
 
+        diagnostics = GradleDiagnosticsParser.Stream()
         buildStartTime = System.currentTimeMillis()
 
         // Add starting message
@@ -179,7 +181,7 @@ public class GradleViewModel internal constructor(
             is GradleOutput.Stdout -> {
                 appendOutput(output.line, OutputType.STDOUT)
                 // Check for diagnostics
-                GradleDiagnosticsParser.parseLine(output.line)?.let { diagnostic ->
+                diagnostics.accept(output.line)?.let { diagnostic ->
                     addDiagnostic(diagnostic)
                 }
             }
@@ -187,7 +189,7 @@ public class GradleViewModel internal constructor(
             is GradleOutput.Stderr -> {
                 appendOutput(output.line, OutputType.STDERR)
                 // Check for diagnostics in stderr too
-                GradleDiagnosticsParser.parseLine(output.line)?.let { diagnostic ->
+                diagnostics.accept(output.line)?.let { diagnostic ->
                     addDiagnostic(diagnostic)
                 }
             }

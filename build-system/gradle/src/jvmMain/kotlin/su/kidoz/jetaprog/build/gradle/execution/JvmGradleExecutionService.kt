@@ -27,10 +27,10 @@ public class JvmGradleExecutionService internal constructor(
     private val currentTimeMillis: () -> Long,
 ) : GradleExecutionService {
     /** Creates a project Gradle service using [processExecutor] for wrapper invocations. */
-    public constructor(processExecutor: ProcessExecutor) :
+    public constructor(processExecutor: ProcessExecutor, openScripts: () -> List<String> = { emptyList() }) :
         this(
             taskRunner = JvmGradleTaskRunner(processExecutor),
-            modelImporter = GradleProjectImporter(),
+            modelImporter = GradleProjectImporter(openScripts),
             testReportLoader = JvmGradleTestReportLoader(),
             currentTimeMillis = System::currentTimeMillis,
         )

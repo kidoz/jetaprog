@@ -82,10 +82,10 @@ public class ProjectDetector(
 
         val detectionFile =
             when {
-                fileSystem.exists(gradleKts) -> gradleKts
                 fileSystem.exists(gradleGroovy) -> gradleGroovy
-                fileSystem.exists(settingsKts) -> settingsKts
+                fileSystem.exists(gradleKts) -> gradleKts
                 fileSystem.exists(settingsGroovy) -> settingsGroovy
+                fileSystem.exists(settingsKts) -> settingsKts
                 else -> return null
             }
 
@@ -424,8 +424,8 @@ public class ProjectDetector(
 
         val settingsPath =
             when {
-                fileSystem.exists(settingsKts) -> settingsKts
                 fileSystem.exists(settingsGroovy) -> settingsGroovy
+                fileSystem.exists(settingsKts) -> settingsKts
                 else -> return null
             }
 

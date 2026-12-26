@@ -14,6 +14,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import su.kidoz.jetaprog.app.mcp.McpBuildHistory
+import su.kidoz.jetaprog.build.gradle.GradleOutput
+import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionEvent
 import su.kidoz.jetaprog.build.gradle.execution.GradleExecutionService
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
 import su.kidoz.jetaprog.build.gradle.state.GradleState
@@ -118,6 +120,26 @@ class GradleExecutionFeedbackTest {
         model.dispatch(GradleIntent.RefreshTasks)
         assertTrue(model.state.value.tasksDiscovered)
         coVerify(exactly = 1) { service.discoverTasks(match { it.rootPath == "/other" }) }
+    }
+
+    @Test
+    fun scriptDiagnosticsSpanBothStreamsAndResetBetweenRuns() {
+        every { service.runTask(any(), any(), any(), any()) } returns
+            flow {
+                emit(GradleExecutionEvent.Output(GradleOutput.Stdout("Build file '/atlas/build.gradle' line: 2")))
+                val error = GradleOutput.Stderr("Invalid syntax @ line 2, column 4.")
+                emit(GradleExecutionEvent.Output(error))
+                emit(GradleExecutionEvent.Output(error))
+                emit(GradleExecutionEvent.Output(GradleOutput.BuildFinished(false, 1)))
+            }
+        repeat(2) {
+            model.dispatch(GradleIntent.RunTask(":build"))
+            val diagnostic =
+                model.state.value.diagnostics
+                    .single()
+            assertEquals("/atlas/build.gradle", diagnostic.filePath)
+            assertEquals(3, diagnostic.position.column)
+        }
     }
 
     @Test

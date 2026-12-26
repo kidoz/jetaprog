@@ -28,6 +28,14 @@ class KotlinPsiAnalyzerTest {
     }
 
     @Test
+    fun gradleStatementsAreValidOnlyInScriptMode() {
+        val script = "plugins { java }\ndependencies { implementation(libs.example) }"
+        assertTrue(analyzer.syntaxErrors(script).isNotEmpty())
+        assertTrue(analyzer.syntaxErrors(script, script = true).isEmpty())
+        assertTrue(analyzer.syntaxErrors("plugins { id( }", script = true).isNotEmpty())
+    }
+
+    @Test
     fun invalidSourceReportsSyntaxError() {
         val source =
             """

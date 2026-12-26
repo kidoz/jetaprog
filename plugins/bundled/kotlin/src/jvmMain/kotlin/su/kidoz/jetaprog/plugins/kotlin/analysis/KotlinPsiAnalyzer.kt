@@ -71,11 +71,14 @@ public class KotlinPsiAnalyzer : Disposable {
     }
 
     /**
-     * Parses [text] and returns any syntax errors found by the parser.
+     * Parses [text] as a Kotlin source file or a [script] that accepts top-level statements.
      */
-    public fun syntaxErrors(text: String): List<KotlinSyntaxError> =
+    public fun syntaxErrors(
+        text: String,
+        script: Boolean = false,
+    ): List<KotlinSyntaxError> =
         synchronized(lock) {
-            val file = parse(text)
+            val file = if (script) psiFactory.createFile("analysis.kts", text) else parse(text)
             PsiTreeUtil.collectElementsOfType(file, PsiErrorElement::class.java).map { error ->
                 val range = error.textRange
                 KotlinSyntaxError(

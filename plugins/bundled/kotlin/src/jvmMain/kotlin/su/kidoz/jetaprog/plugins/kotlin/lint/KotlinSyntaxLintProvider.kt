@@ -26,7 +26,7 @@ public class KotlinSyntaxRule(
     private val analyzer: KotlinPsiAnalyzer,
 ) : AbstractLintRule(DESCRIPTOR) {
     override suspend fun check(context: LintContext): List<LintResult> =
-        analyzer.syntaxErrors(context.content).map { error ->
+        analyzer.syntaxErrors(context.content, script = context.uri.endsWith(".kts")).map { error ->
             createResult(
                 message = error.message,
                 range = context.rangeFromOffsets(error.startOffset, error.endOffset),
@@ -124,6 +124,9 @@ public class KotlinSemanticRule(
 ) : AbstractLintRule(DESCRIPTOR) {
     override suspend fun check(context: LintContext): List<LintResult> {
         val filePath = context.uri.filePath()
+        // The regular .kt analysis session lacks Gradle's script receiver and plugin extensions.
+        // Keep script PSI checks and use Gradle compiler output for semantic errors.
+        if (filePath.endsWith(".gradle.kts")) return emptyList()
         val semantics = analyzer.forFile(filePath) ?: return emptyList()
         val contextFiles = nominator?.nominate(context.content, filePath, MAX_CONTEXT_FILES).orEmpty()
         return semantics

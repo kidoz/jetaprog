@@ -45,6 +45,9 @@ public value class LanguageId(
 
     public companion object {
         public val PLAIN_TEXT: LanguageId = LanguageId("plaintext")
+
+        /** Groovy sources and Gradle Groovy DSL scripts. */
+        public val GROOVY: LanguageId = LanguageId("groovy")
         public val KOTLIN: LanguageId = LanguageId("kotlin")
         public val RUST: LanguageId = LanguageId("rust")
         public val C: LanguageId = LanguageId("c")

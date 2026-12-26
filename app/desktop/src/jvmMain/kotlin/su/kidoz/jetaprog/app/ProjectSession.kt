@@ -63,8 +63,11 @@ import su.kidoz.jetaprog.app.database.DatabaseViewModel
 import su.kidoz.jetaprog.app.database.SqlDatabaseCompletionProvider
 import su.kidoz.jetaprog.app.dotnet.CSharpSmartCompletion
 import su.kidoz.jetaprog.app.gradle.GradleImportCoordinator
+import su.kidoz.jetaprog.app.gradle.GradleScriptAssistance
 import su.kidoz.jetaprog.app.gradle.ProjectGradle
+import su.kidoz.jetaprog.app.gradle.affectsGradleScripts
 import su.kidoz.jetaprog.app.gradle.hasGradleBuild
+import su.kidoz.jetaprog.app.gradle.isGradleScript
 import su.kidoz.jetaprog.app.inspection.FileInspection
 import su.kidoz.jetaprog.app.inspection.FileInspectionRunner
 import su.kidoz.jetaprog.app.keymap.CommandActions
@@ -385,11 +388,16 @@ public class ProjectSession(
         }
     }
 
+    private val gradleScripts =
+        GradleScriptAssistance(projectPath) { path ->
+            openDocumentContent(path) ?: fileSystem.readText(path).getOrNull()
+        }
+
     internal val gradle =
         ProjectGradle(sessionScope, projectPath, fileSystem, {
             workspaceTrust.allow() && approveGradle()
         }, ::saveBeforeLaunch) {
-            JvmGradleExecutionService(processes)
+            JvmGradleExecutionService(processes, ::openFilePaths)
         }
     internal val maven =
         ProjectMaven(
@@ -1981,6 +1989,11 @@ public class ProjectSession(
         val performance = settingsService.settings.map { it.performance }.distinctUntilChanged()
         sessionScope.launch { performance.collect(::configureUnloading) }
         languageRegistry.registerGitignoreCompletion(projectPath, fileSystem)
+        for (language in listOf("groovy", "kotlin")) {
+            languageRegistry
+                .registerCompletionProvider(language, gradleScripts, priority = 100, triggerCharacters = setOf('.'))
+            languageRegistry.registerDefinitionProvider(language, gradleScripts, priority = 100)
+        }
         languageRegistry.registerCompletionProvider("dotprolog", DotPrologSnippets)
         for (language in listOf("yaml", "json")) {
             languageRegistry.registerCompletionProvider(language, manifestCompletion, triggerCharacters = setOf(':'))
@@ -2104,7 +2117,9 @@ public class ProjectSession(
         if (gradle.state.value.project != null) {
             sessionScope.launch {
                 languageRegistry.openDocuments.first { documents ->
-                    documents.values.any { it == "java" || it == "kotlin" || it == "groovy" }
+                    documents.any { (uri, language) ->
+                        !isGradleScript(uri) && (language == "java" || language == "kotlin" || language == "groovy")
+                    }
                 }
                 requestGradleModel()
             }
@@ -2313,6 +2328,9 @@ public class ProjectSession(
                 agentSessionViewModel.invalidateCheckEvidence()
             }
             val changed = File(event.path)
+            if (event.type == FileSystemEventType.RESCAN || affectsGradleScripts(event.path)) {
+                gradleScripts.models = emptyMap()
+            }
             if (!event.isDirectory) maven.invalidate(changed)
             if (event.isDirectory || pluginScan.relevant(changed, event.type == FileSystemEventType.MODIFIED)) {
                 refreshPluginScope()
@@ -2549,11 +2567,14 @@ public class ProjectSession(
     }
 
     private suspend fun loadGradleModel() {
+        gradleScripts.models = emptyMap()
         if (!gradleImportCoordinator.isGradleProject()) return
         val result =
             gradleImportCoordinator
                 .importModel()
                 .onSuccess { model ->
+                    gradleScripts.models = model.scripts
+                    gradle.imported(model)
                     gradleImportModel = model
                     kotlinClasspathResolver = GradleClasspathResolver(projectPath, model)
                 }
@@ -2671,6 +2692,9 @@ public class ProjectSession(
     }
 
     private fun kotlinClasspath(filePath: String?): List<String> {
+        if (filePath != null && isGradleScript(filePath)) {
+            return gradleScripts.models[filePath]?.classpath.orEmpty()
+        }
         if (filePath != null) {
             val file = File(projectPath).resolve(filePath).normalize()
             val module =

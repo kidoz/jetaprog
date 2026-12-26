@@ -39,6 +39,7 @@ class JvmGradleTaskRunnerTest {
             Tasks runnable from root project 'jetaprog'
             ------------------------------------------------------------
 
+            noise
             Build tasks
             -----------
             assemble - Assembles the outputs of this project.
@@ -48,6 +49,14 @@ class JvmGradleTaskRunnerTest {
             Verification tasks
             ------------------
             detekt - Runs detekt analysis.
+
+            Other tasks
+            -----------
+            lib:probe
+            checkCustom
+            --offline
+
+            unrelated
             """.trimIndent()
 
         val runner = JvmGradleTaskRunner(FakeProcessExecutor(stdout = tasksOutput))
@@ -56,10 +65,12 @@ class JvmGradleTaskRunnerTest {
         val discovered = runBlocking { runner.discoverTasks(project) }.getOrThrow()
 
         assertEquals(
-            listOf("assemble", "build", ":app:desktop:run", "detekt"),
+            listOf("assemble", "build", ":app:desktop:run", "detekt", "lib:probe", "checkCustom"),
             discovered.tasks.map { it.path },
         )
         assertEquals("Build", discovered.tasks.first().group)
+        assertEquals(null, discovered.tasks.last().description)
+        assertTrue("lib" in discovered.subprojects)
     }
 
     @Test

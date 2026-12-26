@@ -6,7 +6,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 
-private val buildNames = listOf("build.gradle.kts", "build.gradle", "pom.xml")
+private val buildNames = listOf("build.gradle", "build.gradle.kts", "pom.xml")
 private val excluded = setOf("build", "target", "node_modules", "out", "dist", "src", "bin", "obj")
 
 private val watched =

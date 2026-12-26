@@ -8,6 +8,9 @@ import kotlin.test.assertNull
 class LanguageDefinitionRegistryTest {
     @Test
     fun configurationDialectsKeepDistinctIdentities() {
+        assertEquals("groovy", LanguageDefinitionRegistry.detect("build.gradle")?.value)
+        assertEquals("groovy", LanguageDefinitionRegistry.detect("Main.groovy")?.value)
+        assertEquals(LanguageId.KOTLIN, LanguageDefinitionRegistry.detect("plugin.settings.gradle.kts"))
         assertEquals(LanguageId.TERRAFORM, LanguageDefinitionRegistry.detect("main.tf"))
         assertEquals(LanguageId.TERRAFORM_VARS, LanguageDefinitionRegistry.detect("prod.auto.tfvars"))
         assertEquals(LanguageId.HCL, LanguageDefinitionRegistry.detect(".terraform.lock.hcl"))
