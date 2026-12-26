@@ -1,4 +1,237 @@
 package su.kidoz.jetaprog.app.ui.agent
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.agent.AgentCheckout
+import su.kidoz.jetaprog.app.agent.AgentSessionStatus
+import su.kidoz.jetaprog.app.ui.components.ButtonStyle
+import su.kidoz.jetaprog.app.ui.components.IntelliJButton
+import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
+import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
+import su.kidoz.jetaprog.app.ui.dialogs.DialogOverlay
+import su.kidoz.jetaprog.app.ui.theme.Dimensions
+import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.app.viewmodel.AgentSessionHost
+
+internal enum class ActivityTarget { CHAT, REVIEW, CHECKS }
+
+internal data class SessionActivity(
+    val summary: AgentCheckoutSummary,
+    val finished: Boolean = false,
+)
+
+internal enum class ActivityFilter(
+    val label: String,
+) {
+    ALL("All"),
+    UNSEEN("Unseen"),
+    WAITING("Needs you"),
+    FAILED("Failed"),
+    REVIEW("Review"),
+    RUNNING("Running"),
+    FINISHED("Finished"),
+    ;
+
+    fun matches(item: SessionActivity): Boolean =
+        with(item.summary) {
+            when (this@ActivityFilter) {
+                ALL -> true
+                UNSEEN -> unseen
+                WAITING -> waitingForInput || status == AgentSessionStatus.WAITING_APPROVAL
+                FAILED -> failedCheck || (status == AgentSessionStatus.FAILED && !historicalFailure)
+                REVIEW -> pendingFiles > 0
+                RUNNING -> isRunning
+                FINISHED -> item.finished
+            }
+        }
+}
+
 internal fun AgentUiState.finishedTurn(): Boolean =
     !isStreaming && !interrupted && error.isNullOrBlank() && questions.isEmpty() && turns.lastOrNull() is Turn.Agent
+
+@Composable
+internal fun AgentActivityCenter(
+    host: AgentSessionHost,
+    branch: String?,
+    unseen: List<String>,
+    onDismiss: () -> Unit,
+    onShow: () -> Unit,
+) {
+    val trees by host.worktrees.collectAsState()
+    val active by host.active.collectAsState()
+    val main by host.main.state.collectAsState()
+    val owners = listOf(host.main) + trees.map { it.session }
+    val sessions =
+        owners.map { owner ->
+            key(owner) {
+                val state by owner.state.collectAsState()
+                val tree = trees.firstOrNull { it.session === owner }?.tree
+                val summary =
+                    checkoutSummary(
+                        if (tree == null) AgentCheckout.MAIN else AgentCheckout.WORKTREE,
+                        state,
+                        owner === active,
+                        tree?.branch ?: branch,
+                        tree?.taskName,
+                        state.workspacePath in unseen,
+                    )
+                val failed = state.failedChecks().isNotEmpty()
+                SessionActivity(summary.copy(failedCheck = failed), state.finishedTurn() && !failed)
+            }
+        }
+    ActivityDialog(
+        sessions,
+        main.desktopAlerts,
+        { host.main.dispatch(AgentIntent.SetDesktopAlerts(it)) },
+        onDismiss,
+    ) { item, target ->
+        val owner = owners.find { it.state.value.workspacePath == item.summary.path } ?: return@ActivityDialog
+        if (owner !== host.main && host.worktrees.value.none { it.session === owner }) return@ActivityDialog
+        host.reveal(item.summary.path, openReview = target == ActivityTarget.REVIEW)
+        if (target == ActivityTarget.CHAT) owner.dispatch(AgentIntent.HideReview)
+        if (target == ActivityTarget.CHECKS) owner.dispatch(AgentIntent.RevealChecks(true))
+        onShow()
+    }
+}
+
+@Composable
+internal fun ActivityDialog(
+    sessions: List<SessionActivity>,
+    desktopAlerts: Boolean,
+    onAlerts: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    onOpen: (SessionActivity, ActivityTarget) -> Unit,
+) {
+    var filter by remember { mutableStateOf(ActivityFilter.ALL) }
+    val colors = LocalIntelliJColors.current
+    DialogOverlay(true, onDismiss) {
+        val size = Modifier.width(Dimensions.popupUsagesWidth.dp).heightIn(max = Dimensions.dialogSettingsHeight.dp)
+        DialogContainer(size) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Agent Activity Center",
+                    Modifier.weight(1f),
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                IntelliJButton("Close", onClick = onDismiss)
+            }
+            FlowRow(
+                Modifier.padding(vertical = Spacing.sm.dp),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            ) {
+                ActivityFilter.entries.forEach { option ->
+                    val count = sessions.count(option::matches)
+                    IntelliJButton(
+                        "${option.label} $count",
+                        style = if (filter == option) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY,
+                        onClick = { filter = option },
+                    )
+                }
+            }
+            val visible = sessions.filter(filter::matches)
+            if (visible.isEmpty()) Text("No sessions in this group", color = colors.textSecondary)
+            LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
+                items(visible, key = { it.summary.path }) { item ->
+                    ActivityRow(item) { onOpen(item, it) }
+                }
+            }
+            IntelliJCheckbox(
+                desktopAlerts,
+                onAlerts,
+                Modifier.padding(top = Spacing.md.dp),
+                label = "Desktop alerts while JetaProg is in the background",
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActivityRow(
+    item: SessionActivity,
+    onOpen: (ActivityTarget) -> Unit,
+) {
+    val row = item.summary
+    val colors = LocalIntelliJColors.current
+    val status =
+        when {
+            row.historicalFailure && row.status == AgentSessionStatus.FAILED -> "Past failure"
+            row.failedCheck && !row.isRunning -> "Check failed"
+            item.finished && row.pendingFiles == 0 -> "Finished"
+            else -> row.statusLabel
+        }
+    val tint =
+        when {
+            ActivityFilter.WAITING.matches(item) -> colors.warning
+            ActivityFilter.FAILED.matches(item) -> colors.error
+            item.finished -> colors.success
+            row.isRunning -> colors.accent
+            else -> colors.textSecondary
+        }
+    Column(
+        Modifier.fillMaxWidth().background(colors.background).padding(Spacing.sm.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+            val title = row.taskName ?: row.title ?: agentSessionTabLabel(row)
+            Text(
+                title,
+                Modifier.weight(1f),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(status, color = tint)
+        }
+        val context =
+            listOfNotNull(
+                "Unseen".takeIf { row.unseen },
+                "Current".takeIf { row.active },
+                row.branch ?: row.label,
+                row.activitySummary,
+                "${row.queuedCount} queued".takeIf { row.queuedCount > 0 },
+            )
+        Text(context.joinToString(" · "), color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(row.path, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            val action =
+                when {
+                    row.waitingForInput -> "Answer"
+                    row.status == AgentSessionStatus.WAITING_APPROVAL -> "View request"
+                    else -> "Open"
+                }
+            IntelliJButton(action, onClick = { onOpen(ActivityTarget.CHAT) })
+            if (row.pendingFiles > 0) {
+                IntelliJButton("Review (${row.pendingFiles})", onClick = { onOpen(ActivityTarget.REVIEW) })
+            }
+            if (row.failedCheck) IntelliJButton("Failed checks", onClick = { onOpen(ActivityTarget.CHECKS) })
+        }
+    }
+}

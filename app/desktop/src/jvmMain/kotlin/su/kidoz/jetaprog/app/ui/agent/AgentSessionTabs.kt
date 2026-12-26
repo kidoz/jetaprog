@@ -172,6 +172,9 @@ private fun sessionTabMenuItems(
         actions.onQuickCreate?.let { create ->
             IdeContextMenuItem("Quick worktree from HEAD", onClick = create, enabled = switcher.isGitRepository)
         },
+        actions.onActivity?.let { open ->
+            IdeContextMenuItem("Agent Activity Center", onClick = open, shortcut = hints?.activity)
+        },
         actions.onFindSession?.let { find ->
             IdeContextMenuItem("Find Agent Session", onClick = find, shortcut = hints?.find)
         },

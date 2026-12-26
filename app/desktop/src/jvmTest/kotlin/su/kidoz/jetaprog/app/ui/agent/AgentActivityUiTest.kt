@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.ui.agent
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -14,6 +15,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.agent.AgentCheckout
+import su.kidoz.jetaprog.app.agent.AgentSessionStatus
 import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.GitHubIssue
 import su.kidoz.jetaprog.app.agent.WorktreePlan
@@ -26,6 +29,87 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class AgentActivityUiTest {
+    private val task =
+        AgentCheckoutSummary(
+            AgentCheckout.WORKTREE,
+            "Worktree",
+            "jetaprog/postal",
+            "/project/postal",
+            title = "Validate postal codes",
+            unseen = true,
+            status = AgentSessionStatus.WAITING_APPROVAL,
+            statusLabel = "Waiting for approval",
+            isRunning = true,
+            activitySummary = "Run tests",
+        )
+
+    @Test
+    fun filtersFollowLiveStateAndActionsStayOnTheSelectedTask() {
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                val failed =
+                    task.copy(
+                        path = "/project/tax",
+                        branch = "jetaprog/tax",
+                        title = "Apply tax rules",
+                        unseen = false,
+                        status = AgentSessionStatus.IDLE,
+                        statusLabel = "Idle",
+                        isRunning = false,
+                        pendingFiles = 2,
+                        failedCheck = true,
+                        activitySummary = null,
+                    )
+                val done =
+                    failed.copy(
+                        path = "/project/catalog",
+                        title = "Import catalog",
+                        branch = "jetaprog/catalog",
+                        pendingFiles = 0,
+                        failedCheck = false,
+                    )
+                val rows =
+                    mutableStateOf(
+                        listOf(SessionActivity(task), SessionActivity(failed), SessionActivity(done, finished = true)),
+                    )
+                val opened = mutableListOf<Pair<String, ActivityTarget>>()
+                val alerts = mutableStateOf(false)
+                setContent {
+                    JetaProgTheme(darkTheme = dark) {
+                        val width = if (dark) Dimensions.dialogFilePickerWidth else Dimensions.popupCompletionWidth
+                        Box(Modifier.width(width.dp)) {
+                            ActivityDialog(rows.value, alerts.value, { alerts.value = it }, {}) { row, target ->
+                                opened += row.summary.path to target
+                            }
+                        }
+                    }
+                }
+                onNodeWithText("Desktop alerts", substring = true).performClick()
+                runOnIdle { assertTrue(alerts.value) }
+                onRoot().saveUiArtifacts("agent-activity-$dark")
+                onNodeWithText("Needs you 1").performClick()
+                onNodeWithText("View request").performScrollTo().performClick()
+                runOnIdle { rows.value = rows.value.drop(1) }
+                onNodeWithText("No sessions in this group").assertIsDisplayed()
+                onNodeWithText("Failed 1").performClick()
+                onNodeWithText("Failed checks").performScrollTo().performClick()
+                onNodeWithText("Review (2)").performScrollTo().performClick()
+                onNodeWithText("Finished 1").performClick()
+                onNodeWithText("Import catalog").assertIsDisplayed()
+                runOnIdle {
+                    assertEquals(
+                        listOf(
+                            task.path to ActivityTarget.CHAT,
+                            failed.path to ActivityTarget.CHECKS,
+                            failed.path to ActivityTarget.REVIEW,
+                        ),
+                        opened,
+                    )
+                }
+            }
+        }
+    }
+
     @Test
     fun issueMustBeLoadedAndReviewedBeforeCreation() =
         runComposeUiTest {

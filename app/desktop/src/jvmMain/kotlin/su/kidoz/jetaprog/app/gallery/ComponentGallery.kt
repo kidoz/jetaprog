@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.agent.AgentSessionStatus
 import su.kidoz.jetaprog.app.agent.WorkspaceChange
+import su.kidoz.jetaprog.app.ui.agent.ActivityDialog
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutSummary
 import su.kidoz.jetaprog.app.ui.agent.AgentChecksSection
 import su.kidoz.jetaprog.app.ui.agent.AgentReviewPanel
@@ -51,6 +52,7 @@ import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
 import su.kidoz.jetaprog.app.ui.agent.PlanStep
 import su.kidoz.jetaprog.app.ui.agent.PlanStepStatus
 import su.kidoz.jetaprog.app.ui.agent.ReviewScope
+import su.kidoz.jetaprog.app.ui.agent.SessionActivity
 import su.kidoz.jetaprog.app.ui.agent.SessionPickerDialog
 import su.kidoz.jetaprog.app.ui.agent.WorkspaceReviewState
 import su.kidoz.jetaprog.app.ui.components.ActivityBadge
@@ -521,6 +523,8 @@ private fun ActivityBadgeSpecimen() {
  */
 @Composable
 private fun SessionTabsSpecimen() {
+    var activity by remember { mutableStateOf(false) }
+    var alerts by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
     var activePath by remember { mutableStateOf(MAIN_CHECKOUT_PATH) }
     val runningPath = "$MAIN_CHECKOUT_PATH-a1b2c3d4"
@@ -566,6 +570,7 @@ private fun SessionTabsSpecimen() {
     val actions =
         AgentWorkspaceSwitcherActions(
             onFindSession = { finding = true },
+            onActivity = { activity = true },
             onSelectCheckout = { activePath = MAIN_CHECKOUT_PATH },
             onSelectWorktree = { activePath = it },
             onCycleSession = { forward ->
@@ -576,6 +581,13 @@ private fun SessionTabsSpecimen() {
         )
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
         AgentSessionTabs(switcher = switcher, actions = actions)
+        if (activity) {
+            val rows = sessions.map { SessionActivity(it) }
+            ActivityDialog(rows, alerts, { alerts = it }, { activity = false }) { row, _ ->
+                activePath = row.summary.path
+                activity = false
+            }
+        }
         if (finding) {
             SessionPickerDialog(sessions, { finding = false }) {
                 activePath = it.path

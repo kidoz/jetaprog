@@ -30,6 +30,18 @@ The list puts pending decisions first. Status updates keep rows in place until
 you reopen the picker. A closed session stays unavailable so you won't jump to
 a different checkout by mistake. Use **History** for older conversations.
 
+### Monitor open sessions
+
+Open **View → Agent Activity Center**, or right-click an agent tab and choose
+**Agent Activity Center**. The counters update as sessions change. A session
+can appear in more than one group. For example, a running agent that needs
+permission also appears under **Needs you**. **Finished** refers to the latest
+turn in an open session. It does not certify that the task is correct.
+
+Choose **View request** or **Answer** to return to the conversation and make
+the decision there. **Review** opens the changed files. **Failed checks**
+opens the recorded command output. Opening a session never grants permission.
+
 Enable **Desktop alerts while JetaProg is in the background** to see a brief
 pop-up for questions, approvals, failures and completed turns. This setting
 starts off and is saved per project. The pop-up omits task names, file paths,

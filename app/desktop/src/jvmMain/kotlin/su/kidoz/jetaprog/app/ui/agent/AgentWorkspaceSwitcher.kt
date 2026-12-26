@@ -180,6 +180,8 @@ public data class AgentSessionShortcutHints(
     val next: String? = null,
     val previous: String? = null,
     val find: String? = null,
+    /** Effective shortcut for the Agent Activity Center. */
+    val activity: String? = null,
 )
 
 /**
@@ -213,6 +215,8 @@ public data class AgentWorkspaceSwitcherActions(
     val onQuickCreate: (() -> Unit)? = null,
     /** Show the searchable open-session list. */
     val onFindSession: (() -> Unit)? = null,
+    /** Open the project activity center. */
+    val onActivity: (() -> Unit)? = null,
     val onReopenWorktree: ((String) -> Unit)? = null,
 )
 

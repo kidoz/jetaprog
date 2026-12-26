@@ -21,6 +21,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.agent.AgentSessionStatus
+import su.kidoz.jetaprog.app.ui.agent.ActivityDialog
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutSummary
 import su.kidoz.jetaprog.app.ui.agent.AgentConfigMenu
 import su.kidoz.jetaprog.app.ui.agent.AgentConfigOption
@@ -30,6 +31,7 @@ import su.kidoz.jetaprog.app.ui.agent.AgentSessionTabs
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
 import su.kidoz.jetaprog.app.ui.agent.DesktopAlertCard
+import su.kidoz.jetaprog.app.ui.agent.SessionActivity
 import su.kidoz.jetaprog.app.ui.components.ActivityBadge
 import su.kidoz.jetaprog.app.ui.components.ActivityBar
 import su.kidoz.jetaprog.app.ui.components.ActivityBarItem
@@ -263,6 +265,25 @@ private fun AgentResumeConversationPreview() {
         su.kidoz.jetaprog.app.ui.agent.AgentRestorationNotice(
             su.kidoz.jetaprog.app.ui.agent.SessionRestoration.Pending,
         )
+    }
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun AgentActivityPreview() {
+    val task =
+        AgentCheckoutSummary(
+            checkout = AgentCheckout.MAIN,
+            label = "Main",
+            path = "/projects/jetaprog",
+            title = "Review workspace changes",
+            pendingFiles = 2,
+            status = AgentSessionStatus.REVIEW_READY,
+            statusLabel = "Ready for review",
+        )
+    JetaProgTheme {
+        ActivityDialog(listOf(SessionActivity(task, finished = true)), false, {}, {}) { _, _ -> }
     }
 }
 

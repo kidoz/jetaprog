@@ -113,6 +113,7 @@ import su.kidoz.jetaprog.app.python.PythonIntent
 import su.kidoz.jetaprog.app.python.PythonToolsDialog
 import su.kidoz.jetaprog.app.python.PythonWorkbenchPanel
 import su.kidoz.jetaprog.app.python.pytestTargets
+import su.kidoz.jetaprog.app.ui.agent.AgentActivityCenter
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutLoading
 import su.kidoz.jetaprog.app.ui.agent.AgentDesktopAlerts
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
@@ -962,6 +963,7 @@ private fun MainScreenContent(
             )
         }
     var creatingWorktree by remember(session) { mutableStateOf(false) }
+    var showingActivity by remember(session) { mutableStateOf(false) }
     var findingSession by remember(session) { mutableStateOf(false) }
     val agentUnseen by agentAttention.unseen.collectAsState()
     val agentWindowShown = !panelOnly && selectedActivityItem == ActivityBarItem.AGENT
@@ -1540,6 +1542,10 @@ private fun MainScreenContent(
                 cycleAgentSession(false)
             }
 
+            AgentActions.ACTIVITY -> {
+                showingActivity = true
+            }
+
             AgentActions.FIND_SESSION -> {
                 findingSession = true
             }
@@ -1641,6 +1647,7 @@ private fun MainScreenContent(
                 },
                 onSettings = openSettings,
                 onCycleAgentSession = cycleAgentSession,
+                onAgentActivity = { showingActivity = true },
                 onFindAgentSession = { findingSession = true },
                 onRevealUnseenAgentSession = agentAttention::revealFirstUnseen,
                 onNavigateFromEditor = navigateFromEditor,
@@ -1891,10 +1898,12 @@ private fun MainScreenContent(
                                         ?.let { session.agentSessionHost.attach(it.tree) }
                                 }
                             },
+                            onActivity = { showingActivity = true },
                             onFindSession = { findingSession = true },
                             onCycleSession = cycleAgentSession,
                             sessionShortcuts =
                                 AgentSessionShortcutHints(
+                                    activity = shortcutLabel(AgentActions.ACTIVITY),
                                     find = shortcutLabel(AgentActions.FIND_SESSION),
                                     next = shortcutLabel(AgentActions.NEXT_SESSION),
                                     previous = shortcutLabel(AgentActions.PREVIOUS_SESSION),
@@ -3214,6 +3223,19 @@ private fun MainScreenContent(
             )
         }
 
+        if (showingActivity) {
+            AgentActivityCenter(
+                session.agentSessionHost,
+                gitState.branch,
+                agentUnseen.paths,
+                onDismiss = { showingActivity = false },
+                onShow = {
+                    showingActivity = false
+                    onSelectedActivityItemChange(ActivityBarItem.AGENT)
+                },
+            )
+        }
+
         if (findingSession) {
             AgentSessionPicker(
                 host = session.agentSessionHost,
@@ -3683,6 +3705,7 @@ private fun IntelliJMenuBar(
     onCloseProject: () -> Unit,
     onSettings: () -> Unit,
     onCycleAgentSession: (Boolean) -> Unit,
+    onAgentActivity: () -> Unit,
     onFindAgentSession: () -> Unit,
     onRevealUnseenAgentSession: () -> Unit,
     onNavigateFromEditor: (String) -> Unit,
@@ -3805,6 +3828,11 @@ private fun IntelliJMenuBar(
                     ) {
                         onCycleAgentSession(false)
                     },
+                    MenuEntry(
+                        "Agent Activity Center",
+                        keymapShortcut(AgentActions.ACTIVITY),
+                        onClick = onAgentActivity,
+                    ),
                     MenuEntry(
                         "Find Agent Session",
                         keymapShortcut(AgentActions.FIND_SESSION),
