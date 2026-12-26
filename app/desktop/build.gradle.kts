@@ -350,3 +350,35 @@ compose.desktop {
         }
     }
 }
+
+// Use jpackage's actual order. Gradle's test classpath can hide duplicate classes in bundled JARs.
+tasks.register<JavaExec>("verifyPackagedKotlin") {
+    group = "verification"
+    description = "Checks the packaged coroutine runtime and standalone Kotlin analysis."
+    val image = tasks.named("createDistributable")
+    val tests = tasks.named<Test>("jvmTest").get()
+    dependsOn(image, "jvmTestClasses")
+    javaLauncher.set(tests.javaLauncher)
+    mainClass.set("su.kidoz.jetaprog.app.plugin.PackagedKotlinKt")
+    val launcher =
+        image.map { task ->
+            task.outputs.files.asFileTree
+                .matching { include("**/JetaProg.cfg") }
+                .singleFile
+        }
+    classpath(
+        launcher.map { cfg ->
+            val lines = cfg.readLines()
+            val flags = lines.filter { it.startsWith("java-options=-Dide.can.use.coroutines.fork=") }
+            check(flags == listOf("java-options=-Dide.can.use.coroutines.fork=false")) {
+                "Unexpected IntelliJ coroutine options in $cfg: $flags"
+            }
+            lines.filter { it.startsWith("app.classpath=") }.map { line ->
+                val path = line.substringAfter("app.classpath=").replace('\\', '/')
+                check(path.startsWith("\$APPDIR/")) { "Unknown classpath entry in $cfg: $line" }
+                cfg.parentFile.resolve(path.removePrefix("\$APPDIR/")).also { check(it.isFile) { "Missing $it" } }
+            }
+        },
+        tests.testClassesDirs,
+    )
+}
