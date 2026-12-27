@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
+import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
 import su.kidoz.jetaprog.app.ui.dialogs.DialogOverlay
@@ -72,6 +74,7 @@ internal fun RemoteExplorerPanel(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = space) {
                     val title =
                         when {
+                            state.management != null -> state.management.title
                             state.history != null -> "Edit history"
                             state.edit?.latest != null -> "Review remote save"
                             state.edit != null -> "Edit remote file"
@@ -87,7 +90,8 @@ internal fun RemoteExplorerPanel(
                     )
                     val action =
                         when {
-                            state.busy != null -> "Cancel"
+                            state.busy != null || state.management?.change != null -> "Cancel"
+                            state.management != null -> "Back to folder"
                             state.edit?.latest != null -> "Back to editor"
                             state.edit?.discarding == true -> "Cancel"
                             state.edit != null || state.history != null -> "Back to preview"
@@ -103,6 +107,10 @@ internal fun RemoteExplorerPanel(
                 when {
                     state.busy != null -> {
                         Text(state.busy, color = colors.textSecondary)
+                    }
+
+                    state.management != null -> {
+                        RemoteManagementPanel(state, state.management, dispatch)
                     }
 
                     state.history != null -> {
@@ -139,10 +147,14 @@ internal fun RemoteExplorerPanel(
                         }
                         val page = state.page
                         if (page != null) {
-                            Text(
-                                "Open a folder or preview a file. Check files to download across folders.",
-                                color = colors.textSecondary,
-                            )
+                            FlowRow(horizontalArrangement = space, verticalArrangement = space) {
+                                IntelliJButton("New file…", { dispatch(ManagementIntent.Choose(FileOperation.FILE)) })
+                                IntelliJButton("New folder…", {
+                                    dispatch(ManagementIntent.Choose(FileOperation.FOLDER))
+                                })
+                                IntelliJButton("Trash…", { dispatch(ManagementIntent.Trash()) })
+                            }
+                            Text("Click to open or preview. Check files to download.", color = colors.textSecondary)
                             LazyColumn(
                                 Modifier
                                     .fillMaxWidth()
@@ -253,6 +265,19 @@ private fun ExplorerRow(
             )
             Text(entry.name, Modifier.weight(1f), color = colors.textPrimary, fontFamily = JetaProgFonts.codeFont)
             Text(if (entry.folder) "Folder" else fileSize(entry.bytes), color = colors.textSecondary)
+        }
+        ToolWindowTooltip("Rename, move or delete") {
+            Icon(
+                Icons.Default.MoreVert,
+                contentDescription = "Manage $path",
+                tint = colors.textSecondary,
+                modifier =
+                    Modifier
+                        .size(Dimensions.toolbarIcon.dp)
+                        .focusOutline()
+                        .clickable { dispatch(ManagementIntent.Select(entry.name)) }
+                        .padding(Spacing.xs.dp),
+            )
         }
     }
 }

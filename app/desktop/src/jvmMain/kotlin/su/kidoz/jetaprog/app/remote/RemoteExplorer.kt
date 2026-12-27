@@ -22,6 +22,7 @@ internal data class FolderQuery(
     val folder: String,
     val offset: Int,
     val limit: Int,
+    val trash: Boolean = false,
 )
 
 @Serializable
@@ -29,6 +30,8 @@ internal data class FolderEntry(
     val name: String,
     val folder: Boolean,
     val bytes: Int,
+    val version: String = "",
+    val slot: String = "",
 )
 
 @Serializable
@@ -36,14 +39,19 @@ internal data class FolderPage(
     val entries: List<FolderEntry>,
     val total: Int,
 ) {
-    fun validate(offset: Int) {
+    fun validate(
+        offset: Int,
+        trash: Boolean = false,
+    ) {
         check(total >= 0 && entries.size == (total - offset).coerceIn(0, FOLDER_PAGE_SIZE)) {
             "Unexpected directory listing."
         }
         val names = mutableSetOf<String>()
         entries.forEach {
             val name = Normalizer.normalize(it.name, Normalizer.Form.NFC).lowercase()
-            check(allowedSegment(it.name) && names.add(name) && it.bytes in 0..MAX_FILE_BYTES) {
+            val unique =
+                if (trash) trashSlot.matches(it.slot) && names.add(it.slot) else it.slot.isEmpty() && names.add(name)
+            check(allowedSegment(it.name) && unique && it.bytes in 0..MAX_FILE_BYTES) {
                 "Remote filenames are unsupported or overlap. Choose another directory."
             }
         }
@@ -61,6 +69,7 @@ internal data class ExplorerState(
     val previews: Map<String, String> = emptyMap(),
     val preview: RemoteText? = null,
     val edit: RemoteEdit? = null,
+    val management: ManagementState? = null,
     val history: List<RemoteEditBackup>? = null,
     val reviewing: Boolean = false,
     val review: RemotePlan? = null,
@@ -131,6 +140,7 @@ internal class RemoteExplorer(
     private val onOpen: (File, List<File>) -> Unit,
 ) {
     private var worker: Job? = null
+    private val manager = RemoteManagement(copies, ::refreshWorkspace, ::publish, ::request)
     private val editor = RemoteEditor(::refreshWorkspace, copies, ::publish, ::request)
 
     private fun publish(explorer: ExplorerState?) {
@@ -152,19 +162,27 @@ internal class RemoteExplorer(
                     } catch (cancelled: CancellationException) {
                         val message =
                             when {
+                                before.management?.change != null -> "Check the folder and Trash before retrying."
                                 before.edit != null -> "Cancelled. Review the remote file before saving again."
                                 before.review != null -> "Download cancelled. Check Pending sync for interrupted files."
                                 else -> "Cancelled."
                             }
-                        publish(waiting.copy(busy = null, error = message))
+                        publish(waiting.copy(busy = null, management = null, error = message))
                         throw cancelled
                     } catch (failure: Exception) {
                         val reason =
                             (failure as? IllegalStateException)?.message
                                 ?: "Unable to browse files. Check the connection."
-                        val message =
-                            if (before.edit == null) reason else "$reason Your draft is still open."
-                        waiting.copy(busy = null, error = message)
+                        if (before.management?.change != null && failure !is FolderChangeRejected) {
+                            waiting.copy(
+                                busy = null,
+                                management = null,
+                                error = "Change unconfirmed. Refresh the folder and check Trash before retrying.",
+                            )
+                        } else {
+                            val message = if (before.edit == null) reason else "$reason Your draft is still open."
+                            waiting.copy(busy = null, error = message)
+                        }
                     }
                 publish(result)
             }
@@ -314,7 +332,15 @@ internal class RemoteExplorer(
             editor.dispatch(before, target, intent)
             return
         }
+        if (before.management != null) {
+            manager.dispatch(before, target, intent)
+            return
+        }
         when (intent) {
+            is ManagementIntent -> {
+                manager.dispatch(before, target, intent)
+            }
+
             is RemoteEditIntent -> {
                 editor.dispatch(before, target, intent)
             }
@@ -361,6 +387,13 @@ internal class RemoteExplorer(
                     before
                         .copy(
                             preview = text,
+                            page =
+                                before.page.copy(
+                                    entries =
+                                        before.page.entries.map {
+                                            if (it.name == intent.name) it.copy(version = text.version) else it
+                                        },
+                                ),
                             previews = before.previews + (path to hash),
                             error = null,
                             message = null,

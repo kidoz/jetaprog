@@ -34,6 +34,7 @@ internal class ExplorerHost(
     val release = CompletableDeferred<Unit>()
     var pauseListing = false
     var allowUpload = false
+    var allowChanges = false
     var loseReply = false
     val uploads get() = requests.count { it["upload"] is JsonObject }
 
@@ -42,6 +43,8 @@ internal class ExplorerHost(
         requests.add(request)
         val listing = request["listing"] is JsonObject
         val uploading = request["upload"] is JsonObject
+        val managing = request["change"] is JsonObject
+        check(!managing || allowChanges)
         check(!uploading || allowUpload)
         check(
             listing || uploading || request.getValue("paths").jsonArray.isNotEmpty() ||
@@ -52,7 +55,7 @@ internal class ExplorerHost(
             release.await()
         }
         val result = host.executeRaw(config)
-        if (uploading && loseReply) return Result.failure(IllegalStateException("Lost acknowledgement"))
+        if ((uploading || managing) && loseReply) return Result.failure(IllegalStateException("Lost acknowledgement"))
         return result
     }
 

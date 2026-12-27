@@ -15,8 +15,9 @@ terminal task or **View → Agent → SSH agent** for a remote conversation.
    projects, or **File → Remote Workspaces…** in an open project.
 3. Enter an SSH alias, hostname or `user@host` and an absolute folder such as
    `/srv/shop`. Leave the port blank to use your OpenSSH configuration.
-4. Choose **Browse files…** to [pick files by folder](#browse-remote-files)
-   or [edit a file on the host](#edit-a-remote-file).
+4. Choose **Browse files…** to [pick files by folder](#browse-remote-files),
+   [manage files and folders](#manage-remote-files-and-folders) or
+   [edit a file on the host](#edit-a-remote-file).
    For a full comparison, choose **Connect and compare**. This reads eligible
    remote text into memory and compares it with saved local files. Review the
    paths and skipped count.
@@ -53,6 +54,41 @@ even when the full remote tree exceeds the sync limits.
 The [file exclusions and size limits](#scope-and-storage) apply to the
 selection and the resulting local copy. If a download stops, use
 [Pending sync](#recover-pending-work) to retry just the selected paths.
+
+## Manage remote files and folders
+
+Choose **Browse files…** and open the folder you want to change. Check the
+host and workspace path above the list. These actions change the SSH host
+directly. Local files, drafts and edit history stay at their existing paths.
+Review the next comparison carefully before transferring files.
+
+| Action | Steps |
+| --- | --- |
+| Create | Choose **New file…** or **New folder…**, enter one name and click **Create file** or **Create folder**. Open the empty file to [edit it](#edit-a-remote-file). |
+| Rename | Open the item's three-dot menu, choose **Rename…**, enter a new name and check the destination before choosing **Rename**. |
+| Move | Open the item's menu and choose **Move…**. Enter an existing folder relative to the workspace root, such as `src/tools`. Leave the field blank for the root. Check the destination and choose **Move**. |
+| Delete | Choose **Delete…** in the item's menu. Check the path and choose **Move to Trash**. **Keep reviewing** cancels the deletion. |
+
+Moving, renaming or deleting a folder affects **all its contents**, including
+hidden and excluded files. If the source changed since it was listed,
+refresh the folder and review the item again. JetaProg refuses to overwrite
+an occupied name. Moves require the same filesystem and support for
+exclusive rename on the host (Linux `renameat2` or macOS `renameatx_np`).
+
+### Restore from Trash
+
+1. Open the folder that contained the item and choose **Trash…**. Each
+   folder has its own Trash. Use the timestamps to distinguish repeated names.
+2. Choose **Restore…**. Check **Restore as** and enter a different name if
+   the original one is occupied. Choose **Restore** to return the item to
+   that folder.
+
+Trash keeps the original data under `.jetaprog-trash` on the host until you
+restore it or remove it externally. It uses disk space. JetaProg excludes
+it from sync, but other tools such as Git, backups and deployment scripts
+may include it. Check their exclusions before publishing project contents.
+If a connection drops during an operation, **Refresh** the source and
+destination folders and check **Trash…** before retrying.
 
 ## Edit a remote file
 

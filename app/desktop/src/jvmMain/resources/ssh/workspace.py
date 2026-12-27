@@ -66,6 +66,129 @@ def directory_fd(folder):
         os.close(fd)
 
 
+def version(info):
+    values = (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_ctime_ns, info.st_mtime_ns)
+    return hashlib.sha256(str(values).encode()).hexdigest()
+
+
+def entry_row(name, info):
+    folder = stat.S_ISDIR(info.st_mode)
+    if not portable(name) or not folder and (not stat.S_ISREG(info.st_mode) or info.st_size > limit):
+        return None
+    return {"name": name, "folder": folder, "bytes": 0 if folder else info.st_size, "version": version(info)}
+
+
+TRASH = ".jetaprog-trash"
+SLOT = re.compile(r"[0-9]{13}-[0-9a-f]{32}")
+
+
+@contextlib.contextmanager
+def private_child(parent, name):
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            fail("Trash must be a private directory owned by the SSH user.")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def trash_rows(directory):
+    rows = []
+    skipped = 0
+    try:
+        os.lstat(TRASH, dir_fd=directory)
+    except FileNotFoundError:
+        return rows, skipped
+    with private_child(directory, TRASH) as trash:
+        for slot in os.listdir(trash):
+            if not SLOT.fullmatch(slot):
+                skipped += 1
+                continue
+            try:
+                with private_child(trash, slot) as saved:
+                    names = os.listdir(saved)
+                    if len(names) == 1:
+                        row = entry_row(names[0], os.lstat(names[0], dir_fd=saved))
+                        if row:
+                            rows.append(dict(row, slot=slot))
+                            continue
+            except OSError:
+                pass
+            skipped += 1
+    rows.sort(key=lambda row: row["slot"], reverse=True)
+    return rows, skipped
+
+
+def rename_exclusive(parent, entry, dest, name):
+    # A separate existence check followed by POSIX rename can overwrite a concurrent creation.
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin" and hasattr(libc, "renameatx_np"):
+        rename, flag = libc.renameatx_np, 4  # RENAME_EXCL
+    elif sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        rename, flag = libc.renameat2, 1  # RENAME_NOREPLACE
+    else:
+        fail("This host does not support safe moves without overwriting.")
+    source = entry["name"]
+    row = entry_row(source, os.lstat(source, dir_fd=parent))
+    if not row or row["version"] != entry["version"] or row["folder"] != entry["folder"]:
+        fail("The source changed. Refresh the folder before trying again.")
+    if rename(parent, os.fsencode(source), dest, os.fsencode(name), flag) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
+def manage(folder, change):
+    import time
+    import uuid
+    kind = change["kind"]
+    entry = change.get("entry")
+    value = change.get("value", "")
+    if entry and not portable(entry["name"]):
+        fail("Invalid source name.")
+    if kind in ("FILE", "FOLDER", "RENAME", "RESTORE") and not portable(value):
+        fail("Invalid destination name.")
+    with directory_fd(folder) as parent:
+        if kind == "FILE":
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            os.close(os.open(value, flags, 0o600, dir_fd=parent))
+        elif kind == "FOLDER":
+            os.mkdir(value, 0o700, dir_fd=parent)
+        elif kind == "RENAME":
+            rename_exclusive(parent, entry, parent, value)
+        elif kind == "MOVE":
+            with directory_fd(value) as dest:
+                rename_exclusive(parent, entry, dest, entry["name"])
+        elif kind == "DELETE":
+            try:
+                os.mkdir(TRASH, 0o700, dir_fd=parent)
+            except FileExistsError:
+                pass
+            with private_child(parent, TRASH) as trash:
+                slot = str(int(time.time() * 1000)) + "-" + uuid.uuid4().hex
+                os.mkdir(slot, 0o700, dir_fd=trash)
+                try:
+                    with private_child(trash, slot) as saved:
+                        rename_exclusive(parent, entry, saved, entry["name"])
+                finally:
+                    # Only an empty slot from a failed operation can be removed.
+                    with contextlib.suppress(OSError):
+                        os.rmdir(slot, dir_fd=trash)
+        elif kind == "RESTORE":
+            slot = entry.get("slot", "")
+            if not SLOT.fullmatch(slot):
+                fail("Invalid Trash item.")
+            with private_child(parent, TRASH) as trash:
+                with private_child(trash, slot) as saved:
+                    rename_exclusive(saved, entry, parent, value)
+                with contextlib.suppress(OSError):
+                    os.rmdir(slot, dir_fd=trash)
+        else:
+            fail("Unknown file operation.")
+
+
 def list_folder(query):
     folder = query["folder"]
     offset = query["offset"]
@@ -73,21 +196,22 @@ def list_folder(query):
     rows = []
     skipped = 0
     with directory_fd(folder) as directory:
-        with os.scandir(directory) as entries:
-            for entry in entries:
-                if not portable(entry.name):
-                    skipped += 1
-                    continue
-                try:
-                    info = entry.stat(follow_symlinks=False)
-                except FileNotFoundError:
-                    continue
-                is_folder = stat.S_ISDIR(info.st_mode)
-                if not is_folder and (not stat.S_ISREG(info.st_mode) or info.st_size > limit):
-                    skipped += 1
-                    continue
-                rows.append({"name": entry.name, "folder": is_folder, "bytes": 0 if is_folder else info.st_size})
-    rows.sort(key=lambda row: (not row["folder"], row["name"].casefold(), row["name"]))
+        if query.get("trash"):
+            rows, skipped = trash_rows(directory)
+        else:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if entry.name == TRASH:
+                        continue
+                    try:
+                        row = entry_row(entry.name, entry.stat(follow_symlinks=False))
+                    except FileNotFoundError:
+                        continue
+                    if row:
+                        rows.append(row)
+                    else:
+                        skipped += 1
+            rows.sort(key=lambda row: (not row["folder"], row["name"].casefold(), row["name"]))
     return {"page": {"entries": rows[offset:offset + count], "total": len(rows)}, "skipped": skipped}
 
 
@@ -98,12 +222,13 @@ def selected_file(path):
     with directory_fd(folder) as directory:
         try:
             text = read(name, directory)
-            executable = bool(os.lstat(name, dir_fd=directory).st_mode & 0o111)
+            info = os.lstat(name, dir_fd=directory)
+            executable = bool(info.st_mode & 0o111)
         except FileNotFoundError:
             fail("A remote file was removed. Refresh the folder.")
         if text is None:
             fail("Cannot read " + path[:100] + ". Choose UTF-8 text up to 1 MiB.")
-        return {"path": path, "text": text, "executable": executable}
+        return {"path": path, "text": text, "executable": executable, "version": version(info)}
 
 
 def selected_files(paths):
@@ -234,7 +359,26 @@ try:
     if request.get("resolved") is not None and root != request["resolved"]:
         fail("The remote directory moved. Reopen the workspace.")
     if request.get("listing") is not None:
-        result = list_folder(request["listing"])
+        change = request.get("change")
+        if change:
+            if root != request.get("resolved"):
+                fail("Reopen the workspace before making changes.")
+            try:
+                manage(request["listing"]["folder"], change)
+            except FileExistsError:
+                fail("The destination already exists. Choose another name.")
+            except FileNotFoundError:
+                fail("The source or destination folder is missing. Refresh and check the paths.")
+            except OSError:
+                fail("Could not change this item. Check permissions, folder paths and filesystem support.")
+        try:
+            result = list_folder(request["listing"])
+        except OSError:
+            if not change:
+                raise
+            result = {"error": "Folder changed but could not be refreshed."}
+        if change:
+            result["changed"] = True
     elif request.get("paths"):
         result = selected_files(request["paths"])
     elif request.get("upload"):

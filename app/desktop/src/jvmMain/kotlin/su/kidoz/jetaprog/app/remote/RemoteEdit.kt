@@ -59,7 +59,7 @@ internal class RemoteEditor(
             val size = file.text.encodeToByteArray().size
             val entries =
                 page?.entries?.map {
-                    if (relative(it.name) == file.path) it.copy(bytes = size) else it
+                    if (relative(it.name) == file.path) it.copy(bytes = size, version = file.version) else it
                 }
             copy(
                 preview = file,

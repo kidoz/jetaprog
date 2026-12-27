@@ -290,6 +290,23 @@ internal class RemoteCopies(
             snapshot
         }
 
+    /** Invalidate full comparison counts before sending a change whose acknowledgement could be lost. */
+    suspend fun manage(
+        target: SshEndpoint,
+        resolved: String,
+        folder: String,
+        change: FolderChange,
+    ): RemoteSnapshot =
+        withContext(Dispatchers.IO) {
+            require(change.problem(folder) == null)
+            writes.withLock {
+                val previous = record(target, resolved)
+                if (previous.summary != null) save(previous.copy(summary = null))
+            }
+            val query = FolderQuery(folder, 0, FOLDER_PAGE_SIZE)
+            transport.exchange(target, resolved = resolved, listing = query, change = change)
+        }
+
     suspend fun preview(
         endpoint: SshEndpoint,
         resolved: String,

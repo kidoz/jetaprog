@@ -16,10 +16,13 @@ import su.kidoz.jetaprog.app.remote.EnvironmentActions
 import su.kidoz.jetaprog.app.remote.EnvironmentPanel
 import su.kidoz.jetaprog.app.remote.EnvironmentState
 import su.kidoz.jetaprog.app.remote.ExplorerState
+import su.kidoz.jetaprog.app.remote.FileOperation
 import su.kidoz.jetaprog.app.remote.FileReview
+import su.kidoz.jetaprog.app.remote.FolderChange
 import su.kidoz.jetaprog.app.remote.FolderEntry
 import su.kidoz.jetaprog.app.remote.FolderPage
 import su.kidoz.jetaprog.app.remote.HostResources
+import su.kidoz.jetaprog.app.remote.ManagementState
 import su.kidoz.jetaprog.app.remote.MergeDraft
 import su.kidoz.jetaprog.app.remote.PendingSync
 import su.kidoz.jetaprog.app.remote.PendingSyncPanel
@@ -297,4 +300,19 @@ internal fun RemoteEditSpecimen() {
 @Composable
 private fun RemoteEditPreview() {
     JetaProgTheme { RemoteEditSpecimen() }
+}
+
+@Composable
+internal fun RemoteManagementSpecimen() {
+    val entry = FolderEntry("Cart.kt", false, 1260, "0".repeat(64))
+    val change = FolderChange(FileOperation.MOVE, entry, "src/checkout")
+    val state = ExplorerState(folder = "src", management = ManagementState(entry, change))
+    RemoteExplorerPanel(SshEndpoint("dev@studio", "/srv/shop"), state) {}
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteManagementPreview() {
+    JetaProgTheme { RemoteManagementSpecimen() }
 }

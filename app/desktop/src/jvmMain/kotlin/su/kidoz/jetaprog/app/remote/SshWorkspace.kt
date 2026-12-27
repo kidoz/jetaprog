@@ -98,6 +98,7 @@ internal data class RemoteText(
     val path: String,
     val text: String,
     val executable: Boolean = false,
+    val version: String = "",
 ) {
     val hash: String get() = text.digest()
 }
@@ -125,6 +126,7 @@ private data class Transfer(
     val verify: Map<String, String>,
     val listing: FolderQuery?,
     val paths: List<String>,
+    val change: FolderChange?,
 )
 
 @Serializable
@@ -134,6 +136,7 @@ internal data class RemoteSnapshot(
     val skipped: Int = 0,
     val error: String? = null,
     val uploaded: Boolean = false,
+    val changed: Boolean = false,
     val verified: Boolean = false,
     val resources: HostResources? = null,
     val page: FolderPage? = null,
@@ -171,12 +174,16 @@ internal class SshTransport(
         verify: Map<String, String> = emptyMap(),
         listing: FolderQuery? = null,
         paths: List<String> = emptyList(),
+        change: FolderChange? = null,
     ): RemoteSnapshot =
         withContext(Dispatchers.IO) {
             require(paths.size <= MAX_FILES && paths.all { it.split('/').all(::allowedSegment) })
             if (listing != null) {
                 require(listing.offset >= 0 && listing.limit == FOLDER_PAGE_SIZE)
                 require(listing.folder.isEmpty() || listing.folder.split('/').all(::allowedSegment))
+            }
+            if (change != null) {
+                require(listing != null && !listing.trash && resolved != null && change.problem(listing.folder) == null)
             }
             val request =
                 Transfer(
@@ -193,6 +200,7 @@ internal class SshTransport(
                     verify,
                     listing,
                     paths,
+                    change,
                 )
             val config =
                 ProcessConfig(
@@ -221,14 +229,18 @@ internal class SshTransport(
                 } catch (_: IllegalArgumentException) {
                     error("Unexpected SSH response. Check Python 3 and shell startup output.")
                 }
+            if (change != null && !snapshot.changed && snapshot.error != null) {
+                throw FolderChangeRejected(snapshot.error.take(200))
+            }
             snapshot.validated().also {
                 check(it.uploaded == (upload != null) && it.verified == verify.isNotEmpty()) {
                     "Unexpected transfer response."
                 }
+                check(it.changed == (change != null)) { "Unconfirmed change. Refresh the folder and check Trash." }
                 check((it.page != null) == (listing != null)) { "Unexpected directory response." }
                 if (listing != null) {
                     check(it.files.isEmpty()) { "Unexpected file contents." }
-                    checkNotNull(it.page).validate(listing.offset)
+                    checkNotNull(it.page).validate(listing.offset, listing.trash)
                 }
                 if (paths.isNotEmpty()) {
                     check(it.files.map { file -> file.path } == paths) { "Unexpected file selection." }
