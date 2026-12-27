@@ -260,7 +260,14 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
         GallerySection("Workspace · Pending sync") { PendingSyncSpecimen() }
         GallerySection("Workspace · Sync queue") { RemoteQueueSpecimen() }
         GallerySection("Workspace · Remote files") { RemoteExplorerSpecimen() }
+        GallerySection("Workspace · Remote Git") { RemoteGitSpecimen() }
+        GallerySection("Workspace · Remote branches") { RemoteBranchesSpecimen() }
+        GallerySection("Workspace · Remote history") { RemoteHistorySpecimen() }
+        GallerySection("Workspace · Remote blame") { RemoteBlameSpecimen() }
+        GallerySection("Workspace · Remote search") { RemoteSearchSpecimen() }
+        GallerySection("Workspace · Remote replace") { RemoteSearchSpecimen(replacing = true) }
         GallerySection("Workspace · Remote editor") { RemoteEditSpecimen() }
+        GallerySection("Workspace · Remote file changed") { RemoteEditSpecimen(changed = true) }
         GallerySection("Workspace · Remote file actions") { RemoteManagementSpecimen() }
         GallerySection("Workspace · SSH file review") { RemoteReviewSpecimen() }
         GallerySection("Workspace · Remote environment") { RemoteEnvironmentSpecimen() }

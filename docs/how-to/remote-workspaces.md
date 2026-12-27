@@ -16,6 +16,7 @@ terminal task or **View → Agent → SSH agent** for a remote conversation.
 3. Enter an SSH alias, hostname or `user@host` and an absolute folder such as
    `/srv/shop`. Leave the port blank to use your OpenSSH configuration.
 4. Choose **Browse files…** to [pick files by folder](#browse-remote-files),
+   [search the host](#search-remote-files),
    [manage files and folders](#manage-remote-files-and-folders) or
    [edit a file on the host](#edit-a-remote-file).
    For a full comparison, choose **Connect and compare**. This reads eligible
@@ -54,6 +55,213 @@ even when the full remote tree exceeds the sync limits.
 The [file exclusions and size limits](#scope-and-storage) apply to the
 selection and the resulting local copy. If a download stops, use
 [Pending sync](#recover-pending-work) to retry just the selected paths.
+
+## Review remote Git changes
+
+Use this view when the SSH workspace is the top-level folder of a trusted
+Git working tree. Git must be available on the host. Repository settings
+can run filters on the host, so review the repository before using Git.
+
+1. Choose **Browse files… → Git… → Read Git status**. The header shows the
+   branch and abbreviated commit, a detached HEAD or a branch with no
+   commits yet. Status covers the remote repository, even when you open
+   Git while browsing a subfolder.
+2. Choose **Diff** under **Changes** to compare the index with the working
+   file. Choose **Stage file** to stage the reviewed file or deletion.
+3. Choose **Diff** under **Staged** to compare HEAD with the index.
+   **Unstage file** restores that index entry from HEAD. A newly added
+   file remains on disk as untracked. Neither action modifies working
+   files, commits changes or updates your local copy.
+4. **Back to folder** shows a snapshot of the branch and file statuses.
+   Choose **Git… → Refresh Git status** to update it. Folder monitoring
+   does not run Git.
+
+**Partial** means the path has both staged and unstaged changes. Review
+both diffs before acting. Staging and unstaging apply to the entire file,
+so edits that exist only in the index can be lost. If the reviewed state
+changes or the SSH connection drops, refresh status and review again.
+JetaProg does not replay an interrupted index operation.
+
+Status shows up to 200 changed paths and omits submodules, ignored files
+and [excluded paths](#scope-and-storage). Renames appear as separate
+deletions and additions. Diffs support regular UTF-8 files up to 1 MiB
+per side. Use Git on the host for conflicts, binary files, links, custom
+filters and staging that would transform the reviewed text.
+
+## Manage remote Git branches
+
+Open a trusted Git working tree in **Remote Workspaces** and choose
+**Browse files… → Git… → Branches…**. Branches here belong to the SSH host.
+The list shows the current checkout, local branches and remote-tracking
+branches. Type part of a name or upstream to filter it. **Refresh** rereads
+the host's refs. Ahead and behind counts reflect the last fetch on the host.
+A **gone** upstream means Git no longer finds its tracking ref.
+
+- **New branch…** creates a local branch on the host at the current commit.
+  Enter a name and choose **Create branch**. Uncommitted edits stay in
+  the current working tree and are not saved to the new branch.
+- **Track…** starts a local branch at a cached remote-tracking ref and
+  sets its upstream. You can change the proposed local name.
+- **Switch…** shows the current and destination commits. Choose **Switch
+  on host** to update the checkout, or **Back to branches** to cancel.
+  After switching, the explorer reloads the repository root. Your local
+  copy stays unchanged. Review transfers again before syncing.
+
+Switching requires a clean working tree, including staged, untracked and
+[excluded files](#scope-and-storage). Git also protects ignored files that
+would be overwritten. Branches marked **In use** belong to another worktree.
+Resolve conflicts, finish other Git operations and handle hidden index
+entries on the host. For a detached commit outside all local branches,
+create a branch to keep it before switching. Make an initial commit on
+the host before creating or switching branches in a new repository.
+
+To avoid stale transfers, a switch attempt clears download selections and
+the previous comparison. If a branch changes or SSH disconnects, reopen
+**Branches…** to check the actual checkout before trying again. JetaProg
+does not replay the operation. Branch controls do not fetch, push, force a
+checkout or automatically stash changes. The branch metadata limit is 2 MiB.
+
+## Inspect remote Git history
+
+Open a trusted Git working tree in **Remote Workspaces**. Choose
+**Browse files… → Git… → History…** for the current branch or detached HEAD.
+You can go straight to history without loading the working tree status.
+For one file, open its preview and choose **Git history…**. **Edit history…**
+opens local recovery copies instead.
+
+1. Browse 20 commits at a time with **Older** and **Newer**. To narrow the
+   list, enter a literal **Author** name or email fragment and a **Message**
+   fragment, then choose **Filter** or press Enter. Both conditions must
+   match. The message search includes the body. **Reset** clears the filters.
+2. Choose **Inspect** to see the author, date, full commit ID, message and
+   changed files. **Diff** compares a file with its first parent, or with
+   an empty tree for the initial commit. The left side shows the earlier
+   version. You can toggle **Show whitespace** to check line endings.
+3. For an arbitrary pair, inspect the starting commit and choose **Set as base**.
+   Find a second commit, even on another page, and choose **Compare**.
+   Open **Diff** on a changed file to see the base on the left and the
+   selected revision on the right. **Clear base** resumes normal inspection.
+4. Choose **History** beside a changed path to see commits for that file,
+   including a deleted file. File history uses the exact path and does not
+   follow renames. Its comparisons show only that path.
+
+History reads committed data on demand. It leaves the host's index, working
+files and local copy unchanged. If HEAD moves while you browse, return to
+the list and choose **Refresh**. A new HEAD clears the comparison base.
+
+Commit details show up to 200 supported paths and 8,192 message characters.
+A history listing or change list larger than 2 MiB is rejected. The usual
+[workspace exclusions](#scope-and-storage) apply to file paths. Diffs
+support regular UTF-8 files up to 1 MiB per side. Renames appear as
+deletions and additions.
+
+## Trace a remote line with Git blame
+
+In **Remote Workspaces**, choose **Browse files…**, preview a tracked file
+and select **Git blame…**. The view shows the version committed at HEAD.
+A warning appears if that text differs from your preview. Staged and
+uncommitted edits stay out of the annotations.
+
+- Select a line to see the author, timestamp with time zone, short commit
+  ID and subject. **Previous** and **Next** move through 100 lines at a time.
+  For longer files, enter a number in **Line** and choose **Go** to jump directly.
+- Choose **Inspect commit** to open the full commit and its changed files.
+  Use **Diff** to compare a file with its parent. **Back to blame** restores
+  the selected line.
+- Choose **Line history** to trace the selected line through earlier revisions
+  with Git's `log -L`. This follows edits as line numbers shift. Git may
+  group nearby changes into the same range. Use the
+  [history controls](#inspect-remote-git-history) to filter, inspect or
+  compare commits. These comparisons show all changed files in the commits.
+
+If HEAD moves, return to **Git blame** and choose **Refresh** to reload
+from the first line. **Back to preview** returns to the original preview.
+Blame is read-only and requires a regular UTF-8 file up to 1 MiB at HEAD.
+The view shortens source lines longer than 4,096 characters. The host
+limits each Git metadata response to 2 MiB.
+
+## Monitor remote changes
+
+**Monitor** starts enabled when you open **Browse files…**. Every 15 seconds,
+JetaProg checks the current folder page or the file open in the preview,
+remote editor or save review. Each check makes a short SSH request for
+metadata. It does not fetch file contents or update your local project.
+Clear **Monitor** to stop automatic checks for this browsing session.
+Choose **Check now** for a manual check, even with monitoring off.
+
+- **Folder changed** means the visible entries or counts differ. Choose
+  **Refresh** to update the list. Checks cover one page and its folder
+  counts, so edits on other pages or deeper in the tree can go unnoticed.
+- **File changed on host** means the file version differs. Choose **Compare**
+  to fetch the current file and see it beside your draft or opened version.
+  **Back** leaves your text alone. **Reload preview** or **Reload editor**
+  adopts the compared text if you have no edits. With unsaved edits, choose
+  **Use latest as base**, incorporate any changes you want to keep and
+  [review the save again](#edit-a-remote-file).
+- If the file disappears or becomes unavailable, **Keep draft locally**
+  preserves unsaved edits. If a check fails, automatic checks pause.
+  Choose **Retry check** after reconnecting.
+
+A metadata change can trigger a warning even when the text is identical.
+Checks pause during other remote operations and stop when you leave the
+explorer. JetaProg also verifies the reviewed version when saving, including
+when monitoring is off.
+
+## Search remote files
+
+1. In **Browse files…**, open the folder to search and choose **Search…**.
+   The path beside the search modes shows the scope. Leave **Subfolders**
+   checked to search recursively, or clear it for just this folder.
+2. Choose **File names** to find part of a filename or **File contents**
+   to find literal text. Enter one line of up to 128 characters in **Find**.
+   Use **Match case** or **Whole words** to narrow results.
+3. Optionally enter a **File mask** such as `*.kt, *.kts`. Masks match file
+   names without regard to case. Use up to eight comma-separated patterns.
+   Choose **Search** or press Enter in either field. **Cancel** stops the
+   request and keeps your query.
+4. Click a result to preview it. Text results show a highlighted excerpt
+   with one-based line and column numbers. Choose **Edit** beside a result
+   to open the full file in the [remote editor](#edit-a-remote-file) with the
+   matching text selected. **Back to results** returns from the preview.
+   If a file changed, run **Search** again to refresh its matches.
+
+The host sends names and excerpts. Opening a result fetches that file.
+Name searches use metadata only, so they can list binary files that the
+editor cannot open. Content searches skip binary files, invalid UTF-8 and
+files over 1 MiB. Both modes respect the [workspace exclusions](#scope-and-storage).
+Search stops at 200 results, 20,000 directory entries or 64 MiB of file
+content. If results are partial, search a smaller folder or narrow the mask.
+No project download or remote index is required.
+
+## Replace remote text
+
+1. [Search remote files](#search-remote-files) using **File contents**.
+   Choose **Replace…** beside the match count. If results are partial,
+   narrow the search. If a match is outdated, search again.
+2. Enter **Replace with** and select the files to change. All matching
+   files start selected. Replacement text is literal, including dollar
+   signs and backslashes. Use one line of up to 1,024 characters. An empty
+   field deletes the matched text.
+3. Choose **Preview changes**. Only selected files are fetched. The
+   original and resulting selections each have a 12 MiB limit, with a
+   1 MiB limit per file. Unchanged files are omitted. Use **Diff** to see
+   a file side by side or **Back to selection** to adjust the batch.
+4. Choose **Replace 2 files…** (the count varies), check the host and
+   paths, then choose **Replace over SSH**. JetaProg checks every changed
+   file against the preview and backs up the batch before uploading.
+   The local working copy and sync base stay unchanged.
+
+Writes happen one file at a time. JetaProg checks the version and content
+before each write and reads the file back to verify it. If a save cannot
+be verified, uploads stop. Earlier writes remain on the host. Check the
+**Unconfirmed** file before retrying. **Not attempted** files were never
+sent. After cancellation, check the host and run a fresh search.
+
+To undo a change, preview the file in **Browse files…** and choose
+**Edit history… → Open original** under **Replacement backup**. Review
+and [save the original](#edit-a-remote-file) for each file you want to
+restore. The next batch backup replaces the previous one, even if a
+subsequent upload fails.
 
 ## Manage remote files and folders
 
@@ -386,6 +594,8 @@ and time. The following local records sit beside the project.
 `remote-edits.json` holds the five most recent distinct remote edit pairs
 across the workspace, including kept drafts and save attempts. It contains
 the original and proposed text. History entries can outlive a session.
+`remote-replacements.json` holds the original and proposed text for every
+changed file in the latest [replacement batch](#replace-remote-text).
 `recovery.json` holds the recovery entries. Files named `draft-*.json` can
 contain edited source text. Each workspace can hold 12 MiB of draft records.
 Files named `upload-*.json` and `download-*.json` contain paths and hashes

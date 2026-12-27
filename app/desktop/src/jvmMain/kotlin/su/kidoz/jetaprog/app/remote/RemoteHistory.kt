@@ -1,0 +1,460 @@
+package su.kidoz.jetaprog.app.remote
+
+import androidx.compose.runtime.Immutable
+import kotlinx.serialization.Serializable
+
+internal const val HISTORY_PAGE_SIZE = 20
+internal const val BLAME_PAGE_SIZE = 100
+
+private fun String.historyPath(): Boolean = split('/').all(::allowedSegment)
+
+internal fun String.validHistoryFilter(): Boolean = length <= 128 && none { it.isISOControl() }
+
+@Serializable
+internal data class HistoryQuery(
+    val path: String = "",
+    val author: String = "",
+    val message: String = "",
+    val offset: Int = 0,
+    val anchor: String = "",
+    val revision: String = "",
+    val base: String = "",
+    val file: String = "",
+    val blame: Boolean = false,
+    val line: Int = 0,
+) {
+    fun valid(): Boolean {
+        if (path.isNotEmpty() && !path.historyPath()) return false
+        if (blame) {
+            return path.isNotEmpty() && offset in 0 until MAX_FILE_BYTES && offset % BLAME_PAGE_SIZE == 0 &&
+                (gitObject.matches(anchor) || (anchor.isEmpty() && offset == 0)) &&
+                author.isEmpty() && message.isEmpty() && revision.isEmpty() && base.isEmpty() && file.isEmpty() &&
+                line == 0
+        }
+        if (line != 0 && (line !in 1..MAX_FILE_BYTES || path.isEmpty() || anchor.isEmpty() || revision.isNotEmpty())) {
+            return false
+        }
+        if (!author.validHistoryFilter() || !message.validHistoryFilter()) return false
+        if (offset !in 0..Int.MAX_VALUE - HISTORY_PAGE_SIZE || offset % HISTORY_PAGE_SIZE != 0) return false
+        if (anchor.isEmpty()) return offset == 0 && revision.isEmpty() && base.isEmpty() && file.isEmpty()
+        if (!gitObject.matches(anchor)) return false
+        if (revision.isEmpty()) return base.isEmpty() && file.isEmpty()
+        if (base.isNotEmpty() && (!gitObject.matches(base) || base == revision)) return false
+        if (file.isNotEmpty() && path.isNotEmpty() && file != path) return false
+        return gitObject.matches(revision) && (file.isEmpty() || file.historyPath())
+    }
+}
+
+@Serializable
+internal data class HistoryCommit(
+    val id: String,
+    val author: String,
+    val date: String,
+    val subject: String,
+) {
+    fun validate(head: String) {
+        check(gitObject.matches(id) && id.length == head.length)
+        check(author.length <= 512 && date.length <= 64 && subject.length <= 1024)
+    }
+}
+
+@Serializable
+internal data class HistoryFile(
+    val path: String,
+    val code: String,
+)
+
+@Serializable
+internal data class HistoryDetail(
+    val revision: String,
+    val parent: String,
+    val message: String,
+    val files: List<HistoryFile>,
+    val limited: Boolean,
+    val skipped: Int,
+)
+
+@Serializable
+internal data class HistoryDiff(
+    val path: String,
+    val oldMode: String,
+    val newMode: String,
+    val left: String,
+    val right: String,
+)
+
+@Serializable
+internal data class BlameRow(
+    val commit: HistoryCommit,
+    val text: String,
+)
+
+@Serializable
+internal data class BlamePage(
+    val total: Int,
+    val offset: Int,
+    val rows: List<BlameRow>,
+    val digest: String,
+) {
+    fun validate(
+        query: HistoryQuery,
+        head: String,
+    ) {
+        check(gitObject.matches(head) && digest.matches(Regex("[a-f0-9]{64}")))
+        check(offset == query.offset && total in 0..MAX_FILE_BYTES && (offset == 0 || offset < total))
+        check(rows.size == minOf(BLAME_PAGE_SIZE, total - offset))
+        check(rows.sumOf { it.text.encodeToByteArray().size } <= MAX_FILE_BYTES)
+        rows.forEach {
+            it.commit.validate(head)
+            check('\n' !in it.text && '\u0000' !in it.text)
+        }
+    }
+}
+
+@Serializable
+internal data class HistoryResult(
+    val commits: List<HistoryCommit>? = null,
+    val more: Boolean = false,
+    val detail: HistoryDetail? = null,
+    val comparison: HistoryDiff? = null,
+    val blame: BlamePage? = null,
+) {
+    fun validate(
+        query: HistoryQuery,
+        head: String,
+    ) {
+        check(query.anchor.isEmpty() || query.anchor == head) { "HEAD changed. Refresh history." }
+        check((blame != null) == query.blame)
+        if (blame != null) {
+            check(commits == null && !more && detail == null && comparison == null)
+            blame.validate(query, head)
+            return
+        }
+        check((commits != null) == query.revision.isEmpty())
+        check((detail != null) == (query.revision.isNotEmpty() && query.file.isEmpty()))
+        check((comparison != null) == query.file.isNotEmpty())
+        check(!more || commits?.size == HISTORY_PAGE_SIZE)
+        if (commits != null) {
+            check(commits.size <= HISTORY_PAGE_SIZE && commits.distinctBy { it.id }.size == commits.size)
+            check(head != "(initial)" || commits.isEmpty())
+            commits.forEach { it.validate(head) }
+        }
+        if (detail != null) {
+            check(detail.revision == query.revision && (detail.parent.isEmpty() || gitObject.matches(detail.parent)))
+            check(query.base.isEmpty() || detail.parent == query.base)
+            check(detail.message.length <= 16384 && detail.skipped >= 0 && detail.files.size <= 200)
+            check(query.path.isEmpty() || detail.files.all { it.path == query.path })
+            check(detail.files.distinctBy { it.path }.size == detail.files.size)
+            check(detail.files.all { it.path.historyPath() && it.code in setOf("A", "D", "M") })
+        }
+        if (comparison != null) {
+            check(comparison.path == query.file && comparison.oldMode in gitModes && comparison.newMode in gitModes)
+            check(comparison.left.remoteTextProblem() == null && comparison.right.remoteTextProblem() == null)
+        }
+    }
+}
+
+@Immutable
+internal data class HistoryState(
+    val query: HistoryQuery,
+    val label: String,
+    val commits: List<HistoryCommit>,
+    val more: Boolean,
+    val author: String = query.author,
+    val message: String = query.message,
+    val base: String = "",
+    val detail: HistoryDetail? = null,
+    val diff: HistoryDiff? = null,
+    val previous: HistoryState? = null,
+    val blame: BlamePage? = null,
+    val selected: Int = 0,
+    val jump: String = "",
+    val direct: Boolean = false,
+) {
+    val selectedIndex get() = if (blame == null || selected == 0) 0 else selected - blame.offset - 1
+    val destination get() = jump.toIntOrNull()?.takeIf { blame != null && it in 1..blame.total }
+    val pending get() = query.author != author || query.message != message
+    val title get() =
+        when {
+            blame != null -> "Git blame"
+            diff != null -> "Revision diff"
+            detail != null && base.isNotEmpty() -> "Compare revisions"
+            detail != null -> "Commit details"
+            query.line > 0 -> "Line history"
+            query.path.isNotEmpty() -> "File history"
+            else -> "Git history"
+        }
+    val backLabel get() =
+        when {
+            diff != null -> "Back to files"
+            direct -> "Back to blame"
+            detail != null -> "Back to history"
+            previous?.blame != null -> "Back to blame"
+            previous != null -> "Back to commit"
+            query.path.isNotEmpty() -> "Back to preview"
+            else -> "Back to Git"
+        }
+}
+
+internal sealed interface HistoryIntent : GitIntent {
+    data object Open : HistoryIntent
+
+    data object Blame : HistoryIntent
+
+    data class SelectLine(
+        val number: Int,
+    ) : HistoryIntent
+
+    data class JumpInput(
+        val text: String,
+    ) : HistoryIntent
+
+    data object Jump : HistoryIntent
+
+    data object InspectLine : HistoryIntent
+
+    data object LineHistory : HistoryIntent
+
+    data class Filter(
+        val author: String,
+        val message: String,
+    ) : HistoryIntent
+
+    data object Search : HistoryIntent
+
+    data object Reset : HistoryIntent
+
+    data class Page(
+        val next: Boolean,
+    ) : HistoryIntent
+
+    data class Inspect(
+        val id: String,
+    ) : HistoryIntent
+
+    data object SetBase : HistoryIntent
+
+    data object ClearBase : HistoryIntent
+
+    data class ShowFile(
+        val path: String,
+    ) : HistoryIntent
+
+    data class Diff(
+        val path: String,
+    ) : HistoryIntent
+}
+
+/** Browse immutable revisions. Returning from a comparison reuses the loaded page and its filters. */
+internal class RemoteHistory(
+    private val copies: RemoteCopies,
+    private val publish: (ExplorerState) -> Unit,
+    private val request: (ExplorerState, String, suspend () -> ExplorerState) -> Unit,
+) {
+    fun dispatch(
+        before: ExplorerState,
+        target: SshEndpoint,
+        intent: ExplorerIntent,
+    ) {
+        val resolved = before.resolved ?: return
+        val clean = before.copy(error = null, message = null)
+        val git = clean.git ?: RemoteGitState()
+        val state = git.log
+
+        fun withHistory(next: HistoryState?) =
+            clean.copy(git = if (next == null && clean.preview != null) null else git.copy(log = next))
+
+        suspend fun fetch(query: HistoryQuery): GitStatus =
+            copies.git(target, resolved, GitRequest(GitAction.HISTORY, history = query))
+
+        fun page(
+            query: HistoryQuery,
+            previous: HistoryState? = null,
+            base: String = "",
+            select: Int? = null,
+        ) {
+            if (!query.valid()) return
+            request(clean, "Reading Git history…") {
+                val status = fetch(query)
+                val result = checkNotNull(status.history)
+                val pinned = query.copy(anchor = status.head.takeUnless { it == "(initial)" }.orEmpty())
+                val blame = result.blame
+                if (select != null) {
+                    check(blame != null && select - blame.offset in 1..blame.rows.size) { "Invalid blame range." }
+                }
+                withHistory(
+                    HistoryState(
+                        pinned,
+                        status.label,
+                        result.commits.orEmpty(),
+                        result.more,
+                        base = if (state?.query?.anchor == status.head) base else "",
+                        previous = previous,
+                        blame = blame,
+                        selected = if (blame == null || blame.rows.isEmpty()) 0 else select ?: (blame.offset + 1),
+                    ),
+                )
+            }
+        }
+
+        if (state == null) {
+            if (intent == HistoryIntent.Blame && before.preview != null && before.git == null) {
+                page(HistoryQuery(path = before.preview.path, blame = true))
+            }
+            if (intent == HistoryIntent.Open && (before.git != null || before.preview != null) &&
+                git.status?.diff == null
+            ) {
+                page(HistoryQuery(path = before.preview?.path.orEmpty()))
+            }
+            return
+        }
+        val detail = state.detail
+        if (intent == ExplorerIntent.Back) {
+            val next =
+                when {
+                    state.diff != null -> state.copy(diff = null)
+                    state.direct -> state.previous
+                    detail != null -> state.copy(detail = null)
+                    else -> state.previous
+                }
+            publish(withHistory(next))
+            return
+        }
+        if (state.diff != null) return
+        val query = state.query
+        val blame = state.blame
+        if (blame != null) {
+            val row = blame.rows.getOrNull(state.selectedIndex)
+            when (intent) {
+                is HistoryIntent.JumpInput -> {
+                    if (intent.text.length <= 7 && intent.text.all { it in '0'..'9' }) {
+                        publish(withHistory(state.copy(jump = intent.text)))
+                    }
+                }
+
+                HistoryIntent.Jump -> {
+                    val number = state.destination ?: return
+                    val offset = (number - 1) / BLAME_PAGE_SIZE * BLAME_PAGE_SIZE
+                    if (offset == blame.offset) {
+                        publish(withHistory(state.copy(selected = number, jump = "")))
+                    } else {
+                        page(query.copy(offset = offset), select = number)
+                    }
+                }
+
+                is HistoryIntent.SelectLine -> {
+                    if (intent.number - blame.offset in 1..blame.rows.size) {
+                        publish(withHistory(state.copy(selected = intent.number, jump = "")))
+                    }
+                }
+
+                is HistoryIntent.Page -> {
+                    val offset = blame.offset + if (intent.next) BLAME_PAGE_SIZE else -BLAME_PAGE_SIZE
+                    if (offset in 0 until blame.total) page(query.copy(offset = offset))
+                }
+
+                HistoryIntent.Search -> {
+                    page(HistoryQuery(path = query.path, blame = true))
+                }
+
+                HistoryIntent.LineHistory -> {
+                    if (row != null) page(query.copy(blame = false, offset = 0, line = state.selected), state)
+                }
+
+                HistoryIntent.InspectLine -> {
+                    if (row == null) return
+                    val input = HistoryQuery(anchor = query.anchor)
+                    request(clean, "Reading changed files…") {
+                        val result = fetch(input.copy(revision = row.commit.id))
+                        withHistory(
+                            HistoryState(
+                                input,
+                                state.label,
+                                listOf(row.commit),
+                                false,
+                                detail = checkNotNull(result.history?.detail),
+                                previous = state,
+                                direct = true,
+                            ),
+                        )
+                    }
+                }
+
+                else -> {
+                    return
+                }
+            }
+            return
+        }
+        // A traced line may have a different path in an earlier revision.
+        val inspection = if (query.line == 0) query else HistoryQuery(anchor = query.anchor)
+        if (detail != null) {
+            when (intent) {
+                HistoryIntent.SetBase -> {
+                    if (!state.direct) publish(withHistory(state.copy(base = detail.revision, detail = null)))
+                }
+
+                is HistoryIntent.ShowFile -> {
+                    if (inspection.path.isEmpty() && detail.files.any { it.path == intent.path }) {
+                        page(HistoryQuery(path = intent.path, anchor = query.anchor), state)
+                    }
+                }
+
+                is HistoryIntent.Diff -> {
+                    if (detail.files.none { it.path == intent.path }) return
+                    request(clean, "Comparing remote revisions…") {
+                        val input = inspection.copy(revision = detail.revision, base = state.base, file = intent.path)
+                        withHistory(state.copy(diff = checkNotNull(fetch(input).history?.comparison)))
+                    }
+                }
+
+                else -> {
+                    return
+                }
+            }
+            return
+        }
+        val first =
+            if (query.line == 0) {
+                HistoryQuery(path = query.path)
+            } else {
+                query.copy(offset = 0, author = "", message = "")
+            }
+        when (intent) {
+            is HistoryIntent.Filter -> {
+                publish(withHistory(state.copy(author = intent.author, message = intent.message)))
+            }
+
+            HistoryIntent.Reset -> {
+                page(first, state.previous, state.base)
+            }
+
+            HistoryIntent.Search -> {
+                val input = first.copy(author = state.author, message = state.message)
+                page(input, state.previous, state.base)
+            }
+
+            is HistoryIntent.Page -> {
+                if (state.pending || (intent.next && !state.more)) return
+                val delta = if (intent.next) HISTORY_PAGE_SIZE else -HISTORY_PAGE_SIZE
+                page(query.copy(offset = query.offset + delta), state.previous, state.base)
+            }
+
+            HistoryIntent.ClearBase -> {
+                publish(withHistory(state.copy(base = "")))
+            }
+
+            is HistoryIntent.Inspect -> {
+                if (state.base == intent.id || state.commits.none { it.id == intent.id }) return
+                request(clean, "Reading changed files…") {
+                    val input = inspection.copy(revision = intent.id, base = state.base)
+                    withHistory(state.copy(detail = checkNotNull(fetch(input).history?.detail)))
+                }
+            }
+
+            else -> {
+                return
+            }
+        }
+    }
+}

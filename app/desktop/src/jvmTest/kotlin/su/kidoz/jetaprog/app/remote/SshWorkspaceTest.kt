@@ -40,7 +40,9 @@ internal class TestHost(
         check("StrictHostKeyChecking=yes" in args && "BatchMode=yes" in args)
         val command =
             if (configFile == null) {
-                val script = checkNotNull(javaClass.getResource("/ssh/workspace.py")).readText()
+                val commandText = args.last()
+                check(commandText.startsWith("python3 -c '") && commandText.endsWith("'"))
+                val script = commandText.removePrefix("python3 -c '").dropLast(1).replace("'\\''", "'")
                 listOf("python3", "-c", script)
             } else {
                 listOf("ssh", "-F", configFile) + args.drop(1)

@@ -1,5 +1,6 @@
 """Short-lived SSH helper. No installation or persistent service on the remote host."""
 import contextlib
+import fnmatch
 import hashlib
 import json
 import os
@@ -71,6 +72,7 @@ def version(info):
     return hashlib.sha256(str(values).encode()).hexdigest()
 
 
+# Explorer operations
 def entry_row(name, info):
     folder = stat.S_ISDIR(info.st_mode)
     if not portable(name) or not folder and (not stat.S_ISREG(info.st_mode) or info.st_size > limit):
@@ -215,14 +217,125 @@ def list_folder(query):
     return {"page": {"entries": rows[offset:offset + count], "total": len(rows)}, "skipped": skipped}
 
 
+def utf16_size(value):
+    return len(value.encode("utf-16-le")) // 2
+
+
+def text_matches(text, pattern):
+    # Compose uses UTF-16 offsets. Preserve the file's original line endings and supplementary characters.
+    cursor = offset = column = 0
+    line = 1
+    for match in pattern.finditer(text):
+        start, end = match.span()
+        gap = text[cursor:start]
+        units = utf16_size(gap)
+        breaks = gap.count("\n") + gap.count("\r") - gap.count("\r\n")
+        line += breaks
+        column = utf16_size(gap[max(gap.rfind("\n"), gap.rfind("\r")) + 1:]) if breaks else column + units
+        offset += units
+        prefix = text[max(0, start - 48):start].rpartition("\n")[2].rpartition("\r")[2]
+        suffix = text[end:end + 72].partition("\n")[0].partition("\r")[0]
+        yield dict(line=line, column=column + 1, offset=offset, prefix=prefix, match=match.group(), suffix=suffix)
+        cursor = start
+
+
+def search_files(query):
+    expression = re.escape(query["term"])
+    if query["word"]:
+        expression = r"(?<!\w)" + expression + r"(?!\w)"
+    pattern = re.compile(expression, 0 if query["caseSensitive"] else re.IGNORECASE)
+    masks = [item.strip().casefold() for item in query["mask"].split(",") if item.strip()]
+    remaining = 20000
+    budget = 64 * 1024 * 1024
+    stats = dict(hits=[], checked=0, skipped=0, limited=False)
+    pending = [query["folder"]]
+    while pending:
+        folder = pending.pop()
+        try:
+            with directory_fd(folder) as directory:
+                with os.scandir(directory) as entries:
+                    names = []
+                    for entry in entries:
+                        if remaining == 0:
+                            stats["limited"] = True
+                            break
+                        remaining -= 1
+                        names.append(entry.name)
+                children = []
+                for name in sorted(names):
+                    if not portable(name):
+                        stats["skipped"] += 1
+                        continue
+                    path = folder + "/" + name if folder else name
+                    try:
+                        info = os.lstat(name, dir_fd=directory)
+                        if stat.S_ISDIR(info.st_mode):
+                            if query["recursive"]:
+                                children.append(path)
+                            continue
+                        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+                            stats["skipped"] += 1
+                            continue
+                        if masks and not any(fnmatch.fnmatchcase(name.casefold(), mask) for mask in masks):
+                            continue
+                        if query["contents"]:
+                            if info.st_size > budget:
+                                stats["limited"] = True
+                                return {"results": stats}
+                            budget -= info.st_size
+                            text = read(name, directory)
+                            if text is None or version(os.lstat(name, dir_fd=directory)) != version(info):
+                                stats["skipped"] += 1
+                                continue
+                            matches = text_matches(text, pattern)
+                        else:
+                            match = pattern.search(name)
+                            matches = [dict(line=0, column=0, offset=0, prefix=name[:match.start()],
+                                            match=match.group(), suffix=name[match.end():])] if match else []
+                        stats["checked"] += 1
+                        for hit in matches:
+                            if len(stats["hits"]) >= 200:
+                                stats["limited"] = True
+                                return {"results": stats}
+                            stats["hits"].append(dict(hit, path=path, version=version(info)))
+                    except OSError:
+                        stats["skipped"] += 1
+                pending.extend(reversed(children))
+        except OSError:
+            if folder == query["folder"]:
+                fail("Could not search this folder. Refresh the listing and check permissions.")
+            stats["skipped"] += 1
+        if not remaining and pending:
+            stats["limited"] = True
+            break
+    return {"results": stats}
+
+
+def file_status(path):
+    folder, _, name = path.rpartition("/")
+    if path.startswith("/") or not portable(name):
+        fail("Unsupported remote path.")
+    status = {"path": path}
+    try:
+        with directory_fd(folder) as directory:
+            info = os.lstat(name, dir_fd=directory)
+            if stat.S_ISREG(info.st_mode) and info.st_size <= limit:
+                status["version"] = version(info)
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    return {"status": status}
+
+
 def selected_file(path):
     folder, _, name = path.rpartition("/")
     if path.startswith("/") or not portable(name):
         fail("Unsupported remote path.")
     with directory_fd(folder) as directory:
         try:
-            text = read(name, directory)
             info = os.lstat(name, dir_fd=directory)
+            text = read(name, directory)
+            if version(os.lstat(name, dir_fd=directory)) != version(info):
+                fail("A remote file changed while being read. Try again.")
             executable = bool(info.st_mode & 0o111)
         except FileNotFoundError:
             fail("A remote file was removed. Refresh the folder.")
@@ -291,7 +404,8 @@ def upload(change):
         else:
             info = os.lstat(name) if os.path.lexists(name) else None
             current = read(name) if info is not None else None
-            if current is None or hashlib.sha256(current.encode("utf-8")).hexdigest() != expected:
+            if (current is None or hashlib.sha256(current.encode("utf-8")).hexdigest() != expected
+                    or (change.get("version") and change["version"] != version(info))):
                 fail("The remote file changed. Review it again before saving.")
             os.chmod(temp, info.st_mode & 0o777)
             latest = os.lstat(name)
@@ -358,7 +472,11 @@ def scan():
 try:
     if request.get("resolved") is not None and root != request["resolved"]:
         fail("The remote directory moved. Reopen the workspace.")
-    if request.get("listing") is not None:
+    if request.get("checkPath") is not None:
+        result = file_status(request["checkPath"])
+    elif request.get("search") is not None:
+        result = search_files(request["search"])
+    elif request.get("listing") is not None:
         change = request.get("change")
         if change:
             if root != request.get("resolved"):

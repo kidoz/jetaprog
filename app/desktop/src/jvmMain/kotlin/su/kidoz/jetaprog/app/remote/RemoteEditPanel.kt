@@ -20,10 +20,13 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -45,6 +48,7 @@ import java.time.format.DateTimeFormatter
 internal fun ColumnScope.RemoteEditPanel(
     file: RemoteText,
     edit: RemoteEdit,
+    stale: Boolean,
     dispatch: (ExplorerIntent) -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
@@ -63,9 +67,11 @@ internal fun ColumnScope.RemoteEditPanel(
             Text("Comparing changes…", color = colors.textSecondary)
             return
         }
-        ReviewLines(result, "Remote · current", "Your edits")
+        ReviewLines(result, if (stale) "Remote · reviewed" else "Remote · current", "Your edits")
         HorizontalDivider(color = colors.border)
-        if (latest.text != file.text) {
+        if (stale) {
+            Text("Review the current file before saving.", color = colors.warning)
+        } else if (latest.text != file.text) {
             Text(
                 "The remote file changed. Use the latest version as the comparison base, then adjust your edits.",
                 color = colors.warning,
@@ -81,8 +87,10 @@ internal fun ColumnScope.RemoteEditPanel(
         return
     }
 
-    val field = rememberTextFieldState(edit.text)
+    val field = rememberTextFieldState(edit.text, edit.selection ?: TextRange(edit.text.length))
+    val focus = remember { FocusRequester() }
     LaunchedEffect(field) {
+        if (edit.selection != null) focus.requestFocus()
         var previous = edit.text
         snapshotFlow { field.text.toString() }.collect { text ->
             if (text != previous) dispatch(RemoteEditIntent.Type(text))
@@ -105,6 +113,7 @@ internal fun ColumnScope.RemoteEditPanel(
         modifier =
             Modifier
                 .weight(1f, fill = false)
+                .focusRequester(focus)
                 .heightIn(min = Dimensions.gitCommitAreaMinHeight.dp, max = Dimensions.dialogFilePickerListHeight.dp)
                 .semantics {
                     contentDescription = "Remote file contents"
@@ -152,7 +161,12 @@ internal fun ColumnScope.EditHistory(
     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = space) {
         items(entries) { entry ->
             Column(verticalArrangement = space) {
-                val kind = if (entry.saving) "Save attempt" else "Local draft"
+                val kind =
+                    when {
+                        entry.replacement -> "Replacement backup"
+                        entry.saving -> "Save attempt"
+                        else -> "Local draft"
+                    }
                 Text("$kind · ${format.format(Instant.ofEpochMilli(entry.created))}", color = colors.textPrimary)
                 FlowRow(horizontalArrangement = space, verticalArrangement = space) {
                     IntelliJButton("Open original", { dispatch(RemoteEditIntent.Restore(entry, true)) })

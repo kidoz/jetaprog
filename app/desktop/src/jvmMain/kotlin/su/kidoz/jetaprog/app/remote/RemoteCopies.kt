@@ -112,6 +112,7 @@ internal class RemoteCopies(
 
     private companion object {
         val writes = Mutex()
+        val replacements = Mutex()
     }
 
     private fun SshEndpoint.home(): File = storage.checked(id)
@@ -307,6 +308,36 @@ internal class RemoteCopies(
             transport.exchange(target, resolved = resolved, listing = query, change = change)
         }
 
+    suspend fun search(
+        target: SshEndpoint,
+        resolved: String,
+        query: SearchQuery,
+    ): SearchResults =
+        withContext(Dispatchers.IO) {
+            record(target, resolved)
+            checkNotNull(transport.exchange(target, resolved = resolved, search = query).results)
+        }
+
+    suspend fun git(
+        target: SshEndpoint,
+        resolved: String,
+        request: GitRequest,
+    ): GitStatus =
+        withContext(Dispatchers.IO) {
+            record(target, resolved)
+            checkNotNull(transport.exchange(target, resolved = resolved, git = request).git)
+        }
+
+    suspend fun status(
+        target: SshEndpoint,
+        resolved: String,
+        path: String,
+    ): FileStatus =
+        withContext(Dispatchers.IO) {
+            record(target, resolved)
+            checkNotNull(transport.exchange(target, resolved = resolved, checkPath = path).status)
+        }
+
     suspend fun preview(
         endpoint: SshEndpoint,
         resolved: String,
@@ -319,10 +350,10 @@ internal class RemoteCopies(
 
     private fun SshEndpoint.editHistory(): File = home().checked("remote-edits.json")
 
-    private fun SshEndpoint.edits(): List<RemoteEditBackup> {
-        val file = editHistory()
-        return if (file.exists()) Json.decodeFromString<List<RemoteEditBackup>>(file.readText()) else emptyList()
-    }
+    private fun SshEndpoint.batchHistory(): File = home().checked("remote-replacements.json")
+
+    private fun File.edits(): List<RemoteEditBackup> =
+        if (exists()) Json.decodeFromString<List<RemoteEditBackup>>(readText()) else emptyList()
 
     suspend fun editHistory(
         target: SshEndpoint,
@@ -332,7 +363,9 @@ internal class RemoteCopies(
         withContext(Dispatchers.IO) {
             writes.withLock {
                 record(target, resolved)
-                target.edits().filter { it.path == path && it.resolved == resolved }
+                (target.editHistory().edits() + target.batchHistory().edits())
+                    .filter { it.path == path && it.resolved == resolved }
+                    .sortedByDescending { it.created }
             }
         }
 
@@ -353,7 +386,7 @@ internal class RemoteCopies(
                 val entry =
                     RemoteEditBackup(original.path, resolved, original.text, text, System.currentTimeMillis(), saving)
                 val history =
-                    target.edits().filterNot {
+                    target.editHistory().edits().filterNot {
                         it.path == entry.path && it.resolved == resolved && it.original == entry.original &&
                             it.text == text
                     }
@@ -381,16 +414,105 @@ internal class RemoteCopies(
             } catch (failure: Exception) {
                 throw IllegalStateException("Local backup failed. Nothing was sent.", failure)
             }
-            val change = Upload(original.path, text, original.executable, original.hash)
-            try {
-                transport.exchange(target, upload = change, resolved = resolved)
-                val saved = preview(target, resolved, original.path)
-                check(saved.text == text) { "The remote file changed after saving." }
-                saved
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: IllegalStateException) {
-                throw IllegalStateException("Save unconfirmed. ${failure.message} Review again.", failure)
+            uploadReviewed(target, resolved, original, text, original.version.takeIf { it.isNotBlank() })
+        }
+
+    private suspend fun uploadReviewed(
+        target: SshEndpoint,
+        resolved: String,
+        original: RemoteText,
+        text: String,
+        version: String? = null,
+    ): RemoteText {
+        val change = Upload(original.path, text, original.executable, original.hash, version)
+        return try {
+            transport.exchange(target, upload = change, resolved = resolved)
+            val saved = preview(target, resolved, original.path)
+            check(saved.text == text) { "The remote file changed after saving." }
+            saved
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: IllegalStateException) {
+            throw IllegalStateException("Save unconfirmed. ${failure.message} Review again.", failure)
+        }
+    }
+
+    suspend fun replacementPreview(
+        target: SshEndpoint,
+        resolved: String,
+        matches: Map<String, List<SearchHit>>,
+        replacement: String,
+    ): List<Replacement> =
+        withContext(Dispatchers.IO) {
+            record(target, resolved)
+            val files = transport.exchange(target, resolved = resolved, paths = matches.keys.toList()).files
+            files.mapNotNull { it.replaced(matches.getValue(it.path), replacement) }.also {
+                check(it.isNotEmpty()) { "No changes. Enter different replacement text." }
+                check(it.sumOf { entry -> entry.text.encodeToByteArray().size } <= MAX_TOTAL_BYTES) {
+                    "Replacement exceeds 12 MiB. Select fewer files."
+                }
+            }
+        }
+
+    private suspend fun backUpBatch(
+        target: SshEndpoint,
+        resolved: String,
+        changes: List<Replacement>,
+    ) = writes.withLock {
+        val previous = record(target, resolved)
+        val now = System.currentTimeMillis()
+        val entries =
+            changes.map {
+                RemoteEditBackup(
+                    it.original.path,
+                    resolved,
+                    it.original.text,
+                    it.text,
+                    now,
+                    saving = true,
+                    replacement = true,
+                )
+            }
+        if (!target.record().exists() || previous.summary != null) save(previous.copy(summary = null))
+        privateFiles.writeText(target.batchHistory().path, Json.encodeToString(entries)).getOrThrow()
+    }
+
+    /** Recheck the entire selection before the first write. Stop on any uncertain acknowledgement. */
+    suspend fun applyReplacements(
+        target: SshEndpoint,
+        resolved: String,
+        changes: List<Replacement>,
+    ): ReplaceResult =
+        withContext(Dispatchers.IO) {
+            replacements.withLock {
+                val paths = changes.map { it.original.path }
+                require(paths.isNotEmpty() && paths.distinct().size == paths.size)
+                val current = transport.exchange(target, resolved = resolved, paths = paths).files
+                current.forEachIndexed { index, file ->
+                    check(file == changes[index].original) {
+                        "${file.path} changed. Nothing was sent. Search again."
+                    }
+                }
+                try {
+                    backUpBatch(target, resolved, changes)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    throw IllegalStateException("Local backup failed. Nothing was sent.", failure)
+                }
+                val saved = mutableMapOf<String, SavedReplacement>()
+                for (change in changes) {
+                    try {
+                        val original = change.original
+                        val file = uploadReviewed(target, resolved, original, change.text, original.version)
+                        saved[file.path] = SavedReplacement(file.text.encodeToByteArray().size, file.version)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        break
+                    }
+                }
+                ReplaceResult(saved.toMap())
             }
         }
 

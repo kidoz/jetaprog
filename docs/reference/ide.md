@@ -751,6 +751,23 @@ are willing to run.
   of remote text files. You can
   [browse remote files](../how-to/remote-workspaces.md#browse-remote-files),
   preview text and download selected files without a full comparison.
+  [Review remote Git changes](../how-to/remote-workspaces.md#review-remote-git-changes)
+  to see the branch, compare staged and working files, and stage or unstage
+  individual files on the host.
+  [Manage remote Git branches](../how-to/remote-workspaces.md#manage-remote-git-branches)
+  to see upstream status, create a local or tracking branch on the host
+  and switch a clean working tree.
+  [Inspect remote Git history](../how-to/remote-workspaces.md#inspect-remote-git-history)
+  to filter commits by author and message, follow a file's history and
+  compare two revisions side by side.
+  [Trace a remote line with Git blame](../how-to/remote-workspaces.md#trace-a-remote-line-with-git-blame)
+  to see who last changed a committed line and inspect earlier revisions.
+  [Monitor remote changes](../how-to/remote-workspaces.md#monitor-remote-changes)
+  to compare an open file with the host without losing unsaved edits.
+  [Search remote files](../how-to/remote-workspaces.md#search-remote-files)
+  by name or contents, filter by file mask and open a match in the remote editor.
+  From content results, [replace remote text](../how-to/remote-workspaces.md#replace-remote-text)
+  across selected files with side-by-side previews and a local batch backup.
   Use the explorer to [create, rename, move or delete files and folders](../how-to/remote-workspaces.md#manage-remote-files-and-folders)
   and [restore deleted items](../how-to/remote-workspaces.md#restore-from-trash).
   [Edit a remote file](../how-to/remote-workspaces.md#edit-a-remote-file)

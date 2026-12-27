@@ -68,8 +68,14 @@ internal data class ExplorerState(
     val selected: Map<String, Int> = emptyMap(),
     val previews: Map<String, String> = emptyMap(),
     val preview: RemoteText? = null,
+    val comparison: RemoteText? = null,
+    val monitor: MonitorState = MonitorState(),
     val edit: RemoteEdit? = null,
     val management: ManagementState? = null,
+    val search: RemoteSearchState? = null,
+    val git: RemoteGitState? = null,
+    val gitSnapshot: GitStatus? = null,
+    val replacing: ReplaceState? = null,
     val history: List<RemoteEditBackup>? = null,
     val reviewing: Boolean = false,
     val review: RemotePlan? = null,
@@ -90,6 +96,26 @@ internal data class ExplorerState(
             .toSet()
             .intersect(selected.keys) - unsaved - stale
 }
+
+internal suspend fun ExplorerState.refreshed(file: RemoteText): ExplorerState =
+    withContext(Dispatchers.Default) {
+        val size = file.text.encodeToByteArray().size
+        val entries =
+            page?.entries?.map {
+                if (relative(it.name) == file.path) it.copy(bytes = size, version = file.version) else it
+            }
+        copy(
+            preview = file,
+            monitor = MonitorState(enabled = monitor.enabled),
+            search = search?.refreshed(file),
+            previews = previews + (file.path to file.hash),
+            page = if (entries == null) page else page.copy(entries = entries),
+            selected = if (file.path in selected) selected + (file.path to size) else selected,
+            edit = null,
+            error = null,
+            message = null,
+        )
+    }
 
 internal sealed interface ExplorerIntent : RemoteIntent {
     data object Open : ExplorerIntent
@@ -140,11 +166,28 @@ internal class RemoteExplorer(
     private val onOpen: (File, List<File>) -> Unit,
 ) {
     private var worker: Job? = null
+    private val monitor = RemoteMonitor(state, copies, scope, ::publish, ::request)
+    private val replacer = RemoteReplace(copies, ::refreshWorkspace, ::publish, ::request)
+    private val git = RemoteGit(copies, ::publish, ::request)
+    private val search = RemoteSearch(copies, ::publish, ::request)
     private val manager = RemoteManagement(copies, ::refreshWorkspace, ::publish, ::request)
     private val editor = RemoteEditor(::refreshWorkspace, copies, ::publish, ::request)
 
     private fun publish(explorer: ExplorerState?) {
-        state.update { it.copy(explorer = explorer) }
+        val next = monitor.transition(state.value.explorer, explorer)
+        val visible =
+            if (next != null && (next.management != null || next.edit != null || next.replacing != null)) {
+                next.copy(gitSnapshot = null)
+            } else {
+                next
+            }
+        state.update {
+            if (visible?.git?.branchAction == GitAction.SWITCH_BRANCH) {
+                it.copy(explorer = visible, plan = null, excluded = emptySet())
+            } else {
+                it.copy(explorer = visible)
+            }
+        }
     }
 
     private fun request(
@@ -162,18 +205,65 @@ internal class RemoteExplorer(
                     } catch (cancelled: CancellationException) {
                         val message =
                             when {
-                                before.management?.change != null -> "Check the folder and Trash before retrying."
-                                before.edit != null -> "Cancelled. Review the remote file before saving again."
-                                before.review != null -> "Download cancelled. Check Pending sync for interrupted files."
-                                else -> "Cancelled."
+                                before.git?.branchAction != null -> {
+                                    "Branch operation interrupted. Reopen Branches to check the host before retrying."
+                                }
+
+                                before.git?.applying == true -> {
+                                    "Index update interrupted. Refresh Git status before retrying."
+                                }
+
+                                before.management?.change != null -> {
+                                    "Check the folder and Trash before retrying."
+                                }
+
+                                before.replacing?.confirming == true -> {
+                                    "Replacement interrupted. Check the host and Edit history before retrying."
+                                }
+
+                                before.edit != null -> {
+                                    "Cancelled. Review the remote file before saving again."
+                                }
+
+                                before.review != null -> {
+                                    "Download cancelled. Check Pending sync for interrupted files."
+                                }
+
+                                else -> {
+                                    "Cancelled."
+                                }
                             }
-                        publish(waiting.copy(busy = null, management = null, error = message))
+                        val replacing = waiting.replacing?.takeUnless { it.confirming }
+                        val gitState = waiting.git?.copy(applying = false, branchAction = null)
+                        publish(
+                            waiting
+                                .copy(
+                                    busy = null,
+                                    management = null,
+                                    replacing = replacing,
+                                    git = gitState,
+                                    error = message,
+                                ),
+                        )
                         throw cancelled
                     } catch (failure: Exception) {
                         val reason =
                             (failure as? IllegalStateException)?.message
                                 ?: "Unable to browse files. Check the connection."
-                        if (before.management?.change != null && failure !is FolderChangeRejected) {
+                        if (before.git?.branchAction != null) {
+                            waiting.copy(
+                                busy = null,
+                                git = RemoteGitState(),
+                                error = "$reason Reopen Branches to check the host before retrying.",
+                            )
+                        } else if (before.git?.applying == true) {
+                            waiting
+                                .copy(
+                                    busy = null,
+                                    git = RemoteGitState(),
+                                    error = "$reason Refresh Git status before retrying.",
+                                )
+                        } else if (before.management?.change != null && failure !is FolderChangeRejected) {
                             waiting.copy(
                                 busy = null,
                                 management = null,
@@ -202,6 +292,7 @@ internal class RemoteExplorer(
                 folder = folder,
                 offset = offset,
                 page = snapshot.page,
+                monitor = MonitorState(enabled = before.monitor.enabled),
                 skipped = snapshot.skipped,
                 preview = null,
                 error = null,
@@ -227,8 +318,18 @@ internal class RemoteExplorer(
             )
             return
         }
-        val item = before.page?.entries?.find { !it.folder && before.relative(it.name) == path } ?: return
-        val selected = before.selected + (path to item.bytes)
+        val bytes =
+            before.preview
+                ?.takeIf { it.path == path }
+                ?.text
+                ?.encodeToByteArray()
+                ?.size
+                ?: before.page
+                    ?.entries
+                    ?.find { !it.folder && before.relative(it.name) == path }
+                    ?.bytes
+                ?: return
+        val selected = before.selected + (path to bytes)
         val problem =
             if (selected.size > MAX_FILES || selected.values.sum() > MAX_TOTAL_BYTES) {
                 "Select up to 1,500 files and 12 MiB."
@@ -328,6 +429,26 @@ internal class RemoteExplorer(
             if (intent == ExplorerIntent.Cancel) worker?.cancel()
             return
         }
+        if (before.git != null) {
+            val view = before.git
+            if (intent == ExplorerIntent.Back && before.page == null && view.log == null &&
+                view.branches == null && view.status?.diff == null
+            ) {
+                // A failed or interrupted checkout invalidated the folder even if no reply arrived.
+                browse(target, before.copy(git = null), "")
+            } else {
+                git.dispatch(before, target, intent)
+            }
+            return
+        }
+        if (before.comparison != null) {
+            monitor.dispatch(before, target, intent)
+            return
+        }
+        if (intent is MonitorIntent) {
+            monitor.dispatch(before, target, intent)
+            return
+        }
         if (before.edit != null || before.history != null) {
             editor.dispatch(before, target, intent)
             return
@@ -336,7 +457,27 @@ internal class RemoteExplorer(
             manager.dispatch(before, target, intent)
             return
         }
+        if (before.replacing != null) {
+            replacer.dispatch(before, target, intent)
+            return
+        }
+        if (before.search != null && before.preview == null && intent !is ReplaceIntent) {
+            search.dispatch(before, target, intent)
+            return
+        }
         when (intent) {
+            is GitIntent -> {
+                git.dispatch(before, target, intent)
+            }
+
+            is ReplaceIntent -> {
+                replacer.dispatch(before, target, intent)
+            }
+
+            is SearchIntent -> {
+                search.dispatch(before, target, intent)
+            }
+
             is ManagementIntent -> {
                 manager.dispatch(before, target, intent)
             }
@@ -347,9 +488,24 @@ internal class RemoteExplorer(
 
             ExplorerIntent.Back -> {
                 when {
-                    before.preview != null -> publish(before.copy(preview = null, error = null))
-                    before.reviewing -> publish(before.copy(reviewing = false, review = null, error = null))
-                    else -> publish(null)
+                    before.preview != null -> {
+                        publish(
+                            before.copy(
+                                preview = null,
+                                search = before.search?.copy(opened = null),
+                                error = null,
+                                message = null,
+                            ),
+                        )
+                    }
+
+                    before.reviewing -> {
+                        publish(before.copy(reviewing = false, review = null, error = null))
+                    }
+
+                    else -> {
+                        publish(null)
+                    }
                 }
             }
 
@@ -383,21 +539,7 @@ internal class RemoteExplorer(
                 val path = before.relative(intent.name)
                 request(before, "Reading preview…") {
                     val text = copies.preview(target, checkNotNull(before.resolved), path)
-                    val hash = withContext(Dispatchers.Default) { text.hash }
-                    before
-                        .copy(
-                            preview = text,
-                            page =
-                                before.page.copy(
-                                    entries =
-                                        before.page.entries.map {
-                                            if (it.name == intent.name) it.copy(version = text.version) else it
-                                        },
-                                ),
-                            previews = before.previews + (path to hash),
-                            error = null,
-                            message = null,
-                        )
+                    before.refreshed(text)
                 }
             }
 
@@ -421,7 +563,7 @@ internal class RemoteExplorer(
                 if (before.downloaded) onOpen(copies.directory(target), emptyList())
             }
 
-            ExplorerIntent.Open, ExplorerIntent.Cancel -> {
+            is MonitorIntent, ExplorerIntent.Open, ExplorerIntent.Cancel -> {
                 return
             }
         }

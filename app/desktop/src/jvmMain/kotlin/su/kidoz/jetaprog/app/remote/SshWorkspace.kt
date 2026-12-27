@@ -28,6 +28,12 @@ private val helper by lazy {
     }
 }
 
+private val gitHelper by lazy {
+    val common = helper.substringBefore("# Explorer operations")
+    check(common != helper)
+    common + checkNotNull(SshEndpoint::class.java.getResource("/ssh/workspace_git.py")).readText()
+}
+
 internal fun String.digest(): String = MessageDigest.getInstance("SHA-256").digest(encodeToByteArray()).toHexString()
 
 internal fun allowedSegment(name: String): Boolean =
@@ -90,7 +96,10 @@ internal data class SshEndpoint(
             arguments(false)
     }
 
-    fun transferCommand(): List<String> = listOf("ssh") + arguments(false) + "python3 -c ${helper.quoted()}"
+    fun transferCommand(git: Boolean = false): List<String> {
+        val script = if (git) gitHelper else helper
+        return listOf("ssh") + arguments(false) + "python3 -c ${script.quoted()}"
+    }
 }
 
 @Serializable
@@ -109,6 +118,7 @@ internal data class Upload(
     val text: String,
     val executable: Boolean,
     val expected: String?,
+    val version: String? = null,
 )
 
 @Serializable
@@ -127,6 +137,9 @@ private data class Transfer(
     val listing: FolderQuery?,
     val paths: List<String>,
     val change: FolderChange?,
+    val search: SearchQuery?,
+    val checkPath: String?,
+    val git: GitRequest?,
 )
 
 @Serializable
@@ -140,6 +153,9 @@ internal data class RemoteSnapshot(
     val verified: Boolean = false,
     val resources: HostResources? = null,
     val page: FolderPage? = null,
+    val results: SearchResults? = null,
+    val status: FileStatus? = null,
+    val git: GitStatus? = null,
 ) {
     fun validated(): RemoteSnapshot {
         error?.let { error(it.take(200)) }
@@ -175,6 +191,9 @@ internal class SshTransport(
         listing: FolderQuery? = null,
         paths: List<String> = emptyList(),
         change: FolderChange? = null,
+        search: SearchQuery? = null,
+        checkPath: String? = null,
+        git: GitRequest? = null,
     ): RemoteSnapshot =
         withContext(Dispatchers.IO) {
             require(paths.size <= MAX_FILES && paths.all { it.split('/').all(::allowedSegment) })
@@ -184,6 +203,20 @@ internal class SshTransport(
             }
             if (change != null) {
                 require(listing != null && !listing.trash && resolved != null && change.problem(listing.folder) == null)
+            }
+            if (search != null) {
+                require(resolved != null && search.problem == null)
+                require(listing == null && change == null && paths.isEmpty() && upload == null && verify.isEmpty())
+            }
+            if (checkPath != null) {
+                require(resolved != null && checkPath.split('/').all(::allowedSegment))
+                require(listing == null && change == null && paths.isEmpty() && upload == null && verify.isEmpty())
+                require(search == null && !resources && !probe)
+            }
+            if (git != null) {
+                require(resolved != null && git.valid())
+                require(listing == null && change == null && paths.isEmpty() && upload == null && verify.isEmpty())
+                require(search == null && !resources && !probe && checkPath == null)
             }
             val request =
                 Transfer(
@@ -201,10 +234,13 @@ internal class SshTransport(
                     listing,
                     paths,
                     change,
+                    search,
+                    checkPath,
+                    git,
                 )
             val config =
                 ProcessConfig(
-                    command = target.transferCommand(),
+                    command = target.transferCommand(git != null),
                     timeoutMillis = TIMEOUT_MS,
                     standardInput = Json.encodeToString(request),
                 )
@@ -241,6 +277,20 @@ internal class SshTransport(
                 if (listing != null) {
                     check(it.files.isEmpty()) { "Unexpected file contents." }
                     checkNotNull(it.page).validate(listing.offset, listing.trash)
+                }
+                check((it.results != null) == (search != null)) { "Unexpected search response." }
+                if (search != null) {
+                    check(it.files.isEmpty()) { "Unexpected file contents." }
+                    checkNotNull(it.results).validate(search)
+                }
+                check((it.git != null) == (git != null)) { "Unexpected Git response." }
+                if (git != null) {
+                    check(it.files.isEmpty()) { "Unexpected file contents." }
+                    checkNotNull(it.git).validate(git)
+                }
+                check(it.status?.path == checkPath) { "Unexpected file status." }
+                if (checkPath != null) {
+                    check(it.files.isEmpty() && it.status?.version?.isBlank() != true) { "Invalid file status." }
                 }
                 if (paths.isNotEmpty()) {
                     check(it.files.map { file -> file.path } == paths) { "Unexpected file selection." }

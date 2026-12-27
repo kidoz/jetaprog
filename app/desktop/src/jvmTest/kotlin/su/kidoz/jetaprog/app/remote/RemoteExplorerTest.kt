@@ -32,30 +32,65 @@ internal class ExplorerHost(
     val requests = CopyOnWriteArrayList<JsonObject>()
     val waiting = CompletableDeferred<Unit>()
     val release = CompletableDeferred<Unit>()
+    var pauseStatus = false
+    var failStatus = false
     var pauseListing = false
+    var pauseSearch = false
+    var beforeUpload: suspend (Int) -> Unit = {}
     var allowUpload = false
     var allowChanges = false
+    var allowBranchChange = false
+    var pauseBranchChange = false
+    var allowIndexChange = false
+    var pauseIndexChange = false
+    var pauseHistory = false
     var loseReply = false
     val uploads get() = requests.count { it["upload"] is JsonObject }
 
     override suspend fun executeRaw(config: ProcessConfig): Result<ProcessResult> {
         val request = Json.parseToJsonElement(checkNotNull(config.standardInput)).jsonObject
         requests.add(request)
+        val checking = request["checkPath"]?.jsonPrimitive?.isString == true
+        val git = request["git"] as? JsonObject
+        val applying = git?.get("action")?.jsonPrimitive?.content == "APPLY"
+        val branching = git?.get("action")?.jsonPrimitive?.content in setOf("CREATE_BRANCH", "SWITCH_BRANCH")
+        check(!branching || allowBranchChange)
+        if (branching && pauseBranchChange) {
+            waiting.complete(Unit)
+            release.await()
+        }
+        check(!applying || allowIndexChange)
         val listing = request["listing"] is JsonObject
+        val searching = request["search"] is JsonObject
         val uploading = request["upload"] is JsonObject
         val managing = request["change"] is JsonObject
         check(!managing || allowChanges)
         check(!uploading || allowUpload)
         check(
-            listing || uploading || request.getValue("paths").jsonArray.isNotEmpty() ||
+            git != null || checking || listing || searching || uploading ||
+                request.getValue("paths").jsonArray.isNotEmpty() ||
                 request.getValue("verify").jsonObject.isNotEmpty(),
         )
-        if (listing && pauseListing) {
+        if (pauseHistory && git?.get("action")?.jsonPrimitive?.content == "HISTORY") {
             waiting.complete(Unit)
             release.await()
         }
+        if (applying && pauseIndexChange) {
+            waiting.complete(Unit)
+            release.await()
+        }
+        if (checking && failStatus) return Result.failure(IllegalStateException("Disconnected"))
+        if ((checking && pauseStatus) || (listing && pauseListing) || (searching && pauseSearch)) {
+            waiting.complete(Unit)
+            release.await()
+        }
+        if (uploading) beforeUpload(uploads)
         val result = host.executeRaw(config)
-        if ((uploading || managing) && loseReply) return Result.failure(IllegalStateException("Lost acknowledgement"))
+        if ((uploading || managing || applying || branching) &&
+            loseReply
+        ) {
+            return Result.failure(IllegalStateException("Lost acknowledgement"))
+        }
         return result
     }
 
