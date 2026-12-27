@@ -495,11 +495,14 @@ class EditorEditingRegressionTest {
         testEditor(
             options = EditorSettings(autoSaveAfterEdit = false, autoSaveOnIdle = true, saveOnFocusLoss = false),
         ) { vm, disk ->
+            // Finish real file I/O before virtual time can advance with a dirty tab.
+            vm.perform(EditorIntent.OpenFile("/a.kt"))
+            vm.perform(EditorIntent.OpenFile("/b.kt"))
+            vm.perform(EditorIntent.SwitchTab(0))
             val activity = MutableStateFlow(0L)
             val observation = backgroundScope.launch { vm.observeIdleSaves(activity) }
-            vm.perform(EditorIntent.OpenFile("/a.kt"))
             vm.perform(EditorIntent.UpdateContent("first"))
-            vm.perform(EditorIntent.OpenFile("/b.kt"))
+            vm.perform(EditorIntent.SwitchTab(1))
             vm.perform(EditorIntent.UpdateContent("second"))
             vm.requestAutoSave()
             advanceTimeBy(14000)
