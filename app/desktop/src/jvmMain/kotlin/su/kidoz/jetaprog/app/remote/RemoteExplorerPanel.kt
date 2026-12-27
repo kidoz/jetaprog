@@ -74,6 +74,20 @@ internal fun RemoteExplorerPanel(
         key(history?.query) {
             rememberLazyListState(history?.selectedIndex ?: 0)
         }
+    val stashList =
+        key(
+            state.git
+                ?.stash
+                ?.list
+                ?.token,
+        ) { rememberLazyListState() }
+    val stashFiles =
+        key(
+            state.git
+                ?.stash
+                ?.detail
+                ?.token,
+        ) { rememberLazyListState() }
     val changedFiles = key(history?.detail?.revision, history?.base) { rememberLazyListState() }
     DialogOverlay(true, back) {
         DialogContainer(
@@ -83,6 +97,7 @@ internal fun RemoteExplorerPanel(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = space) {
                     val title =
                         when {
+                            state.git?.stash != null -> state.git.stash.title
                             state.git?.commit != null -> state.git.commit.title
                             state.git?.sync != null -> state.git.sync.title
                             state.git?.branches != null -> state.git.branches.title
@@ -111,6 +126,7 @@ internal fun RemoteExplorerPanel(
                     val action =
                         when {
                             state.busy != null || state.management?.change != null -> "Cancel"
+                            state.git?.stash != null -> state.git.stash.backLabel
                             state.git?.commit != null -> state.git.commit.backLabel
                             state.git?.sync != null -> state.git.sync.backLabel
                             state.git?.branches != null -> state.git.branches.backLabel
@@ -137,6 +153,10 @@ internal fun RemoteExplorerPanel(
                 when {
                     state.busy != null -> {
                         Text(state.busy, color = colors.textSecondary)
+                    }
+
+                    state.git?.stash != null -> {
+                        RemoteStashPanel(state.git.stash, stashList, stashFiles, dispatch)
                     }
 
                     state.git?.commit != null -> {

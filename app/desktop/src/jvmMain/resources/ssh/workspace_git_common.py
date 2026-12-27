@@ -78,6 +78,12 @@ def check_clean(current, head, operation):
             fail("Commit, stash or move all staged, modified and untracked files on the host before " + operation + ".")
         if process.wait(timeout=15):
             fail("Could not verify the remote working tree.")
+    check_visible_index()
+    if not current and not git("for-each-ref", "--count=1", "--contains=" + head, "refs/heads/"):
+        fail("Create a local branch to keep this detached commit before switching.")
+
+
+def check_visible_index():
     with subprocess.Popen(command + ["ls-files", "-v", "-z"], env=git_env, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
         start = True
@@ -91,8 +97,6 @@ def check_clean(current, head, operation):
             start = block.endswith(b"\0")
         if process.wait(timeout=15):
             fail("Could not verify the remote index.")
-    if not current and not git("for-each-ref", "--count=1", "--contains=" + head, "refs/heads/"):
-        fail("Create a local branch to keep this detached commit before switching.")
 
 
 def require_worktree():

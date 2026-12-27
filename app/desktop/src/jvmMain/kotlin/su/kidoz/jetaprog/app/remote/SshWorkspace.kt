@@ -38,6 +38,7 @@ private fun gitResource(name: String): String =
     checkNotNull(SshEndpoint::class.java.getResource("/ssh/$name")).readText()
 
 private val gitHelper by lazy { gitCommon + gitResource("workspace_git.py") }
+private val stashHelper by lazy { gitCommon + gitResource("workspace_stash.py") }
 private val commitHelper by lazy { gitCommon + gitResource("workspace_commit.py") }
 private val syncHelper by lazy { gitCommon + gitResource("workspace_sync.py") }
 
@@ -107,6 +108,7 @@ internal data class SshEndpoint(
         val script =
             when {
                 git == null -> helper
+                git.action.isStash -> stashHelper
                 git.action.isCommit -> commitHelper
                 git.action.isSync -> syncHelper
                 else -> gitHelper

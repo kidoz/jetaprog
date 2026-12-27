@@ -183,7 +183,7 @@ internal class RemoteExplorer(
             }
         state.update {
             val action = visible?.git?.branchAction
-            if (action == GitAction.SWITCH_BRANCH || action == GitAction.PULL) {
+            if (action?.changesFiles == true) {
                 it.copy(explorer = visible, plan = null, excluded = emptySet())
             } else {
                 it.copy(explorer = visible)
@@ -206,6 +206,10 @@ internal class RemoteExplorer(
                     } catch (cancelled: CancellationException) {
                         val message =
                             when {
+                                before.git?.branchAction?.isStashWrite == true -> {
+                                    "Stash operation interrupted. Check Stashes and Git status before retrying."
+                                }
+
                                 before.git?.branchAction == GitAction.COMMIT -> {
                                     "Commit interrupted. Check Git history before retrying."
                                 }
@@ -259,7 +263,13 @@ internal class RemoteExplorer(
                         val reason =
                             (failure as? IllegalStateException)?.message
                                 ?: "Unable to browse files. Check the connection."
-                        if (before.git?.branchAction == GitAction.COMMIT) {
+                        if (before.git?.branchAction?.isStashWrite == true) {
+                            waiting.copy(
+                                busy = null,
+                                git = RemoteGitState(),
+                                error = "$reason Check Stashes and Git status before retrying.",
+                            )
+                        } else if (before.git?.branchAction == GitAction.COMMIT) {
                             waiting.copy(
                                 busy = null,
                                 git = before.git.copy(branchAction = null),
@@ -453,9 +463,10 @@ internal class RemoteExplorer(
         if (before.git != null) {
             val view = before.git
             if (intent == ExplorerIntent.Back && before.page == null && view.log == null &&
-                view.branches == null && view.sync == null && view.commit == null && view.status?.diff == null
+                view.branches == null && view.sync == null && view.commit == null &&
+                view.stash == null && view.status?.diff == null
             ) {
-                // A failed or interrupted checkout invalidated the folder even if no reply arrived.
+                // A failed or interrupted working tree change invalidated the folder even if no reply arrived.
                 browse(target, before.copy(git = null), "")
             } else {
                 git.dispatch(before, target, intent)

@@ -119,6 +119,45 @@ is uncertain or SSH disconnects, check **History…** before retrying.
 JetaProg keeps the draft in the Git view and requires a fresh review.
 It never retries a commit automatically.
 
+## Manage remote Git stashes
+
+Open **Remote Workspaces → Browse files… → Git… → Stashes…** in a trusted
+Git working tree on the SSH host. Linked worktrees share the stash list.
+The branch and commit at the top identify the current destination.
+**Refresh** reads the latest list.
+
+1. Choose **New stash…** to review tracked changes. **Staged** compares
+   the current commit with the index. **Unstaged** compares the index
+   with the working files. The same file can appear in both groups.
+   Choose **Diff** to inspect either change.
+2. Enter an optional one-line message of up to 128 characters and choose
+   **Create stash**. Git saves the tracked changes and returns those files
+   to the current commit. Untracked files stay in place.
+3. Choose **Inspect** beside a stash to see its message, position, short
+   ID and saved changes. Stashes created outside JetaProg can also
+   contain an **Untracked** group.
+4. Review the selected stash and choose an action. **Apply…** restores
+   files and staging while keeping the stash. **Pop…** restores them and
+   drops the stash only after Git reports success. **Drop…** removes the
+   selected entry without applying it. Confirm the action or use **Back
+   to review** to cancel. JetaProg cannot undo a drop.
+
+Commit or stash any tracked edits before applying or popping. Move
+untracked or ignored files that would conflict with restored paths.
+Avoid simultaneous Git writes on the host. JetaProg checks the branch,
+commit and stash list again before writing. If a pop conflicts, the stash
+remains available and Git may leave partial changes. Resolve conflicts
+on the host. After a disconnect, cancellation or unexpected result, check
+both **Stashes…** and **Read Git status** before retrying. JetaProg never
+replays an interrupted operation.
+
+Creating, applying or popping clears stale download selections and reloads
+the remote root on success. Your local workspace copy stays unchanged.
+The list supports up to 2,000 entries. Review supports up to 200 changes
+across groups. Use Git on the host for excluded paths, links, submodules,
+custom filters, encoding conversions and larger reviews. Diffs and unstaged
+working file previews require UTF-8 text up to 1 MiB per side.
+
 ## Manage remote Git branches
 
 Open a trusted Git working tree in **Remote Workspaces** and choose

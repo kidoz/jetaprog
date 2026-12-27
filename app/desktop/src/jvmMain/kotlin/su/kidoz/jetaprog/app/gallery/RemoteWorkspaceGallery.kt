@@ -71,6 +71,9 @@ import su.kidoz.jetaprog.app.remote.SearchHit
 import su.kidoz.jetaprog.app.remote.SearchQuery
 import su.kidoz.jetaprog.app.remote.SearchResults
 import su.kidoz.jetaprog.app.remote.SshEndpoint
+import su.kidoz.jetaprog.app.remote.StashEntry
+import su.kidoz.jetaprog.app.remote.StashSnapshot
+import su.kidoz.jetaprog.app.remote.StashState
 import su.kidoz.jetaprog.app.remote.SyncDirection
 import su.kidoz.jetaprog.app.remote.SyncPreview
 import su.kidoz.jetaprog.app.remote.SyncSummary
@@ -511,4 +514,24 @@ internal fun RemoteGitCommitSpecimen() {
 @Composable
 private fun RemoteGitCommitPreview() {
     JetaProgTheme { RemoteGitCommitSpecimen() }
+}
+
+@Composable
+internal fun RemoteStashSpecimen() {
+    val entries =
+        listOf(
+            StashEntry("346ad122".repeat(5), "2026-12-27", "On main: Shipping estimates"),
+            StashEntry("21bfc215".repeat(5), "2026-12-26", "On discounts: Apply coupon to cart"),
+        )
+    val snapshot = StashSnapshot(entries, "b".repeat(64), GitAction.STASH_LIST)
+    val status = GitStatus("main", "341adcc2".repeat(5), emptyList(), stash = snapshot)
+    val state = RemoteGitState(stash = StashState(status))
+    RemoteExplorerPanel(SshEndpoint("dev@studio", "/srv/shop"), ExplorerState(git = state)) {}
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteStashPreview() {
+    JetaProgTheme { RemoteStashSpecimen() }
 }

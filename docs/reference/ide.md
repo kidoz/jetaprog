@@ -757,6 +757,9 @@ are willing to run.
   [Commit staged remote changes](../how-to/remote-workspaces.md#commit-staged-remote-changes)
   to check the author, review the complete staged list, write a message
   and open the new revision on the host.
+  [Manage remote Git stashes](../how-to/remote-workspaces.md#manage-remote-git-stashes)
+  to set aside tracked changes, inspect staged and unstaged diffs
+  and apply, pop or drop a selected stash on the host.
   [Manage remote Git branches](../how-to/remote-workspaces.md#manage-remote-git-branches)
   to see upstream status, create a local or tracking branch on the host
   and switch a clean working tree.

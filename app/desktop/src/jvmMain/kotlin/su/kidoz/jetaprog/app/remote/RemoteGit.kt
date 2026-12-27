@@ -22,7 +22,18 @@ internal enum class GitAction {
     PREPARE_COMMIT,
     COMMIT_DIFF,
     COMMIT,
+    STASH_LIST,
+    STASH_REVIEW,
+    STASH_DIFF,
+    STASH_CREATE,
+    STASH_APPLY,
+    STASH_POP,
+    STASH_DROP,
 }
+
+internal val GitAction.changesFiles get() =
+    this == GitAction.SWITCH_BRANCH || this == GitAction.PULL ||
+        (isStashWrite && this != GitAction.STASH_DROP)
 
 @Serializable
 internal data class GitRequest(
@@ -34,8 +45,14 @@ internal data class GitRequest(
     val branchChange: BranchChange? = null,
     val sync: SyncQuery? = null,
     val commit: CommitQuery? = null,
+    val stash: StashQuery? = null,
 ) {
     fun valid(): Boolean {
+        if (action.isStash) {
+            return path.isEmpty() && !staged && token.isEmpty() && history == null && branchChange == null &&
+                sync == null && commit == null && stash?.valid(action) == true
+        }
+        if (stash != null) return false
         if (action.isCommit) {
             return path.isEmpty() && !staged && token.isEmpty() && history == null && branchChange == null &&
                 sync == null && commit?.valid(action) == true
@@ -92,6 +109,7 @@ internal data class GitStatus(
     val history: HistoryResult? = null,
     val branches: BranchList? = null,
     val sync: SyncPreview? = null,
+    val stash: StashSnapshot? = null,
     val commit: CommitReview? = null,
     val created: HistoryCommit? = null,
 ) {
@@ -105,6 +123,11 @@ internal data class GitStatus(
     fun validate(request: GitRequest) {
         check(branch.isNotBlank() && branch.none { it.isISOControl() })
         check(head == "(initial)" || gitObject.matches(head))
+        check((stash != null) == request.action.isStash)
+        if (stash != null) {
+            check(entries.isEmpty() && skipped == 0 && !limited)
+            stash.validate(request)
+        }
         check(
             (commit != null) == (request.action == GitAction.PREPARE_COMMIT || request.action == GitAction.COMMIT_DIFF),
         )
@@ -154,6 +177,7 @@ internal data class RemoteGitState(
     val branches: BranchState? = null,
     val sync: GitSyncState? = null,
     val branchAction: GitAction? = null,
+    val stash: StashState? = null,
     val commit: GitCommitState? = null,
     val commitDraft: String = "",
     val created: HistoryCommit? = null,
@@ -180,6 +204,7 @@ internal class RemoteGit(
 ) {
     private val history = RemoteHistory(copies, publish, request)
     private val branches = RemoteBranches(copies, publish, request)
+    private val stash = RemoteStash(copies, publish, request)
     private val commit = RemoteGitCommit(copies, publish, request)
     private val sync = RemoteGitSync(copies, publish, request)
 
@@ -188,6 +213,10 @@ internal class RemoteGit(
         target: SshEndpoint,
         intent: ExplorerIntent,
     ) {
+        if (before.git?.stash != null || intent is StashIntent) {
+            stash.dispatch(before, target, intent)
+            return
+        }
         if (before.git?.commit != null || intent is GitCommitIntent) {
             commit.dispatch(before, target, intent)
             return

@@ -56,6 +56,7 @@ internal fun ColumnScope.RemoteGitPanel(
         FlowRow(horizontalArrangement = space, verticalArrangement = space) {
             IntelliJButton("Read Git status", { dispatch(GitIntent.Refresh) }, style = ButtonStyle.PRIMARY)
             IntelliJButton("Commit…", { dispatch(GitCommitIntent.Open) })
+            IntelliJButton("Stashes…", { dispatch(StashIntent.Open) })
             IntelliJButton("History…", { dispatch(HistoryIntent.Open) })
             IntelliJButton("Branches…", { dispatch(BranchIntent.Open) })
             IntelliJButton("Sync…", { dispatch(GitSyncIntent.Open) })
@@ -76,6 +77,7 @@ internal fun ColumnScope.RemoteGitPanel(
     if (status.diff == null) {
         FlowRow(horizontalArrangement = space, verticalArrangement = space) {
             IntelliJButton("Commit…", { dispatch(GitCommitIntent.Open) })
+            IntelliJButton("Stashes…", { dispatch(StashIntent.Open) })
             IntelliJButton("History…", { dispatch(HistoryIntent.Open) })
             IntelliJButton("Branches…", { dispatch(BranchIntent.Open) })
             IntelliJButton("Sync…", { dispatch(GitSyncIntent.Open) })
@@ -128,6 +130,7 @@ internal fun ColumnScope.RemoteGitPanel(
 internal fun GitChangeRow(
     entry: GitEntry,
     staged: Boolean,
+    description: String? = null,
     onDiff: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
@@ -152,7 +155,7 @@ internal fun GitChangeRow(
             IntelliJButton(
                 "Diff",
                 onDiff,
-                Modifier.semantics { contentDescription = "Show $side diff for ${entry.path}" },
+                Modifier.semantics { contentDescription = description ?: "Show $side diff for ${entry.path}" },
             )
         } else {
             Text("Resolve on host", color = colors.textSecondary)
