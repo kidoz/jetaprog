@@ -29,10 +29,22 @@ internal enum class GitAction {
     STASH_APPLY,
     STASH_POP,
     STASH_DROP,
+    CONFLICT,
+    RESOLVE,
+    INTEGRATION,
+    MERGE,
+    REBASE,
+    CONTINUE_INTEGRATION,
+    ABORT_INTEGRATION,
+    CHERRY_PICK,
+    REVERT,
+    WORKTREES,
+    ADD_WORKTREE,
+    REMOVE_WORKTREE,
 }
 
 internal val GitAction.changesFiles get() =
-    this == GitAction.SWITCH_BRANCH || this == GitAction.PULL ||
+    this == GitAction.SWITCH_BRANCH || this == GitAction.PULL || this == GitAction.RESOLVE || isIntegrationWrite ||
         (isStashWrite && this != GitAction.STASH_DROP)
 
 @Serializable
@@ -46,8 +58,37 @@ internal data class GitRequest(
     val sync: SyncQuery? = null,
     val commit: CommitQuery? = null,
     val stash: StashQuery? = null,
+    val resolution: String? = null,
+    val target: IntegrationTarget? = null,
+    val replay: ReplayPlan? = null,
+    val worktree: WorktreeChange? = null,
 ) {
     fun valid(): Boolean {
+        if (action.isWorktree) {
+            if (path.isNotEmpty() || staged || token.isNotEmpty() || history != null || branchChange != null ||
+                sync != null || commit != null || stash != null || resolution != null || target != null ||
+                replay != null
+            ) {
+                return false
+            }
+            return if (action == GitAction.WORKTREES) worktree == null else worktree?.valid() == true
+        }
+        if (worktree != null) return false
+        if (action.isIntegration) {
+            return path.isEmpty() && !staged && history == null && branchChange == null && sync == null &&
+                commit == null && stash == null && resolution == null && validIntegration()
+        }
+        if (target != null || replay != null) return false
+        if (action.isConflict) {
+            if (staged || history != null || branchChange != null || sync != null || commit != null || stash != null ||
+                !path.split('/').all(::allowedSegment)
+            ) {
+                return false
+            }
+            if (action == GitAction.CONFLICT) return token.isEmpty() && resolution == null
+            return gitToken.matches(token) && resolution != null && resolution.resolutionProblem() == null
+        }
+        if (resolution != null) return false
         if (action.isStash) {
             return path.isEmpty() && !staged && token.isEmpty() && history == null && branchChange == null &&
                 sync == null && commit == null && stash?.valid(action) == true
@@ -112,6 +153,11 @@ internal data class GitStatus(
     val stash: StashSnapshot? = null,
     val commit: CommitReview? = null,
     val created: HistoryCommit? = null,
+    val conflict: ConflictSnapshot? = null,
+    val resolvedPath: String? = null,
+    val integration: IntegrationSnapshot? = null,
+    val pendingReplay: GitAction? = null,
+    val worktrees: WorktreeList? = null,
 ) {
     val label get() =
         when {
@@ -123,6 +169,28 @@ internal data class GitStatus(
     fun validate(request: GitRequest) {
         check(branch.isNotBlank() && branch.none { it.isISOControl() })
         check(head == "(initial)" || gitObject.matches(head))
+        check((worktrees != null) == request.action.isWorktree)
+        if (worktrees != null) {
+            check(entries.isEmpty() && skipped == 0 && !limited)
+            worktrees.validate(request, branch, head)
+        }
+        if (pendingReplay != null) {
+            check(
+                pendingReplay.isReplay && request.action in setOf(GitAction.STATUS, GitAction.REVIEW, GitAction.APPLY),
+            )
+        }
+        check((integration != null) == request.action.isIntegration)
+        if (integration != null) {
+            check(entries.isEmpty() && skipped == 0 && !limited)
+            integration.validate(request, branch, head)
+        }
+        check((conflict != null) == (request.action == GitAction.CONFLICT))
+        check((resolvedPath != null) == (request.action == GitAction.RESOLVE))
+        if (request.action.isConflict) {
+            check(entries.isEmpty() && !limited && skipped == 0 && gitObject.matches(head))
+            conflict?.validate(request.path)
+            check(resolvedPath == null || resolvedPath == request.path)
+        }
         check((stash != null) == request.action.isStash)
         if (stash != null) {
             check(entries.isEmpty() && skipped == 0 && !limited)
@@ -152,6 +220,8 @@ internal data class GitStatus(
         if (history != null) {
             check(entries.isEmpty())
             history.validate(checkNotNull(request.history), head)
+            history.detail?.replay?.let { check(it.current == "refs/heads/$branch") }
+            request.history.source?.let { check(it.branch == branch) }
         }
         check(entries.size <= 200 && entries.distinctBy { it.path }.size == entries.size && skipped >= 0)
         entries.forEach {
@@ -175,8 +245,11 @@ internal data class RemoteGitState(
     val applying: Boolean = false,
     val log: HistoryState? = null,
     val branches: BranchState? = null,
+    val worktrees: WorktreeState? = null,
     val sync: GitSyncState? = null,
     val branchAction: GitAction? = null,
+    val conflict: ConflictState? = null,
+    val integration: IntegrationState? = null,
     val stash: StashState? = null,
     val commit: GitCommitState? = null,
     val commitDraft: String = "",
@@ -204,6 +277,8 @@ internal class RemoteGit(
 ) {
     private val history = RemoteHistory(copies, publish, request)
     private val branches = RemoteBranches(copies, publish, request)
+    private val integration = RemoteIntegration(copies, publish, request)
+    private val conflict = RemoteConflict(copies, publish, request)
     private val stash = RemoteStash(copies, publish, request)
     private val commit = RemoteGitCommit(copies, publish, request)
     private val sync = RemoteGitSync(copies, publish, request)
@@ -213,6 +288,14 @@ internal class RemoteGit(
         target: SshEndpoint,
         intent: ExplorerIntent,
     ) {
+        if (before.git?.integration != null || intent is IntegrationIntent) {
+            integration.dispatch(before, target, intent)
+            return
+        }
+        if (before.git?.conflict != null || intent is ConflictIntent) {
+            conflict.dispatch(before, target, intent)
+            return
+        }
         if (before.git?.stash != null || intent is StashIntent) {
             stash.dispatch(before, target, intent)
             return

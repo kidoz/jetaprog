@@ -37,7 +37,11 @@ private val gitCommon by lazy {
 private fun gitResource(name: String): String =
     checkNotNull(SshEndpoint::class.java.getResource("/ssh/$name")).readText()
 
-private val gitHelper by lazy { gitCommon + gitResource("workspace_git.py") }
+private val worktreeHelper by lazy { gitCommon + gitResource("workspace_worktrees.py") }
+private val revisionHelper by lazy { gitCommon + gitResource("workspace_revision.py") }
+private val gitHelper by lazy { revisionHelper + gitResource("workspace_git.py") }
+private val integrationHelper by lazy { revisionHelper + gitResource("workspace_integration.py") }
+private val conflictHelper by lazy { gitCommon + gitResource("workspace_conflict.py") }
 private val stashHelper by lazy { gitCommon + gitResource("workspace_stash.py") }
 private val commitHelper by lazy { gitCommon + gitResource("workspace_commit.py") }
 private val syncHelper by lazy { gitCommon + gitResource("workspace_sync.py") }
@@ -108,6 +112,9 @@ internal data class SshEndpoint(
         val script =
             when {
                 git == null -> helper
+                git.action.isWorktree -> worktreeHelper
+                git.action.isIntegration -> integrationHelper
+                git.action.isConflict -> conflictHelper
                 git.action.isStash -> stashHelper
                 git.action.isCommit -> commitHelper
                 git.action.isSync -> syncHelper
@@ -302,6 +309,7 @@ internal class SshTransport(
                 if (git != null) {
                     check(it.files.isEmpty()) { "Unexpected file contents." }
                     checkNotNull(it.git).validate(git)
+                    it.git.worktrees?.let { list -> check(list.current == resolved) }
                 }
                 check(it.status?.path == checkPath) { "Unexpected file status." }
                 if (checkPath != null) {

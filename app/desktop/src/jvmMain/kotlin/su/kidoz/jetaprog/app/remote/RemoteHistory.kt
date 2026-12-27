@@ -22,8 +22,14 @@ internal data class HistoryQuery(
     val file: String = "",
     val blame: Boolean = false,
     val line: Int = 0,
+    val source: IntegrationTarget? = null,
 ) {
     fun valid(): Boolean {
+        if (source != null &&
+            (!source.valid() || source.head != anchor || path.isNotEmpty() || base.isNotEmpty() || blame)
+        ) {
+            return false
+        }
         if (path.isNotEmpty() && !path.historyPath()) return false
         if (blame) {
             return path.isNotEmpty() && offset in 0 until MAX_FILE_BYTES && offset % BLAME_PAGE_SIZE == 0 &&
@@ -65,6 +71,23 @@ internal data class HistoryFile(
 )
 
 @Serializable
+internal data class ReplayPlan(
+    val current: String,
+    val head: String,
+    val revision: String,
+    val token: String,
+    val source: IntegrationTarget? = null,
+) {
+    val action get() = if (source == null) GitAction.REVERT else GitAction.CHERRY_PICK
+    val branch get() = current.removePrefix("refs/heads/")
+
+    fun valid(): Boolean =
+        current.localRef() && gitToken.matches(token) && gitObject.matches(head) && gitObject.matches(revision) &&
+            head.length == revision.length &&
+            (source == null || (source.valid() && source.current == current && source.head == head && revision != head))
+}
+
+@Serializable
 internal data class HistoryDetail(
     val revision: String,
     val parent: String,
@@ -72,6 +95,8 @@ internal data class HistoryDetail(
     val files: List<HistoryFile>,
     val limited: Boolean,
     val skipped: Int,
+    val merge: Boolean = false,
+    val replay: ReplayPlan? = null,
 )
 
 @Serializable
@@ -82,6 +107,8 @@ internal data class HistoryDiff(
     val left: String,
     val right: String,
 ) {
+    fun reversed(): HistoryDiff = HistoryDiff(path, newMode, oldMode, right, left)
+
     fun validate(expected: String) {
         check(path == expected && oldMode in gitModes && newMode in gitModes)
         check(left.remoteTextProblem() == null && right.remoteTextProblem() == null)
@@ -145,6 +172,12 @@ internal data class HistoryResult(
             commits.forEach { it.validate(head) }
         }
         if (detail != null) {
+            detail.replay?.let { plan ->
+                check(query.path.isEmpty() && query.base.isEmpty() && !detail.merge)
+                check(!detail.limited && detail.skipped == 0 && detail.files.isNotEmpty())
+                check(plan.valid() && plan.revision == detail.revision)
+                check(plan.head == head && plan.source == query.source)
+            }
             check(detail.revision == query.revision && (detail.parent.isEmpty() || gitObject.matches(detail.parent)))
             check(query.base.isEmpty() || detail.parent == query.base)
             check(detail.message.length <= 16384 && detail.skipped >= 0 && detail.files.size <= 200)
@@ -155,6 +188,12 @@ internal data class HistoryResult(
         comparison?.validate(query.file)
     }
 }
+
+@Immutable
+internal data class IncomingHistory(
+    val branches: BranchState,
+    val integration: IntegrationState,
+)
 
 @Immutable
 internal data class HistoryState(
@@ -172,7 +211,11 @@ internal data class HistoryState(
     val selected: Int = 0,
     val jump: String = "",
     val direct: Boolean = false,
+    val incoming: IncomingHistory? = null,
+    val reviewing: Boolean = false,
 ) {
+    val replay get() = detail?.replay?.takeIf { query.path.isEmpty() && base.isEmpty() && !direct }
+    val reverting get() = reviewing && replay?.action == GitAction.REVERT
     val selectedIndex get() = if (blame == null || selected == 0) 0 else selected - blame.offset - 1
     val destination get() = jump.toIntOrNull()?.takeIf { blame != null && it in 1..blame.total }
     val pending get() = query.author != author || query.message != message
@@ -180,8 +223,10 @@ internal data class HistoryState(
         when {
             blame != null -> "Git blame"
             diff != null -> "Revision diff"
+            reviewing -> if (reverting) "Review revert" else "Review cherry-pick"
             detail != null && base.isNotEmpty() -> "Compare revisions"
             detail != null -> "Commit details"
+            incoming != null -> "Incoming commits"
             query.line > 0 -> "Line history"
             query.path.isNotEmpty() -> "File history"
             else -> "Git history"
@@ -189,8 +234,10 @@ internal data class HistoryState(
     val backLabel get() =
         when {
             diff != null -> "Back to files"
+            reviewing -> "Back to commit"
             direct -> if (previous == null) "Back to Git" else "Back to blame"
             detail != null -> "Back to history"
+            incoming != null -> "Back to comparison"
             previous?.blame != null -> "Back to blame"
             previous != null -> "Back to commit"
             query.path.isNotEmpty() -> "Back to preview"
@@ -235,6 +282,8 @@ internal sealed interface HistoryIntent : GitIntent {
     data class Inspect(
         val id: String,
     ) : HistoryIntent
+
+    data object ReviewReplay : HistoryIntent
 
     data object SetBase : HistoryIntent
 
@@ -289,11 +338,12 @@ internal class RemoteHistory(
                 withHistory(
                     HistoryState(
                         pinned,
-                        status.label,
+                        query.source?.let { "${it.name} → ${it.branch}" } ?: status.label,
                         result.commits.orEmpty(),
                         result.more,
                         base = if (state?.query?.anchor == status.head) base else "",
                         previous = previous,
+                        incoming = state?.incoming,
                         blame = blame,
                         selected = if (blame == null || blame.rows.isEmpty()) 0 else select ?: (blame.offset + 1),
                     ),
@@ -325,9 +375,18 @@ internal class RemoteHistory(
         }
         val detail = state.detail
         if (intent == ExplorerIntent.Back) {
+            val origin = state.incoming
+            if (origin != null && detail == null) {
+                publish(
+                    clean
+                        .copy(git = git.copy(log = null, branches = origin.branches, integration = origin.integration)),
+                )
+                return
+            }
             val next =
                 when {
                     state.diff != null -> state.copy(diff = null)
+                    state.reviewing -> state.copy(reviewing = false)
                     state.direct -> state.previous
                     detail != null -> state.copy(detail = null)
                     else -> state.previous
@@ -404,13 +463,24 @@ internal class RemoteHistory(
         // A traced line may have a different path in an earlier revision.
         val inspection = if (query.line == 0) query else HistoryQuery(anchor = query.anchor)
         if (detail != null) {
+            if (state.reviewing && intent !is HistoryIntent.Diff) return
             when (intent) {
+                HistoryIntent.ReviewReplay -> {
+                    if (state.replay != null) publish(withHistory(state.copy(reviewing = true)))
+                }
+
                 HistoryIntent.SetBase -> {
-                    if (!state.direct) publish(withHistory(state.copy(base = detail.revision, detail = null)))
+                    if (!state.direct &&
+                        state.incoming == null
+                    ) {
+                        publish(withHistory(state.copy(base = detail.revision, detail = null)))
+                    }
                 }
 
                 is HistoryIntent.ShowFile -> {
-                    if (inspection.path.isEmpty() && detail.files.any { it.path == intent.path }) {
+                    if (state.incoming == null && inspection.path.isEmpty() &&
+                        detail.files.any { it.path == intent.path }
+                    ) {
                         page(HistoryQuery(path = intent.path, anchor = query.anchor), state)
                     }
                 }
@@ -419,7 +489,8 @@ internal class RemoteHistory(
                     if (detail.files.none { it.path == intent.path }) return
                     request(clean, "Comparing remote revisions…") {
                         val input = inspection.copy(revision = detail.revision, base = state.base, file = intent.path)
-                        withHistory(state.copy(diff = checkNotNull(fetch(input).history?.comparison)))
+                        val comparison = checkNotNull(fetch(input).history?.comparison)
+                        withHistory(state.copy(diff = if (state.reverting) comparison.reversed() else comparison))
                     }
                 }
 
@@ -430,7 +501,9 @@ internal class RemoteHistory(
             return
         }
         val first =
-            if (query.line == 0) {
+            if (query.source != null) {
+                HistoryQuery(anchor = query.anchor, source = query.source)
+            } else if (query.line == 0) {
                 HistoryQuery(path = query.path)
             } else {
                 query.copy(offset = 0, author = "", message = "")

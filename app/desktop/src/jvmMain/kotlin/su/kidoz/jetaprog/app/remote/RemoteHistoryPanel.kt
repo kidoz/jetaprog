@@ -49,7 +49,13 @@ internal fun ColumnScope.RemoteHistoryPanel(
     val detail = state.detail
     if (detail != null) {
         if (state.diff != null) {
-            RevisionComparison(detail.parent, detail.revision, state.diff)
+            if (state.reverting) {
+                RevisionComparison(detail.revision, detail.parent, state.diff)
+            } else {
+                RevisionComparison(detail.parent, detail.revision, state.diff)
+            }
+        } else if (state.reviewing) {
+            ReplayReview(state, detail, dispatch)
         } else {
             CommitDetails(state, detail, changedFiles, dispatch)
         }
@@ -181,7 +187,11 @@ private fun ColumnScope.CommitDetails(
             color = colors.accent,
             fontFamily = JetaProgFonts.codeFont,
         )
-        if (state.base.isEmpty() && !state.direct) {
+        state.replay?.let {
+            val label = if (it.action == GitAction.CHERRY_PICK) "Cherry-pick…" else "Revert…"
+            IntelliJButton(label, { dispatch(HistoryIntent.ReviewReplay) })
+        }
+        if (state.base.isEmpty() && !state.direct && state.incoming == null) {
             IntelliJButton("Set as base", { dispatch(HistoryIntent.SetBase) }, style = ButtonStyle.PRIMARY)
         }
     }
@@ -199,6 +209,9 @@ private fun ColumnScope.CommitDetails(
             HorizontalDivider(color = colors.border)
             val count = if (detail.limited) "200+" else detail.files.size.toString()
             Text("Changed files · $count", color = colors.textPrimary, style = MaterialTheme.typography.titleSmall)
+            if (detail.merge && state.base.isEmpty()) {
+                Text("Choose a mainline parent on the host to apply or revert a merge commit.", color = colors.warning)
+            }
             if (detail.skipped >
                 0
             ) {
@@ -223,7 +236,7 @@ private fun ColumnScope.CommitDetails(
                     )
                     Text(label, color = color)
                 }
-                if (state.query.path.isEmpty() || state.query.line > 0) {
+                if (state.incoming == null && (state.query.path.isEmpty() || state.query.line > 0)) {
                     IntelliJButton(
                         "History",
                         { dispatch(HistoryIntent.ShowFile(file.path)) },
@@ -238,6 +251,58 @@ private fun ColumnScope.CommitDetails(
             }
         }
     }
+}
+
+@Composable
+private fun ColumnScope.ReplayReview(
+    state: HistoryState,
+    detail: HistoryDetail,
+    dispatch: (ExplorerIntent) -> Unit,
+) {
+    val plan = checkNotNull(state.replay)
+    val commit = state.commits.single { it.id == plan.revision }
+    val colors = LocalIntelliJColors.current
+    val space = Arrangement.spacedBy(Spacing.sm.dp)
+    val verb = if (state.reverting) "Revert" else "Cherry-pick"
+    val origin = plan.source?.let { " from ${it.name}" }.orEmpty()
+    val effect = if (state.reverting) "Commit the inverse patch." else "Apply the patch as a new commit."
+    LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = space) {
+        item {
+            Text(
+                "Destination · ${plan.branch} · ${plan.head.take(8)}",
+                color = colors.accent,
+                fontFamily = JetaProgFonts.codeFont,
+            )
+            Text("${commit.id.take(8)}$origin · ${commit.subject}", color = colors.textPrimary)
+            Text(effect, color = colors.textPrimary)
+            Text(
+                "Git may pause for conflicts. Host hooks may run. Download selections will be cleared.",
+                color = colors.textSecondary,
+            )
+        }
+        item {
+            HorizontalDivider(color = colors.border)
+            val direction = if (state.reverting) "Inverse patch" else "Commit patch"
+            Text("$direction · ${detail.files.size}", color = colors.textSecondary)
+        }
+        items(detail.files, key = { it.path }) { file ->
+            val code =
+                when (file.code) {
+                    "A" -> if (state.reverting) "Delete" else "Add"
+                    "D" -> if (state.reverting) "Add" else "Delete"
+                    else -> "Modify"
+                }
+            Row(horizontalArrangement = space, verticalAlignment = Alignment.CenterVertically) {
+                Text("$code · ${file.path}", Modifier.weight(1f), color = colors.textPrimary)
+                IntelliJButton(
+                    "Diff",
+                    { dispatch(HistoryIntent.Diff(file.path)) },
+                    Modifier.semantics { contentDescription = "Patch for ${file.path}" },
+                )
+            }
+        }
+    }
+    IntelliJButton("$verb on host", { dispatch(IntegrationIntent.Confirm) }, style = ButtonStyle.PRIMARY)
 }
 
 @Composable

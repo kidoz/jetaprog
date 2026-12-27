@@ -89,6 +89,13 @@ internal fun ColumnScope.RemoteBranchesPanel(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        if (!current && committed && state.list.current.isNotEmpty()) {
+                            IntelliJButton(
+                                "Compare…",
+                                { dispatch(IntegrationIntent.Compare(branch.ref)) },
+                                Modifier.semantics { contentDescription = "Compare ${branch.name}" },
+                            )
+                        }
                         when {
                             current -> {
                                 Text("Current", color = colors.success)

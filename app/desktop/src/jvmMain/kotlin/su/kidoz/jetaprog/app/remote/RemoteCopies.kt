@@ -234,6 +234,22 @@ internal class RemoteCopies(
             }
         }
 
+    /** Protect pending transfers and open projects, including saved aliases for the same host path. */
+    suspend fun worktreeCopies(target: SshEndpoint): List<File> =
+        withContext(Dispatchers.IO) {
+            val matching =
+                overview().filter { item ->
+                    val endpoint = item.target
+                    endpoint.host == target.host && endpoint.port == target.port &&
+                        Json.decodeFromString<CopyRecord>(endpoint.record().readText()).resolved == target.folder
+                }
+            val endpoints = matching.map { it.target } + target
+            check(endpoints.none { pending(it).isNotEmpty() }) {
+                "Resolve pending sync for this worktree before removing it."
+            }
+            endpoints.map { directory(it) }
+        }
+
     suspend fun saved(): List<SshEndpoint> = overview().map { it.target }
 
     suspend fun localPath(target: SshEndpoint): String =

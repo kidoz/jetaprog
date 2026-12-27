@@ -59,6 +59,8 @@ internal fun ColumnScope.RemoteGitPanel(
             IntelliJButton("Stashes…", { dispatch(StashIntent.Open) })
             IntelliJButton("History…", { dispatch(HistoryIntent.Open) })
             IntelliJButton("Branches…", { dispatch(BranchIntent.Open) })
+            IntelliJButton("Worktrees…", { dispatch(WorktreeIntent.Open) })
+            IntelliJButton("Merge / rebase…", { dispatch(IntegrationIntent.Open) })
             IntelliJButton("Sync…", { dispatch(GitSyncIntent.Open) })
         }
         return
@@ -80,6 +82,14 @@ internal fun ColumnScope.RemoteGitPanel(
             IntelliJButton("Stashes…", { dispatch(StashIntent.Open) })
             IntelliJButton("History…", { dispatch(HistoryIntent.Open) })
             IntelliJButton("Branches…", { dispatch(BranchIntent.Open) })
+            IntelliJButton("Worktrees…", { dispatch(WorktreeIntent.Open) })
+            val operation =
+                when (status.pendingReplay) {
+                    GitAction.CHERRY_PICK -> "Resume cherry-pick…"
+                    GitAction.REVERT -> "Resume revert…"
+                    else -> "Merge / rebase…"
+                }
+            IntelliJButton(operation, { dispatch(IntegrationIntent.Open) })
             IntelliJButton("Sync…", { dispatch(GitSyncIntent.Open) })
             IntelliJButton("Refresh Git status", { dispatch(GitIntent.Refresh) })
         }
@@ -108,8 +118,21 @@ internal fun ColumnScope.RemoteGitPanel(
         return
     }
     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = space) {
+        val conflicts = status.entries.filter { it.codes == "UU" }
+        if (conflicts.isNotEmpty()) {
+            item {
+                Text(
+                    "Conflicts · ${conflicts.size}",
+                    color = colors.warning,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            }
+            items(conflicts, key = { "Conflict/${it.path}" }) { entry ->
+                GitChangeRow(entry, staged = false) { dispatch(ConflictIntent.Open(entry.path)) }
+            }
+        }
         for (staged in listOf(true, false)) {
-            val entries = status.entries.filter { it.code(staged) != '.' && !(staged && it.codes == "UU") }
+            val entries = status.entries.filter { it.code(staged) != '.' && it.codes != "UU" }
             if (entries.isEmpty()) continue
             val label = if (staged) "Staged" else "Changes"
             item {
@@ -131,7 +154,7 @@ internal fun GitChangeRow(
     entry: GitEntry,
     staged: Boolean,
     description: String? = null,
-    onDiff: () -> Unit,
+    onOpen: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
     val (label, color) =
@@ -154,11 +177,15 @@ internal fun GitChangeRow(
             val side = if (staged) "staged" else "working tree"
             IntelliJButton(
                 "Diff",
-                onDiff,
+                onOpen,
                 Modifier.semantics { contentDescription = description ?: "Show $side diff for ${entry.path}" },
             )
         } else {
-            Text("Resolve on host", color = colors.textSecondary)
+            IntelliJButton(
+                "Resolve…",
+                onOpen,
+                Modifier.semantics { contentDescription = "Resolve ${entry.path}" },
+            )
         }
     }
 }

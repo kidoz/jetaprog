@@ -139,11 +139,12 @@ internal class RemoteModel(
     private val scope: CoroutineScope,
     private val dirty: (File) -> Boolean,
     private val reload: (File, List<File>) -> Unit = { _, _ -> },
+    inUse: (File) -> Boolean = { false },
     private val onOpen: (File, List<File>) -> Unit,
 ) {
     val state = MutableStateFlow(RemoteState())
 
-    private val explorer = RemoteExplorer(state, copies, scope, dirty, reload, onOpen)
+    private val explorer = RemoteExplorer(state, copies, scope, dirty, reload, onOpen, inUse)
     private val transfers = RemoteQueue(state, copies, scope, dirty, reload) { dispatch(RemoteIntent.Compare) }
     private var draftJob: Job? = null
     private var latestDraft: PendingSync? = null
@@ -562,6 +563,11 @@ internal fun RemoteWorkspaceDialog(
                                 .toSet()
                         changed.filter { it in open }.forEach { editor.dispatch(EditorIntent.ReloadFile(it.path)) }
                     }
+                }
+            }, inUse = { root ->
+                window.workspaceWindows.any { owner ->
+                    owner.app.session.value
+                        ?.projectPath == root.path
                 }
             }) { root, _ -> onOpen(root.path) }
         }

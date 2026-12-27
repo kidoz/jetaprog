@@ -261,6 +261,10 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
         GallerySection("Workspace · Sync queue") { RemoteQueueSpecimen() }
         GallerySection("Workspace · Remote files") { RemoteExplorerSpecimen() }
         GallerySection("Workspace · Remote Git") { RemoteGitSpecimen() }
+        GallerySection("Workspace · Git cherry-pick and revert") { RemoteReplaySpecimen() }
+        GallerySection("Workspace · Git worktrees") { RemoteWorktreesSpecimen() }
+        GallerySection("Workspace · Git merge and rebase") { RemoteIntegrationSpecimen() }
+        GallerySection("Workspace · Git conflict") { RemoteConflictSpecimen() }
         GallerySection("Workspace · Git stashes") { RemoteStashSpecimen() }
         GallerySection("Workspace · Git commit") { RemoteGitCommitSpecimen() }
         GallerySection("Workspace · Git sync") { RemoteGitSyncSpecimen() }

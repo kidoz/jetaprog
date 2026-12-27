@@ -75,6 +75,7 @@ internal data class ExplorerState(
     val search: RemoteSearchState? = null,
     val git: RemoteGitState? = null,
     val gitSnapshot: GitStatus? = null,
+    val switchTarget: SshEndpoint? = null,
     val replacing: ReplaceState? = null,
     val history: List<RemoteEditBackup>? = null,
     val reviewing: Boolean = false,
@@ -164,10 +165,12 @@ internal class RemoteExplorer(
     private val dirty: (File) -> Boolean,
     private val reload: (File, List<File>) -> Unit,
     private val onOpen: (File, List<File>) -> Unit,
+    inUse: (File) -> Boolean,
 ) {
     private var worker: Job? = null
     private val monitor = RemoteMonitor(state, copies, scope, ::publish, ::request)
     private val replacer = RemoteReplace(copies, ::refreshWorkspace, ::publish, ::request)
+    private val worktrees = RemoteWorktrees(copies, scope, state, inUse, ::publish, ::request)
     private val git = RemoteGit(copies, ::publish, ::request)
     private val search = RemoteSearch(copies, ::publish, ::request)
     private val manager = RemoteManagement(copies, ::refreshWorkspace, ::publish, ::request)
@@ -183,7 +186,13 @@ internal class RemoteExplorer(
             }
         state.update {
             val action = visible?.git?.branchAction
-            if (action?.changesFiles == true) {
+            if (visible?.switchTarget != null) {
+                RemoteState(
+                    target = visible.switchTarget,
+                    saved = it.saved,
+                    explorer = visible.copy(switchTarget = null),
+                )
+            } else if (action?.changesFiles == true) {
                 it.copy(explorer = visible, plan = null, excluded = emptySet())
             } else {
                 it.copy(explorer = visible)
@@ -206,6 +215,18 @@ internal class RemoteExplorer(
                     } catch (cancelled: CancellationException) {
                         val message =
                             when {
+                                before.git?.branchAction?.isWorktree == true -> {
+                                    "Worktree change interrupted. Reopen Worktrees before retrying."
+                                }
+
+                                before.git?.branchAction?.isIntegrationWrite == true -> {
+                                    "Interrupted. Check Git status and history before retrying."
+                                }
+
+                                before.git?.branchAction == GitAction.RESOLVE -> {
+                                    "Resolution interrupted. Check the working file and Git status on the host."
+                                }
+
                                 before.git?.branchAction?.isStashWrite == true -> {
                                     "Stash operation interrupted. Check Stashes and Git status before retrying."
                                 }
@@ -263,7 +284,26 @@ internal class RemoteExplorer(
                         val reason =
                             (failure as? IllegalStateException)?.message
                                 ?: "Unable to browse files. Check the connection."
-                        if (before.git?.branchAction?.isStashWrite == true) {
+                        if (before.git?.branchAction?.isWorktree == true) {
+                            waiting
+                                .copy(
+                                    busy = null,
+                                    git = RemoteGitState(),
+                                    error = "$reason Reopen Worktrees before retrying.",
+                                )
+                        } else if (before.git?.branchAction?.isIntegrationWrite == true) {
+                            waiting.copy(
+                                busy = null,
+                                git = RemoteGitState(),
+                                error = "$reason Check Git status and history before retrying.",
+                            )
+                        } else if (before.git?.branchAction == GitAction.RESOLVE) {
+                            waiting.copy(
+                                busy = null,
+                                git = before.git.copy(branchAction = null),
+                                error = "$reason Check the working file and Git status before retrying.",
+                            )
+                        } else if (before.git?.branchAction?.isStashWrite == true) {
                             waiting.copy(
                                 busy = null,
                                 git = RemoteGitState(),
@@ -462,9 +502,13 @@ internal class RemoteExplorer(
         }
         if (before.git != null) {
             val view = before.git
+            if (view.worktrees != null || intent is WorktreeIntent) {
+                worktrees.dispatch(before, target, intent)
+                return
+            }
             if (intent == ExplorerIntent.Back && before.page == null && view.log == null &&
                 view.branches == null && view.sync == null && view.commit == null &&
-                view.stash == null && view.status?.diff == null
+                view.integration == null && view.stash == null && view.conflict == null && view.status?.diff == null
             ) {
                 // A failed or interrupted working tree change invalidated the folder even if no reply arrived.
                 browse(target, before.copy(git = null), "")

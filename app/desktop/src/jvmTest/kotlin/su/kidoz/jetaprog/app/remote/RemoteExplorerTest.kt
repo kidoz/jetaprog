@@ -39,6 +39,12 @@ internal class ExplorerHost(
     var beforeUpload: suspend (Int) -> Unit = {}
     var allowUpload = false
     var allowChanges = false
+    var allowWorktree = false
+    var pauseWorktree = false
+    var allowIntegration = false
+    var pauseIntegration = false
+    var allowResolution = false
+    var pauseResolution = false
     var allowStash = false
     var pauseStash = false
     var allowCommit = false
@@ -65,6 +71,26 @@ internal class ExplorerHost(
         val stashing =
             git?.get("action")?.jsonPrimitive?.content in
                 setOf("STASH_CREATE", "STASH_APPLY", "STASH_POP", "STASH_DROP")
+        val worktree = git?.get("action")?.jsonPrimitive?.content in setOf("ADD_WORKTREE", "REMOVE_WORKTREE")
+        check(!worktree || allowWorktree)
+        if (worktree && pauseWorktree) {
+            waiting.complete(Unit)
+            release.await()
+        }
+        val integrating =
+            git?.get("action")?.jsonPrimitive?.content in
+                setOf("MERGE", "REBASE", "CONTINUE_INTEGRATION", "ABORT_INTEGRATION", "CHERRY_PICK", "REVERT")
+        check(!integrating || allowIntegration)
+        if (integrating && pauseIntegration) {
+            waiting.complete(Unit)
+            release.await()
+        }
+        val resolving = git?.get("action")?.jsonPrimitive?.content == "RESOLVE"
+        check(!resolving || allowResolution)
+        if (resolving && pauseResolution) {
+            waiting.complete(Unit)
+            release.await()
+        }
         check(!stashing || allowStash)
         if (stashing && pauseStash) {
             waiting.complete(Unit)
@@ -112,7 +138,10 @@ internal class ExplorerHost(
         }
         if (uploading) beforeUpload(uploads)
         val result = host.executeRaw(config)
-        if ((uploading || managing || applying || branching || syncing || committing || stashing) &&
+        if ((
+                uploading || managing || applying || branching || syncing || committing || stashing || resolving ||
+                    integrating || worktree
+            ) &&
             loseReply
         ) {
             return Result.failure(IllegalStateException("Lost acknowledgement"))

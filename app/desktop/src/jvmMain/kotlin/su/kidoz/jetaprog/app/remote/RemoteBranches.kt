@@ -14,9 +14,9 @@ private fun String.validBranchName(): Boolean =
         ".." !in this && "@{" !in this && none { it.isISOControl() || it in " ~^:?*[\\" } &&
         split('/').all { it.isNotEmpty() && !it.startsWith('.') && !it.endsWith(".lock") }
 
-private fun String.localRef(): Boolean = startsWith(LOCAL) && removePrefix(LOCAL).validBranchName()
+internal fun String.localRef(): Boolean = startsWith(LOCAL) && removePrefix(LOCAL).validBranchName()
 
-private fun String.remoteRef(): Boolean = startsWith(REMOTE) && removePrefix(REMOTE).validBranchName()
+internal fun String.remoteRef(): Boolean = startsWith(REMOTE) && removePrefix(REMOTE).validBranchName()
 
 @Serializable
 internal data class BranchChange(

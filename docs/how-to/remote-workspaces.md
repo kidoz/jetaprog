@@ -85,8 +85,48 @@ JetaProg does not replay an interrupted index operation.
 Status shows up to 200 changed paths and omits submodules, ignored files
 and [excluded paths](#scope-and-storage). Renames appear as separate
 deletions and additions. Diffs support regular UTF-8 files up to 1 MiB
-per side. Use Git on the host for conflicts, binary files, links, custom
-filters and staging that would transform the reviewed text.
+per side. [Resolve text conflicts](#resolve-remote-git-conflicts) in the IDE.
+Use Git on the host for binary files, links, custom filters and staging
+that would transform the reviewed text.
+
+## Resolve remote Git conflicts
+
+Open **Remote Workspaces → Browse files… → Git… → Read Git status** in a
+trusted working tree on the SSH host. If status is already open, choose
+**Refresh Git status**. The **Conflicts** group appears first. Choose
+**Resolve…** beside a file to load its working text and unmerged Git
+index entries. Opening the resolver leaves the host unchanged.
+
+1. Choose **Compare versions** to see the full current file, common base
+   and incoming file. Add/add conflicts have no base. During a rebase,
+   the left side is the branch being rebased onto and the right side is
+   the commit being replayed. **Back to result** returns to the draft.
+2. Use **Previous** and **Next** to select a conflict. **Take left**,
+   **Take right** or **Take both** replaces only that block. Taking both
+   keeps the left text first. **Undo choice** reverses the last selection
+   until you edit the result. Edits outside the block stay in place.
+3. Choose **Edit result** to edit the entire working text. After the last
+   block, the editor opens automatically. Remove all conflict markers,
+   including any incomplete ones. **Show conflicts** returns to the
+   remaining blocks. Leaving with edits prompts you to discard them.
+4. Choose **Review resolution…**, check the complete file, then choose
+   **Save and stage**. An empty result empties the file. The host checks
+   the branch, file version and index stages again. A successful save
+   updates just this file and its index entry, clears stale download
+   selections and refreshes the remote root and Git status.
+
+Repeat for remaining files. Saving a resolution leaves the operation
+paused and your local workspace copy unchanged. Open
+[Merge / rebase…](#merge-and-rebase-remote-git-branches) or
+[resume a cherry-pick or revert](#cherry-pick-or-revert-a-remote-commit) to continue.
+If the result is uncertain, copy the read-only
+draft before closing and check the working file and Git status. A failed
+or interrupted write is never replayed automatically.
+
+Use the resolver for regular UTF-8 files up to 1 MiB per version with both
+sides present and matching executable modes. Resolve delete/modify cases,
+links, binary files, custom markers, filters and encoding conversions
+directly on the host.
 
 ## Commit staged remote changes
 
@@ -146,8 +186,8 @@ Commit or stash any tracked edits before applying or popping. Move
 untracked or ignored files that would conflict with restored paths.
 Avoid simultaneous Git writes on the host. JetaProg checks the branch,
 commit and stash list again before writing. If a pop conflicts, the stash
-remains available and Git may leave partial changes. Resolve conflicts
-on the host. After a disconnect, cancellation or unexpected result, check
+remains available and Git may leave partial changes. [Resolve text conflicts](#resolve-remote-git-conflicts)
+before continuing. After a disconnect, cancellation or unexpected result, check
 both **Stashes…** and **Read Git status** before retrying. JetaProg never
 replays an interrupted operation.
 
@@ -191,6 +231,133 @@ the previous comparison. If a branch changes or SSH disconnects, reopen
 does not replay the operation. Branch controls do not fetch, push, force a
 checkout or automatically stash changes. The branch metadata limit is 2 MiB.
 
+## Manage remote Git worktrees
+
+In a trusted repository, open **Browse files… → Git… → Worktrees…**.
+Each worktree has its own files, index and checkout. Branches, objects
+and stashes are shared. Checkouts still use the same host account.
+
+1. Choose **New worktree…**. Enter a single unused folder name, for
+   example `shop-cart`. JetaProg places it beside the main worktree,
+   even when you start from a linked checkout.
+2. Enter a new branch name such as `agent/cart`, or the exact name of an
+   existing local branch that is free. Choose **Review worktree…**.
+   Check the full destination, branch and starting commit. A new branch
+   starts at the current commit. An existing branch keeps its own tip.
+3. Choose **Create on host**. Git can run checkout hooks. Uncommitted
+   edits stay in the original checkout. Choose **Switch** to browse the
+   new folder. This changes the SSH folder in the dialog and clears old
+   download selections. It leaves existing projects and agents running
+   in their original folders.
+4. To work with an agent, choose **Back to workspace → Connect and compare**,
+   then **Download … and open**. Use separate project windows for parallel
+   tasks. Start an [SSH agent](#chat-with-an-agent-over-ssh) or
+   [run a CLI agent](#run-on-the-host) in each opened copy. Each folder
+   has a separate local copy and agent session.
+
+**Refresh** checks registered paths, branches, commit IDs, changes and
+locks. Enable **Monitor** for checks every 15 seconds while the list is
+visible. The count follows Git status, which may group untracked files
+by directory. Ignored files have a separate indicator. Monitoring pauses
+during setup and review and stops when you leave the list.
+
+To remove a checkout, stop agents and terminals using it, finish pending
+syncs and close its local project. From another checkout, choose **Remove…**,
+check the path and branch, then choose **Remove on host**. Git removes the
+linked folder and keeps the branch. Local copies stay on disk. JetaProg
+cannot detect every process using a folder outside the IDE.
+
+Removal is unavailable for the main or current worktree, locked, missing
+or detached checkouts, changes including ignored files, hidden index
+entries, submodules, nested worktrees and unfinished Git operations.
+JetaProg checks again before writing and never forces removal. If SSH
+disconnects, reopen **Worktrees…** and check both the folder and the
+branch before retrying.
+
+Use a non-bare repository and a Git version supporting
+`git worktree list --porcelain -z`. The view supports up to 64 worktrees
+and 5,000 local branches.
+
+## Merge and rebase remote Git branches
+
+Open **Browse files… → Git… → Branches…** in a trusted working tree on
+the SSH host. Check out the branch you want to update. Commit or stash
+changes and move untracked files aside. For a remote-tracking branch,
+[fetch its upstream](#sync-a-remote-git-branch) first if you need newer commits.
+
+1. Choose **Compare…** beside another local or remote-tracking branch.
+   Check the branch names, commit IDs, common base and the latest 20
+   commits unique to each side. Ahead and behind refer to the current
+   branch. Conflict predictions use the host's Git when available and
+   apply only to the merge. A rebase can stop at each replayed commit.
+2. Choose **Merge…** to bring the selected branch into the current one.
+   Git fast-forwards if possible. Divergent branches need a merge commit.
+   Alternatively, choose **Rebase…** to replay the current branch's own
+   commits onto the selected tip. This rewrites history. Use it for private
+   work with linear history. Git may omit changes already present upstream.
+3. Check the direction, then choose **Merge on host** or **Rebase on host**.
+   **Back to preview** cancels review. Host hooks and signing rules apply.
+   A write clears download selections. Your local workspace copy stays
+   unchanged. Publishing requires a separate push.
+
+If Git pauses, choose **Review changes…** and
+[resolve and stage each conflict](#resolve-remote-git-conflicts).
+Open **Git… → Merge / rebase…** to check progress after staging or
+reconnecting. If no operation is active, this opens the branch list.
+
+- Review all staged changes before choosing **Continue… → Continue on host**.
+  Git uses the existing message. A later commit may need another resolution.
+- **Abort… → Abort on host** asks Git to return to the original branch
+  and commit. This can discard staged work and edits to conflicted files.
+  Save anything you want to keep first.
+
+Avoid concurrent Git writes. JetaProg checks both tips before starting
+and rechecks operation details, conflict files and the index before
+continuing or aborting. Handle unsupported operations such as multi-head
+merges, apply-based rebases and custom rebase steps on the host. If SSH
+disconnects, check Git status and **Merge / rebase…** before retrying.
+The host may have completed the operation.
+
+## Cherry-pick or revert a remote commit
+
+Start from **Browse files… → Git…** in a trusted working tree on the SSH
+host. Check out the destination branch first. Make sure the index and
+working tree are clean and move untracked files aside.
+
+- **Cherry-pick** copies one commit from another branch. Open
+  **Branches… → Compare…** beside the source branch, then **Cherry-pick…**.
+  The incoming list includes commits outside the current branch, 20 per
+  page. Use **Older**, **Newer** or the author and message filters to find
+  a commit. Choose **Inspect → Cherry-pick…**. For a remote-tracking
+  branch the list uses the host's last fetch.
+- **Revert** creates a commit that undoes an earlier change and keeps
+  the original history. Open **History…** from Git, then **Inspect → Revert…**
+  on the commit to undo. Use the full branch history with no comparison
+  base selected.
+
+Check the destination, selected commit and affected paths. **Diff** shows
+the selected patch in the direction Git will apply it. Revert swaps the
+two sides and reverses additions and deletions. The final result can
+differ if the destination has other changes. **Back to commit** cancels
+review. **Cherry-pick on host** or **Revert on host** applies the whole
+commit. Host hooks and signing rules apply. This clears download selections
+and leaves the local workspace copy alone. Publishing is a separate step.
+
+If Git pauses, choose **Review changes…** and
+[resolve the conflicts](#resolve-remote-git-conflicts). After reconnecting,
+use **Read Git status** or **Refresh Git status**. Choose **Resume cherry-pick…**
+or **Resume revert…** to review the paused operation.
+
+- **Continue… → Continue on host** commits all staged changes using Git's
+  existing message. Check the index first.
+- **Abort… → Abort on host** asks Git to restore the previous checkout.
+  Save any staged work or edits to conflict files you want to keep first.
+
+Use the host directly for merge commits that need a mainline parent,
+empty commits, shallow history boundaries, incomplete or excluded path lists and multi-commit
+sequences. If a tip changes, compare again. After an interrupted write,
+check Git status and history before retrying.
+
 ## Sync a remote Git branch
 
 Open **Remote Workspaces → Browse files… → Git… → Sync…** in a trusted
@@ -202,8 +369,8 @@ configured Git upstream. Your local workspace copy stays unchanged.
    and update that ref. Fetch leaves the working tree and index unchanged.
 2. Review incoming or outgoing commits, 20 per page. **Older** and **Newer**
    move through the list. When branches have diverged, select **Incoming**
-   or **Outgoing** to see each side. Resolve divergence on the host and
-   fetch again before pulling or pushing.
+   or **Outgoing** to see each side. [Merge or rebase](#merge-and-rebase-remote-git-branches)
+   on the host and fetch again before pulling or pushing.
 3. For incoming changes, choose **Review pull…** and **Fast-forward on host**.
    The host must have a clean working tree. This advances the branch to the
    reviewed commit without a merge commit, rebase or automatic stash.
@@ -248,8 +415,8 @@ opens local recovery copies instead.
    including a deleted file. File history uses the exact path and does not
    follow renames. Its comparisons show only that path.
 
-History reads committed data on demand. It leaves the host's index, working
-files and local copy unchanged. If HEAD moves while you browse, return to
+Browsing history leaves the host's index, working files and local copy
+unchanged. To undo a commit, [review its inverse patch](#cherry-pick-or-revert-a-remote-commit). If HEAD moves while you browse, return to
 the list and choose **Refresh**. A new HEAD clears the comparison base.
 
 Commit details show up to 200 supported paths and 8,192 message characters.

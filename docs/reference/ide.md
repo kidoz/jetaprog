@@ -754,6 +754,9 @@ are willing to run.
   [Review remote Git changes](../how-to/remote-workspaces.md#review-remote-git-changes)
   to see the branch, compare staged and working files, and stage or unstage
   individual files on the host.
+  [Resolve remote Git conflicts](../how-to/remote-workspaces.md#resolve-remote-git-conflicts)
+  to compare three versions, choose individual changes, edit the result
+  and stage a single file on the host.
   [Commit staged remote changes](../how-to/remote-workspaces.md#commit-staged-remote-changes)
   to check the author, review the complete staged list, write a message
   and open the new revision on the host.
@@ -763,6 +766,15 @@ are willing to run.
   [Manage remote Git branches](../how-to/remote-workspaces.md#manage-remote-git-branches)
   to see upstream status, create a local or tracking branch on the host
   and switch a clean working tree.
+  [Manage remote Git worktrees](../how-to/remote-workspaces.md#manage-remote-git-worktrees)
+  to create separate checkouts for parallel tasks, switch the browser
+  between folders, monitor changes and remove clean linked worktrees.
+  [Merge and rebase remote Git branches](../how-to/remote-workspaces.md#merge-and-rebase-remote-git-branches)
+  to compare branch tips, review incoming commits and continue or abort
+  a paused operation after checking conflicts.
+  [Cherry-pick or revert a remote commit](../how-to/remote-workspaces.md#cherry-pick-or-revert-a-remote-commit)
+  to copy one incoming commit or undo a change with a new commit. Review
+  the patch direction and resume or abort after a conflict.
   [Sync a remote Git branch](../how-to/remote-workspaces.md#sync-a-remote-git-branch)
   to fetch its upstream, preview incoming and outgoing commits, fast-forward
   the host checkout or push reviewed commits.

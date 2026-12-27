@@ -8,12 +8,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
 import su.kidoz.jetaprog.app.remote.BlamePage
 import su.kidoz.jetaprog.app.remote.BlameRow
+import su.kidoz.jetaprog.app.remote.BranchComparison
 import su.kidoz.jetaprog.app.remote.BranchList
 import su.kidoz.jetaprog.app.remote.BranchRef
 import su.kidoz.jetaprog.app.remote.BranchState
 import su.kidoz.jetaprog.app.remote.ChatLine
 import su.kidoz.jetaprog.app.remote.ChatStatus
 import su.kidoz.jetaprog.app.remote.CommitReview
+import su.kidoz.jetaprog.app.remote.ConflictSnapshot
+import su.kidoz.jetaprog.app.remote.ConflictState
 import su.kidoz.jetaprog.app.remote.ConnectionCheck
 import su.kidoz.jetaprog.app.remote.DashboardActions
 import su.kidoz.jetaprog.app.remote.DashboardIntent
@@ -34,10 +37,14 @@ import su.kidoz.jetaprog.app.remote.GitEntry
 import su.kidoz.jetaprog.app.remote.GitStatus
 import su.kidoz.jetaprog.app.remote.GitSyncState
 import su.kidoz.jetaprog.app.remote.HistoryCommit
+import su.kidoz.jetaprog.app.remote.HistoryDetail
 import su.kidoz.jetaprog.app.remote.HistoryFile
 import su.kidoz.jetaprog.app.remote.HistoryQuery
 import su.kidoz.jetaprog.app.remote.HistoryState
 import su.kidoz.jetaprog.app.remote.HostResources
+import su.kidoz.jetaprog.app.remote.IntegrationSnapshot
+import su.kidoz.jetaprog.app.remote.IntegrationState
+import su.kidoz.jetaprog.app.remote.IntegrationTarget
 import su.kidoz.jetaprog.app.remote.ManagementState
 import su.kidoz.jetaprog.app.remote.MergeDraft
 import su.kidoz.jetaprog.app.remote.MonitorState
@@ -66,6 +73,7 @@ import su.kidoz.jetaprog.app.remote.RemoteSnapshot
 import su.kidoz.jetaprog.app.remote.RemoteState
 import su.kidoz.jetaprog.app.remote.RemoteText
 import su.kidoz.jetaprog.app.remote.ReplaceState
+import su.kidoz.jetaprog.app.remote.ReplayPlan
 import su.kidoz.jetaprog.app.remote.SavedWorkspace
 import su.kidoz.jetaprog.app.remote.SearchHit
 import su.kidoz.jetaprog.app.remote.SearchQuery
@@ -78,6 +86,9 @@ import su.kidoz.jetaprog.app.remote.SyncDirection
 import su.kidoz.jetaprog.app.remote.SyncPreview
 import su.kidoz.jetaprog.app.remote.SyncSummary
 import su.kidoz.jetaprog.app.remote.TransferStatus
+import su.kidoz.jetaprog.app.remote.WorktreeEntry
+import su.kidoz.jetaprog.app.remote.WorktreeList
+import su.kidoz.jetaprog.app.remote.WorktreeState
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.configuration.ConfigurationState
@@ -534,4 +545,102 @@ internal fun RemoteStashSpecimen() {
 @Composable
 private fun RemoteStashPreview() {
     JetaProgTheme { RemoteStashSpecimen() }
+}
+
+@Composable
+internal fun RemoteConflictSpecimen() {
+    val current = "val total = subtotal + shipping\n"
+    val incoming = "val total = subtotal - discount\n"
+    val conflict =
+        ConflictSnapshot(
+            "src/Cart.kt",
+            "val total = subtotal\n",
+            current,
+            incoming,
+            "<<<<<<< HEAD\n$current=======\n$incoming>>>>>>> discounts\n",
+            "a".repeat(64),
+            rebase = false,
+        )
+    val state = RemoteGitState(conflict = ConflictState(conflict))
+    RemoteExplorerPanel(SshEndpoint("dev@studio", "/srv/shop"), ExplorerState(git = state)) {}
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteConflictPreview() {
+    JetaProgTheme { RemoteConflictSpecimen() }
+}
+
+@Composable
+internal fun RemoteReplaySpecimen() {
+    val head = "ae2198ce".repeat(5)
+    val commit = HistoryCommit(head, "Morgan Lee", "2026-12-27", "Update cart totals after discounts")
+    val detail =
+        HistoryDetail(
+            head,
+            "150fc322".repeat(5),
+            commit.subject,
+            listOf(HistoryFile("src/Cart.kt", "M"), HistoryFile("test/Discount.kt", "A")),
+            limited = false,
+            skipped = 0,
+            replay = ReplayPlan("refs/heads/main", head, head, "a".repeat(64)),
+        )
+    val log =
+        HistoryState(HistoryQuery(anchor = head), "main", listOf(commit), false, detail = detail, reviewing = true)
+    val state = ExplorerState(git = RemoteGitState(log = log))
+    RemoteExplorerPanel(SshEndpoint("dev@studio", "/srv/shop"), state) {}
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteReplayPreview() {
+    JetaProgTheme { RemoteReplaySpecimen() }
+}
+
+@Composable
+internal fun RemoteIntegrationSpecimen() {
+    val point = IntegrationTarget("refs/heads/main", "ae2198ce".repeat(5), "refs/heads/discounts", "150fc322".repeat(5))
+    val comparison =
+        BranchComparison(
+            point,
+            "1221bc04".repeat(5),
+            1,
+            1,
+            listOf(HistoryCommit(point.oid, "Morgan", "2026-12-27", "Apply coupon to cart")),
+            listOf(HistoryCommit(point.head, "Sam", "2026-12-26", "Include shipping estimates")),
+            merges = false,
+            predictedConflicts = 1,
+        )
+    val snapshot = IntegrationSnapshot(GitAction.INTEGRATION, "a".repeat(64), comparison)
+    val state = RemoteGitState(integration = IntegrationState(snapshot))
+    RemoteExplorerPanel(SshEndpoint("dev@studio", "/srv/shop"), ExplorerState(git = state)) {}
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteIntegrationPreview() {
+    JetaProgTheme { RemoteIntegrationSpecimen() }
+}
+
+@Composable
+internal fun RemoteWorktreesSpecimen() {
+    val path = "/srv/shop"
+    val head = "a21f95d7".repeat(5)
+    val main = WorktreeEntry(path, head, "refs/heads/main", true, false, false, true, 0, false, "Main worktree")
+    val cart = main.copy(path = "/srv/shop-cart", ref = "refs/heads/agent/cart", main = false, blocked = "")
+    val order = cart.copy(path = "/srv/shop-order", ref = "refs/heads/agent/order", changes = 2)
+    val rows = listOf(main, cart, order)
+    val list = WorktreeList(path, rows, rows.associate { it.branch to head }, "b".repeat(64), GitAction.WORKTREES)
+    val git = RemoteGitState(worktrees = WorktreeState(list))
+    RemoteExplorerPanel(SshEndpoint("dev@studio", path), ExplorerState(git = git)) {}
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteWorktreesPreview() {
+    JetaProgTheme { RemoteWorktreesSpecimen() }
 }

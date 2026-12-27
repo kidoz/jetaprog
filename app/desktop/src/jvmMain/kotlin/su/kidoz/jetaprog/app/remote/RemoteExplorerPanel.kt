@@ -97,6 +97,10 @@ internal fun RemoteExplorerPanel(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = space) {
                     val title =
                         when {
+                            state.git?.branchAction == GitAction.RESOLVE -> "Saving resolution"
+                            state.git?.conflict != null -> state.git.conflict.title
+                            state.git?.worktrees != null -> state.git.worktrees.title
+                            state.git?.integration != null -> state.git.integration.title
                             state.git?.stash != null -> state.git.stash.title
                             state.git?.commit != null -> state.git.commit.title
                             state.git?.sync != null -> state.git.sync.title
@@ -126,6 +130,9 @@ internal fun RemoteExplorerPanel(
                     val action =
                         when {
                             state.busy != null || state.management?.change != null -> "Cancel"
+                            state.git?.conflict != null -> state.git.conflict.backLabel
+                            state.git?.worktrees != null -> state.git.worktrees.backLabel
+                            state.git?.integration != null -> state.git.integration.backLabel
                             state.git?.stash != null -> state.git.stash.backLabel
                             state.git?.commit != null -> state.git.commit.backLabel
                             state.git?.sync != null -> state.git.sync.backLabel
@@ -153,6 +160,18 @@ internal fun RemoteExplorerPanel(
                 when {
                     state.busy != null -> {
                         Text(state.busy, color = colors.textSecondary)
+                    }
+
+                    state.git?.conflict != null -> {
+                        RemoteConflictPanel(state.git.conflict, dispatch)
+                    }
+
+                    state.git?.worktrees != null -> {
+                        RemoteWorktreesPanel(state.git.worktrees, dispatch)
+                    }
+
+                    state.git?.integration != null -> {
+                        RemoteIntegrationPanel(state.git.integration, dispatch)
                     }
 
                     state.git?.stash != null -> {

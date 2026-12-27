@@ -180,8 +180,11 @@ internal data class ConflictBlock(
 private val marker = Regex("""(?m)^(<{7,}|>{7,}|\|{7,}|={7,})(?: [^\r\n]*)?(?:\r?\n|$)""")
 
 /** Never span two conflict blocks if a user has partially edited a marker. */
-internal fun firstConflict(text: String): ConflictBlock? {
-    val markers = marker.findAll(text).take(4).toList()
+internal fun firstConflict(
+    text: String,
+    startIndex: Int = 0,
+): ConflictBlock? {
+    val markers = marker.findAll(text, startIndex).take(4).toList()
     val start = markers.firstOrNull() ?: return null
     val width = start.groupValues[1].length
     if (!start.value.startsWith('<')) return null
@@ -275,7 +278,7 @@ internal fun ConflictEditor(
 }
 
 @Composable
-private fun ConflictPane(
+internal fun ConflictPane(
     title: String,
     value: String,
     modifier: Modifier,
