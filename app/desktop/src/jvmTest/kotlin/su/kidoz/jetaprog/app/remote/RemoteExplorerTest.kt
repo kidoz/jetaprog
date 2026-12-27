@@ -39,6 +39,10 @@ internal class ExplorerHost(
     var beforeUpload: suspend (Int) -> Unit = {}
     var allowUpload = false
     var allowChanges = false
+    var allowCommit = false
+    var pauseCommit = false
+    var allowGitSync = false
+    var pauseGitSync = false
     var allowBranchChange = false
     var pauseBranchChange = false
     var allowIndexChange = false
@@ -54,6 +58,18 @@ internal class ExplorerHost(
         val git = request["git"] as? JsonObject
         val applying = git?.get("action")?.jsonPrimitive?.content == "APPLY"
         val branching = git?.get("action")?.jsonPrimitive?.content in setOf("CREATE_BRANCH", "SWITCH_BRANCH")
+        val syncing = git?.get("action")?.jsonPrimitive?.content in setOf("FETCH", "PULL", "PUSH")
+        val committing = git?.get("action")?.jsonPrimitive?.content == "COMMIT"
+        check(!committing || allowCommit)
+        if (committing && pauseCommit) {
+            waiting.complete(Unit)
+            release.await()
+        }
+        check(!syncing || allowGitSync)
+        if (syncing && pauseGitSync) {
+            waiting.complete(Unit)
+            release.await()
+        }
         check(!branching || allowBranchChange)
         if (branching && pauseBranchChange) {
             waiting.complete(Unit)
@@ -86,7 +102,7 @@ internal class ExplorerHost(
         }
         if (uploading) beforeUpload(uploads)
         val result = host.executeRaw(config)
-        if ((uploading || managing || applying || branching) &&
+        if ((uploading || managing || applying || branching || syncing || committing) &&
             loseReply
         ) {
             return Result.failure(IllegalStateException("Lost acknowledgement"))

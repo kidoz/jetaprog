@@ -3,11 +3,26 @@ package su.kidoz.jetaprog.app.remote
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
-private val gitToken = Regex("[0-9a-f]{64}")
+internal val gitToken = Regex("[0-9a-f]{64}")
 internal val gitObject = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
 internal val gitModes = setOf("000000", "100644", "100755")
 
-internal enum class GitAction { STATUS, REVIEW, APPLY, HISTORY, BRANCHES, CREATE_BRANCH, SWITCH_BRANCH }
+internal enum class GitAction {
+    STATUS,
+    REVIEW,
+    APPLY,
+    HISTORY,
+    BRANCHES,
+    CREATE_BRANCH,
+    SWITCH_BRANCH,
+    SYNC,
+    FETCH,
+    PULL,
+    PUSH,
+    PREPARE_COMMIT,
+    COMMIT_DIFF,
+    COMMIT,
+}
 
 @Serializable
 internal data class GitRequest(
@@ -17,8 +32,20 @@ internal data class GitRequest(
     val token: String = "",
     val history: HistoryQuery? = null,
     val branchChange: BranchChange? = null,
+    val sync: SyncQuery? = null,
+    val commit: CommitQuery? = null,
 ) {
     fun valid(): Boolean {
+        if (action.isCommit) {
+            return path.isEmpty() && !staged && token.isEmpty() && history == null && branchChange == null &&
+                sync == null && commit?.valid(action) == true
+        }
+        if (commit != null) return false
+        if (action.isSync) {
+            return path.isEmpty() && !staged && token.isEmpty() && history == null && branchChange == null &&
+                sync?.valid(action) == true
+        }
+        if (sync != null) return false
         if (action.isBranchAction) {
             if (history != null || path.isNotEmpty() || staged || token.isNotEmpty()) return false
             return if (action == GitAction.BRANCHES) branchChange == null else branchChange?.valid(action) == true
@@ -64,6 +91,9 @@ internal data class GitStatus(
     val applied: Boolean = false,
     val history: HistoryResult? = null,
     val branches: BranchList? = null,
+    val sync: SyncPreview? = null,
+    val commit: CommitReview? = null,
+    val created: HistoryCommit? = null,
 ) {
     val label get() =
         when {
@@ -75,6 +105,21 @@ internal data class GitStatus(
     fun validate(request: GitRequest) {
         check(branch.isNotBlank() && branch.none { it.isISOControl() })
         check(head == "(initial)" || gitObject.matches(head))
+        check(
+            (commit != null) == (request.action == GitAction.PREPARE_COMMIT || request.action == GitAction.COMMIT_DIFF),
+        )
+        check((created != null) == (request.action == GitAction.COMMIT))
+        if (request.action.isCommit) {
+            check(entries.isEmpty() && skipped == 0 && !limited && branch != "(detached)")
+            commit?.validate(checkNotNull(request.commit))
+            created?.validate(head)
+            check(created == null || created.id == head)
+        }
+        check((sync != null) == request.action.isSync) { "Unexpected Git sync response." }
+        if (sync != null) {
+            check(entries.isEmpty())
+            sync.validate(request, head)
+        }
         check((branches != null) == request.action.isBranchAction) { "Unexpected branch response." }
         if (branches != null) {
             check(entries.isEmpty())
@@ -107,7 +152,11 @@ internal data class RemoteGitState(
     val applying: Boolean = false,
     val log: HistoryState? = null,
     val branches: BranchState? = null,
+    val sync: GitSyncState? = null,
     val branchAction: GitAction? = null,
+    val commit: GitCommitState? = null,
+    val commitDraft: String = "",
+    val created: HistoryCommit? = null,
 )
 
 internal sealed interface GitIntent : ExplorerIntent {
@@ -131,12 +180,22 @@ internal class RemoteGit(
 ) {
     private val history = RemoteHistory(copies, publish, request)
     private val branches = RemoteBranches(copies, publish, request)
+    private val commit = RemoteGitCommit(copies, publish, request)
+    private val sync = RemoteGitSync(copies, publish, request)
 
     fun dispatch(
         before: ExplorerState,
         target: SshEndpoint,
         intent: ExplorerIntent,
     ) {
+        if (before.git?.commit != null || intent is GitCommitIntent) {
+            commit.dispatch(before, target, intent)
+            return
+        }
+        if (before.git?.sync != null || intent is GitSyncIntent) {
+            sync.dispatch(before, target, intent)
+            return
+        }
         if (before.git?.branches != null || intent is BranchIntent) {
             branches.dispatch(before, target, intent)
             return
@@ -158,14 +217,14 @@ internal class RemoteGit(
         val diff = status?.diff
         when (intent) {
             ExplorerIntent.Back -> {
-                val list = if (diff == null) null else RemoteGitState(status.copy(diff = null))
+                val list = if (diff == null) null else git.copy(status = status.copy(diff = null))
                 publish(clean.copy(git = list, gitSnapshot = status?.takeIf { diff == null }))
             }
 
             GitIntent.Refresh -> {
-                request(clean.copy(git = RemoteGitState()), "Reading Git status…") {
+                request(clean.copy(git = RemoteGitState(commitDraft = git.commitDraft)), "Reading Git status…") {
                     val updated = copies.git(target, resolved, GitRequest(GitAction.STATUS))
-                    clean.copy(git = RemoteGitState(updated))
+                    clean.copy(git = RemoteGitState(updated, commitDraft = git.commitDraft))
                 }
             }
 
@@ -178,18 +237,22 @@ internal class RemoteGit(
                 request(clean, "Reading remote Git diff…") {
                     val query = GitRequest(GitAction.REVIEW, intent.path, intent.staged)
                     val updated = copies.git(target, resolved, query)
-                    clean.copy(git = RemoteGitState(updated))
+                    clean.copy(git = RemoteGitState(updated, commitDraft = git.commitDraft))
                 }
             }
 
             GitIntent.Apply -> {
                 if (diff == null) return
-                val applying = clean.copy(git = RemoteGitState(applying = true))
+                val applying = clean.copy(git = RemoteGitState(applying = true, commitDraft = git.commitDraft))
                 request(applying, "Updating remote Git index…") {
                     val query = GitRequest(GitAction.APPLY, diff.path, diff.staged, diff.token)
                     val updated = copies.git(target, resolved, query)
                     val verb = if (diff.staged) "Unstaged" else "Staged"
-                    clean.copy(git = RemoteGitState(updated), message = "$verb ${diff.path} on the host.")
+                    clean
+                        .copy(
+                            git = RemoteGitState(updated, commitDraft = git.commitDraft),
+                            message = "$verb ${diff.path} on the host.",
+                        )
                 }
             }
 

@@ -81,7 +81,12 @@ internal data class HistoryDiff(
     val newMode: String,
     val left: String,
     val right: String,
-)
+) {
+    fun validate(expected: String) {
+        check(path == expected && oldMode in gitModes && newMode in gitModes)
+        check(left.remoteTextProblem() == null && right.remoteTextProblem() == null)
+    }
+}
 
 @Serializable
 internal data class BlameRow(
@@ -147,10 +152,7 @@ internal data class HistoryResult(
             check(detail.files.distinctBy { it.path }.size == detail.files.size)
             check(detail.files.all { it.path.historyPath() && it.code in setOf("A", "D", "M") })
         }
-        if (comparison != null) {
-            check(comparison.path == query.file && comparison.oldMode in gitModes && comparison.newMode in gitModes)
-            check(comparison.left.remoteTextProblem() == null && comparison.right.remoteTextProblem() == null)
-        }
+        comparison?.validate(query.file)
     }
 }
 
@@ -187,7 +189,7 @@ internal data class HistoryState(
     val backLabel get() =
         when {
             diff != null -> "Back to files"
-            direct -> "Back to blame"
+            direct -> if (previous == null) "Back to Git" else "Back to blame"
             detail != null -> "Back to history"
             previous?.blame != null -> "Back to blame"
             previous != null -> "Back to commit"
@@ -198,6 +200,8 @@ internal data class HistoryState(
 
 internal sealed interface HistoryIntent : GitIntent {
     data object Open : HistoryIntent
+
+    data object Created : HistoryIntent
 
     data object Blame : HistoryIntent
 
@@ -298,6 +302,17 @@ internal class RemoteHistory(
         }
 
         if (state == null) {
+            if (intent == HistoryIntent.Created && git.created != null) {
+                val created = git.created
+                request(clean, "Reading new commit…") {
+                    val query = HistoryQuery(anchor = created.id)
+                    val result = fetch(query.copy(revision = created.id))
+                    val detail = checkNotNull(result.history?.detail)
+                    withHistory(
+                        HistoryState(query, result.label, listOf(created), false, detail = detail, direct = true),
+                    )
+                }
+            }
             if (intent == HistoryIntent.Blame && before.preview != null && before.git == null) {
                 page(HistoryQuery(path = before.preview.path, blame = true))
             }

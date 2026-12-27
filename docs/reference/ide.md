@@ -754,9 +754,15 @@ are willing to run.
   [Review remote Git changes](../how-to/remote-workspaces.md#review-remote-git-changes)
   to see the branch, compare staged and working files, and stage or unstage
   individual files on the host.
+  [Commit staged remote changes](../how-to/remote-workspaces.md#commit-staged-remote-changes)
+  to check the author, review the complete staged list, write a message
+  and open the new revision on the host.
   [Manage remote Git branches](../how-to/remote-workspaces.md#manage-remote-git-branches)
   to see upstream status, create a local or tracking branch on the host
   and switch a clean working tree.
+  [Sync a remote Git branch](../how-to/remote-workspaces.md#sync-a-remote-git-branch)
+  to fetch its upstream, preview incoming and outgoing commits, fast-forward
+  the host checkout or push reviewed commits.
   [Inspect remote Git history](../how-to/remote-workspaces.md#inspect-remote-git-history)
   to filter commits by author and message, follow a file's history and
   compare two revisions side by side.

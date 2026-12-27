@@ -88,6 +88,37 @@ deletions and additions. Diffs support regular UTF-8 files up to 1 MiB
 per side. Use Git on the host for conflicts, binary files, links, custom
 filters and staging that would transform the reviewed text.
 
+## Commit staged remote changes
+
+Open **Remote Workspaces → Browse files… → Git… → Commit…** in a trusted
+working tree. This creates a commit on the SSH host, including the first
+commit on a local branch. It leaves your local workspace copy alone.
+
+1. Check the branch, author and committer. Git on the host needs a configured
+   name and email for each identity. If either is missing, set `user.name`
+   and `user.email` on the host and reopen **Commit…**.
+2. Check the complete staged list. **Diff** compares HEAD with the staged
+   version. **Back to commit** keeps the message. To change the list, use
+   **Back to Git** and [review remote Git changes](#review-remote-git-changes).
+3. Enter a subject on the first line and an optional description. The
+   message limit is 8 KiB in UTF-8. Choose **Create commit** to commit
+   the reviewed index. Unstaged edits stay on the host. Git runs configured
+   hooks and signing, which must work without interactive prompts.
+4. Choose **View commit** to inspect the new revision and its files.
+   To publish it separately, [sync the branch](#sync-a-remote-git-branch).
+
+JetaProg blocks a commit if the staged list exceeds 200 paths or includes
+conflicts, links, submodules or [excluded paths](#scope-and-storage).
+Text diffs support UTF-8 files up to 1 MiB per side. Inspect binary or
+larger files on the host before committing. Finish merges, rebases and
+cherry-picks on the host first.
+
+The host checks the branch, HEAD, identities and staged contents again
+before committing. A hook can change or reject the commit. If the result
+is uncertain or SSH disconnects, check **History…** before retrying.
+JetaProg keeps the draft in the Git view and requires a fresh review.
+It never retries a commit automatically.
+
 ## Manage remote Git branches
 
 Open a trusted Git working tree in **Remote Workspaces** and choose
@@ -120,6 +151,39 @@ the previous comparison. If a branch changes or SSH disconnects, reopen
 **Branches…** to check the actual checkout before trying again. JetaProg
 does not replay the operation. Branch controls do not fetch, push, force a
 checkout or automatically stash changes. The branch metadata limit is 2 MiB.
+
+## Sync a remote Git branch
+
+Open **Remote Workspaces → Browse files… → Git… → Sync…** in a trusted
+working tree. This syncs the checked-out branch on the SSH host with its
+configured Git upstream. Your local workspace copy stays unchanged.
+
+1. Check the host branch, upstream and commit IDs. Opening the view reads
+   the host's cached tracking ref. Choose **Fetch** to contact the upstream
+   and update that ref. Fetch leaves the working tree and index unchanged.
+2. Review incoming or outgoing commits, 20 per page. **Older** and **Newer**
+   move through the list. When branches have diverged, select **Incoming**
+   or **Outgoing** to see each side. Resolve divergence on the host and
+   fetch again before pulling or pushing.
+3. For incoming changes, choose **Review pull…** and **Fast-forward on host**.
+   The host must have a clean working tree. This advances the branch to the
+   reviewed commit without a merge commit, rebase or automatic stash.
+   A pull attempt clears download selections and invalidates the previous
+   file comparison. After success, the explorer reloads the repository root.
+4. For outgoing changes, choose **Review push…** and **Push commits** to
+   publish all reviewed commits to the displayed upstream branch. Staged
+   and uncommitted changes stay on the host. **Back to sync** cancels review.
+
+Sync requires a checked-out branch with a commit and a remote upstream,
+a standard remote-tracking ref and one matching fetch and push URL.
+Use [Track…](#manage-remote-git-branches) to create a tracking branch or
+set the upstream on the host. Git on the host needs noninteractive access
+to its remote. For SSH, the host must already trust the upstream server.
+
+Pull and push check the live upstream against the preview. If either tip
+changes or the connection drops, reopen **Sync…**, fetch and review again.
+An interrupted operation may already have completed. JetaProg does not
+retry it automatically, force a push or publish other branches and tags.
 
 ## Inspect remote Git history
 

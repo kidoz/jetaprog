@@ -182,7 +182,8 @@ internal class RemoteExplorer(
                 next
             }
         state.update {
-            if (visible?.git?.branchAction == GitAction.SWITCH_BRANCH) {
+            val action = visible?.git?.branchAction
+            if (action == GitAction.SWITCH_BRANCH || action == GitAction.PULL) {
                 it.copy(explorer = visible, plan = null, excluded = emptySet())
             } else {
                 it.copy(explorer = visible)
@@ -205,6 +206,14 @@ internal class RemoteExplorer(
                     } catch (cancelled: CancellationException) {
                         val message =
                             when {
+                                before.git?.branchAction == GitAction.COMMIT -> {
+                                    "Commit interrupted. Check Git history before retrying."
+                                }
+
+                                before.git?.branchAction?.isSync == true -> {
+                                    "Sync interrupted. Fetch and check both branches before retrying."
+                                }
+
                                 before.git?.branchAction != null -> {
                                     "Branch operation interrupted. Reopen Branches to check the host before retrying."
                                 }
@@ -250,7 +259,19 @@ internal class RemoteExplorer(
                         val reason =
                             (failure as? IllegalStateException)?.message
                                 ?: "Unable to browse files. Check the connection."
-                        if (before.git?.branchAction != null) {
+                        if (before.git?.branchAction == GitAction.COMMIT) {
+                            waiting.copy(
+                                busy = null,
+                                git = before.git.copy(branchAction = null),
+                                error = "$reason Check Git history before retrying.",
+                            )
+                        } else if (before.git?.branchAction?.isSync == true) {
+                            waiting.copy(
+                                busy = null,
+                                git = RemoteGitState(),
+                                error = "$reason Reopen Sync and fetch before retrying.",
+                            )
+                        } else if (before.git?.branchAction != null) {
                             waiting.copy(
                                 busy = null,
                                 git = RemoteGitState(),
@@ -432,7 +453,7 @@ internal class RemoteExplorer(
         if (before.git != null) {
             val view = before.git
             if (intent == ExplorerIntent.Back && before.page == null && view.log == null &&
-                view.branches == null && view.status?.diff == null
+                view.branches == null && view.sync == null && view.commit == null && view.status?.diff == null
             ) {
                 // A failed or interrupted checkout invalidated the folder even if no reply arrived.
                 browse(target, before.copy(git = null), "")

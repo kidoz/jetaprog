@@ -13,6 +13,7 @@ import su.kidoz.jetaprog.app.remote.BranchRef
 import su.kidoz.jetaprog.app.remote.BranchState
 import su.kidoz.jetaprog.app.remote.ChatLine
 import su.kidoz.jetaprog.app.remote.ChatStatus
+import su.kidoz.jetaprog.app.remote.CommitReview
 import su.kidoz.jetaprog.app.remote.ConnectionCheck
 import su.kidoz.jetaprog.app.remote.DashboardActions
 import su.kidoz.jetaprog.app.remote.DashboardIntent
@@ -27,9 +28,13 @@ import su.kidoz.jetaprog.app.remote.FileStatus
 import su.kidoz.jetaprog.app.remote.FolderChange
 import su.kidoz.jetaprog.app.remote.FolderEntry
 import su.kidoz.jetaprog.app.remote.FolderPage
+import su.kidoz.jetaprog.app.remote.GitAction
+import su.kidoz.jetaprog.app.remote.GitCommitState
 import su.kidoz.jetaprog.app.remote.GitEntry
 import su.kidoz.jetaprog.app.remote.GitStatus
+import su.kidoz.jetaprog.app.remote.GitSyncState
 import su.kidoz.jetaprog.app.remote.HistoryCommit
+import su.kidoz.jetaprog.app.remote.HistoryFile
 import su.kidoz.jetaprog.app.remote.HistoryQuery
 import su.kidoz.jetaprog.app.remote.HistoryState
 import su.kidoz.jetaprog.app.remote.HostResources
@@ -67,6 +72,7 @@ import su.kidoz.jetaprog.app.remote.SearchQuery
 import su.kidoz.jetaprog.app.remote.SearchResults
 import su.kidoz.jetaprog.app.remote.SshEndpoint
 import su.kidoz.jetaprog.app.remote.SyncDirection
+import su.kidoz.jetaprog.app.remote.SyncPreview
 import su.kidoz.jetaprog.app.remote.SyncSummary
 import su.kidoz.jetaprog.app.remote.TransferStatus
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
@@ -467,4 +473,42 @@ internal fun RemoteBranchesSpecimen() {
 @Composable
 private fun RemoteBranchesPreview() {
     JetaProgTheme { RemoteBranchesSpecimen() }
+}
+
+@Composable
+internal fun RemoteGitSyncSpecimen() {
+    val head = "a21f95d7".repeat(5)
+    val commits =
+        listOf(
+            HistoryCommit(head, "Morgan Lee", "2026-12-27", "Apply discounts to cart totals"),
+            HistoryCommit("473ad3b1".repeat(5), "Taylor Chen", "2026-12-26", "Cover an empty cart"),
+        )
+    val sync = SyncPreview("origin/main", "341adcc2".repeat(5), "a".repeat(64), 0, 2, true, 0, commits, GitAction.SYNC)
+    val status = GitStatus("main", head, emptyList(), sync = sync)
+    val state = ExplorerState(git = RemoteGitState(sync = GitSyncState(status)))
+    RemoteExplorerPanel(SshEndpoint("dev@studio", "/srv/shop"), state) {}
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteGitSyncPreview() {
+    JetaProgTheme { RemoteGitSyncSpecimen() }
+}
+
+@Composable
+internal fun RemoteGitCommitSpecimen() {
+    val author = "Morgan Lee <morgan@example.invalid>"
+    val files = listOf(HistoryFile("src/Cart.kt", "M"), HistoryFile("tests/CartTest.kt", "A"))
+    val review = CommitReview("a".repeat(64), author, author, files)
+    val status = GitStatus("main", "341adcc2".repeat(5), emptyList(), commit = review)
+    val state = RemoteGitState(commit = GitCommitState(status), commitDraft = "Apply discounts to cart totals")
+    RemoteExplorerPanel(SshEndpoint("dev@studio", "/srv/shop"), ExplorerState(git = state)) {}
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun RemoteGitCommitPreview() {
+    JetaProgTheme { RemoteGitCommitSpecimen() }
 }

@@ -49,7 +49,7 @@ internal fun ColumnScope.RemoteHistoryPanel(
     val detail = state.detail
     if (detail != null) {
         if (state.diff != null) {
-            RevisionComparison(detail, state.diff)
+            RevisionComparison(detail.parent, detail.revision, state.diff)
         } else {
             CommitDetails(state, detail, changedFiles, dispatch)
         }
@@ -241,8 +241,9 @@ private fun ColumnScope.CommitDetails(
 }
 
 @Composable
-private fun ColumnScope.RevisionComparison(
-    detail: HistoryDetail,
+internal fun ColumnScope.RevisionComparison(
+    from: String,
+    to: String,
     diff: HistoryDiff,
 ) {
     val colors = LocalIntelliJColors.current
@@ -273,5 +274,5 @@ private fun ColumnScope.RevisionComparison(
             else -> revision
         }
     }
-    ReviewLines(result, heading(detail.parent, diff.oldMode), heading(detail.revision, diff.newMode))
+    ReviewLines(result, heading(from, diff.oldMode), heading(to, diff.newMode))
 }

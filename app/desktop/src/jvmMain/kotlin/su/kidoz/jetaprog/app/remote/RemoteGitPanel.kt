@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.remote
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -40,6 +41,9 @@ internal fun ColumnScope.RemoteGitPanel(
     val space = Arrangement.spacedBy(Spacing.sm.dp)
     val status = state.status
     if (status == null) {
+        if (state.created != null) {
+            IntelliJButton("View commit", { dispatch(HistoryIntent.Created) })
+        }
         Text(
             "Review changes in the remote repository",
             color = colors.textPrimary,
@@ -49,10 +53,12 @@ internal fun ColumnScope.RemoteGitPanel(
             "Use Git only in a trusted working tree. Git can run filters configured on the host. Your local copy stays unchanged.",
             color = colors.textSecondary,
         )
-        Row(horizontalArrangement = space) {
+        FlowRow(horizontalArrangement = space, verticalArrangement = space) {
             IntelliJButton("Read Git status", { dispatch(GitIntent.Refresh) }, style = ButtonStyle.PRIMARY)
+            IntelliJButton("Commit…", { dispatch(GitCommitIntent.Open) })
             IntelliJButton("History…", { dispatch(HistoryIntent.Open) })
             IntelliJButton("Branches…", { dispatch(BranchIntent.Open) })
+            IntelliJButton("Sync…", { dispatch(GitSyncIntent.Open) })
         }
         return
     }
@@ -68,9 +74,11 @@ internal fun ColumnScope.RemoteGitPanel(
         )
     }
     if (status.diff == null) {
-        Row(horizontalArrangement = space) {
+        FlowRow(horizontalArrangement = space, verticalArrangement = space) {
+            IntelliJButton("Commit…", { dispatch(GitCommitIntent.Open) })
             IntelliJButton("History…", { dispatch(HistoryIntent.Open) })
             IntelliJButton("Branches…", { dispatch(BranchIntent.Open) })
+            IntelliJButton("Sync…", { dispatch(GitSyncIntent.Open) })
             IntelliJButton("Refresh Git status", { dispatch(GitIntent.Refresh) })
         }
     }
@@ -110,17 +118,17 @@ internal fun ColumnScope.RemoteGitPanel(
                 )
             }
             items(entries, key = { "$label/${it.path}" }) { entry ->
-                GitChangeRow(entry, staged, dispatch)
+                GitChangeRow(entry, staged) { dispatch(GitIntent.Review(entry.path, staged)) }
             }
         }
     }
 }
 
 @Composable
-private fun GitChangeRow(
+internal fun GitChangeRow(
     entry: GitEntry,
     staged: Boolean,
-    dispatch: (ExplorerIntent) -> Unit,
+    onDiff: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
     val (label, color) =
@@ -137,15 +145,13 @@ private fun GitChangeRow(
             Modifier.weight(1f),
             color = colors.textPrimary,
             fontFamily = JetaProgFonts.codeFont,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
         )
         Text(label, color = color)
         if (entry.reviewable(staged)) {
             val side = if (staged) "staged" else "working tree"
             IntelliJButton(
                 "Diff",
-                { dispatch(GitIntent.Review(entry.path, staged)) },
+                onDiff,
                 Modifier.semantics { contentDescription = "Show $side diff for ${entry.path}" },
             )
         } else {

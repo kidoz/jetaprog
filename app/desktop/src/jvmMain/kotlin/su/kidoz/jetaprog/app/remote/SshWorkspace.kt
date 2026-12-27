@@ -28,11 +28,18 @@ private val helper by lazy {
     }
 }
 
-private val gitHelper by lazy {
+private val gitCommon by lazy {
     val common = helper.substringBefore("# Explorer operations")
     check(common != helper)
-    common + checkNotNull(SshEndpoint::class.java.getResource("/ssh/workspace_git.py")).readText()
+    common + gitResource("workspace_git_common.py")
 }
+
+private fun gitResource(name: String): String =
+    checkNotNull(SshEndpoint::class.java.getResource("/ssh/$name")).readText()
+
+private val gitHelper by lazy { gitCommon + gitResource("workspace_git.py") }
+private val commitHelper by lazy { gitCommon + gitResource("workspace_commit.py") }
+private val syncHelper by lazy { gitCommon + gitResource("workspace_sync.py") }
 
 internal fun String.digest(): String = MessageDigest.getInstance("SHA-256").digest(encodeToByteArray()).toHexString()
 
@@ -96,8 +103,14 @@ internal data class SshEndpoint(
             arguments(false)
     }
 
-    fun transferCommand(git: Boolean = false): List<String> {
-        val script = if (git) gitHelper else helper
+    fun transferCommand(git: GitRequest? = null): List<String> {
+        val script =
+            when {
+                git == null -> helper
+                git.action.isCommit -> commitHelper
+                git.action.isSync -> syncHelper
+                else -> gitHelper
+            }
         return listOf("ssh") + arguments(false) + "python3 -c ${script.quoted()}"
     }
 }
@@ -240,7 +253,7 @@ internal class SshTransport(
                 )
             val config =
                 ProcessConfig(
-                    command = target.transferCommand(git != null),
+                    command = target.transferCommand(git),
                     timeoutMillis = TIMEOUT_MS,
                     standardInput = Json.encodeToString(request),
                 )

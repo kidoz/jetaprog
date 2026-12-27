@@ -83,6 +83,8 @@ internal fun RemoteExplorerPanel(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = space) {
                     val title =
                         when {
+                            state.git?.commit != null -> state.git.commit.title
+                            state.git?.sync != null -> state.git.sync.title
                             state.git?.branches != null -> state.git.branches.title
                             state.git?.log != null -> state.git.log.title
                             state.git?.status?.diff != null -> "Remote Git diff"
@@ -109,6 +111,8 @@ internal fun RemoteExplorerPanel(
                     val action =
                         when {
                             state.busy != null || state.management?.change != null -> "Cancel"
+                            state.git?.commit != null -> state.git.commit.backLabel
+                            state.git?.sync != null -> state.git.sync.backLabel
                             state.git?.branches != null -> state.git.branches.backLabel
                             state.git?.log != null -> state.git.log.backLabel
                             state.git?.status?.diff != null -> "Back to changes"
@@ -133,6 +137,14 @@ internal fun RemoteExplorerPanel(
                 when {
                     state.busy != null -> {
                         Text(state.busy, color = colors.textSecondary)
+                    }
+
+                    state.git?.commit != null -> {
+                        RemoteGitCommitPanel(state.git.commit, state.git.commitDraft, dispatch)
+                    }
+
+                    state.git?.sync != null -> {
+                        RemoteGitSyncPanel(state.git.sync, dispatch)
                     }
 
                     state.git?.branches != null -> {
