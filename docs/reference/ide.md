@@ -825,6 +825,10 @@ are willing to run.
   [Choose checks…](../how-to/remote-workspaces.md#verify-merges-on-the-target)
   runs selected checks after each successful merge. A failed check pauses
   the plan for review and retry. **Integration report** summarizes the results.
+  **Save plan locally** keeps progress across restarts. Open
+  [Integration history…](../how-to/remote-workspaces.md#save-and-resume-an-integration-plan)
+  in **Task history** to read saved summaries offline or recheck a plan
+  against the host before resuming.
   For an open copy, choose [Environment…](../how-to/remote-workspaces.md#manage-a-remote-environment)
   to forward loopback ports, manage SSH terminals and monitor host resources.
 - [Jump to Workspace](../how-to/jump-to-workspace.md) remembers pinned destinations

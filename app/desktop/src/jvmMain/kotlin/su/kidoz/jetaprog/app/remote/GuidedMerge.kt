@@ -31,6 +31,7 @@ internal data class GuidedMerge(
     val writing: Boolean = false,
     val attempted: Boolean = false,
     val verification: Verification = Verification(),
+    val saved: IntegrationPlan? = null,
     val message: String? = null,
     val error: String? = null,
 ) {
@@ -38,6 +39,7 @@ internal data class GuidedMerge(
         sources.isNotEmpty() && completed == sources.size && !verification.failed &&
             verification.running == null
     val current get() = sources.getOrNull(completed)
+    val paused get() = preview?.snapshot?.paused != null || (saved?.paused == true && preview == null)
 }
 
 internal sealed interface GuideIntent : DashboardIntent {
@@ -46,6 +48,8 @@ internal sealed interface GuideIntent : DashboardIntent {
     data object Back : GuideIntent
 
     data object Refresh : GuideIntent
+
+    data object Save : GuideIntent
 
     data class Select(
         val target: MergeCheckout,
@@ -71,25 +75,113 @@ internal class GuidedMergeModel(
     private val dashboard: MutableStateFlow<DashboardState>,
     private val agentBusy: (Set<String>) -> Boolean,
     private val verifier: MergeVerifier?,
+    private val journal: TaskJournal?,
 ) {
     private var reading: Job? = null
+    private var saving: Job? = null
+
+    fun history(intent: PlanIntent) {
+        val state = dashboard.value
+        if (state.history == null || state.comparison != null || state.guide != null) return
+        if (intent is PlanIntent.History) {
+            dashboard.update { it.copy(integrations = intent.show, summary = null, error = null) }
+            return
+        }
+        if (!state.integrations || journal == null) return
+        val plans = journal.state.value.integrations
+        when (intent) {
+            is PlanIntent.Report -> {
+                val plan = plans.singleOrNull { it.id == intent.id && !it.active }
+                dashboard.update { it.copy(summary = plan, error = null) }
+            }
+
+            is PlanIntent.Remove -> {
+                val plan = plans.singleOrNull { it.id == intent.id && !it.active } ?: return
+                journal.integration(scope, plan, null)
+                dashboard.update { it.copy(summary = null, error = null) }
+            }
+
+            is PlanIntent.Resume -> {
+                val plan = plans.singleOrNull { it.id == intent.id && !it.active && !it.finished } ?: return
+                resume(plan)
+            }
+
+            is PlanIntent.History -> {
+                return
+            }
+        }
+    }
+
+    private fun resume(plan: IntegrationPlan) {
+        val pending = GuidedMerge(busy = true, attempted = true, saved = plan)
+        dashboard.update { it.copy(guide = pending, summary = null, error = null) }
+        reading =
+            scope.launch {
+                try {
+                    val guide = plan.restore(copies.overview(), verifier)
+                    val refreshed = preview(guide, recovering = true)
+                    check(current(plan)) { CHANGED_PLAN }
+                    check(refreshed.completed >= plan.completed) { STALE_PLAN }
+                    val next =
+                        if (plan.blocked) {
+                            check(refreshed.preview?.snapshot?.paused == null) { OTHER_OPERATION }
+                            guide.copy(message = "Check the host for a running command before retrying.")
+                        } else {
+                            refreshed.copy(message = "Host checked. Review the next step before continuing.")
+                        }
+                    dashboard.update { if (it.guide === pending) it.copy(guide = next) else it }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    val reason =
+                        (failure as? IllegalStateException)?.message ?: "Unable to reopen this plan. Check Git and SSH."
+                    dashboard.update { if (it.guide === pending) it.copy(guide = null, error = reason) else it }
+                }
+            }
+    }
+
+    private fun current(plan: IntegrationPlan): Boolean =
+        journal
+            ?.state
+            ?.value
+            ?.integrations
+            ?.any { it === plan } == true
+
+    private fun checkpoint(
+        guide: GuidedMerge,
+        create: Boolean = false,
+    ): GuidedMerge {
+        val previous = guide.saved
+        if (journal == null || (previous == null && !create)) return guide
+        val next = guide.snapshot()
+        saving = journal.integration(scope, previous, next)
+        return if (current(next)) guide.copy(saved = next) else guide.copy(error = CHANGED_PLAN)
+    }
+
+    private suspend fun awaitSave(guide: GuidedMerge) {
+        val plan = guide.saved ?: return
+        saving?.join()
+        check(current(plan)) { CHANGED_PLAN }
+        check(journal?.state?.value?.error == null) { "Could not save this plan. Check the settings folder." }
+    }
 
     fun dispatch(intent: GuideIntent) {
         val state = dashboard.value
-        val comparison = state.comparison ?: return
-        if (comparison.busy || comparison.detail != null || comparison.results.size !in 2..MAX_COMPARE_TASKS) return
+        val comparison = state.comparison
         val guide = state.guide
         if (guide == null) {
-            if (intent == GuideIntent.Open) {
+            if (comparison == null || comparison.busy || comparison.detail != null) return
+            if (intent == GuideIntent.Open && comparison.results.size in 2..MAX_COMPARE_TASKS) {
                 request(GuidedMerge()) { targets(comparison.results) }
             }
             return
         }
         if (intent == VerificationIntent.Stop && guide.verification.running != null) {
-            reading?.cancel()
             val stopped = CheckResult(error = "Stopped waiting. Check the host for a running command before retrying.")
-            val attempt = CheckAttempt(guide.verification.running, stopped, 0)
-            publish(guide.copy(busy = false, writing = false, verification = guide.verification.record(attempt)))
+            val attempt = CheckAttempt(guide.verification.running, stopped, 0, interrupted = true)
+            val next = guide.copy(busy = false, writing = false, verification = guide.verification.record(attempt))
+            publish(checkpoint(next))
+            reading?.cancel()
             return
         }
         if (guide.writing) return
@@ -104,9 +196,13 @@ internal class GuidedMergeModel(
                     publish(guide.copy(preview = guide.preview.copy(review = null)))
                 }
 
-                guide.attempted -> {
+                state.integrations -> {
+                    publish(null)
+                }
+
+                guide.attempted || guide.saved != null -> {
                     dashboard.update {
-                        it.copy(guide = null, comparison = TaskComparison(comparison.ids))
+                        it.copy(guide = null, comparison = comparison?.let { view -> TaskComparison(view.ids) })
                     }
                 }
 
@@ -121,6 +217,12 @@ internal class GuidedMergeModel(
             return
         }
         if (guide.busy) return
+        if (intent == GuideIntent.Save) {
+            if (guide.saved == null && guide.target != null && guide.preview?.review == null) {
+                publish(checkpoint(guide, create = true))
+            }
+            return
+        }
         if (intent is VerificationIntent) {
             verification(guide, intent)
             return
@@ -131,12 +233,12 @@ internal class GuidedMergeModel(
                 return
             }
 
-            GuideIntent.Open, GuideIntent.Back -> {
+            GuideIntent.Open, GuideIntent.Back, GuideIntent.Save -> {
                 return
             }
 
             is GuideIntent.Select -> {
-                if (guide.target != null || intent.target !in guide.targets) return
+                if (comparison == null || guide.target != null || intent.target !in guide.targets) return
                 val dest = intent.target
                 val sources =
                     comparison.results.filter { it.record.resolved != dest.copy.resolved }.map { result ->
@@ -153,6 +255,7 @@ internal class GuidedMergeModel(
             GuideIntent.Refresh -> {
                 if (guide.preview?.review != null) return
                 if (guide.target == null) {
+                    if (comparison == null) return
                     request(GuidedMerge()) { targets(comparison.results) }
                 } else {
                     request(guide) { preview(guide.copy(message = null), refresh = true) }
@@ -205,7 +308,7 @@ internal class GuidedMergeModel(
             }
 
             VerificationIntent.Done -> {
-                publish(guide.copy(verification = checks.copy(choices = null)))
+                if (checks.choices != null) publish(checkpoint(guide.copy(verification = checks.copy(choices = null))))
             }
 
             VerificationIntent.Report -> {
@@ -232,24 +335,27 @@ internal class GuidedMergeModel(
         block: suspend () -> GuidedMerge,
     ) {
         var pending = before.copy(preview = null, busy = true, writing = writing, message = null, error = null)
+        if (writing) pending = checkpoint(pending)
         publish(pending)
         reading =
             scope.launch {
                 var confirmed: GuidedMerge? = null
                 val result =
                     try {
+                        if (writing) awaitSave(pending)
                         val next = block().copy(busy = false, writing = false, error = null)
                         if (retry || (writing && next.completed > before.completed)) {
                             val verified =
                                 verify(next) { progress ->
-                                    pending = progress
-                                    publish(progress)
+                                    pending = checkpoint(progress.copy(saved = pending.saved))
+                                    publish(pending)
+                                    awaitSave(pending)
                                 }
                             confirmed = verified
                             if (verified.finished || verified.verification.failed) {
                                 verified
                             } else {
-                                pending = verified.copy(busy = true, writing = true)
+                                pending = checkpoint(verified.copy(busy = true, writing = true, saved = pending.saved))
                                 publish(pending)
                                 preview(verified)
                             }
@@ -257,6 +363,9 @@ internal class GuidedMergeModel(
                             next
                         }
                     } catch (cancelled: CancellationException) {
+                        pending.saved?.takeIf { it.active && current(it) }?.let {
+                            journal?.integration(scope, it, it.copy(active = false))
+                        }
                         throw cancelled
                     } catch (failure: Exception) {
                         val reason =
@@ -270,20 +379,25 @@ internal class GuidedMergeModel(
                             }
                         (confirmed ?: pending).copy(busy = false, writing = false, error = text)
                     }
-                dashboard.update { if (it.guide === pending) it.copy(guide = result) else it }
+                if (dashboard.value.guide === pending) {
+                    val next = result.copy(saved = pending.saved)
+                    val persisted = if (writing || next.error == null) checkpoint(next) else next
+                    publish(persisted)
+                }
             }
     }
 
     private suspend fun verify(
         guide: GuidedMerge,
-        progress: (GuidedMerge) -> Unit,
+        progress: suspend (GuidedMerge) -> Unit,
     ): GuidedMerge {
         val target = checkNotNull(guide.target)
         var checks = guide.verification
         for (command in checks.selected.drop(checks.receipts.last().passed)) {
-            progress(guide.copy(busy = true, writing = true, verification = checks.copy(running = command.label)))
             val attempt =
                 try {
+                    val running = checks.copy(running = command.label)
+                    progress(guide.copy(busy = true, writing = true, verification = running))
                     val runner = checkNotNull(verifier)
                     runner.authorize(target, listOf(command))
                     validate(guide, refresh = false)
@@ -345,6 +459,7 @@ internal class GuidedMergeModel(
             active.path == target.copy.resolved && active.ref == target.ref && !active.locked &&
                 (refresh || active.head == target.head),
         ) { STALE_PLAN }
+        if (guide.verification.failed) check(active.changes == 0) { "Clean the target before retrying checks." }
         for (source in guide.sources) {
             val row = list.entries.singleOrNull { it.path == source.copy.resolved }
             check(row != null && row.available && !row.locked && row.ref == source.ref && row.head == source.head) {
@@ -359,6 +474,7 @@ internal class GuidedMergeModel(
     private suspend fun preview(
         guide: GuidedMerge,
         refresh: Boolean = false,
+        recovering: Boolean = false,
     ): GuidedMerge {
         val target = validate(guide, refresh)
         val live = target.git(GitRequest(GitAction.INTEGRATION))
@@ -396,7 +512,7 @@ internal class GuidedMergeModel(
             }
             return refreshed(index, IntegrationState(operation))
         }
-        var completed = if (refresh) 0 else guide.completed
+        var completed = if (refresh || recovering) 0 else guide.completed
         while (completed < guide.sources.size) {
             val order = guide.sources.drop(completed).map(target::incoming)
             val query = GitRequest(GitAction.INTEGRATION, target = order.first(), order = order)

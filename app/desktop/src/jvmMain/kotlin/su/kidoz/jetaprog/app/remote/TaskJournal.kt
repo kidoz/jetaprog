@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +45,7 @@ internal data class TaskRecord(
 internal data class TaskArchive(
     val records: List<TaskRecord> = emptyList(),
     val templates: Map<String, String> = emptyMap(),
+    val integrations: List<IntegrationPlan> = emptyList(),
     @Transient val error: String? = null,
 ) {
     fun recover(): TaskArchive {
@@ -62,7 +64,9 @@ internal data class TaskArchive(
                     record
                 }
             }
-        return copy(records = recovered.take(HISTORY_LIMIT))
+        check(integrations.distinctBy { it.id }.size == integrations.size)
+        integrations.forEach { it.validate() }
+        return copy(records = recovered.take(HISTORY_LIMIT), integrations = integrations.take(PLAN_LIMIT))
     }
 }
 
@@ -113,9 +117,9 @@ internal class TaskJournal(
     private fun change(
         scope: CoroutineScope,
         edit: (TaskArchive) -> TaskArchive,
-    ) {
+    ): Job {
         mutable.update(edit)
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        return scope.launch(start = CoroutineStart.UNDISPATCHED) {
             withContext(NonCancellable + Dispatchers.IO) {
                 lock.withLock {
                     if (!loaded) return@withLock
@@ -139,6 +143,22 @@ internal class TaskJournal(
                     }
                 }
             }
+        }
+    }
+
+    /** Reject a stale window's edit, including an attempt to resurrect a deleted plan. */
+    fun integration(
+        scope: CoroutineScope,
+        previous: IntegrationPlan?,
+        next: IntegrationPlan?,
+    ): Job {
+        val id = next?.id ?: checkNotNull(previous).id
+        return change(scope) { archive ->
+            val rows = archive.integrations
+            if (rows.singleOrNull { it.id == id } !== previous) return@change archive
+            val updated = listOfNotNull(next) + rows.filterNot { it.id == id }
+            var idle = 0
+            archive.copy(integrations = updated.filter { it.active || ++idle <= PLAN_LIMIT })
         }
     }
 

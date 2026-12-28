@@ -285,6 +285,7 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
         GallerySection("Workspace · Task comparison") { TaskComparisonSpecimen() }
         GallerySection("Workspace · Guided merge") { GuidedMergeSpecimen() }
         GallerySection("Workspace · Merge verification") { VerificationSpecimen() }
+        GallerySection("Workspace · Integration history") { IntegrationHistorySpecimen() }
         GallerySection("Workspace · Remote workspaces") { RemoteWorkspaceSpecimen() }
         GallerySection("Workspace · Jump results") {
             WorkspaceResultsSpecimen()

@@ -103,11 +103,14 @@ internal fun ColumnScope.TaskHistoryPanel(
         IntelliJButton("Reset", { show(TaskFilters()) }, enabled = filters != TaskFilters())
         IntelliJButton("Compare tasks…", { actions.dispatch(ComparisonIntent.Open) }, enabled = !state.loading)
     }
-    Text(
-        "Review and retry read Git data on the host. Use trusted repositories only.",
-        Modifier.padding(vertical = Spacing.sm.dp),
-        color = colors.textSecondary,
-    )
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = space) {
+        Text(
+            "Review and retry read Git data on the host. Use trusted repositories only.",
+            Modifier.weight(1f).padding(vertical = Spacing.sm.dp),
+            color = colors.textSecondary,
+        )
+        IntelliJButton("Integration history…", { actions.dispatch(PlanIntent.History(true)) })
+    }
     state.error?.let { Text(it, color = colors.error) }
     if (visible.isEmpty()) {
         val label = if (state.archive.records.isEmpty()) "No tasks yet" else "No matching tasks"

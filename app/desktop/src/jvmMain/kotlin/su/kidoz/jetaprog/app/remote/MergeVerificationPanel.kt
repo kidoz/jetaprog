@@ -110,6 +110,12 @@ internal fun VerificationSummary(
     if (checks.failed && attempt != null) {
         Text(attempt.summary, color = colors.error)
         attempt.result.error?.let { Text(it, color = colors.warning) }
+        if (guide.saved != null) {
+            checks.selected.drop(last.passed).forEach { check ->
+                Text(check.label, color = colors.textPrimary)
+                CommandLine(check.command.preview)
+            }
+        }
         if (attempt.result.output.isNotBlank()) {
             Text(
                 attempt.result.output
@@ -128,7 +134,7 @@ internal fun VerificationSummary(
     FlowRow(horizontalArrangement = space, verticalArrangement = space) {
         if (checks.failed) {
             IntelliJButton(
-                "Retry failed check",
+                if (attempt?.interrupted == true) "Resume checks" else "Retry failed check",
                 { actions.dispatch(VerificationIntent.Retry) },
                 style = ButtonStyle.PRIMARY,
             )
@@ -139,6 +145,11 @@ internal fun VerificationSummary(
                 Modifier.padding(top = Spacing.xs.dp),
                 color = colors.textSecondary,
             )
+        }
+        if (guide.saved == null) {
+            IntelliJButton("Save plan locally", { actions.dispatch(GuideIntent.Save) })
+        } else {
+            Text("In integration history", Modifier.padding(top = Spacing.xs.dp), color = colors.textSecondary)
         }
         if (last != null || guide.finished) {
             IntelliJButton("Integration report", { actions.dispatch(VerificationIntent.Report) })
@@ -152,7 +163,11 @@ internal fun ColumnScope.VerificationReport(guide: GuidedMerge) {
     val report = guide.report()
     CopyReport(report)
     Text(
-        "Copies the summary without command arguments or output. Closing the plan discards this report.",
+        if (guide.saved != null) {
+            "Only the summary is saved locally. Command arguments and output stay out of the report."
+        } else {
+            "Copies the summary without command arguments or output. Closing the plan discards this report."
+        },
         color = colors.textSecondary,
     )
     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {

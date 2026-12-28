@@ -30,6 +30,7 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 internal fun ColumnScope.GuidedMergePanel(
     guide: GuidedMerge,
     actions: DashboardActions,
+    fromHistory: Boolean = false,
 ) {
     val colors = LocalIntelliJColors.current
     val space = Arrangement.spacedBy(Spacing.sm.dp)
@@ -40,7 +41,8 @@ internal fun ColumnScope.GuidedMergePanel(
             checks.choices != null -> "Done"
             checks.reporting -> "Back to plan"
             view?.review != null -> "Back to preview"
-            guide.attempted -> "Back to tasks"
+            fromHistory -> "Back to history"
+            guide.attempted || guide.saved != null -> "Back to tasks"
             guide.target != null -> "Change target"
             else -> "Back to results"
         }
@@ -188,7 +190,7 @@ private fun MergeStep(
     val paused = offset == 0 && guide.preview?.snapshot?.paused != null
     val label =
         when {
-            failed -> "Checks failed"
+            failed -> guide.mergeStatus(index, guide.verification.receipts.last())
             offset < 0 -> "Integrated"
             paused -> "Paused"
             kind == MergeKind.INCLUDED -> "Already included"

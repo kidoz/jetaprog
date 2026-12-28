@@ -227,7 +227,11 @@ internal fun RemoteDashboardPanel(
         ) {
             state.archive.error?.let { Text(it, color = colors.warning) }
             if (state.guide != null) {
-                GuidedMergePanel(state.guide, actions)
+                GuidedMergePanel(state.guide, actions, state.integrations)
+                return@DialogContainer
+            }
+            if (state.integrations) {
+                IntegrationHistoryPanel(state, actions)
                 return@DialogContainer
             }
             if (state.comparison != null) {

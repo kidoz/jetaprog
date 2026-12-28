@@ -88,11 +88,20 @@ internal data class CheckAttempt(
     val label: String,
     val result: CheckResult,
     val elapsedMs: Long,
+    val interrupted: Boolean = false,
 ) {
     val summary: String get() =
         buildList {
             add(label)
-            add(if (result.passed) "Passed" else "Failed")
+            add(
+                if (interrupted) {
+                    "Interrupted"
+                } else if (result.passed) {
+                    "Passed"
+                } else {
+                    "Failed"
+                },
+            )
             result.exitCode?.let { add("exit $it") }
             add("$elapsedMs ms")
         }.joinToString(" · ")
@@ -131,11 +140,12 @@ internal fun GuidedMerge.mergeStatus(
     receipt: MergeReceipt?,
 ): String =
     when {
+        receipt?.attempts?.lastOrNull()?.interrupted == true -> "Check interrupted"
         receipt?.failed == true -> "Verification failed"
         receipt != null && receipt.attempts.isEmpty() -> "Merged without checks"
         receipt != null -> "Verified"
         index < completed -> "Already included · not verified here"
-        index == completed && preview?.snapshot?.paused != null -> "Paused"
+        index == completed && paused -> "Paused"
         else -> "Pending"
     }
 

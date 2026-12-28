@@ -113,6 +113,7 @@ import su.kidoz.jetaprog.app.remote.WorktreeState
 import su.kidoz.jetaprog.app.remote.WorktreeTask
 import su.kidoz.jetaprog.app.remote.assignment
 import su.kidoz.jetaprog.app.remote.checkPresets
+import su.kidoz.jetaprog.app.remote.snapshot
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.configuration.ConfigurationState
@@ -881,25 +882,29 @@ private fun GuidedMergePreview() {
     JetaProgTheme { GuidedMergeSpecimen() }
 }
 
-@Composable
-internal fun VerificationSpecimen() {
+private fun sampleVerification(): GuidedMerge {
     val checkouts = sampleCheckouts()
     val target = checkouts.first()
     val selected = checkPresets(target.copy.resolved).take(2)
     val build = CheckAttempt(selected.first().label, CheckResult(0), 2450)
     val failed = CheckAttempt(selected.last().label, CheckResult(1, "CartTest > roundsTotal FAILED"), 420)
     val receipt = MergeReceipt(checkouts[1], target.head, listOf(build, failed))
+    val checks = Verification(selected, receipts = listOf(receipt))
+    return GuidedMerge(
+        checkouts,
+        target,
+        checkouts.drop(1),
+        completed = 1,
+        attempted = true,
+        verification = checks,
+    )
+}
+
+@Composable
+internal fun VerificationSpecimen() {
     var reporting by remember { mutableStateOf(false) }
-    val checks = Verification(selected, receipts = listOf(receipt), reporting = reporting)
-    val guide =
-        GuidedMerge(
-            checkouts,
-            target,
-            checkouts.drop(1),
-            completed = 1,
-            attempted = true,
-            verification = checks,
-        )
+    val sample = sampleVerification()
+    val guide = sample.copy(verification = sample.verification.copy(reporting = reporting))
     val actions = DashboardActions({ reporting = it == VerificationIntent.Report }, {}, {}) { _, _ -> }
     RemoteDashboardPanel(DashboardState(loading = false, guide = guide), null, emptyMap(), actions)
 }
@@ -909,4 +914,28 @@ internal fun VerificationSpecimen() {
 @Composable
 private fun VerificationPreview() {
     JetaProgTheme { VerificationSpecimen() }
+}
+
+@Composable
+internal fun IntegrationHistorySpecimen() {
+    val plan = remember { sampleVerification().snapshot() }
+    val complete =
+        plan.copy(
+            id = "complete",
+            updated = plan.updated - 3600000,
+            completed = 2,
+            receipts = emptyList(),
+            checks = emptyList(),
+        )
+    val archive = TaskArchive(integrations = listOf(plan, complete))
+    val state = DashboardState(loading = false, integrations = true, archive = archive)
+    val actions = DashboardActions({}, {}, {}) { _, _ -> }
+    RemoteDashboardPanel(state, null, emptyMap(), actions)
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun IntegrationHistoryPreview() {
+    JetaProgTheme { IntegrationHistorySpecimen() }
 }

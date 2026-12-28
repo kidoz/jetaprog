@@ -759,7 +759,8 @@ out of saved text.
    commits already in the target. For a predicted conflict, it shows the
    count and supported paths from the first 20. Later steps wait if a merge
    conflicts or prediction is unavailable. Actual results can differ.
-4. Optionally [choose verification checks](#verify-merges-on-the-target).
+4. Optionally [choose verification checks](#verify-merges-on-the-target)
+   and [save the plan locally](#save-and-resume-an-integration-plan).
    Choose **Review merge…** for the next branch. Check the incoming commits
    and direction, then choose **Merge on host** to approve that one merge.
    **Back to preview** cancels review. Host hooks and signing rules apply.
@@ -809,8 +810,42 @@ replay checks.
 **Integration report** lists branch and commit IDs, results and attempts.
 **Show output** reveals up to the last 16 KiB of combined output per
 attempt. **Copy report** omits command lines and output. Review host paths,
-branch names and check names before sharing. Closing the plan discards
-its selections, report and output. Check results do not sync or push files.
+branch names and check names before sharing. Closing an unsaved plan
+discards its selections and report. Diagnostic output stays in the current
+session. Check results do not sync or push files.
+
+## Save and resume an integration plan
+
+Choose **Save plan locally** in the merge preview to keep the current order,
+selected checks and progress. JetaProg updates that entry as you work.
+You can also save a paused or completed plan before closing it.
+
+1. Open **File → Remote Dashboard… → Task history → Integration history…**.
+   Filter by host, folder or branch. **View report** reads the local summary
+   without connecting to the host. **Copy report** includes commit IDs
+   and each recorded attempt.
+2. To continue, open the target project if checks were selected. Choose
+   **Reopen plan…**. JetaProg reads Git over SSH and checks the saved
+   worktrees, branches, commits and current check configurations. It does
+   not repeat a Git write or start a check when you reopen the plan.
+3. If a check was interrupted, first make sure it has stopped on the host.
+   Review the commands and choose **Resume checks**. For a known failure,
+   choose **Retry failed check**. Both start with the first unfinished
+   check on the same clean target commit and skip earlier successes.
+4. Review the next merge separately. If Git paused for conflicts, inspect
+   the changes before choosing **Continue…** or **Abort…**.
+
+If a branch moved or a merge reply was lost, inspect Git history before
+making another plan. Compare tasks again and verify any already merged
+changes separately. If a check configuration changed, restore it or start
+a fresh plan. A saved report describes the recorded commits only.
+
+The local, unencrypted `ssh-tasks/history.json` file keeps the 30 most
+recent inactive plans plus active plans. It includes host paths, branches,
+commit IDs, check IDs and names, command fingerprints, exit codes and
+timings. Command arguments, diagnostic output and approvals are excluded.
+**Remove… → Remove plan** deletes the local plan and report. Task entries
+and Git history stay unchanged.
 
 ## Manage a remote environment
 
