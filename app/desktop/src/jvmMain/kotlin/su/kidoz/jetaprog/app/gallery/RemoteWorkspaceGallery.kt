@@ -6,6 +6,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
+import su.kidoz.jetaprog.app.agent.GitHubPull
+import su.kidoz.jetaprog.app.agent.GitHubReview
+import su.kidoz.jetaprog.app.agent.PullAuthor
+import su.kidoz.jetaprog.app.agent.PullCheck
+import su.kidoz.jetaprog.app.agent.PullCheckout
+import su.kidoz.jetaprog.app.agent.PullReport
 import su.kidoz.jetaprog.app.remote.AgentTerminal
 import su.kidoz.jetaprog.app.remote.BlamePage
 import su.kidoz.jetaprog.app.remote.BlameRow
@@ -50,6 +56,7 @@ import su.kidoz.jetaprog.app.remote.HistoryFile
 import su.kidoz.jetaprog.app.remote.HistoryQuery
 import su.kidoz.jetaprog.app.remote.HistoryState
 import su.kidoz.jetaprog.app.remote.HostResources
+import su.kidoz.jetaprog.app.remote.IntegrationPull
 import su.kidoz.jetaprog.app.remote.IntegrationSnapshot
 import su.kidoz.jetaprog.app.remote.IntegrationState
 import su.kidoz.jetaprog.app.remote.IntegrationTarget
@@ -938,4 +945,45 @@ internal fun IntegrationHistorySpecimen() {
 @Composable
 private fun IntegrationHistoryPreview() {
     JetaProgTheme { IntegrationHistorySpecimen() }
+}
+
+@Composable
+internal fun IntegrationPullSpecimen() {
+    val sample = sampleVerification()
+    val target = checkNotNull(sample.target)
+    val passed = CheckAttempt("Gradle wrapper · test", CheckResult(0), 620)
+    val receipt = MergeReceipt(sample.sources.last(), target.head, listOf(passed))
+    val checks = sample.verification.copy(receipts = listOf(receipt))
+    val plan = sample.copy(completed = sample.sources.size, verification = checks).snapshot()
+    val checkout = PullCheckout(target.copy.path, "example/shop", plan.publicationBranch, target.head)
+    val pull =
+        GitHubPull(
+            47,
+            "Validate order totals before checkout",
+            "https://github.com/example/shop/pull/47",
+            "OPEN",
+            checkout.branch,
+            checkout.sha,
+            "main",
+            false,
+            reviewDecision = "REVIEW_REQUIRED",
+            latestReviews = listOf(GitHubReview(PullAuthor("morgan"), "APPROVED")),
+            statusCheckRollup =
+                listOf(
+                    PullCheck("Build", conclusion = "SUCCESS"),
+                    PullCheck("Unit tests", conclusion = "SUCCESS"),
+                    PullCheck("Desktop tests", status = "IN_PROGRESS"),
+                ),
+        )
+    val view = IntegrationPull(plan, PullReport(checkout, "main", pull), published = true)
+    val state = DashboardState(loading = false, integrations = true, pull = view)
+    val actions = DashboardActions({}, {}, {}) { _, _ -> }
+    RemoteDashboardPanel(state, null, emptyMap(), actions)
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun IntegrationPullPreview() {
+    JetaProgTheme { IntegrationPullSpecimen() }
 }

@@ -87,7 +87,7 @@ internal fun RemoteDashboard(
                                 ?.isNotEmpty() == true
                     )
                 }
-            }, window.mergeVerifier(), onOpen)
+            }, window.mergeVerifier(), IntegrationPulls(window.app.processExecutor), onOpen)
         }
     val current =
         window.app.session.value
@@ -221,11 +221,15 @@ internal fun RemoteDashboardPanel(
     val space = Arrangement.spacedBy(Spacing.sm.dp)
     val visible = state.visible
     val counts = state.workspaces.groupBy { it.checkout() }.mapValues { sessions.agentCount(it.value) }
-    DialogOverlay(true, { if (state.guide?.writing != true) actions.dismiss() }) {
+    DialogOverlay(true, { if (state.guide?.writing != true && state.pull?.writing != true) actions.dismiss() }) {
         DialogContainer(
             Modifier.width(Dimensions.dialogSettingsWidth.dp).heightIn(max = Dimensions.dialogSettingsHeight.dp),
         ) {
             state.archive.error?.let { Text(it, color = colors.warning) }
+            if (state.pull != null) {
+                IntegrationPullPanel(state.pull, actions, state.guide != null)
+                return@DialogContainer
+            }
             if (state.guide != null) {
                 GuidedMergePanel(state.guide, actions, state.integrations)
                 return@DialogContainer

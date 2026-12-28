@@ -5,11 +5,13 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
+import java.net.URLEncoder
 
 private const val GITHUB_TIMEOUT = 45000L
 private const val LOG_LIMIT = 16000
@@ -75,6 +77,12 @@ internal data class PullCheck(
 }
 
 @Serializable
+internal data class GitHubReview(
+    val author: PullAuthor? = null,
+    val state: String,
+)
+
+@Serializable
 internal data class GitHubPull(
     val number: Int,
     val title: String,
@@ -87,6 +95,7 @@ internal data class GitHubPull(
     val isDraft: Boolean = false,
     val statusCheckRollup: List<PullCheck>? = null,
     val reviewDecision: String? = null,
+    val latestReviews: List<GitHubReview> = emptyList(),
 ) {
     val checks: List<PullCheck> get() = statusCheckRollup.orEmpty()
     val open: Boolean get() = state == "OPEN"
@@ -235,15 +244,22 @@ internal class GitHubPulls(
         )
     }
 
-    suspend fun load(path: String): PullReport {
-        val target = checkout(path)
+    suspend fun load(path: String): PullReport = load(checkout(path))
+
+    private fun GitHubPull.belongsTo(target: PullCheckout): Boolean =
+        !isCrossRepository && headRefName == target.branch && number > 0 &&
+            url.equals("https://github.com/${target.repository}/pull/$number", true) && commitId.matches(headRefOid)
+
+    suspend fun load(
+        target: PullCheckout,
+        reviews: Boolean = false,
+    ): PullReport {
+        val fields = if (reviews) "$PULL_FIELDS,latestReviews" else PULL_FIELDS
         val raw =
-            target.gh("pr", "list", "--head", target.branch, "--state", "all", "--limit", "10", "--json", PULL_FIELDS)
+            target.gh("pr", "list", "--head", target.branch, "--state", "all", "--limit", "10", "--json", fields)
         val pulls =
             githubJson.decodeFromString<List<GitHubPull>>(raw).filter {
-                !it.isCrossRepository && it.headRefName == target.branch && it.number > 0 &&
-                    it.url.equals("https://github.com/${target.repository}/pull/${it.number}", true) &&
-                    commitId.matches(it.headRefOid)
+                it.belongsTo(target)
             }
         val pull = pulls.firstOrNull { it.open } ?: pulls.firstOrNull { it.headRefOid == target.sha }
         val base =
@@ -257,6 +273,101 @@ internal class GitHubPulls(
                 }
             }
         return PullReport(target, base, pull)
+    }
+
+    suspend fun tracked(
+        target: PullCheckout,
+        number: Int,
+    ): GitHubPull {
+        val raw = target.gh("pr", "view", number.toString(), "--json", "$PULL_FIELDS,latestReviews")
+        val pull = githubJson.decodeFromString<GitHubPull>(raw)
+        check(pull.number == number && pull.belongsTo(target)) { "GitHub returned a different pull request." }
+        return pull
+    }
+
+    /** Only the generated integration ref may be queried or submitted by the remote dashboard. */
+    suspend fun published(target: PullCheckout): Boolean {
+        require(target.branch == "jetaprog/verified-${target.sha.take(12)}" && commitId.matches(target.sha))
+        val sha = branchTip(target, target.branch) ?: return false
+        check(sha == target.sha) { "The publication branch now points to a different commit." }
+        return true
+    }
+
+    suspend fun checkBase(
+        target: PullCheckout,
+        base: String,
+    ) {
+        val tip = checkNotNull(branchTip(target, base)) { "The base branch is missing on GitHub." }
+        check(tip != target.sha) { "The base branch already points to the verified commit." }
+    }
+
+    private suspend fun branchTip(
+        target: PullCheckout,
+        branch: String,
+    ): String? {
+        val ref = "heads/$branch"
+        val encoded = ref.split('/').joinToString("/") { URLEncoder.encode(it, Charsets.UTF_8) }
+        val raw = target.api("/git/matching-refs/$encoded")
+        val matches =
+            githubJson.parseToJsonElement(raw).jsonArray.filter {
+                it.jsonObject
+                    .getValue("ref")
+                    .jsonPrimitive.content == "refs/$ref"
+            }
+        if (matches.isEmpty()) return null
+        val sha =
+            matches
+                .single()
+                .jsonObject
+                .getValue("object")
+                .jsonObject
+                .getValue("sha")
+                .jsonPrimitive.content
+        check(commitId.matches(sha)) { "GitHub returned an invalid commit." }
+        return sha
+    }
+
+    suspend fun draft(
+        target: PullCheckout,
+        request: PullAction.Create,
+    ): Int {
+        check(published(target)) { "The verified branch is missing on GitHub. Refresh before retrying." }
+        val payload =
+            buildJsonObject {
+                put("head", target.branch)
+                put("base", request.base)
+                put("title", request.title.trim())
+                put("body", request.body)
+                put("draft", true)
+            }
+        val response = githubJson.parseToJsonElement(target.api("/pulls", "POST", payload.toString())).jsonObject
+        val number =
+            response
+                .getValue("number")
+                .jsonPrimitive.content
+                .toInt()
+        check(number > 0 && response.getValue("draft").jsonPrimitive.content == "true")
+        check(
+            response
+                .getValue("head")
+                .jsonObject
+                .getValue("sha")
+                .jsonPrimitive.content == target.sha,
+        )
+        check(
+            response
+                .getValue("base")
+                .jsonObject
+                .getValue("ref")
+                .jsonPrimitive.content == request.base,
+        )
+        check(
+            response.getValue("html_url").jsonPrimitive.content.equals(
+                "https://github.com/${target.repository}/pull/$number",
+                true,
+            ),
+        )
+        return number
     }
 
     private suspend fun verify(report: PullReport): GitHubPull {

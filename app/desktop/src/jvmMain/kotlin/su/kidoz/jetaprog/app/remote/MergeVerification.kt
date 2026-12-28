@@ -187,7 +187,7 @@ internal sealed interface VerificationIntent : GuideIntent {
 internal class MergeVerifier(
     private val processes: ProcessExecutor,
     val choices: (MergeCheckout) -> List<MergeCheck>,
-    private val trusted: suspend (MergeCheckout) -> Boolean,
+    val trusted: suspend (MergeCheckout) -> Boolean,
 ) {
     suspend fun authorize(
         target: MergeCheckout,

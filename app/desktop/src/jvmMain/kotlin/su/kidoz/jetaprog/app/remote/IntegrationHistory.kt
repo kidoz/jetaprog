@@ -81,10 +81,15 @@ internal data class IntegrationPlan(
     val paused: Boolean,
     val uncertain: Boolean,
     @Transient val active: Boolean = false,
+    val pull: IntegrationLink? = null,
 ) {
     private val lastAttempt get() = receipts.lastOrNull()?.attempts?.lastOrNull()
     val blocked get() = lastAttempt?.passed == false
     val finished get() = completed == sources.size && !blocked
+    val verified get() =
+        finished && !active && !paused && !uncertain &&
+            receipts.lastOrNull()?.head == target.head && lastAttempt?.passed == true
+    val publicationBranch get() = "jetaprog/verified-${target.head.take(12)}"
     val status get() =
         when {
             active -> "In progress"
@@ -98,6 +103,7 @@ internal data class IntegrationPlan(
 
     fun validate() {
         check(id.isNotBlank() && updated >= 0)
+        pull?.let { check(verified && it.valid()) }
         check(sources.size in 1..MAX_COMPARE_TASKS && completed in 0..sources.size)
         val rows = sources + target
         check(rows.distinctBy { it.resolved }.size == rows.size && rows.distinctBy { it.ref }.size == rows.size)

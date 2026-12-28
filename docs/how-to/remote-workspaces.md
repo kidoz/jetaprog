@@ -847,6 +847,40 @@ timings. Command arguments, diagnostic output and approvals are excluded.
 **Remove… → Remove plan** deletes the local plan and report. Task entries
 and Git history stay unchanged.
 
+## Create a draft pull request from a verified integration
+
+Run [verification checks](#verify-merges-on-the-target) on the final
+target commit and [save the plan](#save-and-resume-an-integration-plan).
+Open and trust the local copy of the target. Sign in to GitHub.com with
+the [GitHub CLI](https://cli.github.com/) on the computer running JetaProg.
+The SSH host needs one matching GitHub.com fetch and push URL for
+`origin` and permission to publish a branch without an interactive prompt.
+
+1. Choose **GitHub PR…** in the completed plan or under **File → Remote
+   Dashboard… → Task history → Integration history…**. This action appears
+   only when the saved target commit passed verification. Opening it checks
+   for an existing pull request and does not publish changes.
+2. Check the repository and base branch, edit the title and description,
+   then choose **Review draft…**. Review the commit ID and the branch
+   `jetaprog/verified-<first 12 characters of the commit ID>`. Only put
+   information you want to share with the repository in the form.
+3. **Push branch and create draft** publishes the verified commit from the
+   clean SSH checkout on a new branch. Host hooks can run. If that branch
+   already points to the verified commit, **Create draft** skips the push.
+   JetaProg refuses to replace a different commit. It uses the local GitHub
+   CLI to create the draft without attaching the integration report or logs.
+4. Choose **Refresh** to read the PR state, individual CI checks, GitHub's
+   review decision and the latest reviewer responses. An individual approval
+   can appear while additional reviews are required. If the PR head changes,
+   the results describe the new commit. **Open on GitHub** opens the PR.
+
+The local history entry keeps the repository and PR number so you can
+return through **GitHub PR #…**. Review decisions and CI results are read
+on demand. Removing the plan leaves the published branch and PR on GitHub.
+If a request fails or the reply is lost, the branch or draft may already
+exist. Check GitHub and refresh before retrying. Nothing is retried
+automatically. This workflow supports same-repository GitHub.com PRs.
+
 ## Manage a remote environment
 
 Open the working copy, then choose **File → Remote Dashboard…**. Select

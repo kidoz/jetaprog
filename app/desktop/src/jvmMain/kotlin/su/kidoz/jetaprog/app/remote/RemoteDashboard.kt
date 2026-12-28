@@ -63,6 +63,7 @@ internal data class DashboardState(
     val guide: GuidedMerge? = null,
     val integrations: Boolean = false,
     val summary: IntegrationPlan? = null,
+    val pull: IntegrationPull? = null,
 ) {
     val visible get() = workspaces.filter { it.target.label.contains(query.trim(), ignoreCase = true) }
     val checking get() = checks.values.any { it.finished == null }
@@ -100,12 +101,14 @@ internal class DashboardModel(
     private val journal: TaskJournal? = null,
     agentBusy: (Set<String>) -> Boolean = { false },
     verifier: MergeVerifier? = null,
+    pulls: IntegrationPulls? = null,
     private val onOpen: (String) -> Unit,
 ) {
     private val mutable = MutableStateFlow(DashboardState())
     val state = mutable.asStateFlow()
     private val permits = Semaphore(3)
     private val guidedMerge = GuidedMergeModel(copies, scope, mutable, agentBusy, verifier, journal)
+    private val publication = IntegrationPullModel(copies, scope, mutable, journal, verifier, pulls, agentBusy)
     private val comparison = TaskComparisonModel(copies, scope, mutable)
     private val coordination = WorktreeCoordination(copies, scope, mutable, launchTasks)
 
@@ -116,9 +119,18 @@ internal class DashboardModel(
     }
 
     fun dispatch(intent: DashboardIntent) {
-        if (state.value.guide != null && intent !is GuideIntent) return
-        if (state.value.integrations && intent !is PlanIntent && intent !is GuideIntent) return
+        if (state.value.pull != null && intent !is IntegrationPullIntent) return
+        if (state.value.guide != null && intent !is GuideIntent && intent !is IntegrationPullIntent) return
+        if (state.value.integrations && intent !is PlanIntent && intent !is GuideIntent &&
+            intent !is IntegrationPullIntent
+        ) {
+            return
+        }
         when (intent) {
+            is IntegrationPullIntent -> {
+                publication.dispatch(intent)
+            }
+
             is PlanIntent -> {
                 guidedMerge.history(intent)
             }

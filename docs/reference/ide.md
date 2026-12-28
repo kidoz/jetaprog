@@ -829,6 +829,9 @@ are willing to run.
   [Integration history…](../how-to/remote-workspaces.md#save-and-resume-an-integration-plan)
   in **Task history** to read saved summaries offline or recheck a plan
   against the host before resuming.
+  [GitHub PR…](../how-to/remote-workspaces.md#create-a-draft-pull-request-from-a-verified-integration)
+  creates a draft from a saved, verified target commit and shows CI checks,
+  review decisions and reviewer responses.
   For an open copy, choose [Environment…](../how-to/remote-workspaces.md#manage-a-remote-environment)
   to forward loopback ports, manage SSH terminals and monitor host resources.
 - [Jump to Workspace](../how-to/jump-to-workspace.md) remembers pinned destinations

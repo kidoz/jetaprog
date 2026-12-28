@@ -134,6 +134,7 @@ private fun PlanRow(
                     style = ButtonStyle.PRIMARY,
                 )
             }
+            if (plan.verified) IntegrationPullButton(plan, actions)
             IntelliJButton("View report", { actions.dispatch(PlanIntent.Report(plan.id)) })
             IntelliJButton("Remove…", { removing = true })
         }

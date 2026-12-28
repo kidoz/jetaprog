@@ -150,6 +150,7 @@ internal fun VerificationSummary(
             IntelliJButton("Save plan locally", { actions.dispatch(GuideIntent.Save) })
         } else {
             Text("In integration history", Modifier.padding(top = Spacing.xs.dp), color = colors.textSecondary)
+            if (guide.saved.verified) IntegrationPullButton(guide.saved, actions)
         }
         if (last != null || guide.finished) {
             IntelliJButton("Integration report", { actions.dispatch(VerificationIntent.Report) })
