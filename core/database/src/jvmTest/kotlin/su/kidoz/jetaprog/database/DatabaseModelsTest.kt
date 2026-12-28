@@ -32,6 +32,17 @@ internal class DatabaseModelsTest {
     }
 
     @Test
+    fun `rejects a username in the PostgreSQL host field`() {
+        val profile = profile(DatabaseDialect.POSTGRESQL).copy(host = "developer@db.example.com")
+
+        assertEquals(
+            "Enter only the hostname or IP address. Put the login in Username.",
+            profile.fieldValidationErrors()[DatabaseProfileField.HOST],
+        )
+        assertTrue(profile.copy(host = "db.example.com").validationErrors().isEmpty())
+    }
+
+    @Test
     fun `rejects JDBC URL delimiter injection`() {
         val errors =
             profile(

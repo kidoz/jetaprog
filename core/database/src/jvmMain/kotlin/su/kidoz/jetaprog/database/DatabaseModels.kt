@@ -244,6 +244,8 @@ public data class DatabaseConnectionProfile(
             if (name.isBlank()) put(DatabaseProfileField.NAME, "Connection name is required")
             if (host.isBlank()) {
                 put(DatabaseProfileField.HOST, "Host is required")
+            } else if ('@' in host) {
+                put(DatabaseProfileField.HOST, "Enter only the hostname or IP address. Put the login in Username.")
             } else if (host.any { it.isWhitespace() || it == '/' || it == '?' || it == '#' }) {
                 put(DatabaseProfileField.HOST, "Host contains unsupported URL characters")
             }
