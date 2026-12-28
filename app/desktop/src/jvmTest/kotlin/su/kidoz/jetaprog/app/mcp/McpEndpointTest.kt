@@ -18,7 +18,11 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.app.JetaProgApplication
 import su.kidoz.jetaprog.app.agent.projectUserData
+import su.kidoz.jetaprog.app.database.DatabaseAccess
+import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
+import su.kidoz.jetaprog.database.DatabaseConnectionProfile
+import su.kidoz.jetaprog.database.DatabaseCredential
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.mcp.server.protocol.MCP_PROTOCOL_VERSION
 import su.kidoz.jetaprog.settings.SettingsCategory
@@ -102,6 +106,15 @@ class McpEndpointTest {
                         .getValue("tools")
                         .jsonArray
                 assertTrue(tools.any { it.jsonObject["name"]?.jsonPrimitive?.content == "read_file" })
+
+                assertFalse(
+                    tools.any {
+                        it.jsonObject
+                            .getValue("name")
+                            .jsonPrimitive.content in mcpDatabaseTools
+                    },
+                )
+                verifyDatabaseSharing(app, ::call)
 
                 fun diagnostics(since: String) =
                     Json
@@ -208,6 +221,31 @@ class McpEndpointTest {
                 root.deleteRecursively()
             }
         }
+
+    private suspend fun verifyDatabaseSharing(
+        app: JetaProgApplication,
+        call: (String, String) -> String,
+    ) {
+        val database = assertNotNull(app.session.value).databaseViewModel
+        val target = DatabaseConnectionProfile.create().copy(name = "Example warehouse", username = "reader")
+        val password = DatabaseCredential.fromPassword("fixture-password")
+        database.perform(DatabaseIntent.SaveProfile(target, password))
+        try {
+            database.perform(DatabaseIntent.ShareWithMcp(target, DatabaseAccess.METADATA))
+            val catalog = call("tools/list", "{}")
+            assertTrue("db_describe" in catalog)
+            assertFalse("db_read" in catalog)
+            val request = """{"name":"db_connections","arguments":{}}"""
+            val response = call("tools/call", request)
+            assertTrue(target.name in response)
+            assertFalse(target.id in response || "fixture-password" in response || "localhost" in response)
+            database.perform(DatabaseIntent.SaveProfile(target.copy(name = "Updated"), null))
+            assertFalse("db_connections" in call("tools/list", "{}"))
+            assertFalse(target.name in call("tools/call", request))
+        } finally {
+            database.perform(DatabaseIntent.DeleteProfile(target.id))
+        }
+    }
 
     private suspend fun verifyBatch(
         app: JetaProgApplication,

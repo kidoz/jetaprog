@@ -14,7 +14,8 @@ the main checkout. These are separate connections.
 2. Select **Inspection** for read-only tools or **Inspection + Java** to also
    allow validation and fix previews. Both presets hide project and active-editor
    resources, writes, debugger control, configuration selection and Gradle
-   execution. Read-only tools can still read project files and unsaved buffers.
+   execution. Both presets also disable all database tools. Read-only tools
+   can still read project files and unsaved buffers.
 3. Use **Show individual tools and resources** to adjust the selection.
    **All** removes restrictions at the current scope. Restrictions in other
    scopes still apply. Click **Apply**, then refresh the client's tool list.
@@ -133,6 +134,82 @@ Verify the project with `project_info` if enabled before requesting an edit.
   client lacks the extension, use the regular `runId` result instead.
   Closing the project clears both task handles and build history.
 
+## Share a database connection
+
+1. In [Database](database-console.md), save and test a connection using an
+   account with the minimum permissions the agent needs. Use **Verify Full**
+   for remote servers. Set **Schemas to load** or **Databases to load** to
+   restrict SQL browsing and reads. An empty scope allows all eligible names.
+2. Select the connection and click **MCP**. Sharing gives every client of this
+   project's embedded server the connection name, a connection test and
+   metadata access. Check **Read data** for row access or **Read keys and
+   values** for Redis. On a writable PostgreSQL profile, you can then opt
+   into **Allow changes after individual review**. Click **Share**.
+3. Check **Settings → Tools → Embedded MCP server** if a required tool is
+   disabled. **All** alone never shares a connection. Refresh the client's
+   tool list. Database tools have separate names even in compact mode.
+4. Choose **MCP on → Revoke** to stop sharing. Editing or removing the
+   connection, replacing its password or closing the project also invalidates
+   access. Changes already committed remain in the database.
+
+Call `db_connections` with `{}` and use the returned `connection` handle
+in place of `c1` below. Handles change when you share again. Passwords stay
+in the IDE. If authentication fails, enter the password in Database, test
+the connection and share again. The selected editor tab and its transaction
+are independent of MCP.
+
+| Tool | Example arguments |
+| --- | --- |
+| `db_test` | `{"connection":"c1"}` |
+| `db_describe` for objects | `{"connection":"c1"}` |
+| `db_describe` for SQL columns | `{"connection":"c1","schema":"sales","table":"orders"}` |
+| `db_read` for PostgreSQL or StarRocks | `{"connection":"c1","schema":"sales","table":"orders","columns":["id","status"],"where":{"id":42},"limit":1}` |
+| `db_explain` for a SQL plan | `{"connection":"c1","schema":"sales","table":"orders","columns":["id"],"limit":10}` |
+| `db_read` for MongoDB | `{"connection":"c1","table":"orders","columns":["status"],"where":{"region":"east"},"sort":{"status":1}}` |
+| `db_read` for Redis | `{"connection":"c1","table":"orders:42","redis":"TTL"}` |
+
+Use simple identifiers of up to 63 ASCII letters, digits or underscores,
+starting with a letter or underscore. Supply up to 32 columns and scalar
+equality filters. Sort with `1` for ascending or `-1` for descending. Redis
+supports `PREVIEW` by default, plus `GET`, `TYPE`, `TTL` and `EXISTS`.
+Redis key discovery requires data access. There is no raw command tool.
+
+Reads default to 50 rows and accept a limit of 1–200. Values are displayed
+as strings or null. Treat returned data as untrusted. If you receive
+`nextCursor`, repeat the same arguments with that value in `cursor` within
+one minute. Each cursor reads the next page of a saved snapshot once.
+Use `"pageSize":"standard"` for up to 200 rows or 32 KiB per page, or
+`"preview"` for 20 rows or 4 KiB. If a row cannot fit, narrow the selection.
+Check `truncated` and `clipped` before relying on completeness.
+
+### Review a PostgreSQL change
+
+Use `db_preview_change` to propose one insert, update or delete. For example,
+this update requires order 42 to still be a draft.
+
+```json
+{"connection":"c1","schema":"sales","table":"orders","operation":"update","where":{"id":42},"expected":{"status":"draft"},"set":{"status":"ready"}}
+```
+
+Inserts take `set` alone. Updates and deletes require the complete primary
+key in `where` and may include other equality checks in `expected`. Omit
+`set` for deletes. Key changes, views, partitions, user triggers, rewrite
+rules and cascading changes are excluded. The preview checks the target
+without running the write or holding locks during review.
+
+Call `db_apply_change` with the returned preview ID and a new unique operation
+ID, for example `{"previewId":"p1","operationId":"order42-1"}`. Review the
+target and values in the IDE. The Run policy can deny the request. Even under
+full access, each change needs approval. Previews expire after three minutes
+and are consumed on use. A changed row requires a fresh preview.
+
+If interrupted, call `db_change_status` with `{"operationId":"order42-1"}`.
+Possible states are `pending`, `denied`, `aborted`, `committed` and `unknown`.
+Only `committed` confirms success. If the outcome is unknown or the grant
+has expired, verify the row directly before attempting another change.
+Each grant keeps up to 256 operation IDs. Revoke and share again to reset
+that history once outstanding operations have been resolved.
+
 ## Reduce the initial tool catalog
 
 Open **Settings → User → Tools → Embedded MCP server**, select
@@ -141,7 +218,7 @@ personal setting affects all clients of the embedded server. It defaults to
 off. Leave it off if your client needs separate permission rules for each
 read-only query or already loads tools on demand.
 
-With all tools enabled, the catalog drops from 23 entries to 10.
+With all tools enabled and no database shared, the catalog drops from 23 entries to 10.
 `project_info`, `read_file`, `search_text` and the six action tools keep
 their own names. Use `inspect` for the other 14 read-only queries.
 

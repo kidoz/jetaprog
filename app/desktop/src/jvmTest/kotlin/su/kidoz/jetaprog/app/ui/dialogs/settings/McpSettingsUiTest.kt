@@ -49,6 +49,7 @@ import su.kidoz.jetaprog.app.mcp.McpMergeFile
 import su.kidoz.jetaprog.app.mcp.McpMergeResults
 import su.kidoz.jetaprog.app.mcp.McpMergeReview
 import su.kidoz.jetaprog.app.mcp.mcpActions
+import su.kidoz.jetaprog.app.mcp.mcpDatabaseTools
 import su.kidoz.jetaprog.app.mcp.mcpResources
 import su.kidoz.jetaprog.app.mcp.preview
 import su.kidoz.jetaprog.app.ui.dialogs.settings.panels.McpFilterHistoryPopup
@@ -1271,7 +1272,7 @@ class McpSettingsUiTest {
         onNodeWithText("Compact MCP catalog and results").performScrollTo().performClick()
         runOnIdle { assertEquals(SettingsIntent.CompactMcp(true), intent) }
         onNodeWithText("Inspection + Java").performScrollTo().performClick()
-        runOnIdle { assertEquals(SettingsIntent.RestrictMcp(mcpActions + mcpResources), intent) }
+        runOnIdle { assertEquals(SettingsIntent.RestrictMcp(mcpActions + mcpResources + mcpDatabaseTools), intent) }
         onNode(isRoot() and hasAnyDescendant(hasText("Inspection + Java"))).saveUiArtifacts("mcp-$theme")
         onNodeWithText("Test connection").performScrollTo().performClick()
         runOnIdle { assertEquals(SettingsIntent.TestMcp, intent) }

@@ -78,12 +78,19 @@ public class JvmDatabaseProfileStore(
 /** In-memory credential storage cleared when the application session ends. */
 public class SessionDatabaseCredentialStore : Disposable {
     private val credentials = ConcurrentHashMap<String, DatabaseCredential>()
+    private val generations = ConcurrentHashMap<String, Long>()
+
+    /** Changes whenever a credential is replaced or cleared, including a return to passwordless access. */
+    @Synchronized
+    public fun generation(profileId: String): Long = generations[profileId] ?: 0L
 
     /** Associates [credential] with [profileId] for this process only. */
+    @Synchronized
     public fun put(
         profileId: String,
         credential: DatabaseCredential,
     ) {
+        generations[profileId] = generation(profileId) + 1
         credentials[profileId] = credential
     }
 
@@ -91,12 +98,15 @@ public class SessionDatabaseCredentialStore : Disposable {
     public fun get(profileId: String): DatabaseCredential? = credentials[profileId]
 
     /** Removes the session credential for [profileId]. */
+    @Synchronized
     public fun remove(profileId: String) {
+        generations[profileId] = generation(profileId) + 1
         credentials.remove(profileId)
     }
 
     override fun dispose() {
         credentials.clear()
+        generations.clear()
     }
 }
 

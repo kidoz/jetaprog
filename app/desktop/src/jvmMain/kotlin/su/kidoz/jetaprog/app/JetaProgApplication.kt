@@ -25,6 +25,8 @@ import su.kidoz.jetaprog.app.mcp.McpActionAuthorizer
 import su.kidoz.jetaprog.app.mcp.McpApprovalRequests
 import su.kidoz.jetaprog.app.mcp.McpEditHistory
 import su.kidoz.jetaprog.app.mcp.McpSensitiveAction
+import su.kidoz.jetaprog.app.mcp.mcpDatabaseTools
+import su.kidoz.jetaprog.app.mcp.registerDatabaseTools
 import su.kidoz.jetaprog.app.mcp.registerIdeTools
 import su.kidoz.jetaprog.app.notification.Notification
 import su.kidoz.jetaprog.app.notification.NotificationAction
@@ -318,15 +320,18 @@ public class JetaProgApplication(
 
         report(ProjectOpeningStage.PREPARING_PROJECT)
         stopSession()
+        var starting: ProjectSession? = null
+
+        fun current() = _session.value?.takeIf { it === starting }
         val server =
             newProjectMcpServer(mcpPort) { name ->
-                name !in settingsService.getCurrentSettings().tools.disabledMcpEntries
+                name !in settingsService.getCurrentSettings().tools.disabledMcpEntries &&
+                    (name !in mcpDatabaseTools || current()?.databaseViewModel?.mcpDatabase?.visible(name) == true)
             }
         mcpServer = server
-        var starting: ProjectSession? = null
         try {
             // Only a fully published session can serve requests, even if the server binds first.
-            registerProjectTools(server) { _session.value?.takeIf { it === starting } }
+            registerProjectTools(server, ::current)
             supervisorScope {
                 val startup = async(Dispatchers.IO) { server.start() }
                 settingsService.initialize(projectPath)
@@ -633,20 +638,23 @@ public class JetaProgApplication(
                 notificationCenter.warning(title = "MCP edit history", message = message)
             }
         mcpEdits = edits
+        val approve: suspend (McpSensitiveAction, String) -> Boolean = { action, description ->
+            val session = currentSession()
+            session != null && approveMcpAction(session, action, description) && currentSession() === session
+        }
+        val compact = { settingsService.getCurrentSettings().tools.compactMcp }
+        registerDatabaseTools(server, { currentSession()?.databaseViewModel?.mcpDatabase }, compact, approve)
         registerIdeTools(
             editHistory = edits,
             server = server,
             fileSystem = fileSystem,
             currentSession = currentSession,
-            compact = { settingsService.getCurrentSettings().tools.compactMcp },
+            compact = compact,
             requireReview = { it in settingsService.getCurrentSettings().tools.reviewMcpTools },
             onDestructiveTool = { message ->
                 notificationCenter.info(title = "MCP agent action", message = message)
             },
-            approve = { action, description ->
-                val session = currentSession()
-                session != null && approveMcpAction(session, action, description) && currentSession() === session
-            },
+            approve = approve,
         )
     }
 

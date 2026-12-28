@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.mcp.issue
 import su.kidoz.jetaprog.app.mcp.mcpActions
+import su.kidoz.jetaprog.app.mcp.mcpDatabaseTools
 import su.kidoz.jetaprog.app.mcp.mcpEntries
 import su.kidoz.jetaprog.app.mcp.mcpJava
 import su.kidoz.jetaprog.app.mcp.mcpMandatoryReviews
@@ -426,7 +427,8 @@ private fun EmbeddedMcpPanel(
             state.otherLayers.values
                 .flatMap { it.tools.disabledMcpEntries }
                 .toSet()
-        val active = mcpEntries - disabled - restricted
+        val active = mcpEntries - disabled - restricted - mcpDatabaseTools
+        McpNote("Database tools require sharing a connection in Database → MCP. Each write requires review.")
         McpNote(
             "Enabled across scopes · " + active.count { it !in mcpResources } + " tools and " +
                 active.count { it in mcpResources } + " resources. Refresh your client after applying changes.",
@@ -451,10 +453,10 @@ private fun EmbeddedMcpPanel(
         if (restricted.isNotEmpty()) McpNote("Restricted by another scope · " + restricted.sorted().joinToString())
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
             IntelliJButton(text = "Inspection", onClick = {
-                onIntent(SettingsIntent.RestrictMcp(mcpActions + mcpResources + mcpJava))
+                onIntent(SettingsIntent.RestrictMcp(mcpActions + mcpResources + mcpDatabaseTools + mcpJava))
             })
             IntelliJButton(text = "Inspection + Java", onClick = {
-                onIntent(SettingsIntent.RestrictMcp(mcpActions + mcpResources))
+                onIntent(SettingsIntent.RestrictMcp(mcpActions + mcpResources + mcpDatabaseTools))
             })
             IntelliJButton(text = "All", onClick = { onIntent(SettingsIntent.RestrictMcp(emptySet())) })
         }

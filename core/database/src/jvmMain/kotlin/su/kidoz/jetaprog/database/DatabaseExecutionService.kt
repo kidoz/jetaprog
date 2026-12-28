@@ -58,7 +58,12 @@ public class JvmDatabaseExecutionService internal constructor(
     private val connectionFactory: JdbcConnectionFactory,
 ) : DatabaseSessionService {
     /** Creates a service backed by the bundled drivers. */
-    public constructor() : this(DriverManagerJdbcConnectionFactory)
+    public constructor() : this(DriverManagerJdbcConnectionFactory())
+
+    /** Isolates bounded background queries from interactive console connections. */
+    public constructor(timeoutSeconds: Int) : this(DriverManagerJdbcConnectionFactory(timeoutSeconds)) {
+        require(timeoutSeconds in 1..60)
+    }
 
     private class Session(
         val token: String,
@@ -647,7 +652,9 @@ internal fun interface JdbcConnectionFactory {
     ): Connection
 }
 
-private object DriverManagerJdbcConnectionFactory : JdbcConnectionFactory {
+private class DriverManagerJdbcConnectionFactory(
+    private val timeoutSeconds: Int? = null,
+) : JdbcConnectionFactory {
     override fun open(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential,
@@ -664,6 +671,11 @@ private object DriverManagerJdbcConnectionFactory : JdbcConnectionFactory {
                     DatabaseDialect.POSTGRESQL -> {
                         setProperty("connectTimeout", profile.connectTimeoutSeconds.toString())
                         setProperty("sslmode", profile.sslMode.postgresValue)
+                        timeoutSeconds?.let {
+                            setProperty("socketTimeout", it.toString())
+                            setProperty("options", "-c statement_timeout=${it * MILLIS_PER_SECOND}")
+                            if (profile.readOnly) setProperty("readOnlyMode", "always")
+                        }
                         if (profile.defaultSchema.isNotBlank()) {
                             setProperty("currentSchema", profile.defaultSchema)
                         }
@@ -675,6 +687,7 @@ private object DriverManagerJdbcConnectionFactory : JdbcConnectionFactory {
                     DatabaseDialect.STARROCKS -> {
                         setProperty("connectTimeout", (profile.connectTimeoutSeconds * MILLIS_PER_SECOND).toString())
                         setProperty("sslMode", profile.sslMode.starRocksValue)
+                        timeoutSeconds?.let { setProperty("socketTimeout", (it * MILLIS_PER_SECOND).toString()) }
                     }
                 }
             }
@@ -693,6 +706,6 @@ private object DriverManagerJdbcConnectionFactory : JdbcConnectionFactory {
         }
         return connection
     }
-
-    private const val MILLIS_PER_SECOND = 1_000
 }
+
+private const val MILLIS_PER_SECOND = 1_000

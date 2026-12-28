@@ -5,6 +5,10 @@ Enter the server and any required credentials. **Test connection** checks the dr
 you save it. Passwords stay in memory for the session. **Duplicate connection**
 creates a separate profile without copying the password.
 
+Use **MCP** on a selected connection to [share it with this project's MCP
+clients](mcp.md#share-a-database-connection). Access starts disabled. Sharing
+is temporary and each PostgreSQL change requires separate review.
+
 For a remote database, choose **Verify Full** to check the server identity.
 With another TLS mode, the IDE asks before sending a nonempty password.
 **Connect once** approves only the current connection attempt. Cancel to

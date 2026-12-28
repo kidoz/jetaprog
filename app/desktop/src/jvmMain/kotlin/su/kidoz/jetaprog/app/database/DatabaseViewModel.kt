@@ -6,6 +6,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.mcp.McpDatabase
+import su.kidoz.jetaprog.app.mcp.canShare
 import su.kidoz.jetaprog.common.mvi.Effect
 import su.kidoz.jetaprog.common.mvi.Intent
 import su.kidoz.jetaprog.common.mvi.MviViewModel
@@ -109,6 +111,23 @@ public data class QueryContext(
     val explain: Boolean,
 )
 
+/** Permissions for all embedded MCP clients of this open project. */
+public enum class DatabaseAccess(
+    /** Whether clients can read data. */
+    public val rows: Boolean,
+    /** Whether clients can request individually reviewed PostgreSQL changes. */
+    public val writes: Boolean,
+) {
+    /** Connection testing and metadata only. */
+    METADATA(false, false),
+
+    /** Metadata and bounded reads. */
+    READ(true, false),
+
+    /** Read access and reviewed changes. */
+    REVIEW(true, true),
+}
+
 /** Immutable state for the Database navigator and Query Results tool window. */
 @Immutable
 public data class DatabaseState(
@@ -176,6 +195,8 @@ public data class DatabaseState(
     val dialogTestState: ConnectionTestState = ConnectionTestState.Idle,
     /** Active on-demand password prompt, or null when closed. */
     val pendingPasswordPrompt: PendingPasswordPrompt? = null,
+    /** Temporary grants by saved profile ID. */
+    val mcpAccess: Map<String, DatabaseAccess> = emptyMap(),
 ) : State {
     /** Connection for SQL in the results pane. An unresolved binding must stay unresolved. */
     public val panelProfile: DatabaseConnectionProfile?
@@ -213,6 +234,14 @@ public data class DatabaseState(
 
 /** User and lifecycle actions handled by [DatabaseViewModel]. */
 public sealed interface DatabaseIntent : Intent {
+    /** Change access to the exact profile reviewed by the user. */
+    public data class ShareWithMcp(
+        /** Saved target shown in the sharing dialog. */
+        val profile: DatabaseConnectionProfile,
+        /** Null revokes access. */
+        val access: DatabaseAccess?,
+    ) : DatabaseIntent
+
     /** Loads saved connection profiles. */
     public data object LoadProfiles : DatabaseIntent
 
@@ -397,6 +426,13 @@ public class DatabaseViewModel(
     private val executionService: DatabaseExecutionService,
     private val confirmUnverified: suspend (DatabaseConnectionProfile) -> Boolean = { false },
 ) : MviViewModel<DatabaseIntent, DatabaseState, DatabaseEffect>(DatabaseState()) {
+    internal val mcpDatabase = McpDatabase(profileStore, credentialStore)
+
+    private fun revoke(profileId: String) {
+        mcpDatabase.revoke(profileId)
+        updateState { copy(mcpAccess = mcpAccess - profileId) }
+    }
+
     private var operationJob: Job? = null
     private var operationGeneration: Long = 0L
     private var consoleSequence: Int = 0
@@ -411,6 +447,19 @@ public class DatabaseViewModel(
             currentState
         }
 
+    private fun share(intent: DatabaseIntent.ShareWithMcp) {
+        val profile = intent.profile
+        val access = intent.access
+        if (access == null) {
+            revoke(profile.id)
+        } else if (profile in currentState.profiles && profile.canShare() &&
+            (!access.writes || (!profile.readOnly && profile.dialect == DatabaseDialect.POSTGRESQL))
+        ) {
+            mcpDatabase.share(profile, access)
+            updateState { copy(mcpAccess = mcpAccess + (profile.id to access)) }
+        }
+    }
+
     override suspend fun handleIntent(intent: DatabaseIntent) {
         // A direct command may arrive before the first panel opens. Never save over an unread store.
         if (intent != DatabaseIntent.LoadProfiles && !currentState.profilesLoaded) {
@@ -419,7 +468,7 @@ public class DatabaseViewModel(
         }
         val transaction = currentState.transaction
         // Never interrupt a commit or change the profile while acquiring its connection.
-        if (currentState.operation == DatabaseOperation.TRANSACTION) return
+        if (currentState.operation == DatabaseOperation.TRANSACTION && intent !is DatabaseIntent.ShareWithMcp) return
         if (transaction != null && (
                 intent is DatabaseIntent.DeleteProfile || intent is DatabaseIntent.SaveProfile ||
                     (intent is DatabaseIntent.BindDocumentProfile && intent.documentUri == transaction.uri) ||
@@ -430,6 +479,10 @@ public class DatabaseViewModel(
             return
         }
         when (intent) {
+            is DatabaseIntent.ShareWithMcp -> {
+                share(intent)
+            }
+
             is SqlIntent -> {
                 handleSql(intent)
             }
@@ -553,6 +606,7 @@ public class DatabaseViewModel(
     }
 
     override fun dispose() {
+        mcpDatabase.close()
         operationJob?.cancel()
         executionService.dispose()
         super.dispose()
@@ -569,6 +623,7 @@ public class DatabaseViewModel(
             }
         result
             .onSuccess { loaded ->
+                currentState.mcpAccess.keys.forEach(::revoke)
                 val profiles = loaded.sortedBy { it.name.lowercase() }
                 val cachedCredentials =
                     profiles
@@ -621,6 +676,7 @@ public class DatabaseViewModel(
         profileStore
             .save(profiles)
             .onSuccess {
+                revoke(profile.id)
                 when {
                     credential != null -> credentialStore.put(profile.id, credential)
                     clearCredential -> credentialStore.remove(profile.id)
@@ -655,6 +711,7 @@ public class DatabaseViewModel(
         profileStore
             .save(profiles)
             .onSuccess {
+                revoke(profileId)
                 credentialStore.remove(profileId)
                 updateState {
                     val nextSelected =
@@ -1189,6 +1246,7 @@ public class DatabaseViewModel(
         credential: DatabaseCredential,
     ) {
         val prompt = currentState.pendingPasswordPrompt
+        revoke(profileId)
         credentialStore.put(profileId, credential)
         updateState {
             copy(

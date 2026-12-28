@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -78,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.database.DatabaseAccess
 import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseOperation
 import su.kidoz.jetaprog.app.database.DatabaseState
@@ -85,6 +87,7 @@ import su.kidoz.jetaprog.app.database.PendingDatabaseAction
 import su.kidoz.jetaprog.app.database.SqlIntent
 import su.kidoz.jetaprog.app.keymap.EditorActions
 import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
+import su.kidoz.jetaprog.app.mcp.canShare
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.HorizontalDragHandle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
@@ -97,6 +100,7 @@ import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.coerceInDp
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
+import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
 import su.kidoz.jetaprog.app.ui.editor.editorBindings
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -338,6 +342,7 @@ private fun ConnectionList(
                             profile = profile,
                             selected = profile.id == state.selectedProfileId,
                             connected = profile.id in state.connectionInfoByProfileId,
+                            access = state.mcpAccess[profile.id],
                             hasSessionPassword = state.hasSessionCredential(profile.id),
                             onSelect = { dispatch(DatabaseIntent.SelectProfile(profile.id)) },
                             onEdit = { onEdit(profile) },
@@ -358,6 +363,7 @@ private fun ConnectionRow(
     profile: DatabaseConnectionProfile,
     selected: Boolean,
     connected: Boolean,
+    access: DatabaseAccess?,
     hasSessionPassword: Boolean,
     onSelect: () -> Unit,
     onEdit: () -> Unit,
@@ -410,6 +416,18 @@ private fun ConnectionRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (access != null) {
+                        CompactTag(
+                            text =
+                                when (access) {
+                                    DatabaseAccess.METADATA -> "MCP metadata"
+                                    DatabaseAccess.READ -> "MCP read"
+                                    DatabaseAccess.REVIEW -> "MCP review"
+                                },
+                            background = colors.infoMuted,
+                            foreground = colors.info,
+                        )
+                    }
                     if (profile.readOnly) {
                         CompactTag(
                             text = "RO",
@@ -506,14 +524,87 @@ internal fun CompactTag(
 }
 
 @Composable
+private fun DatabaseSharing(
+    profile: DatabaseConnectionProfile,
+    current: DatabaseAccess?,
+    dismiss: () -> Unit,
+    apply: (DatabaseAccess?) -> Unit,
+) {
+    var rows by remember { mutableStateOf(current?.rows == true) }
+    var writes by remember { mutableStateOf(current?.writes == true) }
+    val colors = LocalIntelliJColors.current
+    IntelliJDialog(dismiss, minWidth = Dimensions.dialogMinWidth.dp, maxWidth = Dimensions.dialogMinWidth.dp) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Spacing.xl.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+        ) {
+            Text("Share with MCP", color = colors.textPrimary)
+            Text("${profile.name} · ${profile.targetSummary()}", color = colors.textPrimary)
+            Text(
+                "This project’s MCP clients can see the connection name, test the connection and inspect metadata " +
+                    "until you revoke access or close the project. Refresh the client’s tools after changes.",
+                color = colors.textSecondary,
+            )
+            if (!profile.canShare()) {
+                Text("Use Verify Full for remote connections before sharing.", color = colors.warning)
+            } else {
+                IntelliJCheckbox(
+                    checked = rows,
+                    onCheckedChange = {
+                        rows = it
+                        if (!it) writes = false
+                    },
+                    label = if (profile.dialect == DatabaseDialect.REDIS) "Read keys and values" else "Read data",
+                )
+                if (profile.dialect == DatabaseDialect.POSTGRESQL && !profile.readOnly) {
+                    IntelliJCheckbox(
+                        checked = writes,
+                        onCheckedChange = { writes = it },
+                        label = "Allow changes after individual review",
+                        enabled = rows,
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End)) {
+                if (current != null) IntelliJButton("Revoke", { apply(null) })
+                IntelliJButton("Cancel", dismiss)
+                IntelliJButton(
+                    if (current == null) "Share" else "Update",
+                    {
+                        apply(
+                            when {
+                                writes -> DatabaseAccess.REVIEW
+                                rows -> DatabaseAccess.READ
+                                else -> DatabaseAccess.METADATA
+                            },
+                        )
+                    },
+                    style = ButtonStyle.PRIMARY,
+                    enabled = profile.canShare(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ConnectionToolbar(
     state: DatabaseState,
     dispatch: (DatabaseIntent) -> Unit,
 ) {
-    Row(
+    val profile = state.selectedProfile
+    val access = state.mcpAccess[profile?.id]
+    var sharing by remember(profile, access) { mutableStateOf(false) }
+    if (sharing && profile != null) {
+        DatabaseSharing(profile, access, { sharing = false }) {
+            sharing = false
+            dispatch(DatabaseIntent.ShareWithMcp(profile, it))
+        }
+    }
+    FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
     ) {
         IntelliJButton(
             text = "Test",
@@ -529,6 +620,11 @@ private fun ConnectionToolbar(
             text = "Console",
             onClick = { dispatch(DatabaseIntent.OpenSqlConsole()) },
             enabled = state.selectedProfile != null,
+        )
+        IntelliJButton(
+            text = if (access == null) "MCP" else "MCP on",
+            onClick = { sharing = true },
+            enabled = profile != null,
         )
         if (state.isBusy && state.operation != DatabaseOperation.TRANSACTION) {
             ToolWindowButton(

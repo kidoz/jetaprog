@@ -22,6 +22,7 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.database.DatabaseAccess
 import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseOperation
 import su.kidoz.jetaprog.app.database.DatabaseState
@@ -53,6 +54,48 @@ internal class DatabasePanelsUiTest {
             rowLimit = 500,
             queryContext = QueryContext(profile.id, profile.name, 100, false),
         )
+
+    @Test
+    fun projectSharingIsExplicitAndCanBeRevoked() {
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                val target = profile.copy(username = "tester")
+                val state = mutableStateOf(initial.copy(profiles = listOf(target)))
+                val changes = mutableListOf<DatabaseIntent.ShareWithMcp>()
+                setContent {
+                    JetaProgTheme(darkTheme = dark) {
+                        DatabaseToolWindow(
+                            state.value,
+                            {
+                                if (it is DatabaseIntent.ShareWithMcp) {
+                                    changes.add(it)
+                                    val grants = it.access?.let { access -> mapOf(target.id to access) }.orEmpty()
+                                    state.value = state.value.copy(mcpAccess = grants)
+                                }
+                            },
+                            {},
+                            Modifier.size(320.dp, 600.dp).testTag("database"),
+                        )
+                    }
+                }
+                onNodeWithText("MCP").assertIsDisplayed().performClick()
+                onNodeWithText("Read data").performClick()
+                onNodeWithText("Allow changes after individual review").performClick()
+                onNodeWithText("Share").performClick()
+                onNodeWithTag("database").saveUiArtifacts("database-mcp-$dark")
+                onNodeWithText("MCP on").assertIsDisplayed().performClick()
+                onNodeWithText("Revoke").performClick()
+                onNodeWithText("MCP").assertIsDisplayed()
+                assertEquals(
+                    listOf(
+                        DatabaseIntent.ShareWithMcp(target, DatabaseAccess.REVIEW),
+                        DatabaseIntent.ShareWithMcp(target, null),
+                    ),
+                    changes,
+                )
+            }
+        }
+    }
 
     @Test
     fun `keyboard navigation reveals distant cells with the correct header and pinned row number`() =
