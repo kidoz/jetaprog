@@ -58,6 +58,9 @@ public data class EditorTab(
     /** Server-owned snapshot with no local file or editing operations. */
     @Transient
     val library: LibraryDocument? = null,
+    /** Explicit language for this tab, or null to detect from the file and its contents. */
+    @Transient
+    val languageOverride: LanguageId? = null,
 )
 
 /** Presentation of an editable SVG document for the lifetime of its tab. */

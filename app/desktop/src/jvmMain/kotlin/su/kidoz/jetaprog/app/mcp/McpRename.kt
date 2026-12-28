@@ -164,7 +164,7 @@ private class SymbolRename(
     private suspend fun serverPlan(content: String): RenamePlan {
         val uri = fileUri(path)
         val registry = session.languageRegistry
-        val language = languageOf(path)
+        val language = session.sourceLanguage(path, content)
         val server =
             registry.renameProvider(language, uri, content)
                 ?: error("Open the saved file and wait for a single rename-capable language server.")

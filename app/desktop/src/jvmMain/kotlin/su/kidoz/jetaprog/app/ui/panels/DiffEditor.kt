@@ -281,13 +281,13 @@ internal fun DiffLineField(
                     if (it.text == line.text) draft.edits.remove(number) else draft.edits[number] = it.text
                 },
                 visualTransformation =
-                    remember(styled, extension, theme) {
+                    remember(styled, extension, theme, draft.review) {
                         VisualTransformation { input ->
                             val highlighted =
                                 if (input.text == styled.text) {
                                     styled
                                 } else {
-                                    highlightDiffLine(input.text, extension, theme)
+                                    highlightDiffLine(input.text, extension, theme, draft.review)
                                 }
                             TransformedText(highlighted, OffsetMapping.Identity)
                         }

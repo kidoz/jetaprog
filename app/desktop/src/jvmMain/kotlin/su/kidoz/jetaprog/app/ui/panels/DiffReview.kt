@@ -13,12 +13,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.ui.WorkspaceViewports
+import su.kidoz.jetaprog.editor.language.LanguageDefinitionRegistry
 
 /** Parsed once per patch, independent of file name, syntax theme and presentation mode. */
 internal class DiffReview(
     val old: List<DiffLine>,
     val new: List<DiffLine>,
 ) {
+    // A patch may omit the interpreter. Use the available source once for all its rows.
+    val plLanguage by lazy {
+        val lines = if (new.any { it.number != null }) new else old
+        val sample =
+            buildString {
+                for (line in lines) {
+                    if (line.number == null) continue
+                    appendLine(line.text.take(8192 - length))
+                    if (length >= 8192) break
+                }
+            }
+        LanguageDefinitionRegistry.detect("diff.pl", sample)
+    }
+
     val additions = new.count { it.kind == DiffKind.ADD }
     val deletions = old.count { it.kind == DiffKind.DELETE }
     val hasOriginal = old.any { it.number != null }

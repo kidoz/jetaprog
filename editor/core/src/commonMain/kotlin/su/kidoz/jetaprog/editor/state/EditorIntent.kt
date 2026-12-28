@@ -66,8 +66,8 @@ public sealed interface EditorIntent : Intent {
      * Override the syntax language of the active editor tab and re-tokenize its content.
      */
     public data class SetActiveLanguage(
-        /** New language identifier for the active document. */
-        val languageId: LanguageId,
+        /** Choose a language, or pass null to resume automatic detection. */
+        val languageId: LanguageId?,
     ) : EditorIntent
 
     /**

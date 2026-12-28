@@ -199,7 +199,7 @@ public class DotPrologPlugin internal constructor(
                             listOf(
                                 LanguageContribution(
                                     id = "dotprolog",
-                                    extensions = listOf(".pl", ".dpli", ".dplmap"),
+                                    extensions = listOf(".pl", ".pro", ".dpli", ".dplmap"),
                                     aliases = listOf("DotProlog", "Prolog"),
                                 ),
                             ),

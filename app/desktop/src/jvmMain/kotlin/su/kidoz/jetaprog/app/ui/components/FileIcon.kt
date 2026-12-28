@@ -76,6 +76,7 @@ internal fun fileBadgeFor(
         LanguageId.FSHARP -> palette.info to "F#"
         LanguageId.SLNF -> palette.fileIconGradle to "SF"
         LanguageId.MSBUILD -> palette.fileIconGradle to "MS"
+        LanguageId.PERL -> palette.info to "Pl"
         LanguageId.DOTPROLOG -> palette.iconRust to "PL"
         LanguageId.RUST -> palette.iconRust to "Rs"
         LanguageId.GO, LanguageId.GO_MOD, LanguageId.GO_WORK, LanguageId.GO_SUM -> palette.info to "Go"

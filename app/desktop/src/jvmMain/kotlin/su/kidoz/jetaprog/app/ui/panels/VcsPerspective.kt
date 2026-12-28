@@ -619,6 +619,7 @@ internal fun SideBySideDiffColumns(
                     Row(modifier = Modifier.fillMaxWidth()) {
                         DiffRow(
                             line = old,
+                            review = review,
                             counterpartText = old.counterpart?.let { newLines[it].text },
                             extension = extension,
                             horizontalScroll = oldScroll,
@@ -702,7 +703,10 @@ private fun UnifiedDiffLineRow(
     val theme = if (palette.isDark) DarkSyntaxTheme else LightSyntaxTheme
     val line = row.line
     val background = diffLineBackground(line.kind, palette)
-    val annotated = remember(line.text, extension, palette.isDark) { highlightDiffLine(line.text, extension, theme) }
+    val annotated =
+        remember(line.text, extension, palette.isDark, review) {
+            highlightDiffLine(line.text, extension, theme, review)
+        }
 
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = Dimensions.lineHeightCode.dp).background(background),
@@ -793,14 +797,14 @@ private fun DiffRow(
     horizontalScroll: DiskComparisonScroll,
     modifier: Modifier = Modifier,
     editing: DiffEditor? = null,
-    review: DiffReview? = null,
+    review: DiffReview,
 ) {
     val palette = LocalIntelliJColors.current
     val isDark = palette.isDark
     val theme = if (isDark) DarkSyntaxTheme else LightSyntaxTheme
     val background = diffLineBackground(line.kind, palette)
     val annotated =
-        remember(line.text, extension, isDark) { highlightDiffLine(line.text, extension, theme) }
+        remember(line.text, extension, isDark, review) { highlightDiffLine(line.text, extension, theme, review) }
     // Word-level highlight inside changed lines (IntelliJ's intraline diff).
     val intraline =
         remember(line.text, counterpartText) {

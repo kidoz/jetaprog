@@ -79,6 +79,19 @@ public object LanguageDefinitionRegistry {
         return extensionIndex[extension]
     }
 
+    /** Resolve ambiguous .pl files from the source while preserving explicit filename associations. */
+    public fun detect(
+        fileName: String,
+        content: String,
+    ): LanguageId? {
+        val language = detect(fileName)
+        return if (language == LanguageId.DOTPROLOG && fileName.endsWith(".pl", ignoreCase = true)) {
+            detectPlLanguage(content)
+        } else {
+            language
+        }
+    }
+
     /**
      * Detects a language from a bare file extension (with or without a leading dot).
      */

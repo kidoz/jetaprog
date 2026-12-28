@@ -25,6 +25,7 @@ class DotPrologActionsTest {
     private val second = first.copy(path = "/work/B.dplproj")
     private val workspace = MutableStateFlow(DotNetWorkspace(entry = "/work/App.slnx", targets = listOf(first, second)))
     private val source = File("folder with spaces/main.pl").absolutePath
+    private var active: String? = source
     private var tools = DotNetToolchain(cli = "/bin/dotnet", dotPrologMode = "strict-iso")
     private var saved = true
     private var tab: TerminalIntent.CreateTerminal? = null
@@ -32,7 +33,7 @@ class DotPrologActionsTest {
     private val actions =
         DotPrologActions(
             root = "/work",
-            activePath = { source },
+            activePath = { active },
             workspace = workspace,
             tools = { tools },
             save = { saved },
@@ -53,6 +54,24 @@ class DotPrologActionsTest {
         assertEquals("dotprolog-contract", servers.first().languageIdOverrides["dplmap"])
         assertEquals(listOf("--mode", "strict-iso"), servers.last().command.drop(1))
     }
+
+    @Test
+    fun fileCommandsRequireAnActivePrologSourceAndAcceptPro() =
+        runTest {
+            active = null
+            actions.execute(DotPrologAction.RUN_FILE)
+            assertNull(tab)
+            active = File("rules.PRO").absolutePath
+            actions.execute(DotPrologAction.RUN_FILE)
+            assertEquals(
+                active,
+                tab
+                    ?.profile
+                    ?.arguments
+                    ?.lines()
+                    ?.last(),
+            )
+        }
 
     @Test
     fun looseLaunchHonorsSaveAndKeepsPathsInOneArgument() =

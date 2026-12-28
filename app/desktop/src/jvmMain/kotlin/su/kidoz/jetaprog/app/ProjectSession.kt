@@ -201,6 +201,7 @@ import su.kidoz.jetaprog.database.DatabaseProfileStore
 import su.kidoz.jetaprog.database.JvmDatabaseExecutionService
 import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
 import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.editor.navigation.NavigationHistory
 import su.kidoz.jetaprog.editor.navigation.NavigationService
@@ -1596,7 +1597,9 @@ public class ProjectSession(
         DotPrologActions(
             root = projectPath,
             activePath = {
-                editorViewModel.state.value.activeDocumentUri
+                editorViewModel.state.value
+                    .takeIf { it.languageId == LanguageId.DOTPROLOG }
+                    ?.activeDocumentUri
                     ?.value
                     ?.filePath()
             },

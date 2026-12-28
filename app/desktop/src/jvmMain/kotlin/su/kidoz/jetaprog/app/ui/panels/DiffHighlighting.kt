@@ -58,7 +58,6 @@ private val EXTENSION_LANGUAGE_IDS: Map<String, String> =
         "xml" to "xml",
         "html" to "xml",
         "prolog" to "dotprolog",
-        "pl" to "dotprolog",
         "dpli" to "dotprolog",
         "dplmap" to "dotprolog",
         "dplproj" to "msbuild",
@@ -72,12 +71,16 @@ internal fun highlightDiffLine(
     text: String,
     extension: String,
     theme: SyntaxTheme,
+    review: DiffReview,
 ): AnnotatedString {
     if (text.isEmpty()) return AnnotatedString(text)
     val languageId =
-        EXTENSION_LANGUAGE_IDS[extension.lowercase()]
-            ?: LanguageDefinitionRegistry.detectByExtension(extension)?.let(LanguageDefinitionRegistry::lexerIdFor)
-            ?: return AnnotatedString(text)
+        if (extension.equals("pl", true)) {
+            review.plLanguage?.let(LanguageDefinitionRegistry::lexerIdFor)
+        } else {
+            EXTENSION_LANGUAGE_IDS[extension.lowercase()]
+                ?: LanguageDefinitionRegistry.detectByExtension(extension)?.let(LanguageDefinitionRegistry::lexerIdFor)
+        } ?: return AnnotatedString(text)
     val lexer = LexerRegistry.get(languageId) ?: return AnnotatedString(text)
 
     return buildAnnotatedString {

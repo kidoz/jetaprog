@@ -43,8 +43,8 @@ internal class DotPrologActions(
             if (action == DotPrologAction.REPL) {
                 null
             } else {
-                activePath()?.let(::File)?.takeIf { it.isAbsolute && it.extension.equals("pl", true) }
-                    ?: return "Open a Prolog source file (.pl)"
+                activePath()?.let(::File)?.takeIf { it.isAbsolute && it.extension.lowercase() in setOf("pl", "pro") }
+                    ?: return "Open a Prolog source file (.pl or .pro)"
             }
         if (action == DotPrologAction.DEBUG_FILE) return launchDebugger(requireNotNull(file), project = false)
         if (!save()) return "DotProlog launch cancelled"

@@ -7,7 +7,7 @@ import su.kidoz.jetaprog.editor.syntax.TokenList
 import su.kidoz.jetaprog.editor.syntax.TokenType
 
 /**
- * Lexer for Prolog source files as used by DotProlog (`.pl` programs and `.dpli` contracts and `.dplmap` mappings).
+ * Lexer for Prolog source files as used by DotProlog (`.pl` and `.pro` programs and `.dpli` contracts and `.dplmap` mappings).
  *
  * Covers ISO Prolog lexical syntax: `%` line comments, `/* ... */` block comments, quoted
  * atoms, double-quoted strings, `0'c` character codes, integers with radix prefixes,

@@ -20,6 +20,7 @@ import su.kidoz.jetaprog.app.inspection.FileInspection
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
 import su.kidoz.jetaprog.app.ui.debug.DebugUiState
 import su.kidoz.jetaprog.common.filePath
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.configuration.ConfigurationId
 import su.kidoz.jetaprog.configuration.ConfigurationIntent
 import su.kidoz.jetaprog.configuration.ConfigurationSettings
@@ -443,7 +444,7 @@ public fun registerIdeTools(
                         return@Tool ToolResult.Error("Failed to read ${requested ?: absolute}: ${error.message}")
                     }
                 }
-            val inspection = session.inspectFile(absolute, content, languageOf(absolute))
+            val inspection = session.inspectFile(absolute, content, session.sourceLanguage(absolute, content))
             text(formatInspection(session.projectPath, absolute, inspection))
         },
     )
@@ -925,6 +926,16 @@ private fun samePath(
     left: String,
     right: String,
 ): Boolean = runCatching { File(left).canonicalPath == File(right).canonicalPath }.getOrDefault(left == right)
+
+internal fun ProjectSession.sourceLanguage(
+    path: String,
+    content: String,
+): String {
+    if (!path.endsWith(".pl", true)) return languageOf(path)
+    return languageRegistry.openDocuments.value[fileUri(path)]
+        ?: LanguageDefinitionRegistry.detect(path, content)?.value
+        ?: languageOf(path)
+}
 
 internal fun languageOf(path: String): String =
     LanguageDefinitionRegistry.detect(path)?.value

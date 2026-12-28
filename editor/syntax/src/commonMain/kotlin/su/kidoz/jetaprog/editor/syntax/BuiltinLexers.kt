@@ -86,6 +86,7 @@ public object BuiltinLexers {
         LexerRegistry.register(MarkdownLexer())
         LexerRegistry.register(PythonLexer())
         LexerRegistry.register(GitignoreLexer())
+        LexerRegistry.register(PerlLexer())
         LexerRegistry.register(PrologLexer())
         LexerRegistry.register(JustLexer())
         LexerRegistry.register(PkgbuildLexer())

@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +45,8 @@ import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.editor.state.EditorTab
 
 /**
  * Modern flat-styled status bar.
@@ -81,6 +84,7 @@ public fun IntelliJStatusBar(
     onProblemsClick: (() -> Unit)? = null,
     onBuildClick: (() -> Unit)? = null,
     onRemoteClick: (() -> Unit)? = null,
+    languageSelector: (@Composable () -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val full = maxWidth >= Dimensions.fullStatusWidth.dp
@@ -221,16 +225,50 @@ public fun IntelliJStatusBar(
                             modifier = Modifier.semantics { contentDescription = "Language server activity: $it" },
                         )
                     }
-                    languageInfo?.let {
-                        StatusBarDivider()
+                }
+                if (languageInfo != null && (medium || languageSelector != null)) {
+                    StatusBarDivider()
+                    if (languageSelector != null) {
+                        languageSelector()
+                    } else {
                         StatusBarItem(
-                            text = it,
+                            text = languageInfo,
                             onClick = onLanguageClick,
                             modifier = Modifier.widthIn(max = Dimensions.toolbarBranchWidth.dp),
                         )
                     }
                 }
                 if (full) MemoryChip()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PlLanguageSelector(
+    tab: EditorTab,
+    language: LanguageId,
+    onChange: (LanguageId?) -> Unit,
+) {
+    var expanded by remember(tab.uri) { mutableStateOf(false) }
+    Box {
+        StatusBarItem(text = language.displayName, onClick = { expanded = true })
+        PopupChromeMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            alignment = Alignment.BottomEnd,
+            offsetY = with(LocalDensity.current) { -Dimensions.statusBarHeight.dp.roundToPx() },
+        ) {
+            for (option in listOf(null, LanguageId.PERL, LanguageId.DOTPROLOG)) {
+                PopupListRow(
+                    selected = option == tab.languageOverride,
+                    onClick = {
+                        expanded = false
+                        onChange(option)
+                    },
+                ) {
+                    Text(option?.displayName ?: "Auto-detect", color = LocalIntelliJColors.current.textPrimary)
+                }
             }
         }
     }

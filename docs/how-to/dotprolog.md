@@ -14,9 +14,21 @@ shows the detected projects. **Restore Project**, **Build Project**,
 **Run Project**, **Test Project** and **Publish Project** use the .NET CLI.
 Select the startup project in a solution with multiple applications.
 
+## Choose between Prolog and Perl
+
+JetaProg checks the interpreter line and the first 8,192 characters of a `.pl`
+file for Prolog or Perl statements. Ambiguous files default to DotProlog.
+Use `.pro` for Prolog or `.pm` for a Perl module. Perl support includes
+syntax highlighting and line comments.
+
+Click **DotProlog** or **Perl** in the status bar of a `.pl` file to choose
+the language for that tab. The choice survives edits and reloads. Select
+**Auto-detect** to check the current buffer again. Closing the tab or saving
+under a new name also resets the choice.
+
 ## Set up the language server
 
-Highlighting, comments, snippets and symbol lookup work offline for `.pl`,
+Highlighting, comments, snippets and symbol lookup work offline for Prolog `.pl` and `.pro` files,
 `.dpli` contracts and `.dplmap` shared mappings. For example, type `clr_`
 in a mapping file to complete a record declaration. The MSBuild editor
 recognizes `.dplproj` and completes Prolog items and language modes.

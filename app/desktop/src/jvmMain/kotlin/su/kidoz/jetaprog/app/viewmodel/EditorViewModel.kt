@@ -969,7 +969,7 @@ public class EditorViewModel(
         try {
             val (content, linkTarget) = readDocument(path)
 
-            val languageId = detectLanguage(fileName)
+            val languageId = detectLanguage(fileName, content)
 
             // Tokenize the content
             resetDocumentContext()
@@ -1086,9 +1086,17 @@ public class EditorViewModel(
         showNavigationTarget(position, CaretScroll.Center, intent.highlight)
     }
 
-    private fun setActiveLanguage(languageId: LanguageId) {
-        val uri = currentState.activeDocumentUri ?: return
-        if (currentState.languageId == languageId) return
+    private fun setActiveLanguage(override: LanguageId?) {
+        val tab = currentState.activeTab ?: return
+        val uri = tab.uri
+        val languageId = override ?: detectLanguage(tab.name, currentState.content)
+        val previous = currentState.languageId
+        if (tab.languageOverride != override) {
+            updateState {
+                copy(tabs = tabs.map { if (it.uri == uri) it.copy(languageOverride = override) else it })
+            }
+        }
+        if (previous == languageId) return
         resetDocumentContext()
         val tokens = tokenize(currentState.content, languageId, documentKey = uri.value)
         updateState {
@@ -1097,9 +1105,21 @@ public class EditorViewModel(
                 tokens = tokens,
             )
         }
-        updateActiveDocumentSession {
-            copy(languageId = languageId)
-        }
+        updateActiveDocumentSession { copy(languageId = languageId) }
+        syncLanguageChange(uri, previous, languageId, currentState.content)
+    }
+
+    private fun syncLanguageChange(
+        uri: DocumentUri,
+        previous: LanguageId,
+        languageId: LanguageId,
+        content: String,
+    ) {
+        if (!uri.value.startsWith("file://")) return
+        clearDiagnostics(uri)
+        syncDocumentClosed(uri, previous)
+        syncDocumentOpened(uri, languageId, content)
+        scheduleLint(uri, languageId, content, LintTrigger.OPEN)
     }
 
     private suspend fun recheckPath(path: String) {
@@ -1221,7 +1241,7 @@ public class EditorViewModel(
                 error = null,
             )
         }
-        val languageId = detectLanguage(File(path).name)
+        val languageId = tab.languageOverride ?: detectLanguage(tab.name, content)
         undoManagers.remove(uri.value)
         documentTokens.remove(uri.value)
 
@@ -1242,10 +1262,15 @@ public class EditorViewModel(
             )
         trackBreakpoints(uri, previous.content, content)
         documentSessions[uri.value] = refreshed
-        if (active) {
-            reloadActiveDocument(uri, refreshed)
+        if (active) reloadActiveDocument(uri, refreshed)
+        if (previous.languageId != languageId) {
+            syncLanguageChange(uri, previous.languageId, languageId, content)
         } else {
             syncDocumentChanged(uri, languageId, content)
+            if (active) {
+                syncDocumentSaved(uri, languageId, content)
+                scheduleLint(uri, languageId, content, LintTrigger.OPEN)
+            }
         }
     }
 
@@ -1271,9 +1296,6 @@ public class EditorViewModel(
             )
         }
         refreshFindMatches()
-        syncDocumentChanged(uri, languageId, content)
-        syncDocumentSaved(uri, languageId, content)
-        scheduleLint(uri, languageId, content, LintTrigger.OPEN)
     }
 
     /** [cursor] clamped into [content]'s bounds, selection dropped. */
@@ -1378,7 +1400,13 @@ public class EditorViewModel(
         val (content, target) = readDocument(path)
         val cursor = position?.let { clampCursorToContent(content, Cursor(it)) } ?: Cursor.Zero
         val session =
-            DocumentSession(content, detectLanguage(name), cursor, linkTarget = target, lintOnFirstActivation = true)
+            DocumentSession(
+                content,
+                detectLanguage(name, content),
+                cursor,
+                linkTarget = target,
+                lintOnFirstActivation = true,
+            )
         return RestoredTab(path, EditorTab(uri, name, svgMode = initialSvgMode(name)), session)
     }
 
@@ -2099,7 +2127,7 @@ public class EditorViewModel(
                     val anchor = offsetToPosition(contentToSave, draft.anchor)
                     Cursor(caret, anchor.takeUnless { it == caret })
                 }
-            val languageId = detectLanguage(fileName)
+            val languageId = detectLanguage(fileName, contentToSave)
             autoSaveJobs.remove(sourceUri)?.cancel()
             val oldSession = documentSessions.remove(sourceUri.value) ?: session
             documentSessions[uri.value] =
@@ -2129,6 +2157,7 @@ public class EditorViewModel(
                             tab.copy(
                                 uri = uri,
                                 name = fileName,
+                                languageOverride = null,
                                 svgMode = initialSvgMode(fileName)?.let { tab.svgMode ?: it },
                                 isDirty = false,
                                 diskChange = null,
@@ -2439,15 +2468,12 @@ public class EditorViewModel(
         // Provider edits and documentation belong to the previous buffer. Keep already
         // visible candidates for immediate local filtering on the next character.
         cancelCompletionRequests()
-        // Tokenize the new content
-        val tokens =
-            tokenize(
-                content,
-                currentState.languageId,
-                documentKey = currentState.activeDocumentUri?.value,
-            )
-
         val active = currentState.activeTab
+        val previous = currentState.languageId
+        val language = languageAfterEdit(active, previous, content)
+        if (language != previous) resetDocumentContext()
+        val tokens = tokenize(content, language, documentKey = currentState.activeDocumentUri?.value)
+
         val session = active?.let { documentSessions[it.uri.value] }
         val dirty =
             active != null && active.uri.value.startsWith("file://") &&
@@ -2465,6 +2491,7 @@ public class EditorViewModel(
             copy(
                 content = content,
                 documentVersion = documentVersion + 1,
+                languageId = language,
                 navigationHighlight = null,
                 quickFixState = QuickFixState(),
                 completionState =
@@ -2482,14 +2509,19 @@ public class EditorViewModel(
         updateActiveDocumentSession {
             copy(
                 content = content,
+                languageId = language,
                 cursor = newCursor ?: cursor,
                 version = version + 1,
             )
         }
 
         currentState.activeDocumentUri?.let { uri ->
-            syncDocumentChanged(uri, currentState.languageId, content)
-            scheduleLint(uri, currentState.languageId, content, LintTrigger.TYPE)
+            if (language != previous) {
+                syncLanguageChange(uri, previous, language, content)
+            } else {
+                syncDocumentChanged(uri, language, content)
+                scheduleLint(uri, language, content, LintTrigger.TYPE)
+            }
             scheduleAutoSave(uri)
         }
 
@@ -3308,8 +3340,10 @@ public class EditorViewModel(
             return
         }
         trackBreakpoints(change.uri, change.originalContent, change.updatedContent)
+        val target = currentState.tabs.firstOrNull { it.uri == change.uri }
+        val language = languageAfterEdit(target, session.languageId, change.updatedContent)
         documentSessions[change.uri.value] =
-            session.copy(content = change.updatedContent, version = session.version + 1)
+            session.copy(content = change.updatedContent, languageId = language, version = session.version + 1)
         updateState {
             copy(
                 tabs =
@@ -3325,7 +3359,11 @@ public class EditorViewModel(
                     },
             )
         }
-        syncDocumentChanged(change.uri, session.languageId, change.updatedContent)
+        if (language == session.languageId) {
+            syncDocumentChanged(change.uri, language, change.updatedContent)
+        } else {
+            syncLanguageChange(change.uri, session.languageId, language, change.updatedContent)
+        }
     }
 
     private fun applyLspTextEdits(
@@ -4960,8 +4998,21 @@ public class EditorViewModel(
     private fun initialSvgMode(name: String): SvgViewMode? =
         if (name.endsWith(".svg", ignoreCase = true)) SvgViewMode.IMAGE else null
 
-    private fun detectLanguage(fileName: String): LanguageId =
-        LanguageDefinitionRegistry.detect(fileName) ?: LanguageId.PLAIN_TEXT
+    private fun detectLanguage(
+        fileName: String,
+        content: String,
+    ): LanguageId = LanguageDefinitionRegistry.detect(fileName, content) ?: LanguageId.PLAIN_TEXT
+
+    private fun languageAfterEdit(
+        tab: EditorTab?,
+        previous: LanguageId,
+        content: String,
+    ): LanguageId =
+        if (tab != null && tab.isPlSource && tab.languageOverride == null) {
+            detectLanguage(tab.name, content)
+        } else {
+            previous
+        }
 
     private fun DocumentUri.toPath(): String? =
         if (value.startsWith("file://")) {
@@ -4985,6 +5036,8 @@ public class EditorViewModel(
             // Fire language opened trigger (may activate pending plugins)
             activationEvents?.fireLanguageOpened(languageId.value, File(uriValue.filePath()).name)
 
+            // Activation can suspend while a tab is closed or changes language.
+            if (documentSessions[uriValue]?.languageId != languageId) return@launch
             registry?.notifyDocumentOpened(uriValue, languageId.value, content)
             pluginDocument(uri, languageId, content).let { document ->
                 pluginEditorService?.notifyDocumentOpened(document)
@@ -5044,7 +5097,7 @@ public class EditorViewModel(
         if (library != null) {
             if (library.languageId == "csharp") viewModelScope.launch { languageRegistry?.closeLibrary(library) }
         } else if (tab.imageRevision == null) {
-            syncDocumentClosed(tab.uri, detectLanguage(tab.name))
+            syncDocumentClosed(tab.uri, documentSessions[tab.uri.value]?.languageId ?: return)
         }
     }
 
@@ -5318,6 +5371,10 @@ public class EditorViewModel(
         private val TRAILING_WHITESPACE = Regex("[\\t ]+(?=\\r?$)", RegexOption.MULTILINE)
     }
 }
+
+/** Virtual documents keep their provider's explicit language even when titled like a script. */
+internal val EditorTab.isPlSource: Boolean
+    get() = name.endsWith(".pl", true) && uri.value.startsWith("file://") && library == null
 
 /** A returned file with local work must be compared before any bulk close or discard. */
 internal val EditorTab.needsRecovery: Boolean

@@ -168,6 +168,7 @@ import su.kidoz.jetaprog.app.ui.components.MenuEntry
 import su.kidoz.jetaprog.app.ui.components.MenuFocus
 import su.kidoz.jetaprog.app.ui.components.NotificationOverlay
 import su.kidoz.jetaprog.app.ui.components.NotificationSummary
+import su.kidoz.jetaprog.app.ui.components.PlLanguageSelector
 import su.kidoz.jetaprog.app.ui.components.RecentProjectActions
 import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.components.VerticalSplitter
@@ -280,6 +281,7 @@ import su.kidoz.jetaprog.app.viewmodel.TerminalIntent
 import su.kidoz.jetaprog.app.viewmodel.VcsReviewModel
 import su.kidoz.jetaprog.app.viewmodel.VcsRoot
 import su.kidoz.jetaprog.app.viewmodel.WorktreeClose
+import su.kidoz.jetaprog.app.viewmodel.isPlSource
 import su.kidoz.jetaprog.build.gradle.GradleProject
 import su.kidoz.jetaprog.build.gradle.state.BuildResult
 import su.kidoz.jetaprog.build.gradle.state.GradleIntent
@@ -3337,6 +3339,7 @@ private fun MainScreenContent(
                         pythonLabel = if (pythonPath != null) python?.environment?.label ?: "Python" else null,
                         onPythonClick = { session.focusPython(pythonPath, show = true) },
                         onJavaClick = { app.settingsViewModel.dispatch(SettingsIntent.ShowJavaLevels) },
+                        onPlLanguageChange = { session.editorViewModel.dispatch(EditorIntent.SetActiveLanguage(it)) },
                         lineCache = lineCache,
                         showingEditor = showingEditor,
                         editorSettings = editorSettings.editor,
@@ -3926,6 +3929,7 @@ private fun WorkspaceStatusBar(
     pythonLabel: String?,
     onPythonClick: () -> Unit,
     onJavaClick: () -> Unit,
+    onPlLanguageChange: (LanguageId?) -> Unit,
     editor: State<EditorState>,
     lineCache: EditorLineIndexCache,
     showingEditor: Boolean,
@@ -3989,6 +3993,10 @@ private fun WorkspaceStatusBar(
                 null
             },
         activityInfo = if (showingEditor) editorState.languageServerActivity else null,
+        languageSelector =
+            editorState.activeTab
+                ?.takeIf { it.isPlSource }
+                ?.let { tab -> { PlLanguageSelector(tab, editorState.languageId, onPlLanguageChange) } },
         onLanguageClick =
             when {
                 pythonLabel != null -> onPythonClick

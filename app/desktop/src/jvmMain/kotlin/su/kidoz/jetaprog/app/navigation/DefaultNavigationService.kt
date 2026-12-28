@@ -721,9 +721,21 @@ public class DefaultNavigationService(
     /**
      * Detect language ID from the file name via the language definition registry.
      */
-    private fun detectLanguageId(filePath: String): String =
-        LanguageDefinitionRegistry.detect(filePath)?.value
+    private fun detectLanguageId(
+        filePath: String,
+        content: String? = null,
+    ): String {
+        if (filePath.endsWith(".pl", true)) {
+            languageRegistryProvider()
+                ?.openDocuments
+                ?.value
+                ?.get(pathToUri(filePath))
+                ?.let { return it }
+            if (content != null) LanguageDefinitionRegistry.detect(filePath, content)?.let { return it.value }
+        }
+        return LanguageDefinitionRegistry.detect(filePath)?.value
             ?: filePath.substringAfterLast('.', "").lowercase()
+    }
 
     /**
      * Runs a language-registry query against a snapshot of the file and converts the
@@ -736,7 +748,7 @@ public class DefaultNavigationService(
     ): List<ProviderLocation> {
         val registry = languageRegistryProvider() ?: return emptyList()
         val content = liveContent(filePath) ?: fileSystem.readText(filePath).getOrNull() ?: return emptyList()
-        val languageId = LanguageId(detectLanguageId(filePath))
+        val languageId = LanguageId(detectLanguageId(filePath, content))
         val document = SnapshotTextDocument.of(filePath, languageId, content)
         return registry.query(document, position)
     }

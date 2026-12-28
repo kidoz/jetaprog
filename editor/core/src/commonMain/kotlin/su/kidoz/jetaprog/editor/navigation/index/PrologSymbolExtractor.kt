@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.editor.navigation.index
 
+import su.kidoz.jetaprog.editor.document.LanguageId
+import su.kidoz.jetaprog.editor.language.LanguageDefinitionRegistry
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.syntax.Token
 import su.kidoz.jetaprog.editor.syntax.TokenType
@@ -7,7 +9,7 @@ import su.kidoz.jetaprog.editor.syntax.prolog.PrologLexer
 
 /** Workspace symbol registration for Prolog programs, CLR contracts and shared mappings. */
 public val prologSymbols: SymbolExtractorDescriptor =
-    SymbolExtractorDescriptor("dotprolog", setOf("pl", "dpli", "dplmap")) { PrologSymbolExtractor() }
+    SymbolExtractorDescriptor("dotprolog", setOf("pl", "pro", "dpli", "dplmap")) { PrologSymbolExtractor() }
 
 /** Index the first clause of each predicate and the declarations in DotProlog CLR directives. */
 public class PrologSymbolExtractor : SymbolExtractor {
@@ -17,7 +19,10 @@ public class PrologSymbolExtractor : SymbolExtractor {
     override fun extractSymbols(
         content: String,
         filePath: String,
-    ): List<IndexedSymbol> = PrologIndex(content, filePath).extract()
+    ): List<IndexedSymbol> {
+        if (LanguageDefinitionRegistry.detect(filePath, content) == LanguageId.PERL) return emptyList()
+        return PrologIndex(content, filePath).extract()
+    }
 }
 
 private class PrologIndex(

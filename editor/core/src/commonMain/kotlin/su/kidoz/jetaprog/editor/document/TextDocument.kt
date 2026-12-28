@@ -64,6 +64,9 @@ public value class LanguageId(
         public val SLN: LanguageId = LanguageId("sln")
         public val SLNX: LanguageId = LanguageId("slnx")
         public val SLNF: LanguageId = LanguageId("slnf")
+
+        /** Perl scripts and modules. */
+        public val PERL: LanguageId = LanguageId("perl")
         public val DOTPROLOG: LanguageId = LanguageId("dotprolog")
         public val SQL: LanguageId = LanguageId("sql")
         public val POSTGRESQL: LanguageId = LanguageId("postgresql")
@@ -119,6 +122,7 @@ public value class LanguageId(
                 "sln" to "Visual Studio Solution",
                 "slnx" to "XML Solution",
                 "slnf" to "Solution Filter",
+                "perl" to "Perl",
                 "dotprolog" to "DotProlog",
                 "sql" to "SQL",
                 "postgresql" to "PostgreSQL",

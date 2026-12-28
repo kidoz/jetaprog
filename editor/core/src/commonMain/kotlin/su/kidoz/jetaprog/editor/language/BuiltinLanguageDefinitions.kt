@@ -98,9 +98,15 @@ internal object BuiltinLanguageDefinitions {
             ),
             LanguageDefinition(
                 id = LanguageId.DOTPROLOG,
-                extensions = listOf("pl", "dpli", "dplmap"),
+                extensions = listOf("pl", "pro", "dpli", "dplmap"),
                 aliases = listOf("DotProlog", "Prolog"),
                 lexerId = "dotprolog",
+            ),
+            LanguageDefinition(
+                id = LanguageId.PERL,
+                extensions = listOf("pm", "pl"),
+                aliases = listOf("Perl"),
+                lexerId = "perl",
             ),
             LanguageDefinition(
                 id = LanguageId.POSTGRESQL,

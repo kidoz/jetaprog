@@ -36,6 +36,7 @@ public object CommentSyntax {
             LanguageId.DOCKERFILE.value to "#",
             LanguageId.MAKEFILE.value to "#",
             LanguageId.CMAKE.value to "#",
+            LanguageId.PERL.value to "#",
             LanguageId.DOTPROLOG.value to "%",
             LanguageId.JUST.value to "#",
             LanguageId.PKGBUILD.value to "#",
