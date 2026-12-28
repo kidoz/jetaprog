@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
+import su.kidoz.jetaprog.app.remote.AgentTerminal
 import su.kidoz.jetaprog.app.remote.BlamePage
 import su.kidoz.jetaprog.app.remote.BlameRow
 import su.kidoz.jetaprog.app.remote.BranchComparison
@@ -14,10 +15,15 @@ import su.kidoz.jetaprog.app.remote.BranchRef
 import su.kidoz.jetaprog.app.remote.BranchState
 import su.kidoz.jetaprog.app.remote.ChatLine
 import su.kidoz.jetaprog.app.remote.ChatStatus
+import su.kidoz.jetaprog.app.remote.CheckAttempt
+import su.kidoz.jetaprog.app.remote.CheckResult
 import su.kidoz.jetaprog.app.remote.CommitReview
+import su.kidoz.jetaprog.app.remote.ComparisonIntent
 import su.kidoz.jetaprog.app.remote.ConflictSnapshot
 import su.kidoz.jetaprog.app.remote.ConflictState
 import su.kidoz.jetaprog.app.remote.ConnectionCheck
+import su.kidoz.jetaprog.app.remote.CoordinationIntent
+import su.kidoz.jetaprog.app.remote.CoordinationState
 import su.kidoz.jetaprog.app.remote.DashboardActions
 import su.kidoz.jetaprog.app.remote.DashboardIntent
 import su.kidoz.jetaprog.app.remote.DashboardState
@@ -36,6 +42,8 @@ import su.kidoz.jetaprog.app.remote.GitCommitState
 import su.kidoz.jetaprog.app.remote.GitEntry
 import su.kidoz.jetaprog.app.remote.GitStatus
 import su.kidoz.jetaprog.app.remote.GitSyncState
+import su.kidoz.jetaprog.app.remote.GuideIntent
+import su.kidoz.jetaprog.app.remote.GuidedMerge
 import su.kidoz.jetaprog.app.remote.HistoryCommit
 import su.kidoz.jetaprog.app.remote.HistoryDetail
 import su.kidoz.jetaprog.app.remote.HistoryFile
@@ -45,8 +53,13 @@ import su.kidoz.jetaprog.app.remote.HostResources
 import su.kidoz.jetaprog.app.remote.IntegrationSnapshot
 import su.kidoz.jetaprog.app.remote.IntegrationState
 import su.kidoz.jetaprog.app.remote.IntegrationTarget
+import su.kidoz.jetaprog.app.remote.JournalIntent
 import su.kidoz.jetaprog.app.remote.ManagementState
+import su.kidoz.jetaprog.app.remote.MergeCheckout
 import su.kidoz.jetaprog.app.remote.MergeDraft
+import su.kidoz.jetaprog.app.remote.MergeForecast
+import su.kidoz.jetaprog.app.remote.MergeKind
+import su.kidoz.jetaprog.app.remote.MergeReceipt
 import su.kidoz.jetaprog.app.remote.MonitorState
 import su.kidoz.jetaprog.app.remote.PendingSync
 import su.kidoz.jetaprog.app.remote.PendingSyncPanel
@@ -85,10 +98,21 @@ import su.kidoz.jetaprog.app.remote.StashState
 import su.kidoz.jetaprog.app.remote.SyncDirection
 import su.kidoz.jetaprog.app.remote.SyncPreview
 import su.kidoz.jetaprog.app.remote.SyncSummary
+import su.kidoz.jetaprog.app.remote.TaskArchive
+import su.kidoz.jetaprog.app.remote.TaskComparison
+import su.kidoz.jetaprog.app.remote.TaskFilters
+import su.kidoz.jetaprog.app.remote.TaskPhase
+import su.kidoz.jetaprog.app.remote.TaskRecord
+import su.kidoz.jetaprog.app.remote.TaskResult
 import su.kidoz.jetaprog.app.remote.TransferStatus
+import su.kidoz.jetaprog.app.remote.Verification
+import su.kidoz.jetaprog.app.remote.VerificationIntent
 import su.kidoz.jetaprog.app.remote.WorktreeEntry
 import su.kidoz.jetaprog.app.remote.WorktreeList
 import su.kidoz.jetaprog.app.remote.WorktreeState
+import su.kidoz.jetaprog.app.remote.WorktreeTask
+import su.kidoz.jetaprog.app.remote.assignment
+import su.kidoz.jetaprog.app.remote.checkPresets
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.configuration.ConfigurationState
@@ -625,15 +649,47 @@ private fun RemoteIntegrationPreview() {
     JetaProgTheme { RemoteIntegrationSpecimen() }
 }
 
-@Composable
-internal fun RemoteWorktreesSpecimen() {
+private fun sampleWorktrees(): WorktreeList {
     val path = "/srv/shop"
     val head = "a21f95d7".repeat(5)
     val main = WorktreeEntry(path, head, "refs/heads/main", true, false, false, true, 0, false, "Main worktree")
     val cart = main.copy(path = "/srv/shop-cart", ref = "refs/heads/agent/cart", main = false, blocked = "")
     val order = cart.copy(path = "/srv/shop-order", ref = "refs/heads/agent/order", changes = 2)
     val rows = listOf(main, cart, order)
-    val list = WorktreeList(path, rows, rows.associate { it.branch to head }, "b".repeat(64), GitAction.WORKTREES)
+    return WorktreeList(path, rows, rows.associate { it.branch to head }, "b".repeat(64), GitAction.WORKTREES)
+}
+
+@Composable
+internal fun WorktreeAgentsSpecimen() {
+    val list = sampleWorktrees()
+    val shop = SavedWorkspace(SshEndpoint("dev@studio", list.current), "shop", true)
+    val cart = SavedWorkspace(shop.target.copy(folder = "/srv/shop-cart"), "cart", true)
+    val state =
+        DashboardState(
+            workspaces = listOf(shop, cart),
+            loading = false,
+            coordination = CoordinationState(shop, list),
+        )
+    val agents =
+        mapOf(
+            "shop" to RemoteChatState(status = ChatStatus.BUSY),
+            "cart" to RemoteChatState(status = ChatStatus.OFFLINE, canResume = true),
+        )
+    val terminals = mapOf("shop" to listOf(AgentTerminal(2, "terminal", "Claude Code")))
+    RemoteDashboardPanel(state, "shop", agents, DashboardActions({}, {}, {}) { _, _ -> }, terminals)
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun WorktreeAgentsPreview() {
+    JetaProgTheme { WorktreeAgentsSpecimen() }
+}
+
+@Composable
+internal fun RemoteWorktreesSpecimen() {
+    val list = sampleWorktrees()
+    val path = list.current
     val git = RemoteGitState(worktrees = WorktreeState(list))
     RemoteExplorerPanel(SshEndpoint("dev@studio", path), ExplorerState(git = git)) {}
 }
@@ -643,4 +699,214 @@ internal fun RemoteWorktreesSpecimen() {
 @Composable
 private fun RemoteWorktreesPreview() {
     JetaProgTheme { RemoteWorktreesSpecimen() }
+}
+
+@Composable
+internal fun ParallelTasksSpecimen() {
+    val list = sampleWorktrees()
+    val shop = SavedWorkspace(SshEndpoint("dev@studio", list.current), "shop", true)
+    val cart = SavedWorkspace(shop.target.copy(folder = "/srv/shop-cart"), "cart", true)
+    val agents =
+        mapOf(
+            "shop" to RemoteChatState(status = ChatStatus.READY),
+            "cart" to RemoteChatState(status = ChatStatus.OFFLINE, canResume = true),
+        )
+    val prompts = listOf("Check the checkout flow for regressions.", "Add tests for empty carts.")
+    val tasks =
+        listOf(shop, cart).mapIndexed { index, copy ->
+            val chat = agents.getValue(copy.path)
+            chat.assignment(copy, list.entries[index], prompts[index])
+        }
+    var drafts by remember { mutableStateOf(tasks.associateBy { it.row.path }) }
+    val state =
+        DashboardState(
+            workspaces = listOf(shop, cart),
+            loading = false,
+            coordination = CoordinationState(shop, list, drafts = drafts),
+        )
+    val actions =
+        DashboardActions({
+            if (it is CoordinationIntent.Edit) drafts = drafts + (it.assignment.row.path to it.assignment)
+        }, {}, {}) { _, _ -> }
+    RemoteDashboardPanel(state, "shop", agents, actions)
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun ParallelTasksPreview() {
+    JetaProgTheme { ParallelTasksSpecimen() }
+}
+
+@Composable
+internal fun TaskHistorySpecimen() {
+    val list = sampleWorktrees()
+    val shop = SavedWorkspace(SshEndpoint("dev@studio", list.current), "shop", true)
+    val cart = SavedWorkspace(shop.target.copy(folder = "/srv/shop-cart"), "cart", true)
+    val archive =
+        remember {
+            val queued = 1798333200000L
+            val main =
+                WorktreeTask(
+                    "main",
+                    list.active.head,
+                    TaskPhase.COMPLETED,
+                    queuedAt = queued,
+                    startedAt = queued + 1000,
+                    finishedAt = queued + 120000,
+                )
+            val failed =
+                WorktreeTask(
+                    "agent/cart",
+                    list.active.head,
+                    TaskPhase.FAILED,
+                    "Agent disconnected.",
+                    queuedAt = queued + 90000,
+                    startedAt = queued + 92000,
+                    finishedAt = queued + 134000,
+                )
+            TaskArchive(
+                listOf(
+                    TaskRecord(cart.target, cart.resolved, "codex-acp", failed),
+                    TaskRecord(shop.target, shop.resolved, "claude-agent-acp", main),
+                ),
+            )
+        }
+    var filters by remember { mutableStateOf(TaskFilters()) }
+    val state = DashboardState(workspaces = listOf(shop, cart), loading = false, history = filters, archive = archive)
+    val actions =
+        DashboardActions({
+            if (it is JournalIntent.History) filters = it.filters ?: TaskFilters()
+        }, {}, {}) { _, _ -> }
+    RemoteDashboardPanel(state, "cart", mapOf("cart" to RemoteChatState(status = ChatStatus.READY)), actions)
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun TaskHistoryPreview() {
+    JetaProgTheme { TaskHistorySpecimen() }
+}
+
+@Composable
+internal fun TaskComparisonSpecimen() {
+    var comparison by remember {
+        val list = sampleWorktrees()
+        val agents = listOf("codex-acp", "claude-agent-acp", "codex-acp")
+        val results =
+            list.entries.mapIndexed { index, row ->
+                val target = SshEndpoint("dev@studio", row.path)
+                val task =
+                    WorktreeTask(
+                        row.branch,
+                        row.head,
+                        TaskPhase.COMPLETED,
+                        startedAt = 1000,
+                        finishedAt = 36000L + index * 7000,
+                    )
+                val record = TaskRecord(target, row.path, agents[index], task)
+                val entries =
+                    when (index) {
+                        0 -> listOf(GitEntry("src/Cart.kt", "M."), GitEntry("tests/Checkout.kt", ".?"))
+                        1 -> listOf(GitEntry("src/Cart.kt", ".M"), GitEntry("src/Order.kt", "M."))
+                        else -> listOf(GitEntry("src/Order.kt", ".M"))
+                    }
+                TaskResult(record, GitStatus(row.branch, row.head, entries), null)
+            }
+        mutableStateOf(TaskComparison(results.map { it.task.id }, results))
+    }
+    val actions =
+        DashboardActions({
+            when (it) {
+                is ComparisonIntent.Earlier -> comparison = comparison.earlier(it.id)
+                ComparisonIntent.Filter -> comparison = comparison.copy(overlapsOnly = !comparison.overlapsOnly)
+                else -> Unit
+            }
+        }, {}, {}) { _, _ -> }
+    val state = DashboardState(loading = false, history = TaskFilters(), comparison = comparison)
+    RemoteDashboardPanel(state, null, emptyMap(), actions)
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun TaskComparisonPreview() {
+    JetaProgTheme { TaskComparisonSpecimen() }
+}
+
+private fun sampleCheckouts(): List<MergeCheckout> {
+    val rows = sampleWorktrees().entries
+    val tips = listOf("1d07eac4", "54b234ac", "1a1b235c")
+    return rows.mapIndexed { index, row ->
+        val copy = SavedWorkspace(SshEndpoint("dev@studio", row.path), row.path, true)
+        MergeCheckout(copy, row.ref, tips[index].repeat(5))
+    }
+}
+
+@Composable
+internal fun GuidedMergeSpecimen() {
+    val checkouts = sampleCheckouts()
+    val target = checkouts.first()
+    val point = target.incoming(checkouts[1])
+    val comparison =
+        BranchComparison(
+            point,
+            target.head,
+            0,
+            1,
+            listOf(HistoryCommit(point.oid, "Morgan", "2026-12-27", "Apply coupon to cart")),
+            emptyList(),
+            merges = false,
+        )
+    val forecast =
+        listOf(MergeForecast(MergeKind.FAST_FORWARD), MergeForecast(MergeKind.CONFLICT, 1, listOf("src/Cart.kt")))
+    val snapshot = IntegrationSnapshot(GitAction.INTEGRATION, "a".repeat(64), comparison, forecast = forecast)
+    var review by remember { mutableStateOf<GitAction?>(null) }
+    val guide = GuidedMerge(checkouts, target, checkouts.drop(1), preview = IntegrationState(snapshot, review))
+    val actions =
+        DashboardActions({
+            when (it) {
+                is GuideIntent.Review -> review = it.action
+                GuideIntent.Back -> review = null
+                else -> Unit
+            }
+        }, {}, {}) { _, _ -> }
+    RemoteDashboardPanel(DashboardState(loading = false, guide = guide), null, emptyMap(), actions)
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun GuidedMergePreview() {
+    JetaProgTheme { GuidedMergeSpecimen() }
+}
+
+@Composable
+internal fun VerificationSpecimen() {
+    val checkouts = sampleCheckouts()
+    val target = checkouts.first()
+    val selected = checkPresets(target.copy.resolved).take(2)
+    val build = CheckAttempt(selected.first().label, CheckResult(0), 2450)
+    val failed = CheckAttempt(selected.last().label, CheckResult(1, "CartTest > roundsTotal FAILED"), 420)
+    val receipt = MergeReceipt(checkouts[1], target.head, listOf(build, failed))
+    var reporting by remember { mutableStateOf(false) }
+    val checks = Verification(selected, receipts = listOf(receipt), reporting = reporting)
+    val guide =
+        GuidedMerge(
+            checkouts,
+            target,
+            checkouts.drop(1),
+            completed = 1,
+            attempted = true,
+            verification = checks,
+        )
+    val actions = DashboardActions({ reporting = it == VerificationIntent.Report }, {}, {}) { _, _ -> }
+    RemoteDashboardPanel(DashboardState(loading = false, guide = guide), null, emptyMap(), actions)
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun VerificationPreview() {
+    JetaProgTheme { VerificationSpecimen() }
 }

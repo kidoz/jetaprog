@@ -191,10 +191,10 @@ internal fun GitChangeRow(
 }
 
 @Composable
-private fun ColumnScope.GitComparison(
+internal fun ColumnScope.GitComparison(
     diff: GitDiff,
     entry: GitEntry,
-    dispatch: (ExplorerIntent) -> Unit,
+    dispatch: ((ExplorerIntent) -> Unit)? = null,
 ) {
     val colors = LocalIntelliJColors.current
     Text(
@@ -225,6 +225,7 @@ private fun ColumnScope.GitComparison(
         else -> side
     }
     ReviewLines(result, heading(left, diff.oldMode), heading(right, diff.newMode))
+    if (dispatch == null) return
     HorizontalDivider(color = colors.border)
     if (entry.codes.none { it == '.' }) {
         Text("This replaces the entire staged version. Edits unique to the index may be lost.", color = colors.warning)

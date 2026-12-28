@@ -29,6 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import su.kidoz.jetaprog.app.JumpKind
 import su.kidoz.jetaprog.app.JumpTarget
 import su.kidoz.jetaprog.app.ProjectWindows.ProjectWindow
@@ -52,6 +54,7 @@ internal data class DashboardActions(
     val environment: ((SavedWorkspace) -> Unit)? = null,
     val pending: (SshEndpoint) -> Unit = {},
     val browse: ((SshEndpoint) -> Unit)? = null,
+    val terminal: (SavedWorkspace, AgentTerminal) -> Unit = { _, _ -> },
     val agent: (SavedWorkspace, ChatIntent) -> Unit,
 )
 
@@ -65,14 +68,36 @@ internal fun RemoteDashboard(
     onWorkspaces: (SshEndpoint?) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val model = remember(window) { DashboardModel(window.app.remoteCopies, scope, onOpen) }
+    val model =
+        remember(window) {
+            DashboardModel(window.app.remoteCopies, scope, window::launchBatch, window.taskJournal, { paths ->
+                window.workspaceWindows.any { owner ->
+                    val project = owner.app.session.value ?: return@any false
+                    val chat =
+                        project.currentRemoteChat.value
+                            ?.state
+                            ?.value
+                    project.projectPath in paths && (
+                        chat?.task?.active == true ||
+                            (chat != null && chat.status !in setOf(ChatStatus.READY, ChatStatus.OFFLINE)) ||
+                            project.currentTerminal
+                                ?.state
+                                ?.value
+                                ?.agentTerminals()
+                                ?.isNotEmpty() == true
+                    )
+                }
+            }, window.mergeVerifier(), onOpen)
+        }
     val current =
         window.app.session.value
             ?.projectPath
     LaunchedEffect(model) { model.load(current) }
     val state by model.state.collectAsState()
+    val archive by window.taskJournal.state.collectAsState()
     var environment by remember { mutableStateOf<SavedWorkspace?>(null) }
     val agents = mutableMapOf<String, RemoteChatState?>()
+    val terminals = mutableMapOf<String, List<AgentTerminal>>()
     for (owner in window.workspaceWindows) {
         key(owner) {
             val session =
@@ -82,6 +107,22 @@ internal fun RemoteDashboard(
             if (session != null) {
                 val chat by session.currentRemoteChat.collectAsState()
                 agents[session.projectPath] = chat?.state?.collectAsState()?.value
+                val terminal by session.activeTerminal.collectAsState()
+                terminals[session.projectPath] =
+                    remember(terminal) {
+                        terminal?.state?.map { it.agentTerminals() }?.distinctUntilChanged()
+                    }?.collectAsState(emptyList())?.value.orEmpty()
+                val board = state.coordination
+                if ((board?.list != null || state.history != null) && chat == null) {
+                    val copy = state.workspaces.singleOrNull { it.path == session.projectPath }
+                    val listed =
+                        board?.list?.entries?.any { board.source.checkout(it.path) == copy?.checkout() } == true
+                    val recorded = state.history != null && archive.records.any { it.target == copy?.target }
+                    if (copy != null && (listed || recorded)) {
+                        // Load the local resume reference only. Connecting still requires an explicit action.
+                        LaunchedEffect(session, copy.target) { session.remoteChat(copy.target) }
+                    }
+                }
             }
         }
     }
@@ -108,6 +149,27 @@ internal fun RemoteDashboard(
             { environment = it },
             onPending,
             onBrowse,
+            terminal = { item, tab ->
+                val owner =
+                    window.workspaceWindows.find {
+                        it.app.session.value
+                            ?.projectPath == item.path
+                    }
+                val live =
+                    owner
+                        ?.app
+                        ?.session
+                        ?.value
+                        ?.currentTerminal
+                        ?.state
+                        ?.value
+                        ?.agentTerminals()
+                if (owner != null && live?.contains(tab) == true) {
+                    onDismiss()
+                    owner.focus()
+                    owner.jumps.trySend(JumpTarget(item.path, JumpKind.TERMINAL, tab.navigationId))
+                }
+            },
         ) { item, intent ->
             val owner =
                 window.workspaceWindows.find {
@@ -126,7 +188,7 @@ internal fun RemoteDashboard(
                 if (intent !is ChatIntent.Show) chat.dispatch(intent)
             }
         }
-    RemoteDashboardPanel(state, current, agents, actions)
+    RemoteDashboardPanel(state.copy(archive = archive), current, agents, actions, terminals)
 }
 
 private val dateFormat = DateTimeFormatter.ofPattern("MMM d, HH:mm:ss").withZone(ZoneId.systemDefault())
@@ -152,14 +214,34 @@ internal fun RemoteDashboardPanel(
     current: String?,
     agents: Map<String, RemoteChatState?>,
     actions: DashboardActions,
+    terminals: Map<String, List<AgentTerminal>> = emptyMap(),
 ) {
+    val sessions = DashboardSessions(agents, terminals)
     val colors = LocalIntelliJColors.current
     val space = Arrangement.spacedBy(Spacing.sm.dp)
     val visible = state.visible
-    DialogOverlay(true, actions.dismiss) {
+    val counts = state.workspaces.groupBy { it.checkout() }.mapValues { sessions.agentCount(it.value) }
+    DialogOverlay(true, { if (state.guide?.writing != true) actions.dismiss() }) {
         DialogContainer(
             Modifier.width(Dimensions.dialogSettingsWidth.dp).heightIn(max = Dimensions.dialogSettingsHeight.dp),
         ) {
+            state.archive.error?.let { Text(it, color = colors.warning) }
+            if (state.guide != null) {
+                GuidedMergePanel(state.guide, actions)
+                return@DialogContainer
+            }
+            if (state.comparison != null) {
+                TaskComparisonPanel(state, state.comparison, actions)
+                return@DialogContainer
+            }
+            if (state.history != null && state.coordination == null) {
+                TaskHistoryPanel(state, sessions, actions)
+                return@DialogContainer
+            }
+            if (state.coordination != null) {
+                CoordinationPanel(state.coordination, state, sessions, actions)
+                return@DialogContainer
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = space) {
                 Text(
                     "Remote Dashboard",
@@ -167,11 +249,12 @@ internal fun RemoteDashboardPanel(
                     color = colors.textPrimary,
                     style = MaterialTheme.typography.titleMedium,
                 )
+                IntelliJButton("Task history", { actions.dispatch(JournalIntent.History(TaskFilters())) })
                 IntelliJButton("Workspaces…", { actions.workspaces(null) })
                 IntelliJButton("Close", actions.dismiss)
             }
             if (state.workspaces.isNotEmpty()) {
-                DashboardSummary(state, agents)
+                DashboardSummary(state, sessions, counts)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = space) {
                     IntelliJTextField(
                         state.query,
@@ -217,6 +300,8 @@ internal fun RemoteDashboardPanel(
                                 current,
                                 agents,
                                 actions,
+                                counts.getValue(item.checkout()),
+                                terminals[item.path].orEmpty().size,
                             )
                         }
                     }
@@ -229,15 +314,16 @@ internal fun RemoteDashboardPanel(
 @Composable
 private fun DashboardSummary(
     state: DashboardState,
-    agents: Map<String, RemoteChatState?>,
+    sessions: DashboardSessions,
+    counts: Map<SshEndpoint, Int>,
 ) {
+    val agents = sessions.chats
     val open = state.workspaces.filter { it.path in agents }
-    val active =
-        open.count { agents[it.path]?.status in listOf(ChatStatus.BUSY, ChatStatus.READY, ChatStatus.STOPPING) }
+    val active = sessions.agentCount(open)
     val attention =
         state.workspaces.count {
             !it.available || it.pending > 0 || state.checks[it.target]?.failure != null ||
-                agents[it.path]?.approval != null ||
+                agents[it.path]?.approval != null || counts.getValue(it.checkout()) > 1 ||
                 (it.summary?.conflicts ?: 0) > 0 || (it.summary?.missing ?: 0) > 0
         }
     val colors = LocalIntelliJColors.current
@@ -245,7 +331,7 @@ private fun DashboardSummary(
         Text("${state.workspaces.size} saved", color = colors.textPrimary)
         Text("${open.size} open", color = colors.textPrimary)
         Text(
-            if (active == 1) "1 agent connected" else "$active agents connected",
+            if (active == 1) "1 active agent" else "$active active agents",
             color = if (active > 0) colors.success else colors.textSecondary,
         )
         if (attention > 0) {
@@ -262,6 +348,8 @@ private fun DashboardRow(
     current: String?,
     agents: Map<String, RemoteChatState?>,
     actions: DashboardActions,
+    agentCount: Int,
+    cliCount: Int,
 ) {
     val colors = LocalIntelliJColors.current
     val open = item.path in agents
@@ -296,7 +384,11 @@ private fun DashboardRow(
                         agent == null -> "Inactive"
                         else -> agent.status.label
                     }
-                Text("Agent · $label", color = if (agent?.approval != null) colors.warning else colors.textPrimary)
+                Text("SSH chat · $label", color = if (agent?.approval != null) colors.warning else colors.textPrimary)
+            }
+            agent?.task?.let { Text("Task · ${it.phase.label} · ${it.branch}", color = colors.textPrimary) }
+            if (cliCount > 0) {
+                Text("Running CLI agents · $cliCount", color = colors.success)
             }
             val review = item.summary
             val warning = review != null && (review.conflicts > 0 || review.missing > 0)
@@ -304,6 +396,10 @@ private fun DashboardRow(
                 review?.description() ?: "No file review recorded",
                 color = if (warning) colors.warning else colors.textSecondary,
             )
+        }
+        SharedCheckoutWarning(agentCount)
+        if (selected && agentCount == 1 && agent?.canResumeOffline == true) {
+            Text("Resuming would share this checkout with another agent.", color = colors.warning)
         }
         if (item.pending > 0) {
             IntelliJButton("Pending sync · ${item.pending}", { actions.pending(item.target) })
@@ -343,13 +439,16 @@ private fun DashboardControls(
         )
         IntelliJButton("Compare files", { actions.workspaces(item.target) }, style = ButtonStyle.PRIMARY)
         actions.browse?.let { browse -> IntelliJButton("Browse files…", { browse(item.target) }) }
+        IntelliJButton("Worktree agents…", { actions.dispatch(CoordinationIntent.Open(item.target)) })
         if (open) {
             actions.environment?.let { show -> IntelliJButton("Environment…", { show(item) }) }
             IntelliJButton(
                 if (agent?.approval != null) "Review request" else "View agent",
                 { actions.agent(item, ChatIntent.Show(true)) },
             )
-            if (agent?.status == ChatStatus.OFFLINE && agent.canResume) {
+            if (agent?.task?.phase == TaskPhase.QUEUED) {
+                IntelliJButton("Cancel task", { actions.agent(item, ChatIntent.Stop) })
+            } else if (agent?.canResumeOffline == true) {
                 IntelliJButton("Resume agent", { actions.agent(item, ChatIntent.Resume) })
             }
             if (agent?.status == ChatStatus.BUSY) IntelliJButton("Stop agent", { actions.agent(item, ChatIntent.Stop) })

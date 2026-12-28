@@ -16,9 +16,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
@@ -38,6 +41,7 @@ import su.kidoz.jetaprog.acp.protocol.SessionUpdate
 import su.kidoz.jetaprog.acp.protocol.StopReason
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import java.io.File
+import java.util.UUID
 import kotlin.time.TimeSource
 
 internal enum class ChatStatus(
@@ -75,6 +79,8 @@ internal data class RemoteChatState(
     val draft: String = "",
     val notice: String? = null,
     val approval: ChatApproval? = null,
+    val task: WorktreeTask? = null,
+    val chatKey: UUID? = null,
 )
 
 internal sealed interface ChatIntent {
@@ -125,11 +131,13 @@ internal class RemoteChat(
     private val backoff: List<Long> = listOf(2000L, 5000L, 10000L),
 ) {
     private val scope = CoroutineScope(parent.coroutineContext + Dispatchers.Main.immediate)
-    private val mutable = MutableStateFlow(RemoteChatState())
+    private val mutable = MutableStateFlow(RemoteChatState(chatKey = UUID.randomUUID()))
     val state = mutable.asStateFlow()
     private var saved: ChatReference? = null
     private var connection: Job? = null
     private var link: Link? = null
+    private var assignment: Job? = null
+    private var reportTask: ((WorktreeTask) -> Unit)? = null
 
     init {
         scope.launch {
@@ -150,9 +158,85 @@ internal class RemoteChat(
         }
     }
 
+    /** The project owns each turn, so navigation and closing the dashboard never resend it. */
+    fun enqueue(
+        entry: TaskAssignment,
+        permits: Semaphore,
+        reporter: TaskReporter? = null,
+        verify: suspend () -> Boolean,
+    ) {
+        val queued = WorktreeTask(entry.row.branch, entry.row.head)
+        check(state.value.acceptsTask())
+        reportTask = reporter?.let { { task -> it.report(scope, entry, task) } }
+        mutable.update { it.copy(task = queued) }
+        reportTask?.invoke(queued)
+        assignment =
+            scope.launch {
+                try {
+                    permits.withPermit {
+                        val initial = state.value
+                        check(initial.task === queued && entry.matches(initial))
+                        if (initial.status == ChatStatus.OFFLINE) {
+                            check(verify())
+                            currentCoroutineContext().ensureActive()
+                            check(state.value.task === queued && state.value.status == ChatStatus.OFFLINE)
+                            connect(initial.adapter, saved?.session?.takeIf { initial.canResume })
+                            val connected = state.first { it.status != ChatStatus.CONNECTING }
+                            check(connected.status == ChatStatus.READY)
+                        }
+                        val channel = checkNotNull(link)
+                        check(verify())
+                        currentCoroutineContext().ensureActive()
+                        val ready = state.value
+                        check(ready.task === queued && link === channel && ready.status == ChatStatus.READY)
+                        check(ready.draft.isEmpty() && channel.outgoing.trySend(entry.prompt).isSuccess)
+                        val running = queued.copy(phase = TaskPhase.RUNNING, startedAt = System.currentTimeMillis())
+                        mutable.update {
+                            it.copy(
+                                task = running,
+                                status = ChatStatus.BUSY,
+                                notice = null,
+                                lines = it.lines + ChatLine("You", entry.prompt),
+                            )
+                        }
+                        reportTask?.invoke(running)
+                        state.first { it.task !== running }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (state.value.task === queued) {
+                        finishTask(TaskPhase.FAILED, "Check the chat, branch and working tree.")
+                    }
+                }
+            }
+    }
+
+    private fun finishTask(
+        phase: TaskPhase,
+        reason: String? = null,
+    ) {
+        val task = state.value.task?.takeIf { it.active } ?: return
+        val terminal = task.copy(phase = phase, reason = reason, finishedAt = System.currentTimeMillis())
+        val report = reportTask
+        reportTask = null
+        mutable.update { it.copy(task = terminal) }
+        report?.invoke(terminal)
+    }
+
+    private fun cancelQueued() {
+        assignment?.cancel()
+        finishTask(TaskPhase.CANCELLED)
+        if (state.value.status == ChatStatus.CONNECTING) connection?.cancel()
+    }
+
     fun dispatch(intent: ChatIntent) {
         scope.launch {
             val current = state.value
+            if (current.task?.phase == TaskPhase.QUEUED && intent !is ChatIntent.Show && intent !is ChatIntent.Draft) {
+                if (intent == ChatIntent.Stop || intent == ChatIntent.Disconnect) cancelQueued()
+                if (intent != ChatIntent.Disconnect) return@launch
+            }
             when (intent) {
                 is ChatIntent.Show -> {
                     mutable.update { it.copy(remote = intent.remote) }
@@ -221,7 +305,10 @@ internal class RemoteChat(
     }
 
     suspend fun shutdown() {
-        withContext(Dispatchers.Main.immediate) { connection?.cancelAndJoin() }
+        withContext(Dispatchers.Main.immediate) {
+            if (state.value.task?.phase == TaskPhase.QUEUED) cancelQueued()
+            connection?.cancelAndJoin()
+        }
     }
 
     private fun connect(
@@ -255,6 +342,9 @@ internal class RemoteChat(
                             interrupted =
                                 state.value.status in listOf(ChatStatus.BUSY, ChatStatus.STOPPING) ||
                                 (attempt.started == null && interrupted)
+                            if (state.value.task?.phase == TaskPhase.RUNNING) {
+                                finishTask(TaskPhase.FAILED, "Connection interrupted. Check chat before retrying.")
+                            }
                             mutable.update { it.copy(approval = null) }
                         }
                         currentCoroutineContext().ensureActive()
@@ -353,6 +443,7 @@ internal class RemoteChat(
                 mutable.update {
                     it.copy(
                         status = ChatStatus.READY,
+                        chatKey = UUID.randomUUID(),
                         canResume = resumable,
                         lines = if (referenceId != null && replay.isEmpty()) it.lines else replay,
                         notice =
@@ -368,10 +459,18 @@ internal class RemoteChat(
                     try {
                         val outcome = client.promptText(session, text).stopReason
                         val notice = if (outcome == StopReason.END_TURN) null else "Turn ended · ${outcome.value}"
+                        val phase =
+                            when (outcome) {
+                                StopReason.END_TURN -> TaskPhase.COMPLETED
+                                StopReason.CANCELLED -> TaskPhase.CANCELLED
+                                else -> TaskPhase.FAILED
+                            }
+                        finishTask(phase, notice)
                         mutable.update { it.copy(status = ChatStatus.READY, notice = notice) }
                     } catch (failure: Exception) {
                         currentCoroutineContext().ensureActive()
                         if (!client.isOpen) throw failure
+                        finishTask(TaskPhase.FAILED, "Remote prompt failed.")
                         mutable.update { it.copy(status = ChatStatus.READY, notice = "Remote prompt failed.") }
                     } finally {
                         stopJob?.cancel()

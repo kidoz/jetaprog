@@ -62,8 +62,10 @@ internal data class GitRequest(
     val target: IntegrationTarget? = null,
     val replay: ReplayPlan? = null,
     val worktree: WorktreeChange? = null,
+    val order: List<IntegrationTarget> = emptyList(),
 ) {
     fun valid(): Boolean {
+        if (order.isNotEmpty() && (action != GitAction.INTEGRATION || !validOrder())) return false
         if (action.isWorktree) {
             if (path.isNotEmpty() || staged || token.isNotEmpty() || history != null || branchChange != null ||
                 sync != null || commit != null || stash != null || resolution != null || target != null ||

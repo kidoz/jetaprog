@@ -9,8 +9,9 @@ import java.io.File
 /** The exact, single-line command reviewed in the dialog and passed to the remote POSIX shell. */
 internal class RemoteCommand(
     val label: String,
-    directory: String,
-    arguments: List<String>,
+    val directory: String,
+    val arguments: List<String>,
+    val agent: RemoteAgent? = null,
 ) {
     val preview: String
 
@@ -64,7 +65,7 @@ internal fun RemoteAgent.command(
     ) {
         "Enter the remote executable name or absolute path without arguments."
     }
-    return RemoteCommand(label, target.folder, listOf(executable))
+    return RemoteCommand(label, target.folder, listOf(executable), agent = this)
 }
 
 private class WorkspacePaths(

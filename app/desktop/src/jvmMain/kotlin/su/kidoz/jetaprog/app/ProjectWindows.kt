@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.channels.Channel
 import su.kidoz.jetaprog.app.build.DotNetIntent
+import su.kidoz.jetaprog.app.remote.TaskJournal
 import su.kidoz.jetaprog.app.ui.welcome.WelcomeIntent
 import su.kidoz.jetaprog.app.viewmodel.needsRecovery
 import su.kidoz.jetaprog.build.dotnet.isDotNetEntry
@@ -20,6 +21,7 @@ import java.io.IOException
 internal class ProjectWindows {
     private val recents = RecentProjectsService()
     private val bounds = WindowStateStore()
+    private val tasks by lazy { TaskJournal() }
     private val windows = mutableStateListOf<ProjectWindow>()
     private var checkingQuit = false
     var lastFocused by mutableStateOf<ProjectWindow?>(null)
@@ -106,6 +108,7 @@ internal class ProjectWindows {
         initialPath: String?,
     ) {
         val workspaceWindows: List<ProjectWindow> get() = open
+        val taskJournal: TaskJournal get() = tasks
         val jumps = Channel<JumpTarget>(Channel.CONFLATED)
 
         /** Focus the owning window. A closed project still uses the normal open and unsaved-change flow. */

@@ -98,7 +98,11 @@ internal fun RemoteChatPanel(
             Text(state.status.label, color = if (active) colors.success else colors.textSecondary)
         }
         Text(target.folder, color = colors.textSecondary)
-        if (offline) {
+        val queued = state.task?.phase == TaskPhase.QUEUED
+        if (queued) {
+            Text("Worktree task queued", color = colors.accent)
+            IntelliJButton("Cancel task", { dispatch(ChatIntent.Stop) })
+        } else if (offline) {
             Column(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = space,
@@ -184,7 +188,7 @@ internal fun RemoteChatPanel(
                     IntelliJButton("Allow once", { dispatch(ChatIntent.Decide(approval, true)) })
                 }
             }
-        } else if (active) {
+        } else if (active && !queued) {
             IntelliJTextField(
                 state.draft,
                 { dispatch(ChatIntent.Draft(it)) },

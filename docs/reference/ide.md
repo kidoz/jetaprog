@@ -808,6 +808,23 @@ are willing to run.
   shows saved SSH folders, live SSH chat activity and the last file review.
   Use **File → Remote Dashboard…** to check connections, resume a chat or
   [recover pending work](../how-to/remote-workspaces.md#recover-pending-work).
+  [Worktree agents…](../how-to/remote-workspaces.md#coordinate-worktree-agents)
+  groups SSH chats and agent terminals by checkout, flags shared folders
+  and opens read-only Git diffs.
+  Use [Assign tasks…](../how-to/remote-workspaces.md#run-parallel-worktree-tasks)
+  to run separate SSH agent tasks in parallel and review results before merging.
+  [Task history](../how-to/remote-workspaces.md#manage-task-history-and-templates)
+  filters past runs by project, agent and status. Retry a failed task or reuse
+  an instruction from a saved template.
+  [Compare tasks…](../how-to/remote-workspaces.md#compare-task-results-and-plan-integration)
+  opens side-by-side results, flags overlapping paths and lets you plan the
+  integration order across linked worktrees.
+  [Plan merges…](../how-to/remote-workspaces.md#merge-task-branches-in-order)
+  previews that order against a target checkout, tracks progress and asks
+  for approval before each merge.
+  [Choose checks…](../how-to/remote-workspaces.md#verify-merges-on-the-target)
+  runs selected checks after each successful merge. A failed check pauses
+  the plan for review and retry. **Integration report** summarizes the results.
   For an open copy, choose [Environment…](../how-to/remote-workspaces.md#manage-a-remote-environment)
   to forward loopback ports, manage SSH terminals and monitor host resources.
 - [Jump to Workspace](../how-to/jump-to-workspace.md) remembers pinned destinations

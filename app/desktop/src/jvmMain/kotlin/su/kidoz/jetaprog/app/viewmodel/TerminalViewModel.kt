@@ -99,6 +99,8 @@ public data class TerminalTab(
     // Keep the header steady while a program moves the hidden cursor to repaint its output.
     internal val lastVisibleCursorRow: Int = cursorRow,
     internal val lastVisibleCursorColumn: Int = cursorColumn,
+    /** Agent chosen in Run over SSH. Never derive it from terminal output or titles. */
+    val sshAgent: String? = null,
 ) {
     internal val displayName: String
         get() {
@@ -214,6 +216,8 @@ public sealed interface TerminalIntent {
         val name: String = "Terminal",
         val workingDirectory: String? = null,
         val profile: TerminalProfile? = null,
+        /** Agent label for an explicit remote CLI launch. */
+        val sshAgent: String? = null,
     ) : TerminalIntent
 
     public data class CloseTerminal(
@@ -402,6 +406,7 @@ public class TerminalViewModel(
                         .randomUUID()
                         .toString(),
                 remote = profile.id == SSH_PROFILE,
+                sshAgent = intent.sshAgent.takeIf { profile.id == SSH_PROFILE },
                 customName = previous?.customName ?: "$name $id".takeIf { intent.name != "Terminal" },
                 workingDirectory = cwd,
                 options = preferences.options,

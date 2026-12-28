@@ -279,6 +279,12 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
         GallerySection("Workspace · SSH file review") { RemoteReviewSpecimen() }
         GallerySection("Workspace · Remote environment") { RemoteEnvironmentSpecimen() }
         GallerySection("Workspace · Remote dashboard") { RemoteDashboardSpecimen() }
+        GallerySection("Workspace · Worktree agents") { WorktreeAgentsSpecimen() }
+        GallerySection("Workspace · Parallel tasks") { ParallelTasksSpecimen() }
+        GallerySection("Workspace · Task history") { TaskHistorySpecimen() }
+        GallerySection("Workspace · Task comparison") { TaskComparisonSpecimen() }
+        GallerySection("Workspace · Guided merge") { GuidedMergeSpecimen() }
+        GallerySection("Workspace · Merge verification") { VerificationSpecimen() }
         GallerySection("Workspace · Remote workspaces") { RemoteWorkspaceSpecimen() }
         GallerySection("Workspace · Jump results") {
             WorkspaceResultsSpecimen()

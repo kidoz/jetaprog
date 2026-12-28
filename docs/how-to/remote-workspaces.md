@@ -609,14 +609,208 @@ to see its actions. **Open local copy** works offline.
 | What you see | How to use it |
 | --- | --- |
 | SSH | **Check SSH** verifies OpenSSH, Python and access to the saved folder without scanning project files. **Check all** checks up to three folders at a time. With a filter, **Check filtered** only contacts matching destinations. Correct the reported problem and choose **Retry SSH**. |
-| Agent | Open projects report live SSH chat activity across IDE windows. **View agent** or **Review request** takes you to the owning window. **Stop agent** cancels the turn. **Disconnect** ends the connection. **Resume agent** requests the same session when the loaded adapter can restore it. |
+| SSH chat | Open projects report live SSH chat activity across IDE windows. **View agent** or **Review request** takes you to the owning window. **Stop agent** cancels the turn. **Disconnect** ends the connection. **Resume agent** requests the same session when the loaded adapter can restore it. |
+| Worktree agents | [See which agents share a checkout](#coordinate-worktree-agents), open a chat or terminal and review changes on the host. |
 | Pending sync | Open the count to [resume a draft or verify a transfer](#recover-pending-work). You can inspect saved results and discard items offline. |
 | Last review | Counts reflect saved files at the displayed time. **Compare files** reads eligible text and opens the transfer review. Choose what to transfer there. |
 
 Opening the dashboard starts no SSH connections. Check times include connection
 setup and expire when you leave the dashboard. A successful check does not
-refresh file counts or connect an agent. The agent indicator covers the SSH
-chat in the Agent panel. Interactive CLI sessions stay in their terminal tabs.
+refresh file counts or connect an agent.
+
+## Coordinate worktree agents
+
+1. In **File → Remote Dashboard…**, select a saved SSH folder and choose
+   **Worktree agents…**. In a trusted Git repository, choose **Read worktrees**.
+   Git may run filters on the host. The list includes the main checkout and
+   [linked worktrees](#manage-remote-git-worktrees), even without a local copy.
+2. Check the branch, path and active agents before assigning another task.
+   **View agent**, **Review request** and **Terminal** focus the corresponding
+   session in its own project window. **Resume agent** reconnects an eligible
+   disconnected chat. For a closed project, **Open local copy** first.
+   For a new checkout, **Compare files** starts the usual download review.
+3. Select the change count to see staged files, working tree changes and
+   conflicts. Choose **Diff** for a read-only comparison. Return to the list
+   and choose **Refresh worktrees** after a commit or branch change.
+   Git may group untracked files by directory. File reviews exclude unsupported
+   paths and show up to 200 changed files.
+
+The dashboard counts live SSH chats and running **Run over SSH → AI agent**
+terminals in open projects. It warns when multiple sessions share the same
+SSH destination, port and resolved folder, even across saved folder aliases.
+Different SSH host aliases, manually launched processes and other IDE instances
+can escape detection. A running terminal indicates a live process, which may
+be waiting for input. Prompts, approval details and terminal output stay in
+their sessions. Agent status updates live. Git refreshes only on request.
+
+## Run parallel worktree tasks
+
+1. [Create separate checkouts](#manage-remote-git-worktrees) and open their
+   downloaded copies in separate project windows. Set up an
+   [SSH agent](#chat-with-an-agent-over-ssh) for each. Check the adapter
+   and account on the host. Agents can edit files, run commands and commit.
+2. Go to **File → Remote Dashboard… → Worktree agents… → Read worktrees**.
+   Choose **Assign tasks…**. Each eligible branch has a task field and
+   shows whether JetaProg will use the connected chat, resume a session
+   or start one. Finish any unsent chat draft before assigning a task.
+3. Enter a separate instruction for each checkout you want to use.
+   Leave the others blank. Review the paths and adapters, then choose
+   **Launch** with the displayed task count. Leaving the form before launch
+   discards these instructions.
+4. Up to three tasks per batch run at once. The rest stay **Queued**.
+   **Cancel task** removes a queued request. **Stop task** asks a running
+   agent to stop. Use **Review request** for tool permissions in the
+   owning project. Each chat retains its own trust and approval settings.
+5. **View agent** opens the conversation. **Completed** means the agent
+   ended its turn successfully. Check the result and run the project's
+   tests. For **Failed** or **Cancelled**, check for partial edits before
+   sending another task. An interrupted prompt is never replayed automatically.
+6. Choose **Review result** to compare the starting commit with the current
+   branch tip and inspect staged and working tree diffs separately.
+   Review includes changes by other processes since launch. If the branch
+   changed or history was rewritten, check Git history manually.
+   [Integrate the branch](#merge-and-rebase-remote-git-branches) separately.
+
+Tasks require an available, unlocked checkout on a committed branch with
+clean Git status and no pending transfers. Close duplicate copies and active
+agent terminals for that checkout. Refresh worktrees after changing branches.
+The dashboard checks again before sending each task. Closing the dashboard
+leaves submitted tasks running in their project windows. The dashboard shows
+the latest task for each open chat. JetaProg posts an IDE notification when
+a task completes, fails or is cancelled. Execution time excludes queue time.
+
+## Manage task history and templates
+
+Open **File → Remote Dashboard… → Task history**. Filter by SSH destination
+or folder, agent adapter and status. **Reset** clears all three filters.
+Browsing history uses local data. **Review result** and **Retry…** read
+Git data on the host, so use them only with trusted repositories.
+
+To retry a failed or cancelled task, open its original local copy and check
+the host for partial work. Return to **Task history** with an idle SSH chat
+and choose **Retry…**. JetaProg checks the original branch and opens an
+editable assignment. Review the current adapter, chat and instruction before
+choosing **Launch 1 task**. Each retry creates a new entry. After a restart,
+unfinished entries appear as interrupted failures. JetaProg never resends
+them automatically.
+
+Task history keeps active tasks and the 100 most recent finished entries
+across projects. It records the SSH destination, folder, branch, starting
+commit, adapter, timestamps and status. Choose **Remove… → Remove from
+history** to delete a finished entry. This leaves the chat and Git files
+intact.
+
+By default, failed and cancelled instructions are available for retry only
+in the current IDE session. Select **Save task text locally for retries after
+restart** before launch to include the batch's instructions in history.
+Otherwise, enter the instruction again after restarting.
+
+In an assignment, enter an instruction and choose **Templates…**. Give it
+a unique name and select **Save template**. In another assignment, use
+**Use template** for an empty field or **Append** to add it below existing
+text. **Delete… → Delete template** removes a saved template. Templates are
+shared across projects and saved independently of task history entries.
+
+JetaProg stores history and up to 32 templates in `ssh-tasks/history.json`
+beside the IDE settings file. Saved instructions and templates are limited
+to 16,384 characters each. The file is local and unencrypted. Keep secrets
+out of saved text.
+
+## Compare task results and plan integration
+
+1. In **File → Remote Dashboard… → Task history**, filter the list if needed
+   and choose **Compare tasks…**. Select two or three finished tasks with
+   saved workspaces. Use different linked worktrees of one trusted repository
+   on the same SSH destination and port. Selection order sets the initial
+   integration order.
+2. Choose **Read results** to run Git on the host. JetaProg checks the
+   worktrees and original branches. Each column covers the task's starting
+   commit through the current branch tip, plus staged and working tree
+   changes. This can include edits made by other people or later tasks.
+   Review any **Partial list** warning. Git can omit unsupported files
+   and each list is limited to 200 paths.
+3. Use **Overlaps only** to find shared paths and file versus directory
+   collisions. Choose a pair of numbered columns to compare the latest
+   file contents side by side. **View diff** on a unique path compares
+   the starting version with the result. File contents load on demand.
+   **Refresh results** after changes on the host.
+4. With matching starting versions, JetaProg checks for competing text
+   edits. Treat these warnings as estimates. Different starting versions,
+   renamed files, binary data and changes on the target branch can affect
+   the actual merge. Resolve existing Git conflicts separately.
+5. Use **Move earlier** to reorder the columns. **Copy order** copies the
+   numbered branches, tip commits, SSH locations and review warnings to
+   the clipboard. The order lasts for this review. Check uncommitted changes
+   and tests before [merging the task branches](#merge-task-branches-in-order).
+   Comparison and reordering leave branches, files and the Git index unchanged.
+
+## Merge task branches in order
+
+1. [Compare the tasks](#compare-task-results-and-plan-integration) and arrange
+   them with **Move earlier**. Commit or stash changes, resolve pending syncs
+   and stop agent work in the participating checkouts. Avoid other Git writes
+   during integration.
+2. Choose **Plan merges…** and select **Preview** beside a saved target
+   checkout. The target must be an unlocked branch in the same repository.
+   If you select one of the task branches as the target, only the other
+   branches are merged into it.
+3. Check the target folder, branch, tip and order. The preview uses Git on
+   the host to simulate successive merges in temporary storage. It skips
+   commits already in the target. For a predicted conflict, it shows the
+   count and supported paths from the first 20. Later steps wait if a merge
+   conflicts or prediction is unavailable. Actual results can differ.
+4. Optionally [choose verification checks](#verify-merges-on-the-target).
+   Choose **Review merge…** for the next branch. Check the incoming commits
+   and direction, then choose **Merge on host** to approve that one merge.
+   **Back to preview** cancels review. Host hooks and signing rules apply.
+   JetaProg checks the tips again, updates progress and previews the remaining
+   steps against the new target. Each write needs a fresh review.
+5. After completion, verify the target and run tests. Compare files before
+   updating your local copy. Publishing requires a separate push.
+
+If Git pauses, choose **Browse target… → Git…** to
+[resolve and stage conflicts](#resolve-remote-git-conflicts), or work directly
+on the host. Return to the same tasks, order and target to recover progress
+from Git. **Check host** refreshes the current operation. Review all staged
+changes before **Continue… → Continue on host**. **Abort… → Abort on host**
+can discard work on the current conflict. Earlier merges stay in the target.
+
+If the connection drops, check the target's Git status and history before
+retrying. A merge can finish without a reply. JetaProg never resends it
+automatically. Use [Merge / rebase…](#merge-and-rebase-remote-git-branches)
+in the target checkout if the original task order is unavailable or another
+operation is in progress.
+
+## Verify merges on the target
+
+Open the target’s local copy in a JetaProg window. In the merge preview,
+choose **Choose checks…**. Filter by name and select build or test presets
+or saved configurations compatible with **Run over SSH**. The numbers show
+the run order. Clear and reselect a check to move it to the end. Choose
+**Done**. Leaving the selection empty skips verification.
+
+Review the command lines and working directories before **Merge on host**
+or **Continue on host**. Only run code you trust, including changes from
+incoming branches. JetaProg requests project trust and runs each command
+in the target checkout over SSH without an interactive terminal. The
+host needs the selected tools. Checks can change files and run project
+scripts. They start only after a confirmed successful merge or continue.
+Conflicts, aborts and already included branches do not trigger checks.
+
+A failure pauses the plan and leaves the merge in Git. Inspect the output,
+Git status and target commit. After fixing the cause, choose **Retry failed
+check** to run that check and the remaining checks on the same clean tip.
+Each check has a ten-minute time limit. After **Stop waiting** or a lost
+connection, check for a command still running on the host before retrying.
+If the branch, tip or selected configuration changed, compare tasks again
+and verify the existing merge separately. Reopening a plan does not
+replay checks.
+
+**Integration report** lists branch and commit IDs, results and attempts.
+**Show output** reveals up to the last 16 KiB of combined output per
+attempt. **Copy report** omits command lines and output. Review host paths,
+branch names and check names before sharing. Closing the plan discards
+its selections, report and output. Check results do not sync or push files.
 
 ## Manage a remote environment
 

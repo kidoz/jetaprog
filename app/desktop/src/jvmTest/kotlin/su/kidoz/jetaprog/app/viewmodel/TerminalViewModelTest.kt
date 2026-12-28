@@ -19,6 +19,10 @@ import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.TerminalLocation
 import su.kidoz.jetaprog.app.TerminalLocations
 import su.kidoz.jetaprog.app.locations
+import su.kidoz.jetaprog.app.remote.RemoteAgent
+import su.kidoz.jetaprog.app.remote.SshEndpoint
+import su.kidoz.jetaprog.app.remote.agentTerminals
+import su.kidoz.jetaprog.app.remote.command
 import su.kidoz.jetaprog.app.terminal.TerminalBackend
 import su.kidoz.jetaprog.app.terminal.TerminalBackendOutput
 import su.kidoz.jetaprog.app.terminal.codexUpload
@@ -446,6 +450,39 @@ class TerminalViewModelTest {
                     ?.displayName,
             )
             model.dispose()
+        }
+
+    @Test
+    fun sshAgentIdentitySurvivesRenamingAndExpiresOnExit() =
+        runTest {
+            val backend = FakeTerminalBackend()
+            val model = viewModelWith(backend)
+            val target = SshEndpoint("studio", "/srv/cart")
+            val command = RemoteAgent.CODEX.command(target, "codex")
+            val profile = target.terminal(command)
+            try {
+                model.dispatch(TerminalIntent.CreateTerminal(profile = profile, sshAgent = command.agent?.label))
+                val agent =
+                    model.state.value
+                        .agentTerminals()
+                        .single()
+                assertEquals("Codex", agent.agent)
+                model.dispatch(TerminalIntent.RenameTerminal(agent.tab, "Build"))
+                assertEquals(
+                    agent,
+                    model.state.value
+                        .agentTerminals()
+                        .single(),
+                )
+                backend.emit(TerminalBackendOutput.Exited(0))
+                assertTrue(
+                    model.state.value
+                        .agentTerminals()
+                        .isEmpty(),
+                )
+            } finally {
+                model.dispose()
+            }
         }
 
     @Test

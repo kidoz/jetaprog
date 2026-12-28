@@ -291,6 +291,7 @@ internal class RemoteCopies(
                             directory.isDirectory,
                             record.summary,
                             PendingStore(folder).count(),
+                            record.resolved,
                         )
                     }.getOrNull()
                 }.sortedBy { it.target.label }

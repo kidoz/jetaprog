@@ -114,11 +114,15 @@ private fun edits(
 internal fun mergePlan(
     review: FileReview,
     checkActive: () -> Unit = {},
-): MergePlan {
-    val local = requireNotNull(review.localText)
-    val remote = requireNotNull(review.remoteText)
-    val base = review.baseText
+): MergePlan =
+    mergePlan(requireNotNull(review.localText), requireNotNull(review.remoteText), review.baseText, checkActive)
 
+internal fun mergePlan(
+    local: String,
+    remote: String,
+    base: String?,
+    checkActive: () -> Unit,
+): MergePlan {
     fun wholeFile() =
         MergePlan(
             base.orEmpty(),

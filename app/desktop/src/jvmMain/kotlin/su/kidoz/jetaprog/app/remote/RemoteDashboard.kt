@@ -39,6 +39,7 @@ internal data class SavedWorkspace(
     val available: Boolean,
     val summary: SyncSummary? = null,
     val pending: Int = 0,
+    val resolved: String = target.folder,
 )
 
 internal data class ConnectionCheck(
@@ -55,6 +56,11 @@ internal data class DashboardState(
     val query: String = "",
     val checks: Map<SshEndpoint, ConnectionCheck> = emptyMap(),
     val error: String? = null,
+    val coordination: CoordinationState? = null,
+    val history: TaskFilters? = null,
+    val archive: TaskArchive = TaskArchive(),
+    val comparison: TaskComparison? = null,
+    val guide: GuidedMerge? = null,
 ) {
     val visible get() = workspaces.filter { it.target.label.contains(query.trim(), ignoreCase = true) }
     val checking get() = checks.values.any { it.finished == null }
@@ -84,19 +90,70 @@ internal sealed interface DashboardIntent {
 internal class DashboardModel(
     private val copies: RemoteCopies,
     private val scope: CoroutineScope,
+    launchTasks: (
+        SavedWorkspace,
+        List<SavedWorkspace>,
+        List<TaskAssignment>,
+    ) -> String? = { _, _, _ -> "No agent host." },
+    private val journal: TaskJournal? = null,
+    agentBusy: (Set<String>) -> Boolean = { false },
+    verifier: MergeVerifier? = null,
     private val onOpen: (String) -> Unit,
 ) {
     private val mutable = MutableStateFlow(DashboardState())
     val state = mutable.asStateFlow()
     private val permits = Semaphore(3)
+    private val guidedMerge = GuidedMergeModel(copies, scope, mutable, agentBusy, verifier)
+    private val comparison = TaskComparisonModel(copies, scope, mutable)
+    private val coordination = WorktreeCoordination(copies, scope, mutable, launchTasks)
 
     suspend fun load(current: String?) {
+        journal?.load()
         val saved = copies.overview().sortedByDescending { it.path == current }
         mutable.update { it.copy(workspaces = saved, loading = false, selected = saved.firstOrNull()?.target) }
     }
 
     fun dispatch(intent: DashboardIntent) {
+        if (state.value.guide != null && intent !is GuideIntent) return
         when (intent) {
+            is GuideIntent -> {
+                guidedMerge.dispatch(intent)
+            }
+
+            is ComparisonIntent -> {
+                comparison.dispatch(intent, journal?.state?.value ?: return)
+            }
+
+            is JournalIntent -> {
+                when (intent) {
+                    is JournalIntent.History -> {
+                        mutable.update { it.copy(history = intent.filters, error = null) }
+                    }
+
+                    is JournalIntent.Remove -> {
+                        journal?.remove(scope, intent.id)
+                    }
+
+                    is JournalIntent.Template -> {
+                        journal?.template(scope, intent.name, intent.text)
+                    }
+
+                    is JournalIntent.Restore -> {
+                        val record =
+                            journal
+                                ?.state
+                                ?.value
+                                ?.records
+                                ?.singleOrNull { it.task.id == intent.id } ?: return
+                        coordination.restore(record, intent.retryWith)
+                    }
+                }
+            }
+
+            is CoordinationIntent -> {
+                coordination.dispatch(intent)
+            }
+
             is DashboardIntent.Search -> {
                 mutable.update { it.copy(query = intent.query) }
             }

@@ -3527,13 +3527,15 @@ private fun MainScreenContent(
                     .find { it.name == template.layout }
             if (layout != null) restoreLayout(layout) else onSelectedActivityItemChange(ActivityBarItem.AGENT)
         }
-        val launchSsh: (TerminalProfile) -> Unit = { profile ->
+        val launchSsh: (TerminalProfile, String?) -> Unit = { profile, agent ->
             remoteDialog = null
             runRemote = false
             coroutineScope.launch {
                 if (session.workspaceTrust.allow(reconsider = true) && app.session.value === session) {
                     session.terminalViewModel
-                        .dispatch(TerminalIntent.CreateTerminal(name = profile.name, profile = profile))
+                        .dispatch(
+                            TerminalIntent.CreateTerminal(name = profile.name, profile = profile, sshAgent = agent),
+                        )
                     openTerminalTab()
                 }
             }
@@ -3547,7 +3549,7 @@ private fun MainScreenContent(
                 },
                 onDismiss = { remoteDialog = null },
                 startDashboard = remoteDialog == FileActions.REMOTE_DASHBOARD,
-                onTerminal = { target -> launchSsh(target.terminal()) },
+                onTerminal = { target -> launchSsh(target.terminal(), null) },
                 onRunRemote =
                     remoteProject?.let {
                         {
@@ -3563,7 +3565,7 @@ private fun MainScreenContent(
                     target,
                     configurationState,
                     prepare = { session.executionOrchestrator.remoteCommand(it, session.projectPath, target) },
-                    onRun = { launchSsh(target.terminal(it)) },
+                    onRun = { launchSsh(target.terminal(it), it.agent?.label) },
                     onCompare = {
                         runRemote = false
                         remoteDialog = FileActions.REMOTE

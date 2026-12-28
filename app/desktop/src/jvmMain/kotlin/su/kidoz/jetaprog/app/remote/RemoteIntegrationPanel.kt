@@ -63,7 +63,7 @@ internal fun ColumnScope.RemoteIntegrationPanel(
     }
 }
 
-private fun LazyListScope.commitGroup(
+internal fun LazyListScope.commitGroup(
     label: String,
     count: Int,
     commits: List<HistoryCommit>,
@@ -109,6 +109,15 @@ private fun ComparisonSummary(
         Text("Git can stop at each commit and skip changes already applied.", color = colors.textSecondary)
         return
     }
+    MergePrediction(comparison)
+    if (comparison.merges && comparison.behind > 0) {
+        Text("The current branch contains merge commits. Rebase it manually on the host.", color = colors.warning)
+    }
+}
+
+@Composable
+internal fun MergePrediction(comparison: BranchComparison) {
+    val colors = LocalIntelliJColors.current
     val outcome =
         when {
             comparison.behind == 0 -> "Already up to date."
@@ -118,13 +127,13 @@ private fun ComparisonSummary(
             else -> "Merge commit needed. Predicted conflicts · ${comparison.predictedConflicts}"
         }
     Text(outcome, color = if ((comparison.predictedConflicts ?: 0) > 0) colors.warning else colors.textPrimary)
-    if (comparison.merges && comparison.behind > 0) {
-        Text("The current branch contains merge commits. Rebase it manually on the host.", color = colors.warning)
-    }
 }
 
 @Composable
-private fun PausedSummary(paused: PausedIntegration) {
+internal fun PausedSummary(
+    paused: PausedIntegration,
+    conflictHint: String = "Open Review changes to resolve conflicts. Handle unsupported files on the host.",
+) {
     val colors = LocalIntelliJColors.current
     val direction =
         when (paused.operation) {
@@ -142,7 +151,7 @@ private fun PausedSummary(paused: PausedIntegration) {
     val hint =
         when {
             paused.blocked -> "Check unstaged or untracked changes on the host before continuing or aborting."
-            paused.conflicts > 0 -> "Open Review changes to resolve conflicts. Handle unsupported files on the host."
+            paused.conflicts > 0 -> conflictHint
             paused.operation.isReplay && paused.staged == 0 -> "No changes to commit. Abort or finish on the host."
             else -> "Check all staged changes before continuing."
         }
@@ -160,9 +169,10 @@ private fun ReviewButton(
 }
 
 @Composable
-private fun ConfirmIntegration(
+internal fun ConfirmIntegration(
     state: IntegrationState,
     dispatch: (ExplorerIntent) -> Unit,
+    notice: String = "Updates host files and clears download selections. Host Git hooks may run. No push.",
 ) {
     val colors = LocalIntelliJColors.current
     val comparison = state.snapshot.comparison
@@ -191,10 +201,7 @@ private fun ConfirmIntegration(
             }
         }
     Text(warning, color = if (action == GitAction.MERGE) colors.textPrimary else colors.warning)
-    Text(
-        "Updates host files and clears download selections. Host Git hooks may run. No push.",
-        color = colors.textSecondary,
-    )
+    Text(notice, color = colors.textSecondary)
     IntelliJButton(
         label,
         { dispatch(IntegrationIntent.Confirm) },

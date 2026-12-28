@@ -27,6 +27,36 @@ internal data class IntegrationTarget(
             gitObject.matches(head) && gitObject.matches(oid) && head.length == oid.length
 }
 
+internal fun GitRequest.validOrder(): Boolean {
+    val first = target ?: return false
+    return order.size in 1..MAX_COMPARE_TASKS && order.first() == first &&
+        order.distinctBy { it.ref }.size == order.size &&
+        order.all { it.valid() && it.ref.localRef() && it.current == first.current && it.head == first.head }
+}
+
+@Serializable
+internal enum class MergeKind {
+    INCLUDED,
+    FAST_FORWARD,
+    MERGE,
+    CONFLICT,
+    UNAVAILABLE,
+    WAITING,
+}
+
+@Serializable
+internal data class MergeForecast(
+    val kind: MergeKind,
+    val conflicts: Int = 0,
+    val paths: List<String> = emptyList(),
+) {
+    fun validate() {
+        check(if (kind == MergeKind.CONFLICT) conflicts > 0 else conflicts == 0)
+        check(paths.size <= minOf(HISTORY_PAGE_SIZE, conflicts))
+        check(paths.all { path -> path.split('/').all(::allowedSegment) })
+    }
+}
+
 internal fun GitRequest.validIntegration(): Boolean {
     if (action.isReplay) {
         return target == null && token.isEmpty() && replay != null && replay.valid() && replay.action == action
@@ -101,6 +131,7 @@ internal data class IntegrationSnapshot(
     val token: String = "",
     val comparison: BranchComparison? = null,
     val paused: PausedIntegration? = null,
+    val forecast: List<MergeForecast> = emptyList(),
 ) {
     fun validate(
         request: GitRequest,
@@ -108,10 +139,28 @@ internal data class IntegrationSnapshot(
         head: String,
     ) {
         check(action == request.action && gitObject.matches(head))
+        check(forecast.size == request.order.size)
+        var waiting = false
+        for (step in forecast) {
+            step.validate()
+            check(waiting == (step.kind == MergeKind.WAITING))
+            waiting = waiting || step.kind == MergeKind.CONFLICT || step.kind == MergeKind.UNAVAILABLE
+        }
         if (comparison != null) {
             check(action == GitAction.INTEGRATION && paused == null && comparison.target == request.target)
             check(comparison.target.head == head && comparison.target.branch == branch)
             comparison.validate(head)
+            forecast.firstOrNull()?.let { step ->
+                val expected =
+                    when {
+                        comparison.behind == 0 -> MergeKind.INCLUDED
+                        comparison.ahead == 0 -> MergeKind.FAST_FORWARD
+                        comparison.predictedConflicts == null -> MergeKind.UNAVAILABLE
+                        comparison.predictedConflicts > 0 -> MergeKind.CONFLICT
+                        else -> MergeKind.MERGE
+                    }
+                check(step.kind == expected && step.conflicts == (comparison.predictedConflicts ?: 0))
+            }
         } else if (action == GitAction.INTEGRATION) {
             check(request.target == null)
         }

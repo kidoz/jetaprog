@@ -2,24 +2,93 @@
 git_env.update(GIT_EDITOR="true", GIT_SEQUENCE_EDITOR="true", GIT_MERGE_AUTOEDIT="no")
 
 
-def predict_merge(head, oid):
-    # Keep temporary merge objects out of the host's object store.
+def preview_env(scratch):
     objects = os.fsdecode(git("rev-parse", "--git-path", "objects").rstrip(b"\n"))
+    return dict(git_env, GIT_OBJECT_DIRECTORY=scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES=os.path.abspath(objects),
+                GIT_AUTHOR_NAME="Preview", GIT_COMMITTER_NAME="Preview",
+                GIT_AUTHOR_EMAIL="preview@example.invalid", GIT_COMMITTER_EMAIL="preview@example.invalid")
+
+
+def trial_tree(env, head, oid):
+    with subprocess.Popen(command + ["merge-tree", "--write-tree", "--name-only", "-z", head, oid],
+                          env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as process:
+        raw = process.stdout.read(limit + 1)
+        if len(raw) > limit:
+            process.kill()
+            return None, None
+        code = process.wait(timeout=15)
+    tree = raw.partition(b"\0")[0].decode("ascii", "replace")
+    if not valid_id(tree):
+        return None, None
+    if code == 0:
+        return tree, []
+    if code == 1 and b"\0\0" in raw:
+        paths = raw.split(b"\0\0", 1)[0].split(b"\0")[1:]
+        if paths:
+            return None, paths
+    return None, None
+
+
+def predict_merge(head, oid):
     with tempfile.TemporaryDirectory() as scratch:
-        env = dict(git_env, GIT_OBJECT_DIRECTORY=scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES=os.path.abspath(objects))
-        with subprocess.Popen(command + ["merge-tree", "--write-tree", "--name-only", "-z", head, oid],
-                              env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL) as process:
-            raw = process.stdout.read(limit + 1)
-            if len(raw) > limit:
-                process.kill()
-                return None
-            code = process.wait(timeout=15)
-            if code == 0:
-                return 0
-            if code == 1 and b"\0\0" in raw:
-                return raw.split(b"\0\0", 1)[0].count(b"\0")
-    return None
+        _, paths = trial_tree(preview_env(scratch), head, oid)
+        return None if paths is None else len(paths)
+
+
+def trial_step(env, head, oid, last):
+    def ancestor(left, right):
+        result = subprocess.run(command + ["merge-base", "--is-ancestor", left, right], env=env,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=15)
+        if result.returncode not in (0, 1):
+            fail(stale)
+        return result.returncode == 0
+
+    if ancestor(oid, head):
+        return head, dict(kind="INCLUDED")
+    if ancestor(head, oid):
+        return oid, dict(kind="FAST_FORWARD")
+    tree, conflicts = trial_tree(env, head, oid)
+    if conflicts is None:
+        return None, dict(kind="UNAVAILABLE")
+    if conflicts:
+        paths = [path.decode("utf-8", "surrogateescape") for path in conflicts[:20]]
+        visible = [path for path in paths if all(portable(part) for part in path.split("/"))]
+        return None, dict(kind="CONFLICT", conflicts=len(conflicts), paths=visible)
+    if last:
+        return None, dict(kind="MERGE")
+    # Give the next merge both parents without touching a ref, the index or the repository's objects.
+    result = subprocess.run(command + ["commit-tree", tree, "-p", head, "-p", oid, "-m", "Preview"],
+                            env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=15)
+    tip = result.stdout.decode("ascii").strip()
+    if result.returncode or not valid_id(tip):
+        return None, dict(kind="UNAVAILABLE")
+    return tip, dict(kind="MERGE")
+
+
+def forecast(order, point):
+    if not 1 <= len(order) <= 3 or order[0] != point or len({p["ref"] for p in order}) != len(order):
+        fail(stale)
+    for source in order:
+        if not source["ref"].startswith("refs/heads/"):
+            fail(stale)
+        verify_point(source)
+    check_clean(point["current"], point["head"], "planning merges")
+    head = point["head"]
+    steps = []
+    with tempfile.TemporaryDirectory() as scratch:
+        env = preview_env(scratch)
+        for index, source in enumerate(order):
+            if head is None:
+                steps.append(dict(kind="WAITING"))
+                continue
+            head, step = trial_step(env, head, source["oid"], index == len(order) - 1)
+            steps.append(step)
+    for source in order:
+        verify_point(source)
+    return steps
 
 
 def compare(point):
@@ -246,6 +315,10 @@ def remote_integration():
     folder = os.fsdecode(git("rev-parse", "--absolute-git-dir").rstrip(b"\n"))
     paused, token = active_operation(folder, current, head)
     comparison = None
+    steps = []
+    order = query.get("order", [])
+    if order and (query["action"] != "INTEGRATION" or not query.get("target")):
+        fail(stale)
     if query["action"] != "INTEGRATION":
         current, head, paused, token = integrate(query, folder, current, head, paused, token)
     elif query.get("target"):
@@ -253,7 +326,9 @@ def remote_integration():
             fail("Open Merge / rebase to finish the operation in progress.")
         comparison = compare(query["target"])
         token = digest(comparison)
-    snapshot = dict(action=query["action"], token=token, comparison=comparison, paused=paused)
+        if order:
+            steps = forecast(order, query["target"])
+    snapshot = dict(action=query["action"], token=token, comparison=comparison, paused=paused, forecast=steps)
     return dict(branch=current[11:] if current else "(detached)", head=head, entries=[], integration=snapshot)
 
 

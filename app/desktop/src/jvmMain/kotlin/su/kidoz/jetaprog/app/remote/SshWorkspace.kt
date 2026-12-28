@@ -37,6 +37,7 @@ private val gitCommon by lazy {
 private fun gitResource(name: String): String =
     checkNotNull(SshEndpoint::class.java.getResource("/ssh/$name")).readText()
 
+private val verificationHelper by lazy { gitCommon + gitResource("workspace_verify.py") }
 private val worktreeHelper by lazy { gitCommon + gitResource("workspace_worktrees.py") }
 private val revisionHelper by lazy { gitCommon + gitResource("workspace_revision.py") }
 private val gitHelper by lazy { revisionHelper + gitResource("workspace_git.py") }
@@ -107,6 +108,10 @@ internal data class SshEndpoint(
         return listOf("ssh", "-W", "127.0.0.1:$port", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2") +
             arguments(false)
     }
+
+    fun verificationCommand(): List<String> =
+        listOf("ssh", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2") +
+            arguments(false) + "python3 -c ${verificationHelper.quoted()}"
 
     fun transferCommand(git: GitRequest? = null): List<String> {
         val script =

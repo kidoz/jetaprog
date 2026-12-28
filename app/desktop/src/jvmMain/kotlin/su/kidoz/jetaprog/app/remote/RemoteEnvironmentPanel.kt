@@ -75,7 +75,13 @@ internal fun RemoteEnvironment(
                     if (session.workspaceTrust.allow(reconsider = true) && owner.app.session.value === session) {
                         val profile = target.terminal(command)
                         session.terminalViewModel
-                            .dispatch(TerminalIntent.CreateTerminal(name = profile.name, profile = profile))
+                            .dispatch(
+                                TerminalIntent.CreateTerminal(
+                                    name = profile.name,
+                                    profile = profile,
+                                    sshAgent = command.agent?.label,
+                                ),
+                            )
                     }
                 }
             },
