@@ -875,11 +875,33 @@ The SSH host needs one matching GitHub.com fetch and push URL for
    the results describe the new commit. **Open on GitHub** opens the PR.
 
 The local history entry keeps the repository and PR number so you can
-return through **GitHub PR #…**. Review decisions and CI results are read
-on demand. Removing the plan leaves the published branch and PR on GitHub.
-If a request fails or the reply is lost, the branch or draft may already
-exist. Check GitHub and refresh before retrying. Nothing is retried
-automatically. This workflow supports same-repository GitHub.com PRs.
+return through **GitHub PR #…**. Removing the plan leaves the published
+branch and PR on GitHub. If a publication request fails or the reply is
+lost, the branch or draft may already exist. Check GitHub and refresh
+before retrying. JetaProg never retries publication automatically. This
+workflow supports same-repository GitHub.com PRs.
+
+### Watch a pull request
+
+Open **GitHub PR #…** for a saved integration with an open PR at the
+verified commit. Choose **Watch PR** to check it every minute while the
+trusted target project stays open. Watching is off by default. You can
+close the dashboard and continue working. The local GitHub CLI reads
+only the linked PR. It does not use SSH, publish changes or rerun CI.
+
+- Check the workspace row or **Integration history** for CI and review
+  status. Select the watch badge to open the PR details. Choose
+  **Refresh** to check now.
+- The target project's notification center reports new CI failures,
+  review approvals, requests for changes, and PR closure or merge.
+  The initial status produces no alert.
+- **Head changed** means the reviews and checks belong to a different
+  commit. **Status unavailable** means the last read failed. JetaProg
+  retries the read in a minute without repeating the same warning.
+
+Choose **Stop watching** in the PR view to end checks. Removing the saved
+plan, closing the target project, losing trust, or merging or closing the
+PR also stops checks. Reopening the project does not restart them.
 
 ## Manage a remote environment
 

@@ -147,6 +147,7 @@ import su.kidoz.jetaprog.app.refactoring.prepareCSharpRename
 import su.kidoz.jetaprog.app.remote.PortForwards
 import su.kidoz.jetaprog.app.remote.RemoteChat
 import su.kidoz.jetaprog.app.remote.SshEndpoint
+import su.kidoz.jetaprog.app.remote.WatchProject
 import su.kidoz.jetaprog.app.tooling.NativeBuildDiagnosticsPublisher
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.app.ui.agent.isCheckInput
@@ -1439,6 +1440,10 @@ public class ProjectSession(
      * Set while [agentSessionHost] is being created so `/worktree` can attach the second session.
      */
     private var agentHostSlot: AgentSessionHost? = null
+
+    internal val watchProject by lazy {
+        WatchProject(sessionScope, workspaceTrust.state, notificationCenter, GitHubPulls(processExecutor)::tracked)
+    }
 
     internal val github =
         GitHubWorkspace(

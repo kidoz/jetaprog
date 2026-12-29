@@ -56,6 +56,7 @@ import su.kidoz.jetaprog.app.remote.HistoryFile
 import su.kidoz.jetaprog.app.remote.HistoryQuery
 import su.kidoz.jetaprog.app.remote.HistoryState
 import su.kidoz.jetaprog.app.remote.HostResources
+import su.kidoz.jetaprog.app.remote.IntegrationLink
 import su.kidoz.jetaprog.app.remote.IntegrationPull
 import su.kidoz.jetaprog.app.remote.IntegrationSnapshot
 import su.kidoz.jetaprog.app.remote.IntegrationState
@@ -71,6 +72,7 @@ import su.kidoz.jetaprog.app.remote.MonitorState
 import su.kidoz.jetaprog.app.remote.PendingSync
 import su.kidoz.jetaprog.app.remote.PendingSyncPanel
 import su.kidoz.jetaprog.app.remote.PortForward
+import su.kidoz.jetaprog.app.remote.PullWatch
 import su.kidoz.jetaprog.app.remote.QueueEntry
 import su.kidoz.jetaprog.app.remote.QueuePhase
 import su.kidoz.jetaprog.app.remote.QueueState
@@ -948,7 +950,7 @@ private fun IntegrationHistoryPreview() {
 }
 
 @Composable
-internal fun IntegrationPullSpecimen() {
+internal fun IntegrationPullSpecimen(watching: Boolean = false) {
     val sample = sampleVerification()
     val target = checkNotNull(sample.target)
     val passed = CheckAttempt("Gradle wrapper · test", CheckResult(0), 620)
@@ -975,8 +977,11 @@ internal fun IntegrationPullSpecimen() {
                     PullCheck("Desktop tests", status = "IN_PROGRESS"),
                 ),
         )
-    val view = IntegrationPull(plan, PullReport(checkout, "main", pull), published = true)
-    val state = DashboardState(loading = false, integrations = true, pull = view)
+    val report = PullReport(checkout, "main", pull)
+    val linked = plan.copy(pull = IntegrationLink(checkout.repository, pull.number))
+    val view = IntegrationPull(linked, report, published = true)
+    val watches = if (watching) mapOf(plan.id to PullWatch(report)) else emptyMap()
+    val state = DashboardState(loading = false, integrations = true, pull = view, watches = watches)
     val actions = DashboardActions({}, {}, {}) { _, _ -> }
     RemoteDashboardPanel(state, null, emptyMap(), actions)
 }
@@ -986,4 +991,11 @@ internal fun IntegrationPullSpecimen() {
 @Composable
 private fun IntegrationPullPreview() {
     JetaProgTheme { IntegrationPullSpecimen() }
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
+private fun IntegrationMonitorPreview() {
+    JetaProgTheme { IntegrationPullSpecimen(watching = true) }
 }

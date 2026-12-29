@@ -57,6 +57,10 @@ internal sealed interface IntegrationPullIntent : DashboardIntent {
 
     data object Refresh : IntegrationPullIntent
 
+    data class Watch(
+        val enabled: Boolean,
+    ) : IntegrationPullIntent
+
     data class Edit(
         val draft: PullAction.Create,
     ) : IntegrationPullIntent
@@ -173,13 +177,35 @@ internal class IntegrationPullModel(
     private val verifier: MergeVerifier?,
     private val client: IntegrationPulls?,
     private val agentBusy: (Set<String>) -> Boolean,
+    private val monitor: IntegrationMonitor?,
 ) {
     private var reading: Job? = null
+
+    init {
+        if (monitor != null) {
+            scope.launch {
+                monitor.state.collect { watches ->
+                    dashboard.update { state ->
+                        val view = state.pull
+                        val watch = watches[view?.plan?.id]
+                        val updated =
+                            if (view != null && watch != null && !view.busy) {
+                                view.copy(report = watch.report, error = null)
+                            } else if (view != null && !view.busy && state.watches[view.plan.id]?.unavailable == true) {
+                                view.copy(report = null, error = "Status unavailable. Refresh to check GitHub.")
+                            } else {
+                                view
+                            }
+                        state.copy(watches = watches, pull = updated)
+                    }
+                }
+            }
+        }
+    }
 
     fun dispatch(intent: IntegrationPullIntent) {
         val state = dashboard.value
         if (state.summary != null || journal == null) return
-        if (!state.integrations && state.guide == null) return
         val view = state.pull
         if (view == null) {
             if (intent is IntegrationPullIntent.Open) {
@@ -187,7 +213,13 @@ internal class IntegrationPullModel(
                     journal.state.value.integrations
                         .singleOrNull { it.id == intent.id && it.verified } ?: return
                 if (state.guide != null && (state.guide.busy || state.guide.saved?.id != plan.id)) return
-                request(IntegrationPull(plan))
+                val watch = monitor?.state?.value?.get(plan.id)
+                if (watch?.active == true) {
+                    publish(IntegrationPull(plan, watch.report, published = true))
+                } else if (state.integrations || state.guide != null) {
+                    if (watch != null) monitor.stop(plan.id)
+                    request(IntegrationPull(plan))
+                }
             }
             return
         }
@@ -214,7 +246,18 @@ internal class IntegrationPullModel(
             }
 
             IntegrationPullIntent.Refresh -> {
-                if (!view.reviewing) request(view)
+                if (!view.reviewing && monitor?.refresh(view.plan.id) != true) {
+                    monitor?.stop(view.plan.id)
+                    request(view)
+                }
+            }
+
+            is IntegrationPullIntent.Watch -> {
+                if (!intent.enabled) {
+                    monitor?.stop(view.plan.id)
+                } else if (monitor?.start(view) != true) {
+                    publish(view.copy(error = "Open and trust the saved target project, then refresh."))
+                }
             }
 
             else -> {
@@ -282,7 +325,10 @@ internal class IntegrationPullModel(
                             (failure as? IllegalStateException)?.message ?: "Unable to read GitHub. Check SSH and gh."
                         view.copy(report = null, reviewing = false, error = reason)
                     }
-                if (dashboard.value.pull === pending) publish(result)
+                if (dashboard.value.pull === pending) {
+                    val watch = monitor?.state?.value?.get(plan.id)
+                    publish(if (watch == null) result else result.copy(report = watch.report, error = null))
+                }
             }
     }
 }

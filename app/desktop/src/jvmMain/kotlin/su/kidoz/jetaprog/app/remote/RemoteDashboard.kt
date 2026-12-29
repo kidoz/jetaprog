@@ -64,6 +64,7 @@ internal data class DashboardState(
     val integrations: Boolean = false,
     val summary: IntegrationPlan? = null,
     val pull: IntegrationPull? = null,
+    val watches: Map<String, PullWatch> = emptyMap(),
 ) {
     val visible get() = workspaces.filter { it.target.label.contains(query.trim(), ignoreCase = true) }
     val checking get() = checks.values.any { it.finished == null }
@@ -89,7 +90,7 @@ internal sealed interface DashboardIntent {
     ) : DashboardIntent
 }
 
-/** One dialog scope owns the checks, including queued jobs. No periodic network access. */
+/** The dialog owns the SSH checks. Explicit PR watches belong to the target project. */
 internal class DashboardModel(
     private val copies: RemoteCopies,
     private val scope: CoroutineScope,
@@ -102,13 +103,14 @@ internal class DashboardModel(
     agentBusy: (Set<String>) -> Boolean = { false },
     verifier: MergeVerifier? = null,
     pulls: IntegrationPulls? = null,
+    monitor: IntegrationMonitor? = null,
     private val onOpen: (String) -> Unit,
 ) {
     private val mutable = MutableStateFlow(DashboardState())
     val state = mutable.asStateFlow()
     private val permits = Semaphore(3)
     private val guidedMerge = GuidedMergeModel(copies, scope, mutable, agentBusy, verifier, journal)
-    private val publication = IntegrationPullModel(copies, scope, mutable, journal, verifier, pulls, agentBusy)
+    private val publication = IntegrationPullModel(copies, scope, mutable, journal, verifier, pulls, agentBusy, monitor)
     private val comparison = TaskComparisonModel(copies, scope, mutable)
     private val coordination = WorktreeCoordination(copies, scope, mutable, launchTasks)
 

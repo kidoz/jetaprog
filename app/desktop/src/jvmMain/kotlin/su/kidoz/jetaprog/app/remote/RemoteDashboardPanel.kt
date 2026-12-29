@@ -87,7 +87,7 @@ internal fun RemoteDashboard(
                                 ?.isNotEmpty() == true
                     )
                 }
-            }, window.mergeVerifier(), IntegrationPulls(window.app.processExecutor), onOpen)
+            }, window.mergeVerifier(), IntegrationPulls(window.app.processExecutor), window.integrationMonitor, onOpen)
         }
     val current =
         window.app.session.value
@@ -227,7 +227,7 @@ internal fun RemoteDashboardPanel(
         ) {
             state.archive.error?.let { Text(it, color = colors.warning) }
             if (state.pull != null) {
-                IntegrationPullPanel(state.pull, actions, state.guide != null)
+                IntegrationPullPanel(state, actions)
                 return@DialogContainer
             }
             if (state.guide != null) {
@@ -310,6 +310,7 @@ internal fun RemoteDashboardPanel(
                                 actions,
                                 counts.getValue(item.checkout()),
                                 terminals[item.path].orEmpty().size,
+                                state.watches.filterValues { it.active && it.report.checkout.path == item.path },
                             )
                         }
                     }
@@ -358,6 +359,7 @@ private fun DashboardRow(
     actions: DashboardActions,
     agentCount: Int,
     cliCount: Int,
+    watches: Map<String, PullWatch>,
 ) {
     val colors = LocalIntelliJColors.current
     val open = item.path in agents
@@ -405,6 +407,7 @@ private fun DashboardRow(
                 color = if (warning) colors.warning else colors.textSecondary,
             )
         }
+        watches.forEach { (id, watch) -> WatchBadge(watch, id, actions) }
         SharedCheckoutWarning(agentCount)
         if (selected && agentCount == 1 && agent?.canResumeOffline == true) {
             Text("Resuming would share this checkout with another agent.", color = colors.warning)

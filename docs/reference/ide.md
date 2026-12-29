@@ -832,6 +832,9 @@ are willing to run.
   [GitHub PR…](../how-to/remote-workspaces.md#create-a-draft-pull-request-from-a-verified-integration)
   creates a draft from a saved, verified target commit and shows CI checks,
   review decisions and reviewer responses.
+  [Watch PR](../how-to/remote-workspaces.md#watch-a-pull-request)
+  checks a linked PR every minute for this project session and displays
+  dashboard badges and notifications for CI failures and review changes.
   For an open copy, choose [Environment…](../how-to/remote-workspaces.md#manage-a-remote-environment)
   to forward loopback ports, manage SSH terminals and monitor host resources.
 - [Jump to Workspace](../how-to/jump-to-workspace.md) remembers pinned destinations

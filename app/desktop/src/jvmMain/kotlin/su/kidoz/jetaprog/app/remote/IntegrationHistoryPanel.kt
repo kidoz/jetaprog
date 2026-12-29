@@ -87,13 +87,14 @@ internal fun ColumnScope.IntegrationHistoryPanel(
         }
     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = space) {
         if (visible.isEmpty()) item { Text("No matching plans", color = colors.textSecondary) }
-        items(visible, key = { it.id }) { plan -> PlanRow(plan, actions) }
+        items(visible, key = { it.id }) { plan -> PlanRow(plan, state.watches[plan.id], actions) }
     }
 }
 
 @Composable
 private fun PlanRow(
     plan: IntegrationPlan,
+    watch: PullWatch?,
     actions: DashboardActions,
 ) {
     val colors = LocalIntelliJColors.current
@@ -119,6 +120,7 @@ private fun PlanRow(
     Text(plan.sources.joinToString(" → ") { it.name }, color = colors.textPrimary)
     val time = lastSaved.format(Instant.ofEpochMilli(plan.updated))
     Text("Saved $time · ${plan.target.head.take(8)}", color = colors.textSecondary)
+    if (watch?.active == true) WatchBadge(watch, plan.id, actions)
     if (removing) {
         Text("Remove this local plan and report? Git and task history stay unchanged.", color = colors.warning)
     }

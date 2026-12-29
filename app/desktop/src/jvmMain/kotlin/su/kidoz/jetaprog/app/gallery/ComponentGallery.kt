@@ -287,6 +287,7 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
         GallerySection("Workspace · Merge verification") { VerificationSpecimen() }
         GallerySection("Workspace · Integration history") { IntegrationHistorySpecimen() }
         GallerySection("Workspace · Integration pull request") { IntegrationPullSpecimen() }
+        GallerySection("Workspace · Watching a pull request") { IntegrationPullSpecimen(watching = true) }
         GallerySection("Workspace · Remote workspaces") { RemoteWorkspaceSpecimen() }
         GallerySection("Workspace · Jump results") {
             WorkspaceResultsSpecimen()
