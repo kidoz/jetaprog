@@ -23,8 +23,8 @@ public data class DatabaseScope(
         access: DatabaseAccess,
     ): Boolean {
         if (maxRows !in 1..200 || maxKiB !in 2..32 || timeoutSeconds !in 1..30) return false
-        if (access.writes && profile.readOnly) return false
-        if (access.sql && (!profile.dialect.isSql || entries.isNotEmpty())) return false
+        if (access.writes && (profile.readOnly || profile.dialect == DatabaseDialect.CLICKHOUSE)) return false
+        if (access.sql && (!profile.dialect.supportsReviewedSql || entries.isNotEmpty())) return false
         if (migrations && (!access.writes || profile.dialect != DatabaseDialect.POSTGRESQL)) return false
         return entries.size <= 100 &&
             entries.all {

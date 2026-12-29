@@ -74,7 +74,7 @@ private val databaseTools =
         "db_describe" to
             DatabaseTool(
                 "List visible objects or supply schema and table for columns. Redis lists keys.",
-                optional = "schema table $PAGE",
+                optional = "schema table detail $PAGE",
             ),
         "db_read" to
             DatabaseTool(
@@ -102,7 +102,7 @@ private val databaseTools =
             ),
         "db_transaction" to
             DatabaseTool(
-                "Commit or roll back 1-32 PostgreSQL, SQLite or InnoDB previews in order after review. " +
+                "Commit or roll back 1-32 PostgreSQL, SQL Server, Oracle, SQLite or InnoDB previews after review. " +
                     "Use action commit or rollback. Rollback runs the changes then undoes them.",
                 "connection previewIds action operationId",
                 actions = listOf("commit", "rollback"),
@@ -119,9 +119,14 @@ private val databaseTools =
                 "connection schema table",
                 PAGE,
             ),
+        "db_slow_queries" to
+            DatabaseTool(
+                "Rank recent successful SQL reads by driver time, excluding review and cursors. Default minimum 500 ms.",
+                optional = "minimumMillis $PAGE",
+            ),
         "db_analyze" to
             DatabaseTool(
-                "Analyze a generated SQL plan without running the query. Reports estimates and scan operators.",
+                "Review index coverage and available estimates without running the query. SQL Server and Oracle use metadata.",
                 "connection schema table",
                 "$QUERY $PAGE",
             ),
@@ -163,6 +168,7 @@ internal val mcpDatabaseTools = databaseTools.keys
 
 private val choices =
     mapOf(
+        "detail" to listOf("sample"),
         "aggregate" to listOf("count", "sum", "avg", "min", "max"),
         "format" to listOf("json", "csv"),
         "operation" to listOf("insert", "update", "delete", "upsert", "SET", "HSET", "DEL"),
@@ -235,6 +241,11 @@ private fun input(tool: DatabaseTool): JsonObject =
                                     )
                                 }
                             }
+                        }
+
+                        "minimumMillis" -> {
+                            put("type", "integer")
+                            put("minimum", 0)
                         }
 
                         "limit" -> {
@@ -310,6 +321,10 @@ internal fun validateDatabaseArguments(
                 }
             }
 
+            "minimumMillis" -> {
+                require(!value.jsonPrimitive.isString && value.jsonPrimitive.int >= 0)
+            }
+
             "limit" -> {
                 require(!value.jsonPrimitive.isString && value.jsonPrimitive.int in 1..PAGE_ROWS)
             }
@@ -341,6 +356,7 @@ internal fun registerDatabaseTools(
     compact: () -> Boolean,
     approve: suspend (McpSensitiveAction, String) -> Boolean,
 ) {
+    registerDatabaseContext(server, current)
     databaseTools.forEach { (name, spec) ->
         val write = name in setOf("db_apply_change", "db_transaction", "db_apply_migration")
         val mayModify = write || name == "db_sql" || name == "db_transfer"
@@ -363,6 +379,7 @@ internal fun registerDatabaseTools(
                             !(write || name in setOf("db_import", "db_batch")) ||
                                 server.tools.get("db_preview_change") != null
                         ) &&
+                        (name != "db_slow_queries" || server.tools.get("db_audit") != null) &&
                         (name != "db_export" || server.tools.get("db_read") != null) &&
                         (name != "db_compare" || server.tools.get("db_schema") != null) &&
                         (name != "db_transaction" || server.tools.get("db_apply_change") != null) &&

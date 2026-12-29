@@ -78,6 +78,16 @@ ORDER BY 4, 2
 internal suspend fun DatabaseRequest.structure(args: JsonObject): DatabaseQueryResult {
     val ref = table(args)
     checkAccess()
+    if (!profile.dialect.supportsReviewedSql) {
+        return DatabaseQueryResult(
+            listOf(DatabaseResultColumn("column", "text"), DatabaseResultColumn("definition", "text")),
+            ref.definitions.map { (name, type) -> listOf(name, type) },
+            null,
+            0,
+            false,
+            emptyList(),
+        )
+    }
     if (profile.dialect == DatabaseDialect.SQLITE) {
         val sql = "SELECT type,name,sql FROM main.sqlite_schema WHERE tbl_name=:name ORDER BY type,name"
         return service.executeCommand(read, credential, SqlCommand(sql, mapOf("name" to args.text("table"))), 500)

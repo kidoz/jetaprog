@@ -19,6 +19,13 @@ a service on `127.0.0.1`. Omitted ports skip the corresponding live tests.
 | MySQL | `JETAPROG_TEST_MYSQL_PORT` | TLS enabled. Database and user `jetaprog_test` with disposable password `fixture` and rights to manage InnoDB tables in that database. |
 | MariaDB | `JETAPROG_TEST_MARIADB_PORT` | Same database, user and disposable password as MySQL. The loopback test uses plaintext. |
 | SQLite | None | The test creates a temporary file with spaces in the path and deletes it on completion. |
+| SQL Server | `JETAPROG_TEST_SQLSERVER_PORT` | Database and user `jetaprog_test` with create and drop access in `dbo`. Set `JETAPROG_TEST_SQLSERVER_PASSWORD`. The loopback test uses encrypted transport with a trusted test certificate setting. |
+| Oracle | `JETAPROG_TEST_ORACLE_PORT` | TCP listener for `FREEPDB1`, owner `JETAPROG_TEST` with table creation rights and tablespace quota. Set `JETAPROG_TEST_ORACLE_PASSWORD`. |
+| ClickHouse | `JETAPROG_TEST_CLICKHOUSE_PORT` | HTTP port, database and user `jetaprog_test` with permission to create, populate and drop MergeTree tables for setup. Set `JETAPROG_TEST_CLICKHOUSE_PASSWORD`. |
+
+The SQL Server compatibility test always runs using H2 and checks driver
+registration separately. Use the live fixture to verify vendor-specific
+behavior, including catalog queries and transport.
 
 ## Enable external client checks
 
@@ -35,7 +42,8 @@ uv pip install --python "$JETAPROG_TEST_MCP_PYTHON" mcp==1.30.0
 With the PostgreSQL fixture and this variable set, `McpEndpointTest`
 runs `mcp_database_clients.py` from the desktop test resources. The Python
 SDK and Codex app server list tools, read a known row and verify rejection
-of a second table. Claude Code checks connection status and tool discovery.
+of a second table. The SDK also reads the schema resource and retrieves
+a database prompt. Claude Code checks connection status and tool discovery.
 The CLIs run with temporary configuration directories and no model prompt.
 Keep the test server configuration private. It contains a session token.
 Omitting the variable leaves the external checks out of the endpoint test.
@@ -47,12 +55,12 @@ a change to the environment.
 
 ```sh
 ./gradlew :core:database:jvmTest --rerun \
+  :mcp:server:jvmTest --rerun \
   :app:desktop:jvmTest --rerun \
   --tests '*McpDatabase*' --tests '*McpEndpointTest' \
-  --tests '*DatabasePanelsUiTest' --tests '*DatabaseViewModelTest' \
-  --tests '*PostgresConsoleTest' --tests '*StarRocksConsoleTest' \
+  --tests '*McpWorkflowTest' --tests '*app.database.*' \
   --tests '*McpCompactTest' --tests '*McpActionAuthorizerTest' \
-  :app:desktop:uiTest --tests '*DatabasePanelsUiTest'
+  :app:desktop:uiTest --rerun --tests '*ui.database.*'
 ```
 
 Check `app/desktop/build/test-results/jvmTest` and
@@ -67,7 +75,7 @@ When using external clients, check the Gradle output for three success
 messages, one per client. Remove the temporary Python environment and
 unset `JETAPROG_TEST_MCP_PYTHON` after verification.
 
-Review both theme variants of `sharing-dialog-*.png`, `limits-dialog-*.png`
+Review both theme variants of `database-*.png`, `sharing-dialog-*.png`, `limits-dialog-*.png`
 and `activity-dialog-*.png` under
 `app/desktop/build/reports/uiTest/artifacts` for permission labels,
 the account-wide SQL warning, the separate migration option, the edited

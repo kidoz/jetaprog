@@ -22,10 +22,11 @@ public class EmbeddedMcpServer(
     private val serverVersion: String = "1.0.0",
     allowTool: (String) -> Boolean = { true },
     allowResource: (String) -> Boolean = { true },
+    allowPrompt: (String) -> Boolean = { true },
 ) {
     private val toolsRegistry = ToolsRegistry { config.capabilities.tools && allowTool(it) }
     private val resourcesManager = ResourcesManager { config.capabilities.resources && allowResource(it) }
-    private val promptsRegistry = PromptsRegistry()
+    private val promptsRegistry = PromptsRegistry { config.capabilities.prompts && allowPrompt(it) }
 
     /** Live, sanitized request history for this server only. */
     public val diagnostics: McpDiagnostics = McpDiagnostics { toolsRegistry.get(it) != null }

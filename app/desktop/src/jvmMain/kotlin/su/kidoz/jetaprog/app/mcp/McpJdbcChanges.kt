@@ -12,6 +12,19 @@ internal class JdbcChange(
     val command: SqlCommand,
 ) : DatabasePreview(args)
 
+private const val SERVER_PRIMARY = """
+SELECT k.column_name FROM information_schema.key_column_usage k
+JOIN information_schema.table_constraints c ON c.constraint_schema=k.constraint_schema
+AND c.constraint_name=k.constraint_name AND c.table_name=k.table_name
+WHERE k.table_schema=:schema AND k.table_name=:name AND c.constraint_type='PRIMARY KEY'
+ORDER BY k.ordinal_position
+"""
+private const val ORACLE_PRIMARY = """
+SELECT k.column_name FROM all_cons_columns k
+JOIN all_constraints c ON c.owner=k.owner AND c.constraint_name=k.constraint_name AND c.table_name=k.table_name
+WHERE k.owner=:schema AND k.table_name=:name AND c.constraint_type='P' AND c.status='ENABLED'
+ORDER BY k.position
+"""
 private const val MYSQL_PRIMARY = """
 SELECT k.column_name FROM information_schema.key_column_usage k
 JOIN information_schema.tables t ON k.table_schema=t.table_schema AND k.table_name=t.table_name
@@ -33,7 +46,13 @@ private suspend fun DatabaseRequest.jdbcKey(
         if (profile.dialect == DatabaseDialect.SQLITE) {
             SqlCommand(SQLITE_PRIMARY, mapOf("name" to name), token)
         } else {
-            SqlCommand(MYSQL_PRIMARY, mapOf("schema" to args.text("schema"), "name" to name), token)
+            val sql =
+                when (profile.dialect) {
+                    DatabaseDialect.SQLSERVER -> SERVER_PRIMARY
+                    DatabaseDialect.ORACLE -> ORACLE_PRIMARY
+                    else -> MYSQL_PRIMARY
+                }
+            SqlCommand(sql, mapOf("schema" to args.text("schema"), "name" to name), token)
         }
     val result = service.executeCommand(if (token == null) read else profile, credential, command, 32)
     require(result.rows.isNotEmpty() && !result.truncated && result.warnings.isEmpty())
@@ -69,7 +88,8 @@ internal suspend fun DatabaseRequest.jdbcPreview(args: JsonObject): JdbcChange {
                     "UPDATE ${target.name} SET $updates"
                 }
             val test = DatabaseBindings(target)
-            val check = "SELECT 1 FROM ${target.name} WHERE ${test.predicate(where + expected)} LIMIT 2"
+            val predicate = test.predicate(where + expected)
+            val check = profile.dialect.window("SELECT 1 FROM ${target.name} WHERE $predicate", 2)
             require(service.executeCommand(read, credential, SqlCommand(check, test.values), 2).rows.size == 1)
             "$action WHERE ${bind.predicate(where + expected)}"
         }

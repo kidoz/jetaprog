@@ -109,8 +109,6 @@ internal suspend fun DatabaseRequest.generatedSelect(
                     },
                 )
             }
-            append(" LIMIT ").append(limit)
-            args["offset"]?.let { append(" OFFSET ").append(it.jsonPrimitive.int) }
         }
-    return SqlCommand(sql, bind.values)
+    return SqlCommand(profile.dialect.window(sql, limit, args["offset"]?.jsonPrimitive?.int ?: 0), bind.values)
 }

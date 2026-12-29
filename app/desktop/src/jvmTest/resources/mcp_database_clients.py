@@ -26,6 +26,14 @@ async def sdk():
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 assert "db_read" in {t.name for t in (await session.list_tools()).tools}
+                context_uri = "jetaprog://database/schema"
+                assert context_uri in {str(r.uri) for r in (await session.list_resources()).resources}
+                context = (await session.read_resource(context_uri)).contents[0].text
+                assert "orders" in context and "hidden" not in context and "column" in context
+                prompts = {p.name for p in (await session.list_prompts()).prompts}
+                assert {"database_query", "database_change"} <= prompts
+                prompt = await session.get_prompt("database_query", {"goal": "Count orders"})
+                assert "db_read" in prompt.messages[0].content.text
                 result = await session.call_tool("db_connections", {})
                 handle = result.structuredContent["connections"][0]["connection"]
                 args = dict(target, connection=handle)

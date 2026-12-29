@@ -52,7 +52,7 @@ class McpWorkflowTest {
                     true
                 })
                 assertEquals(
-                    mcpEntries - mcpDatabaseTools,
+                    mcpEntries - mcpDatabaseTools - databaseContext,
                     server.tools
                         .list()
                         .map { it.name }

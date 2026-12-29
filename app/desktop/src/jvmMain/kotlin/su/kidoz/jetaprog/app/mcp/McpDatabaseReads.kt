@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -53,6 +54,28 @@ internal suspend fun DatabaseRequest.query(
                 )
             }
 
+            name == "db_slow_queries" -> {
+                val minimum = args["minimumMillis"]?.jsonPrimitive?.long ?: 500L
+                val samples = grant.audit.history().filter { "queryMillis" in it }
+                val matching =
+                    samples
+                        .filter { it.getValue("queryMillis").jsonPrimitive.long >= minimum }
+                        .sortedByDescending { it.getValue("queryMillis").jsonPrimitive.long }
+                val metadata =
+                    buildJsonObject {
+                        put("minimumMillis", minimum)
+                        put("samples", samples.size)
+                        put("matches", matching.size)
+                        if (samples.isNotEmpty()) {
+                            val times = samples.map { it.getValue("queryMillis").jsonPrimitive.long }.sorted()
+                            put("medianMillis", times[(times.size - 1) / 2])
+                            put("p95Millis", times[(times.size * 95 - 1) / 100])
+                        }
+                        put("truncated", false)
+                    }
+                snapshot(scope, metadata, matching.asSequence())
+            }
+
             name == "db_audit" -> {
                 val history = grant.audit.history()
                 val metadata =
@@ -77,6 +100,7 @@ internal suspend fun DatabaseRequest.query(
                         "db_explain", "db_analyze" -> fetch(args, true)
                         else -> error("Unsupported database request")
                     }
+                val analysis = if (name == "db_analyze") indexAnalysis(result, args) else null
                 val header =
                     buildJsonObject {
                         putJsonArray("columns") {
@@ -87,7 +111,8 @@ internal suspend fun DatabaseRequest.query(
                                 }
                             }
                         }
-                        if (name == "db_analyze") put("analysis", planAnalysis(result, args))
+                        analysis?.let { put("analysis", it) }
+                        if (profile.dialect.isSql && name in setOf("db_read", "db_sql")) put("queryId", databaseId())
                         put("elapsedMillis", result.elapsedMillis)
                         put("truncated", result.truncated)
                         put("clipped", result.warnings.isNotEmpty())
@@ -117,7 +142,9 @@ internal suspend fun DatabaseRequest.query(
     }
     val data = page.header.toMutableMap()
     data["rows"] = JsonArray(batch)
-    if (batch.size < page.rows.size) {
+    if ("detail" in args && batch.size < page.rows.size) {
+        data["truncated"] = JsonPrimitive(true)
+    } else if (batch.size < page.rows.size) {
         require(grant.pages.size < 8)
         val cursor = databaseId()
         grant.pages[cursor] = DatabasePage(scope, page.header, page.rows.drop(batch.size), page.expires)
@@ -176,7 +203,7 @@ private suspend fun DatabaseRequest.describe(
                             put("table", table.name)
                             put("type", table.type)
                         }
-                    if ("table" !in args || table.columns.isEmpty()) {
+                    if (("table" !in args && "detail" !in args) || table.columns.isEmpty()) {
                         yield(base)
                     } else {
                         for (col in table.columns) {
@@ -286,6 +313,9 @@ internal suspend fun DatabaseRequest.fetch(
     }
     val select = generatedSelect(args, if (explain) limit else limit + 1)
     checkAccess()
+    if (explain && !dialect.supportsExplain) {
+        return DatabaseQueryResult(emptyList(), emptyList(), null, 0, false, emptyList())
+    }
     val command = if (explain) SqlCommand(dialect.explainQuery(select.sql), select.values) else select
     return service.executeCommand(read, credential, command, if (explain) PAGE_ROWS else limit)
 }

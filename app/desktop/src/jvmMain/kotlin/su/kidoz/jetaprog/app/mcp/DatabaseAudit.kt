@@ -23,6 +23,8 @@ private data class DatabaseEvent(
     val elapsedMillis: Long,
     val version: String? = null,
     val appliedSchema: String? = null,
+    val queryMillis: Long? = null,
+    val queryId: String? = null,
 )
 
 // Store only fixed event fields, outside the project. Never serialize requests, results or exceptions.
@@ -52,6 +54,8 @@ internal class DatabaseAudit(
         started: Long,
         version: String? = null,
         appliedSchema: String? = null,
+        queryMillis: Long? = null,
+        queryId: String? = null,
     ) {
         val event =
             DatabaseEvent(
@@ -61,6 +65,8 @@ internal class DatabaseAudit(
                 (System.nanoTime() - started) / 1_000_000,
                 version,
                 appliedSchema,
+                queryMillis,
+                queryId,
             )
         withContext(NonCancellable + Dispatchers.IO) {
             lock.withLock {

@@ -45,7 +45,9 @@ public data class PromptArgument(
 /**
  * Registry for MCP prompts.
  */
-public class PromptsRegistry {
+public class PromptsRegistry(
+    private val allowed: (String) -> Boolean = { true },
+) {
     private val prompts = mutableMapOf<String, Prompt>()
 
     /**
@@ -65,12 +67,12 @@ public class PromptsRegistry {
     /**
      * Gets a prompt by name.
      */
-    public fun get(name: String): Prompt? = prompts[name]
+    public fun get(name: String): Prompt? = prompts[name]?.takeIf { allowed(name) }
 
     /**
      * Lists all registered prompts.
      */
-    public fun list(): List<Prompt> = prompts.values.toList()
+    public fun list(): List<Prompt> = prompts.values.filter { allowed(it.name) }
 
     /**
      * Generates a prompt.
@@ -80,7 +82,7 @@ public class PromptsRegistry {
         args: JsonObject,
     ): Result<String> {
         val prompt =
-            prompts[name] ?: return Result.failure(
+            get(name) ?: return Result.failure(
                 IllegalArgumentException("Prompt not found: $name"),
             )
         return try {

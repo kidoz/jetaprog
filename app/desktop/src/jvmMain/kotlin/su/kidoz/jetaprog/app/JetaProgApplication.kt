@@ -25,6 +25,8 @@ import su.kidoz.jetaprog.app.mcp.McpActionAuthorizer
 import su.kidoz.jetaprog.app.mcp.McpApprovalRequests
 import su.kidoz.jetaprog.app.mcp.McpEditHistory
 import su.kidoz.jetaprog.app.mcp.McpSensitiveAction
+import su.kidoz.jetaprog.app.mcp.contextEnabled
+import su.kidoz.jetaprog.app.mcp.databaseContext
 import su.kidoz.jetaprog.app.mcp.mcpDatabaseTools
 import su.kidoz.jetaprog.app.mcp.registerDatabaseTools
 import su.kidoz.jetaprog.app.mcp.registerIdeTools
@@ -327,7 +329,10 @@ public class JetaProgApplication(
         val server =
             newProjectMcpServer(mcpPort) { name ->
                 name !in settingsService.getCurrentSettings().tools.disabledMcpEntries &&
-                    (name !in mcpDatabaseTools || current()?.databaseViewModel?.mcpDatabase?.visible(name) == true)
+                    (
+                        (name !in mcpDatabaseTools && name !in databaseContext) ||
+                            current()?.databaseViewModel?.mcpDatabase?.visible(name) == true
+                    )
             }
         mcpServer = server
         try {
@@ -827,7 +832,8 @@ internal fun newProjectMcpServer(
         ),
         serverVersion = AppVersion.current,
         allowTool = allowed,
-        allowResource = allowed,
+        allowResource = { contextEnabled(it, allowed) },
+        allowPrompt = { contextEnabled(it, allowed) },
     )
 
 /** Keep the generated client configuration entirely outside the user's checkout. */

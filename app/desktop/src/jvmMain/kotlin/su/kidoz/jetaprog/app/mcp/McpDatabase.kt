@@ -14,6 +14,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import su.kidoz.jetaprog.app.database.DatabaseAccess
@@ -45,7 +46,14 @@ internal class DatabaseGrant(
     val handle = databaseId()
     val transactional =
         profile.dialect in
-            setOf(DatabaseDialect.POSTGRESQL, DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE)
+            setOf(
+                DatabaseDialect.POSTGRESQL,
+                DatabaseDialect.SQLSERVER,
+                DatabaseDialect.ORACLE,
+                DatabaseDialect.MYSQL,
+                DatabaseDialect.MARIADB,
+                DatabaseDialect.SQLITE,
+            )
     val transfers = ConcurrentHashMap<String, DatabaseTransfer>()
     val previews = ConcurrentHashMap<String, DatabasePreview>()
     val pages = ConcurrentHashMap<String, DatabasePage>()
@@ -58,11 +66,19 @@ internal class DatabaseGrant(
         table: String,
     ): Boolean =
         scope.includes(profile.dialect, schema, table) &&
+            (
+                profile.dialect != DatabaseDialect.ORACLE || profile.includedSchemas.isNotEmpty() ||
+                    schema == profile.username.uppercase()
+            ) &&
+            (profile.dialect != DatabaseDialect.CLICKHOUSE || schema == profile.database) &&
             (!profile.dialect.isSql || profile.includedSchemas.isEmpty() || schema in profile.includedSchemas)
 
     fun permits(tool: String): Boolean =
         when (tool) {
             "db_connections", "db_test", "db_audit" -> true
+            DATABASE_SCHEMA -> profile.dialect.isSql
+            DATABASE_QUERY -> access.rows && profile.dialect.isSql
+            DATABASE_CHANGE -> access.writes && profile.dialect.isSql
             "db_schema", "db_compare" -> profile.dialect.isSql
             "db_export" -> access.rows && profile.dialect.isSql
             "db_batch", "db_import", "db_transaction" -> access.writes && transactional
@@ -72,7 +88,9 @@ internal class DatabaseGrant(
             "db_migration", "db_rollback_preview" -> access.writes && profile.dialect == DatabaseDialect.POSTGRESQL
             "db_describe" -> profile.dialect != DatabaseDialect.REDIS || access.rows
             "db_read" -> access.rows
-            "db_explain", "db_analyze" -> access.rows && profile.dialect.isSql
+            "db_explain" -> access.rows && profile.dialect.supportsExplain
+            "db_slow_queries" -> access.rows && profile.dialect.isSql
+            "db_analyze" -> access.rows && profile.dialect.isSql
             "db_preview_change", "db_apply_change", "db_change_status" -> access.writes
             else -> false
         }
@@ -137,6 +155,34 @@ internal class McpDatabase(
 
     fun visible(name: String): Boolean = !closed && grants.values.any { it.permits(name) && current(it) }
 
+    suspend fun schemaContext(enabled: () -> Boolean): JsonObject {
+        val targets = grants.values.filter { it.permits(DATABASE_SCHEMA) && current(it) }.sortedBy { it.handle }
+        val selected = targets.take(4)
+        require(selected.isNotEmpty())
+        val entries =
+            selected.map { grant ->
+                val args =
+                    buildJsonObject {
+                        put("connection", grant.handle)
+                        put("detail", "sample")
+                        put("pageSize", "preview")
+                    }
+                val result = call("db_describe", args, true, enabled) { false }
+                val data = (result as? ToolResult.Success)?.structuredContent
+                buildJsonObject {
+                    put("connection", grant.handle)
+                    put("engine", grant.profile.dialect.name)
+                    put("access", grant.access.name)
+                    if (data != null) put("schema", data) else put("unavailable", true)
+                }
+            }
+        require(selected.all { valid(it) } && enabled())
+        return buildJsonObject {
+            put("connections", kotlinx.serialization.json.JsonArray(entries))
+            put("truncated", targets.size > entries.size)
+        }
+    }
+
     suspend fun activity(profile: DatabaseConnectionProfile): List<String> {
         val log = grants[profile.id]?.takeIf { it.profile == profile }?.audit ?: DatabaseAudit(auditDirectory, profile)
         return log.history().map { event ->
@@ -166,6 +212,8 @@ internal class McpDatabase(
         var migrationVersion: String? = null
         var applied: MigrationChange? = null
         var status = "failed"
+        var queryMillis: Long? = null
+        var queryId: String? = null
         val start = System.nanoTime()
         try {
             require(enabled())
@@ -211,7 +259,11 @@ internal class McpDatabase(
                 val id = args.text("operationId")
                 return outcome(grant.operations.getValue(id), grant.counts[id])
             }
-            if (name != "db_audit" && !(name == "db_transfer" && args.text("action") == "status")) audited = grant
+            if (name !in setOf("db_audit", "db_slow_queries") &&
+                !(name == "db_transfer" && args.text("action") == "status")
+            ) {
+                audited = grant
+            }
             if (name == "db_transfer") {
                 require(valid(grant) && enabled())
                 val result = grant.transferStatus(args)
@@ -278,7 +330,17 @@ internal class McpDatabase(
                     request.bounded(deadline) { request.runQuery(name, args, compact) }
                         ?: return ToolResult.Error("Database request timed out.")
                 request.checkAccess()
-                if (result is ToolResult.Success) status = "success"
+                if (result is ToolResult.Success) {
+                    status = "success"
+                    if (name in setOf("db_read", "db_sql") && "cursor" !in args && grant.profile.dialect.isSql) {
+                        queryId = result.structuredContent?.text("queryId")
+                        queryMillis =
+                            result.structuredContent
+                                ?.get("elapsedMillis")
+                                ?.jsonPrimitive
+                                ?.long
+                    }
+                }
                 return result
             } finally {
                 running = null
@@ -294,7 +356,7 @@ internal class McpDatabase(
                     "Database request failed. Check access in the IDE. Check change status before retrying.",
                 )
         } finally {
-            audited?.audit?.record(name, status, start, migrationVersion, applied?.appliedSchema)
+            audited?.audit?.record(name, status, start, migrationVersion, applied?.appliedSchema, queryMillis, queryId)
             secondary?.audit?.record(name, status, start)
             if (exclusive) busy.unlock()
         }

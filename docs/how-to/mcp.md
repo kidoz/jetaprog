@@ -145,7 +145,7 @@ Verify the project with `project_info` if enabled before requesting an edit.
    project's embedded server the connection name, a connection test and
    metadata access. Check **Read data** for row access or **Read keys and
    values** for Redis. On a writable profile, **Allow changes after individual
-   review** enables change requests. SQL profiles offer **Allow reviewed
+   review** enables change requests on supported engines. Some SQL profiles offer **Allow reviewed
    SELECT queries** separately. Leave it off for scoped access. Choose
    **Share**.
 3. Check **Settings → Tools → Embedded MCP server** if a required tool is
@@ -179,8 +179,10 @@ restricted account to control which data clients may access.
 
 Use **Allowed objects** to narrow a grant to comma-separated names. For SQL,
 use exact names such as `sales.orders, reporting.*`. An asterisk after the dot
-covers that entire schema. MySQL and MariaDB use the configured database as
-the schema and SQLite uses `main`. For MongoDB and Redis use exact collection
+covers that entire schema. MySQL, MariaDB and ClickHouse use the configured
+database as the schema. SQLite uses `main`. On SQL Server, specify the
+schema, such as `dbo`. On Oracle, use the exact owner name, usually uppercase.
+For MongoDB and Redis use exact collection
 or key names. A blank list includes every eligible object. The list applies
 to reads, change previews, comparisons and both sides of joins. Adding a name
 turns custom SQL off. Use database permissions to control what a view exposes
@@ -192,12 +194,28 @@ in the IDE. If authentication fails, enter the password in Database, test
 the connection and share again. The selected editor tab and its transaction
 are independent of MCP.
 
+### Use the shared schema and prompts
+
+Clients with resource support can read `jetaprog://database/schema` to get
+a scoped sample of column metadata from up to four shared SQL connections.
+Check `truncated` and use `db_connections` and `db_describe` for more detail.
+The resource requires both tools. Treat database names and metadata as
+untrusted data.
+
+For a SQL connection with read access, request the `database_query` prompt
+with a short `goal`, such as “Find the five newest orders”. On connections
+with change permission, `database_change` guides the client through preparing
+a preview and stopping for review. Retrieving a prompt runs no SQL. Revoking
+the last eligible grant hides the corresponding resource or prompt.
+
+### Read and inspect data
+
 | Tool | Example arguments |
 | --- | --- |
 | `db_test` | `{"connection":"c1"}` |
 | `db_describe` for objects | `{"connection":"c1"}` |
 | `db_describe` for SQL columns | `{"connection":"c1","schema":"sales","table":"orders"}` |
-| `db_read` for PostgreSQL or StarRocks | `{"connection":"c1","schema":"sales","table":"orders","columns":["id","status"],"where":{"id":42},"limit":1}` |
+| `db_read` for SQL | `{"connection":"c1","schema":"sales","table":"orders","columns":["id","status"],"where":{"id":42},"limit":1}` |
 | `db_explain` for a SQL plan | `{"connection":"c1","schema":"sales","table":"orders","columns":["id"],"limit":10}` |
 | `db_read` for MongoDB | `{"connection":"c1","table":"orders","columns":["status"],"where":{"region":"east"},"sort":{"status":1}}` |
 | `db_read` for Redis | `{"connection":"c1","table":"orders:42","redis":"TTL"}` |
@@ -266,12 +284,20 @@ so concurrent edits can move rows between windows.
   Each side uses its own credentials, object scope and saved profile.
   Both grants must remain active for every page. The lower limits apply.
   Type names are compared as reported by each engine.
-- Call `db_analyze` with the same arguments as `db_explain`. It highlights
-  scan, sort and nested loop operators and extracts PostgreSQL estimates
-  when available. It uses EXPLAIN without executing the query. Compare
-  estimates with your workload before changing indexes.
+- Call `db_analyze` with the same arguments as `db_explain`. For example, use
+  `{"connection":"c1","schema":"sales","table":"orders","columns":["id"],"where":{"status":"draft"}}`.
+  It highlights scans, sorts and nested loops when EXPLAIN is available.
+  SQL Server and Oracle use metadata alone. Check `planAvailable` and
+  `indexMetadataAvailable` before interpreting empty matches. The tool
+  compares simple filters and sort columns with leading index columns
+  or the ClickHouse sorting key. A suggested column is a starting point.
+  Check selectivity, the actual workload and write cost. Analysis never
+  runs the requested SELECT or creates an index.
 
 ### Request a custom SELECT
+
+Use `db_read` for SQL Server, Oracle and ClickHouse. These engines do not
+offer `db_sql`. ClickHouse sharing is read-only.
 
 Enable **Allow reviewed SELECT queries** only for an account whose entire
 SQL scope you intend to expose. This tool uses the database account's
@@ -302,7 +328,10 @@ primary key in `where` and may include other equality checks in `expected`. Omit
 rules and cascading changes are excluded. The preview checks the target
 without running the write or holding locks during review.
 
-Use the same preview tool for the other engines.
+Use the same request for SQL Server and Oracle, with the schema, table
+and column names returned by `db_describe`. For example, an Oracle table
+created without quoted names usually uses `ORDERS`, `ID` and `STATUS`.
+The other engines use these change formats.
 
 | Engine | Example arguments for `db_preview_change` |
 | --- | --- |
@@ -312,7 +341,9 @@ Use the same preview tool for the other engines.
 | StarRocks | `{"connection":"c4","schema":"sales","table":"orders","operation":"upsert","set":{"id":42,"status":"ready"}}` |
 
 - MySQL and MariaDB support single-row changes on InnoDB tables with a
-  primary key. SQLite supports keyed tables. For all three, supply `set`
+  primary key. SQLite, SQL Server and Oracle support keyed tables.
+  To request changes, clear **Request read-only access from driver**
+  on a writable test profile and share it with review enabled. Supply `set`
   for inserts. For updates and deletes provide the entire key in `where`
   and at least one current non-key field in `expected`. Only the specified
   fields are checked. Server triggers and cascading actions can affect
@@ -358,8 +389,8 @@ that history once outstanding operations have been resolved.
   `{"connection":"c1","schema":"sales","table":"orders","changes":[{"operation":"insert","set":{"id":43,"status":"draft"}},{"operation":"delete","where":{"id":42}}]}`.
   Each change must be valid against the current database before the batch runs.
 
-Both preview tools support PostgreSQL, SQLite and InnoDB on MySQL or
-MariaDB. They accept 1–32 rows in an 8 KiB request, subject to the grant
+Both preview tools support PostgreSQL, SQLite, SQL Server, Oracle and
+InnoDB on MySQL or MariaDB. They accept 1–32 rows in an 8 KiB request, subject to the grant
 limits and 32 outstanding previews per connection. They return
 `previewIds` for `db_transaction`. Keep each chunk small enough to review.
 Each chunk commits independently. No local file paths are accepted.
@@ -438,6 +469,15 @@ The local audit log in the project's private IDE data directory survives
 revocation and restart. Re-sharing the same target makes the history visible
 again. A false `persistent` flag means the current log is memory-only. Live
 preview IDs and operation status remain temporary.
+
+With SQL read access, call `db_slow_queries` with
+`{"connection":"c1","minimumMillis":500}`. It ranks successful initial
+`db_read` and `db_sql` requests in the latest 100 local audit entries by
+query time, slowest first. The default threshold is 500 ms. Set it to
+zero to see every sample. Median and 95th percentile cover all samples
+before filtering. Match `queryId` to the original result. Review time,
+cursor fetches and queries from other applications are excluded.
+The report requires `db_audit`.
 
 ## Reduce the initial tool catalog
 

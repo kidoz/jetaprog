@@ -133,8 +133,15 @@ internal suspend fun DatabaseRequest.preview(args: JsonObject): ToolResult {
     val change =
         when (profile.dialect) {
             DatabaseDialect.POSTGRESQL -> postgresPreview(args)
+
             DatabaseDialect.STARROCKS -> starPreview(args)
-            DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE -> jdbcPreview(args)
+
+            DatabaseDialect.CLICKHOUSE -> error("ClickHouse MCP access is read only")
+
+            DatabaseDialect.SQLSERVER, DatabaseDialect.ORACLE,
+            DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE,
+            -> jdbcPreview(args)
+
             DatabaseDialect.MONGODB, DatabaseDialect.REDIS -> nativePreview(args)
         }
     checkAccess()

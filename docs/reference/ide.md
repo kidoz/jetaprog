@@ -743,7 +743,8 @@ are willing to run.
 - [Project MCP sharing](../how-to/mcp.md#share-a-database-connection) with
   scoped reads, limits, queries across related tables, cross-connection schema
   comparison, reviewed transactions, CSV and JSON transfers, PostgreSQL
-  migration previews and filterable local audit history
+  migration previews, scoped schema resources, query and change prompts,
+  index suggestions and local slow-query reports
 - PostgreSQL, StarRocks, MySQL, MariaDB, SQLite, SQL Server, Oracle and
   ClickHouse connection profiles, schema browsing, SQL execution,
   cancellation, and query results

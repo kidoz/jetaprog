@@ -128,7 +128,7 @@ internal class McpDatabaseTest {
                 }
                 assertTrue(rpc("tools/list").getValue("tools").jsonArray.isEmpty())
                 share(DatabaseAccess.READ)
-                assertEquals(11, rpc("tools/list").getValue("tools").jsonArray.size)
+                assertEquals(12, rpc("tools/list").getValue("tools").jsonArray.size)
                 val payload = rpc("tools/call").getValue("structuredContent").jsonObject
                 assertEquals(
                     handle,

@@ -116,6 +116,8 @@ class McpEndpointTest {
                             .jsonPrimitive.content in mcpDatabaseTools
                     },
                 )
+                assertFalse(DATABASE_SCHEMA in call("resources/list"))
+                assertFalse(DATABASE_QUERY in call("prompts/list"))
                 verifyDatabaseSharing(app, ::call)
                 verifyReviewedWrite(app, ::call)
 
@@ -277,6 +279,14 @@ class McpEndpointTest {
             val connection = """"connection":"${handle()}""""
             val table = """$connection,"schema":"$schema","table":"orders""""
             assertFalse("hidden" in data("db_describe", connection).toString())
+            assertTrue(DATABASE_SCHEMA in call("resources/list", "{}"))
+            val schemaRequest = """{"uri":"$DATABASE_SCHEMA"}"""
+            val context = call("resources/read", schemaRequest)
+            assertTrue("orders" in context && "column" in context && "hidden" !in context)
+            val prompts = call("prompts/list", "{}")
+            assertTrue(DATABASE_QUERY in prompts && DATABASE_CHANGE in prompts)
+            val task = """{"name":"$DATABASE_CHANGE","arguments":{"goal":"Prepare one update"}}"""
+            assertTrue("db_preview_change" in call("prompts/get", task))
             assertTrue(
                 "structuredContent" !in invoke("db_read", table.replace("orders", "hidden") + ""","columns":["id"]"""),
             )
@@ -314,6 +324,9 @@ class McpEndpointTest {
             )
             database.perform(DatabaseIntent.ShareWithMcp(profile, null))
             assertFalse("db_read" in call("tools/list", "{}"))
+            assertFalse(DATABASE_SCHEMA in call("resources/list", "{}"))
+            assertTrue("error" in call("resources/read", schemaRequest))
+            assertTrue("error" in call("prompts/get", task))
             database.perform(DatabaseIntent.ShareWithMcp(profile, DatabaseAccess.METADATA, scope))
             val audit = data("db_audit", """"connection":"${handle()}"""")
             assertEquals("true", audit["persistent"].toString())

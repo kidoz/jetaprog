@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import su.kidoz.jetaprog.app.mcp.databaseContext
 import su.kidoz.jetaprog.app.mcp.issue
 import su.kidoz.jetaprog.app.mcp.mcpActions
 import su.kidoz.jetaprog.app.mcp.mcpDatabaseTools
@@ -427,8 +428,8 @@ private fun EmbeddedMcpPanel(
             state.otherLayers.values
                 .flatMap { it.tools.disabledMcpEntries }
                 .toSet()
-        val active = mcpEntries - disabled - restricted - mcpDatabaseTools
-        McpNote("Database tools require sharing a connection in Database → MCP. Each write requires review.")
+        val active = mcpEntries - disabled - restricted - mcpDatabaseTools - databaseContext
+        McpNote("Database tools, schema and prompts require sharing in Database → MCP. Each write needs review.")
         McpNote(
             "Enabled across scopes · " + active.count { it !in mcpResources } + " tools and " +
                 active.count { it in mcpResources } + " resources. Refresh your client after applying changes.",

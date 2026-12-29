@@ -13,6 +13,10 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import su.kidoz.jetaprog.app.database.DatabaseAccess
 import su.kidoz.jetaprog.app.database.DatabaseScope
+import su.kidoz.jetaprog.app.database.FilterTerm
+import su.kidoz.jetaprog.app.database.Predicate
+import su.kidoz.jetaprog.app.database.SourceFilter
+import su.kidoz.jetaprog.app.database.TableStructure
 import su.kidoz.jetaprog.app.newProjectMcpServer
 import su.kidoz.jetaprog.database.DatabaseConnectionProfile
 import su.kidoz.jetaprog.database.DatabaseCredential
@@ -41,10 +45,10 @@ internal class McpDatabaseOperationsTest {
 
             override suspend fun save(profiles: List<DatabaseConnectionProfile>) = error("No persistence")
         }
-    private val db = McpDatabase(profiles, credentials)
+    private var db = McpDatabase(profiles, credentials)
     private var disabled = emptySet<String>()
     private val server = newProjectMcpServer(0) { db.visible(it) && it !in disabled }
-    private val setup = JvmDatabaseExecutionService()
+    private var setup = JvmDatabaseExecutionService()
     private var handle = ""
     private var allow = true
     private val prompts = mutableListOf<String>()
@@ -117,6 +121,24 @@ internal class McpDatabaseOperationsTest {
     }
 
     @Test
+    fun contextFollowsGrantsAndToolSettings() =
+        runBlocking {
+            share(DatabaseAccess.METADATA)
+            assertTrue(server.resources.get(DATABASE_SCHEMA) != null)
+            assertNull(server.prompts.get(DATABASE_QUERY))
+            share(DatabaseAccess.READ)
+            assertTrue(server.prompts.get(DATABASE_QUERY) != null)
+            assertNull(server.prompts.get(DATABASE_CHANGE))
+            disabled = setOf("db_describe")
+            assertNull(server.resources.get(DATABASE_SCHEMA))
+            assertTrue(server.resources.read(DATABASE_SCHEMA).isFailure)
+            assertTrue(server.prompts.generate(DATABASE_QUERY, JsonObject(emptyMap())).isFailure)
+            disabled = setOf(DATABASE_SCHEMA)
+            assertNull(server.prompts.get(DATABASE_QUERY))
+            close()
+        }
+
+    @Test
     fun customSqlNeedsSeparateAccessAndReview() =
         runBlocking<Unit> {
             share()
@@ -168,6 +190,9 @@ internal class McpDatabaseOperationsTest {
                 val plan = data("db_analyze", """$table,"columns":["id"]""").getValue("analysis").jsonObject
                 assertEquals(JsonPrimitive(false), plan["executed"])
                 assertTrue("estimatedCost" in plan)
+                val filtered = """$table,"columns":["id"],"where":{"ref":1}"""
+                val suggestion = data("db_analyze", filtered).getValue("analysis").jsonObject
+                assertEquals("ref", suggestion.text("candidateColumn"))
                 val proposal = """$table,"action":"add_column","column":"label","dataType":"text""""
                 allow = false
                 assertIs<ToolResult.Error>(call("db_migration", proposal))
@@ -179,6 +204,9 @@ internal class McpDatabaseOperationsTest {
                 val ix = data("db_migration", index)
                 execute(script.text("up"))
                 execute(ix.text("up"))
+                val indexed = data("db_analyze", filtered).getValue("analysis").jsonObject
+                assertTrue("ref" in indexed.getValue("leadingKeyMatches").toString())
+                assertFalse("candidateColumn" in indexed)
                 val after = data("db_schema", table).toString()
                 assertTrue("label" in after && "jp_manual_lookup_idx" in after)
                 execute(ix.text("down"))
@@ -478,9 +506,22 @@ internal class McpDatabaseOperationsTest {
             execute("UPDATE $name SET label='changed' WHERE id=1")
             assertIs<ToolResult.Error>(call("db_apply_change", """"previewId":"$stale","operationId":"stale""""))
             assertEquals("committed", change(update.replace("start", "changed")))
+            checkFilteredPreview(schema, "next")
             val read = """$target,"columns":["label"],$where"""
             assertTrue("next" in data("db_read", read).toString())
-            assertTrue("analysis" in data("db_analyze", read))
+            val advice = data("db_analyze", read).getValue("analysis").jsonObject
+            assertTrue("id" in advice.getValue("leadingKeyMatches").toString())
+            assertFalse("candidateColumn" in advice)
+            val filter = """$target,"columns":["id"],"where":{"label":"next"}"""
+            val compare = data("db_analyze", filter).getValue("analysis").jsonObject
+            assertEquals("label", compare.text("candidateColumn"))
+            val slow = data("db_slow_queries", """"minimumMillis":0""")
+            assertTrue("p95Millis" in slow && "medianMillis" in slow)
+            assertTrue(slow.getValue("rows").jsonArray.all { "queryId" in it.jsonObject })
+            assertFalse("next" in slow.toString())
+            disabled = setOf("db_audit")
+            assertIs<ToolResult.Error>(call("db_slow_queries"))
+            disabled = emptySet()
             assertTrue("next" in data("db_sql", """"sql":"SELECT label FROM $name"""").toString())
             val delete = """$target,"operation":"delete",$where,"expected":{"label":"next"}"""
             assertEquals("committed", change(delete))
@@ -534,6 +575,152 @@ internal class McpDatabaseOperationsTest {
         assertIs<ToolResult.Error>(call("db_transaction", action(conflict, "commit")))
         assertTrue(data("db_read", """$page,"where":{"id":20}""").getValue("rows").jsonArray.isEmpty())
     }
+
+    private fun configureEngine(
+        engine: DatabaseDialect,
+        dbName: String,
+        user: String,
+    ) {
+        profile =
+            DatabaseConnectionProfile.create(engine).copy(
+                host = "127.0.0.1",
+                port = port(engine.name),
+                username = user,
+                database = dbName,
+                sslMode = if (engine == DatabaseDialect.SQLSERVER) DatabaseSslMode.REQUIRE else DatabaseSslMode.DISABLE,
+                readOnly = false,
+            )
+        val password = checkNotNull(System.getenv("JETAPROG_TEST_${engine.name}_PASSWORD"))
+        credentials.put(profile.id, DatabaseCredential.fromPassword(password))
+    }
+
+    @Test
+    fun oracleReviewedCrud() =
+        runBlocking<Unit> {
+            configureEngine(DatabaseDialect.ORACLE, "FREEPDB1", "JETAPROG_TEST")
+            enterpriseCrud("JETAPROG_TEST")
+        }
+
+    @Test
+    fun sqlServerReviewedCrud() =
+        runBlocking<Unit> {
+            configureEngine(DatabaseDialect.SQLSERVER, "jetaprog_test", "jetaprog_test")
+            enterpriseCrud("dbo")
+        }
+
+    @Test
+    fun sqlServerCompatibilityMode() =
+        runBlocking<Unit> {
+            val url = "jdbc:h2:mem:$name;MODE=MSSQLServer;DATABASE_TO_LOWER=TRUE"
+            profile =
+                DatabaseConnectionProfile.create(DatabaseDialect.SQLSERVER).copy(
+                    database = "jetaprog_test",
+                    username = "jetaprog_test",
+                    readOnly = false,
+                    includedSchemas = setOf("dbo"),
+                )
+            assertTrue(
+                java.sql.DriverManager
+                    .getDriver(profile.jdbcUrl())
+                    .javaClass.name
+                    .contains("SQLServerDriver"),
+            )
+
+            fun service() = JvmDatabaseExecutionService { _, _ -> java.sql.DriverManager.getConnection(url) }
+            db.close()
+            setup.dispose()
+            db = McpDatabase(profiles, credentials) { service() }
+            setup = service()
+            java.sql.DriverManager.getConnection(url).use { keeper ->
+                keeper.createStatement().use { it.execute("CREATE SCHEMA IF NOT EXISTS dbo") }
+                enterpriseCrud("dbo")
+            }
+        }
+
+    private suspend fun checkFilteredPreview(
+        schema: String,
+        value: String,
+    ) {
+        val credential = credentials.get(profile.id) ?: DatabaseCredential.Empty
+        val owner = setup.introspect(profile, credential).single { it.name == schema }
+        val table = owner.tables.single { it.name == name }
+        val target = TableStructure(profile, owner, table)
+        val filter = SourceFilter(listOf(FilterTerm("label", Predicate.PREFIX, value)), sort = "id")
+        val query = filter.command(target, 1)
+        val page = setup.executeCommand(profile, credential, query, 1)
+        assertEquals(value, page.rows.single()[1])
+    }
+
+    private suspend fun enterpriseCrud(schema: String) {
+        val dialect = profile.dialect
+        val target = """"schema":"$schema","table":"$name""""
+        val table = dialect.quoteIdentifier(schema) + "." + dialect.quoteIdentifier(name)
+        val id = dialect.quoteIdentifier("id")
+        val label = dialect.quoteIdentifier("label")
+        execute("CREATE TABLE $table ($id INTEGER PRIMARY KEY, $label VARCHAR(50))")
+        try {
+            share()
+            assertTrue("connected" in data("db_test").toString())
+            assertNull(server.tools.get("db_sql"))
+            assertNull(server.tools.get("db_explain"))
+            assertTrue("label" in data("db_schema", target).toString())
+            val insert = """$target,"operation":"insert","set":{"id":1,"label":"start"}"""
+            val analysis =
+                data("db_analyze", """$target,"columns":["id"],"where":{"id":1}""").getValue("analysis").jsonObject
+            assertEquals(JsonPrimitive(false), analysis["planAvailable"])
+            assertEquals(JsonPrimitive(false), analysis["executed"])
+            if (dialect == DatabaseDialect.ORACLE) assertTrue("id" in analysis["leadingKeyMatches"].toString())
+            assertEquals("committed", change(insert))
+            val where = """"where":{"id":1}"""
+            val update = """$target,"operation":"update",$where,"set":{"label":"next"},"expected":{"label":"start"}"""
+            assertEquals("committed", change(update))
+            checkFilteredPreview(schema, "next")
+            val read = """$target,"columns":["label"],$where"""
+            assertTrue("next" in data("db_read", read).toString())
+            assertEquals("committed", change("""$target,"operation":"delete",$where,"expected":{"label":"next"}"""))
+            assertTrue(data("db_read", read).getValue("rows").jsonArray.isEmpty())
+            verifyTransfers(target)
+        } finally {
+            execute("DROP TABLE $table")
+            close()
+        }
+    }
+
+    @Test
+    fun clickHouseAnalyticalReads() =
+        runBlocking<Unit> {
+            configureEngine(DatabaseDialect.CLICKHOUSE, "jetaprog_test", "jetaprog_test")
+            val target = """"schema":"jetaprog_test","table":"$name""""
+            execute("CREATE TABLE $name (id UInt32, label String) ENGINE=MergeTree ORDER BY id")
+            try {
+                execute("INSERT INTO $name VALUES (1,'one'), (2,'two')")
+                checkFilteredPreview("jetaprog_test", "two")
+                val readOnly =
+                    setup.execute(
+                        profile.copy(readOnly = true),
+                        checkNotNull(credentials.get(profile.id)),
+                        "SELECT getSetting('readonly')",
+                    )
+                assertEquals("1", readOnly.rows.single().single())
+                db.share(profile, DatabaseAccess.REVIEW)
+                assertFalse(db.visible("db_preview_change"))
+                share(DatabaseAccess.READ)
+                assertTrue("connected" in data("db_test").toString())
+                assertTrue("label" in data("db_schema", target).toString())
+                val query = """$target,"columns":["label"],"where":{"label":"two"}"""
+                assertTrue("two" in data("db_read", query).toString())
+                assertTrue("two" in data("db_export", """$query,"format":"csv"""").toString())
+                val analysis = data("db_analyze", query).getValue("analysis").jsonObject
+                assertEquals("label", analysis.text("candidateColumn"))
+                assertTrue("sortingKeyMatches" in analysis)
+                assertTrue("id" in data("db_analyze", """$target,"columns":["id"],"sort":{"id":1}""").toString())
+                assertNull(server.tools.get("db_sql"))
+                assertNull(server.tools.get("db_transaction"))
+            } finally {
+                execute("DROP TABLE $name")
+                close()
+            }
+        }
 
     @Test
     fun starRocksChangesRequirePrimaryKeys() =
