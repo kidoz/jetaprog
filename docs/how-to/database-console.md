@@ -244,6 +244,39 @@ create an index or add a unique constraint. Check the generated SQL, choose
 **Open DDL in console** and review the target before running. Refresh the
 explorer after a schema change.
 
+## Design a PostgreSQL migration
+
+1. Load a complete user schema on a writable PostgreSQL connection. Open
+   **Table structure…** on a regular table and choose **Schema designer**.
+   Finish any pending review, operation or manual transaction first.
+2. Select a field in the proposed structure to choose the target for an
+   index or foreign key. Use **Change** to add a nullable column, create
+   an index or link a field to a compatible column in the same schema.
+   To start a new table instead, choose **New table** as the first change.
+   It starts with an `id` bigint primary key. Supply IDs when inserting rows.
+3. Enter a name and choose **Stage change**. A plus marks new columns.
+   Review the index names and foreign key arrows under each field.
+   **Undo** and **Redo** step through the plan. Starting another change
+   after undo replaces the undone steps. The draft stays local to the
+   open table window.
+4. Choose **Review migration** to read the statements in order.
+   Check the endpoint, existing index and constraint names, lock impact,
+   referenced key uniqueness and existing rows. The designer uses cached
+   column types and cannot verify these checks against the server.
+5. **Save SQL…** exports the displayed direction as UTF-8. Edit the numeric
+   version and name to match your project. Suggested filenames use
+   `V<version>__<name>.sql` for forward changes and `U<version>__<name>.sql`
+   for rollback. Save each separately. Existing files are preserved.
+6. **Open migration in console** opens the forward script for review on
+   the source connection. Nothing executes during design or export.
+   Refresh metadata after running changes.
+
+**Rollback SQL** reverses steps in dependency order. Use it only after
+the full forward script succeeded and you verified the objects still
+belong to this migration. Dropping a column or table destroys its data.
+If the forward script stopped partway, inspect the database before
+deciding which statements to reverse.
+
 ## Build a SELECT visually
 
 1. Open a table’s **Table structure…** menu item and select **Build query**.
@@ -302,7 +335,8 @@ loaded. Use **Previous** and **Next** for more than three links.
 4. Choose **Include** beside each supported addition, then **Preview
    migration**. The preview includes selected changes even when you hide
    them with a filter. Use **Back** to revise your choices.
-5. **Open migration in console** creates a draft bound to the destination.
+5. **Save SQL…** exports the selected additions as a versioned forward
+   script. **Open migration in console** creates a draft bound to the destination.
    Check the fully qualified names, effects on existing rows and locking
    before running SQL. Refresh and compare again after any changes.
 

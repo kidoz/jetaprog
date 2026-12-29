@@ -25,6 +25,7 @@ import su.kidoz.jetaprog.app.database.COLUMN_TYPES
 import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseOperation
 import su.kidoz.jetaprog.app.database.DatabaseState
+import su.kidoz.jetaprog.app.database.SchemaDesign
 import su.kidoz.jetaprog.app.database.SqlIntent
 import su.kidoz.jetaprog.app.database.TableStructure
 import su.kidoz.jetaprog.app.database.supportsDiagram
@@ -54,6 +55,21 @@ internal fun TableBrowser(
         maxWidth = Dimensions.dialogSettingsWidth.dp,
     ) {
         Column(Modifier.padding(Spacing.lg.dp), verticalArrangement = space) {
+            var designing by remember(target?.profile, target?.schema, target?.table) {
+                mutableStateOf(false)
+            }
+            var design by remember(target?.profile, target?.schema, target?.table) {
+                mutableStateOf(target?.let { SchemaDesign(it) })
+            }
+            val naming = remember(target?.profile, target?.schema, target?.table) { MigrationNaming() }
+            if (designing && target != null) {
+                SchemaDesigner(state, checkNotNull(design), naming, { design = it }, { designing = false }) { sql ->
+                    val scope = target.schema.name.takeUnless { ',' in it }
+                    dispatch(DatabaseIntent.OpenSqlConsole(target.profile.id, sql, scope))
+                    close()
+                }
+                return@Column
+            }
             if (target == null) {
                 Text("Choose a definition", color = colors.textPrimary)
                 LazyColumn(Modifier.weight(1f, fill = false)) {
@@ -264,7 +280,12 @@ internal fun TableBrowser(
                     }
                 }
             }
-            IntelliJButton("Close", close)
+            Row(horizontalArrangement = space) {
+                IntelliJButton("Close", close)
+                if (target?.profile?.dialect == DatabaseDialect.POSTGRESQL && target.table.type == "TABLE") {
+                    IntelliJButton("Schema designer", { designing = true })
+                }
+            }
         }
     }
 }

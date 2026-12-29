@@ -137,6 +137,7 @@ private fun ColumnScope.SchemaChanges(
     var kind by remember { mutableStateOf<Difference?>(null) }
     var selected by remember { mutableStateOf(emptySet<SchemaDelta>()) }
     var preview by remember { mutableStateOf(false) }
+    val naming = remember { MigrationNaming() }
     val filtered =
         remember(rows, query, kind) {
             rows.filter {
@@ -145,6 +146,7 @@ private fun ColumnScope.SchemaChanges(
             }
         }
     val blocked = migrationBlock(reference, destination)
+    val ready = state.transaction == null && state.review == null && !state.isBusy
     if (preview) {
         val additions = if (selected.size == 1) "1 column" else "${selected.size} columns"
         Text("Migration preview · add $additions to ${destination.label}", color = colors.textPrimary)
@@ -156,6 +158,7 @@ private fun ColumnScope.SchemaChanges(
                 }
             }
         }
+        MigrationExport(selected.joinToString("\n") { checkNotNull(it.draft) }, ready && blocked == null, naming)
     } else {
         Text("Compared by exact name, object kind, column type name and nullability.", color = colors.textSecondary)
         Row(horizontalArrangement = space, verticalAlignment = Alignment.CenterVertically) {
@@ -218,7 +221,6 @@ private fun ColumnScope.SchemaChanges(
             color = colors.textSecondary,
         )
     }
-    val ready = state.transaction == null && state.review == null && !state.isBusy
     if (!ready) Text("Finish the current database operation before opening SQL.", color = colors.warning)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = space, verticalAlignment = Alignment.CenterVertically) {
         IntelliJButton("Close", close)
