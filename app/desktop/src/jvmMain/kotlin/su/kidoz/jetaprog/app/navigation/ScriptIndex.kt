@@ -9,7 +9,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -24,6 +23,15 @@ internal class ScriptCache(
     private val location: () -> File,
 ) {
     private val file by lazy(location)
+
+    @Volatile
+    var names = ScriptNames()
+        private set
+
+    fun releaseNames() {
+        names = ScriptNames()
+    }
+
     private var archive: ZipFile? = null
 
     fun key(
@@ -44,11 +52,7 @@ internal class ScriptCache(
         path: String,
     ): ScriptFile? =
         try {
-            read(key)?.let { bytes ->
-                Json.decodeFromString<ScriptFile>(bytes.decodeToString()).takeIf { data ->
-                    data.declarations.all { it.symbol.filePath == path }
-                }
-            }
+            read(key)?.let { ScriptRecordReader(it, names).decode(path) }
         } catch (_: java.io.IOException) {
             null
         } catch (_: IllegalArgumentException) {
@@ -59,9 +63,12 @@ internal class ScriptCache(
     private fun read(key: String): ByteArray? {
         val zip = archive ?: if (file.length() in 1..BUDGET) ZipFile(file).also { archive = it } else return null
         val entry = zip.getEntry(key) ?: return null
-        if (entry.size !in 1..MAX_RECORD) return null
-        val bytes = zip.getInputStream(entry).use { it.readNBytes(MAX_RECORD.toInt() + 1) }
-        if (bytes.size.toLong() != entry.size || CRC32().apply { update(bytes) }.value != entry.crc) return null
+        if (entry.size !in 1..MAX_RECORD_BYTES.toLong()) return null
+        val bytes = ByteArray(entry.size.toInt())
+        zip.getInputStream(entry).use {
+            if (it.readNBytes(bytes, 0, bytes.size) != bytes.size || it.read() != -1) return null
+        }
+        if (CRC32().apply { update(bytes) }.value != entry.crc) return null
         return bytes
     }
 
@@ -89,16 +96,16 @@ internal class ScriptCache(
             ZipOutputStream(Files.newOutputStream(temp).buffered()).use { out ->
                 var bytes = 0L
                 var raw = 0L
+                val data = ScriptRecordWriter()
                 for ((key, record) in records) {
                     context.ensureActive()
-                    val data = Json.encodeToString(record).encodeToByteArray()
-                    if (data.size > MAX_RECORD) continue
+                    if (!data.encode(record)) continue
                     // Reserve space for both headers and the worst case of a deflated record.
-                    raw += data.size
-                    if (bytes + data.size + 1024L > BUDGET || raw > 4 * BUDGET) break
+                    raw += data.size()
+                    if (bytes + data.size() + 1024L > BUDGET || raw > 4 * BUDGET) break
                     val entry = ZipEntry(key)
                     out.putNextEntry(entry)
-                    out.write(data)
+                    data.writeTo(out)
                     out.closeEntry()
                     bytes += entry.compressedSize + 256L
                 }
@@ -116,7 +123,6 @@ internal class ScriptCache(
 
     private companion object {
         const val BUDGET = 16L * 1024 * 1024
-        const val MAX_RECORD = 512L * 1024
     }
 }
 
@@ -164,7 +170,7 @@ internal class ScriptIndex(
         }
         if (hit != null) return key to hit
         val retain = live || synchronized(this) { path in files }
-        val parsed = extractor.parse(path, content, parsers, retain)
+        val parsed = extractor.parse(path, content, parsers, retain, if (live) null else cache.names)
         if (key != null && parsed != null) synchronized(this) { dirty = true }
         return key to parsed
     }
@@ -210,6 +216,7 @@ internal class ScriptIndex(
         pending?.cancel()
         complete = false
         parsers.close()
+        cache.releaseNames()
         files.clear()
         disk.clear()
         graph = null

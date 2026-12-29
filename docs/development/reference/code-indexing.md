@@ -1,9 +1,11 @@
 # Background indexing, code search and navigation graphs
 
-A file lookup can finish while the workspace scan is still running. On the
-TypeScript source and test corpus, a cold scan now takes **14.60 s**, down
-from **30.74 s**. It uses more CPU time and peak memory. Keep automatic idle
-scans opt-in pending measurements on smaller machines.
+A file lookup can finish while the workspace scan is still running.
+On the TypeScript source and test corpus, the compact cache cut the live
+heap after reopening from **161 MiB to 79 MiB** in an isolated service.
+Project scans still start on demand by default. The limited-resource tests
+below used a workstation with JVM limits. Physical low-power hardware,
+battery cost and end-to-end rendering remain untested.
 
 ## Desktop behavior
 
@@ -36,7 +38,7 @@ scans opt-in pending measurements on smaller machines.
   files retain their previous extractor and Python relies on providers.
   Highlighting is unchanged.
 - [ScriptIndex] caches **saved** declarations, occurrences, import and
-  re-export records, base types and receiver information in `syntax-v2.zip`
+  re-export records, base types and receiver information in `syntax-v3.zip`
   in per-project user data. Reads verify a SHA-256 key for path and content,
   record size, checksum and declaration paths. Bump the archive version when
   grammar or extraction semantics change. The archive budgets 16 MiB for
@@ -45,6 +47,15 @@ scans opt-in pending measurements on smaller machines.
   after 1.5 seconds, then 30 seconds for subsequent writes. Closing can
   cancel a write. [Manual refresh] discards this cache and refreshes resident
   indexes.
+- [ScriptRecord] stores one path per record with declarations and reuses a
+  bounded buffer for the archive write. A record that exceeds 512 KiB or
+  contains a string longer than 65,535 bytes in modified UTF-8 is skipped.
+  Reads bound collection sizes by the remaining bytes before allocating.
+  The previous archive is ignored. The first scan rebuilds from source.
+- A per-index table shares equal strings of up to 64 UTF-16 code units in
+  16,384 slots. Entries can replace one another, and a hit requires the
+  same spelling. Unsaved buffers bypass the table. Clearing the resident
+  index releases it. Local binding offsets use `-1` for unresolved targets.
 
 ### What the graph can resolve
 
@@ -74,9 +85,81 @@ MCP queries continue to return a single level and counts for known call sites.
 
 ## Measurements after the change
 
+### Memory and responsiveness
+
+Each cell compares `282e55e6` → compact cache on the same
+[TypeScript v5.8.3](https://github.com/microsoft/TypeScript/tree/v5.8.3) checkout
+(`src`, `tests/cases`, `tests/lib`). Every walk returned **19,682 files
+and 138,760 declarations**. An empty cache means no application archive.
+A reopened project uses the archive from its corresponding empty run.
+
+| Heap and cache | Peak process RSS (MiB) | Walk (s) | Process CPU (s) |
+| --- | ---: | ---: | ---: |
+| 3 GiB, empty | 772.6 → 613.6 | 14.50 → 14.99 | 39.16 → 41.33 |
+| 3 GiB, reopened | 860.2 → 530.1 | 6.02 → 2.86 | 14.43 → 6.99 |
+| 256 MiB, empty | 374.2 → 362.6 | 27.16 → 27.22 | 29.41 → 29.17 |
+| 256 MiB, reopened | 380.9 → 343.8 | 8.36 → 3.39 | 10.64 → 4.94 |
+
+The service harness ran in separate JDK 25 processes on an Apple M4 Max.
+Use `-Xmx3g` for the larger profile and `-Xmx256m -XX:ActiveProcessorCount=2`
+for the smaller one. The processor flag changes JVM sizing and indexing
+parallelism. It does not impose a physical CPU quota. Time
+`SessionIndex.prepare(null)` and sample a single-file request every 50 ms
+until completion or 500 samples. Keep the process alive for four more
+seconds so peak RSS includes the delayed archive write. Results use
+one run per cell for 256 MiB and the median of three for 3 GiB.
+Other checks ran concurrently, so small wall-time changes are inconclusive.
+
+Separate runs with a 1 GiB heap used `jcmd GC.class_histogram` just after
+the walk. Total live objects occupied 139.9 → 83.0 MiB on the empty run
+and 161.0 → 78.7 MiB on reopen. These figures exclude native memory.
+The ZIP shrank from 15.03 to 13.20 MB and held 19,669 records, up from
+19,565. Comparing every stored record to a fresh parse found zero
+differences across 130,198 declarations, 452,041 uses and 19,997 imports.
+An additional two-processor stress run completed both walks with a
+128 MiB heap. G1 reported evacuation failures at that limit. The record
+contents matched across all five archives produced by the new code.
+The isolated service excludes the IDE, build tools and language servers.
+
+**File response time.** On the 256 MiB profile, alternate three cached runs
+per version. Request 500 distinct small TypeScript files per run, waiting
+3 ms between requests. Median per-run p50 / p95 / p99 values were
+0.213 / 0.393 / 0.681 ms before and 0.211 / 0.412 / 0.687 ms after.
+The median first request took 29.55 ms before and 6.09 ms after.
+The same 500-request check with 3 GiB gave a median p99 of 0.620 ms
+before and 0.518 ms after. First requests took 27.95 and 19.10 ms
+respectively. Sampling every 50 ms during the shorter reopened walk
+gave just 50 to 53 samples, making the slowest request the p99.
+
+With the full corpus resident in the 256 MiB process, a two-file fixture
+also verified symbol search, subtype, override, parent, reverse import
+and both call sites in each direction.
+
+**Editor response time.** A headless Compose test used the smaller profile.
+After 24 warmup edits, each phase inserted 100 characters one at a time
+into a 250-line editor. The table shows median per-run percentiles across
+three processes, from input until Compose reported idle.
+
+| Phase | Before p50 / p95 / p99 (ms) | Compact cache p50 / p95 / p99 (ms) |
+| --- | ---: | ---: |
+| Before indexing | 3.78 / 6.64 / 9.82 | 3.98 / 7.00 / 10.68 |
+| Idle walk paused for typing | 4.93 / 7.40 / 12.54 | 5.18 / 7.02 / 8.65 |
+| Project request during typing | 4.46 / 5.40 / 8.05 | 4.62 / 5.50 / 8.84 |
+| Requested walk, busy flag cleared | 4.29 / 5.12 / 6.45 | 4.50 / 5.28 / 7.64 |
+| After cancellation | 4.04 / 4.82 / 6.24 | 4.20 / 5.10 / 6.65 |
+
+The test set the busy flag and checked that the symbol count stayed fixed
+while the idle walk was paused. The project query resumed the same walk.
+In a separate empty-cache idle run, the 80% heap check paused publication
+at file 19,520. After two seconds of pressure the harness requested the
+project and verified full coverage. A cached idle walk finished unaided in
+9.50 s. The input measurements vary, including increases during requested
+walks. Keep idle indexing opt-in until testing physical keystroke-to-paint
+latency on lower-powered machines.
+
 ### Project scans
 
-These are single service runs on an Apple M4 Max with JDK 25 and a 3 GiB
+These earlier single service runs used an Apple M4 Max with JDK 25 and a 3 GiB
 heap. The real corpus used `src/` and `tests/` excluding baselines from
 [TypeScript v5.8.3](https://github.com/microsoft/TypeScript/tree/v5.8.3).
 All three scans indexed **19,682 files and 138,760 declarations**. The mixed
@@ -87,9 +170,9 @@ differs substantially between the two corpora.
 | Corpus and cache | Wall time | Process CPU | Peak RSS | Archive | File preparation p50 / p95 / p99 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | TypeScript, empty at `d6fc2744` | 30.74 s | 32.14 s | 627 MiB | 5.52 MB | 0.200 / 0.329 / 0.507 ms |
-| TypeScript, empty now | 14.60 s | 37.94 s | 774 MiB | 15.03 MB | 0.243 / 0.367 / 1.573 ms |
-| TypeScript, reopened now | 5.75 s | 13.77 s | 867 MiB | 15.03 MB | 0.252 / 0.378 / 0.867 ms |
-| Mixed, empty now | 5.88 s | 23.14 s | 614 MiB | 15.55 MB | 0.212 / 0.296 / 2.193 ms |
+| TypeScript, empty at `282e55e6` | 14.60 s | 37.94 s | 774 MiB | 15.03 MB | 0.243 / 0.367 / 1.573 ms |
+| TypeScript, reopened at `282e55e6` | 5.75 s | 13.77 s | 867 MiB | 15.03 MB | 0.252 / 0.378 / 0.867 ms |
+| Mixed, empty at `282e55e6` | 5.88 s | 23.14 s | 614 MiB | 15.55 MB | 0.212 / 0.296 / 2.193 ms |
 
 Time a requested workspace walk and sample `prepare(path)` every 50 ms for
 up to 500 TypeScript files of 100 to 2,500 bytes. Sample counts in table
@@ -108,7 +191,7 @@ updated names. For a cached scan, retain the archive from a completed walk.
 For idle scans, call `warm` with no simulated user activity. Times exclude
 the initial delay and deferred cache write.
 
-| Language and cache | Requested scan at `d6fc2744` | Requested scan now | File during requested scan | Idle scan now | File during idle scan |
+| Language and cache | Requested scan at `d6fc2744` | Requested scan at `282e55e6` | File during requested scan | Idle scan at `282e55e6` | File during idle scan |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | JavaScript, empty | 1,699 ms | 563 ms | 0.89 ms | 1,932 ms | 0.77 ms |
 | JavaScript, cached | 73 ms | 53 ms | 0.32 ms | 816 ms | 0.86 ms |
@@ -121,10 +204,16 @@ file took 217 ms for JavaScript and 81 ms for Python, including native grammar
 startup. Archives were about 1.14 MB each. Cached idle scans took longer
 than the prior 717 ms and 713 ms respectively.
 
+Repeating the fixture with the compact cache produced archives of about
+0.91 MB each. Requested walks took 646 ms empty and 52 ms cached for
+JavaScript, 455 ms empty and 48 ms cached for Python. Cached idle walks
+took 701 ms and 691 ms respectively. The desktop suite ran concurrently.
+
 ### Editor and navigation checks
 
-A headless Compose test typed into a 250-line editor. After 24 warmup edits,
-each phase measured 100 single-character inputs through `waitForIdle` while
+At `282e55e6`, a headless Compose test typed into a 250-line editor.
+After 24 warmup edits, each phase measured 100 single-character inputs
+through `waitForIdle` while
 the TypeScript scan ran separately. Median / p95 / p99 in milliseconds were
 4.06 / 7.35 / 10.75 before scanning, 5.54 / 8.16 / 10.06 during the requested
 scan, 5.03 / 6.26 / 11.99 with the foreground-busy flag set and
@@ -466,3 +555,4 @@ JetaProg's accuracy.
 [ScriptPaths]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptPaths.kt
 [KotlinIndexNavigationService]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/KotlinIndexNavigationService.kt
 [Impact]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ui/navigation/HierarchyImpact.kt
+[ScriptRecord]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptRecord.kt

@@ -5,12 +5,15 @@ import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.UsageKind
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ScriptIndexTest {
@@ -18,6 +21,69 @@ class ScriptIndexTest {
         path: String,
         text: String,
     ): ScriptFile = assertNotNull(ScriptExtractor(path.endsWith(".py")).parse(path, text))
+
+    @Test
+    fun rejectsMalformedCountsAndSkipsOversizedRecordsWithoutLosingNeighbors() =
+        runTest {
+            val root = createTempDirectory().toFile()
+            val file = root.resolve("index.zip")
+            val cache = ScriptCache { file }
+            try {
+                ZipOutputStream(file.outputStream()).use {
+                    it.putNextEntry(ZipEntry("bad"))
+                    it.write(byteArrayOf(127, -1, -1, -1))
+                    it.closeEntry()
+                }
+                assertNull(cache.load("bad", "module.py"))
+                cache.close()
+                val parsed = parse("module.py", "def Aa(): pass\ndef BB(): Aa()\nBB()")
+                val large = parsed.copy(uses = List(25_000) { parsed.uses.first() })
+                val longName = parsed.copy(uses = listOf(parsed.uses.first().copy(name = "a".repeat(66_000))))
+                cache.save(linkedMapOf("large" to large, "long" to longName, "small" to parsed))
+                assertNull(cache.load("large", "module.py"))
+                assertNull(cache.load("long", "module.py"))
+                // Aa and BB have identical JVM hash codes.
+                assertEquals(parsed, cache.load("small", "module.py"))
+            } finally {
+                cache.close()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun reopenedRecordsSharePathsAndNamesWithoutChangingSyntax() =
+        runTest {
+            val root = createTempDirectory().toFile()
+            val cache = ScriptCache { root.resolve("index.zip") }
+            try {
+                val path = root.resolve("prices.ts").path
+                val source =
+                    """
+                    import { Tax as VAT } from './tax'
+                    const rates = require('./rates')
+                    export default class Price extends VAT {
+                        static make(tax: VAT) { return tax.lookup() }
+                        lookup() { return this.amount }
+                    }
+                    function factory() { return new Price() }
+                    const café = new Price()
+                    café.lookup()
+                    factory().lookup()
+                    """.trimIndent()
+                val original = parse(path, source)
+                val key = cache.key(path, source)
+                cache.save(mapOf(key to original))
+                val loaded = assertNotNull(cache.load(key, path))
+                assertEquals(original, loaded)
+                loaded.declarations.forEach { assertSame(path, it.symbol.filePath) }
+                val calls = loaded.uses.filter { it.name == "lookup" }
+                assertEquals(3, calls.size)
+                assertSame(calls.first().name, calls.last().name)
+            } finally {
+                cache.close()
+                root.deleteRecursively()
+            }
+        }
 
     @Test
     fun factoriesWithAmbiguousOrAsynchronousResultsDoNotInheritTheReturnedType() {

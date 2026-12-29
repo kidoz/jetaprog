@@ -592,7 +592,7 @@ public class ProjectSession(
     internal val initializedWorkspaceExtractors: Set<String> get() = workspaceExtractors.getInitializedLanguages()
 
     private val scripts =
-        ScriptIndex(sessionScope, ScriptCache { projectUserData(projectPath).resolve("syntax-v2.zip") })
+        ScriptIndex(sessionScope, ScriptCache { projectUserData(projectPath).resolve("syntax-v3.zip") })
     internal val indexingActivity = scripts.progress.asStateFlow()
     private val workspaceSymbolIndexer = SymbolIndexer(workspaceSymbolIndex, workspaceExtractors)
     private val workspaceSymbolIndexService =

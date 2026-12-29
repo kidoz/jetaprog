@@ -287,10 +287,10 @@ internal class ScriptGraph(
         path: String,
         use: ScriptUse,
     ): IndexedSymbol? {
-        use.localTarget?.let { offset ->
+        if (use.localTarget >= 0) {
             return files[path]
                 ?.byOffset
-                ?.get(offset)
+                ?.get(use.localTarget)
                 ?.symbol
                 ?.takeIf { it.name == use.name }
         }

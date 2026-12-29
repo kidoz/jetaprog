@@ -1,6 +1,5 @@
 package su.kidoz.jetaprog.app.navigation
 
-import kotlinx.serialization.Serializable
 import org.treesitter.TSNode
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
@@ -15,13 +14,11 @@ internal val pythonSyntax = SymbolExtractorDescriptor("python", setOf("py", "pyi
 internal val webSyntax =
     SymbolExtractorDescriptor("typescript", typeScriptSymbols.extensions) { ScriptExtractor(false) }
 
-@Serializable
 internal data class ScriptParameter(
     val offset: Int,
     val position: TextPosition,
 )
 
-@Serializable
 internal data class ScriptDeclaration(
     val symbol: IndexedSymbol,
     val owner: Int,
@@ -48,7 +45,6 @@ internal data class ScriptDeclaration(
     }
 }
 
-@Serializable
 internal data class ScriptImport(
     val module: String,
     val original: String,
@@ -57,19 +53,17 @@ internal data class ScriptImport(
     val namespaceOffset: Int? = null,
 )
 
-@Serializable
 internal data class ScriptUse(
     val name: String,
     val position: TextPosition,
     val owner: Int,
     val kind: UsageKind,
     val receiver: String? = null,
-    /** Local edge in this file revision. Cross-file targets must be rebound against the project. */
-    val localTarget: Int? = null,
+    /** Offset in this file, or -1 if the use needs binding against the project. */
+    val localTarget: Int = -1,
     val calledReceiver: Boolean = false,
 )
 
-@Serializable
 internal data class ScriptFile(
     val declarations: List<ScriptDeclaration>,
     val imports: List<ScriptImport>,
@@ -140,11 +134,12 @@ internal class ScriptExtractor(
         text: String,
         parsers: ScriptParsers? = null,
         retain: Boolean = false,
+        sharedNames: ScriptNames? = null,
     ): ScriptFile? {
         if (System.getProperty("jetaprog.index.treeSitter") == "false") return null
         return try {
-            if (parsers == null) return ScriptParsers().use { parse(path, text, it) }
-            parsers.parse(path, text, python, retain) { SyntaxVisitor(path, text, python).collect(it) }
+            if (parsers == null) return ScriptParsers().use { parse(path, text, it, sharedNames = sharedNames) }
+            parsers.parse(path, text, python, retain) { SyntaxVisitor(path, text, python, sharedNames).collect(it) }
         } catch (_: LinkageError) {
             null
         } catch (_: org.treesitter.TSException) {
@@ -164,6 +159,7 @@ private class SyntaxVisitor(
     private val path: String,
     private val text: String,
     private val python: Boolean,
+    private val sharedNames: ScriptNames?,
 ) {
     private val declarations = mutableListOf<ScriptDeclaration>()
     private val imports = mutableListOf<ScriptImport>()
@@ -176,11 +172,14 @@ private class SyntaxVisitor(
             else -> "typescript"
         }
 
-    private fun TSNode.value() = text.substring(startByte / 2, endByte / 2)
+    private fun TSNode.value(): String {
+        val value = text.substring(startByte / 2, endByte / 2)
+        return sharedNames?.share(value) ?: value
+    }
 
     fun collect(root: TSNode): ScriptFile {
         visit(root, null, 0)
-        return ScriptFile(declarations, imports, uses, constructedResults).withLocalEdges()
+        return ScriptFile(declarations, imports, uses, constructedResults.ifEmpty { emptyMap() }).withLocalEdges()
     }
 
     private enum class Export { LOCAL, NAMED, DEFAULT }
@@ -252,7 +251,7 @@ private class SyntaxVisitor(
                                 ?.value()
                         }
 
-                        receiverKind in setOf("this", "identifier", "super") -> {
+                        receiverKind == "this" || receiverKind == "identifier" || receiverKind == "super" -> {
                             receiver.value()
                         }
 
@@ -432,7 +431,7 @@ private class SyntaxVisitor(
                 } ?: continue
             if (type != "identifier" && key.type != "identifier") continue
             val offset = key.startByte / 2
-            val label = text.substring(offset, key.endByte / 2)
+            val label = key.value()
             if (type != "identifier") annotation(param)?.let { receivers[label] = it }
             parameters[label] = ScriptParameter(offset, key.position())
         }
@@ -459,11 +458,11 @@ private class SyntaxVisitor(
                 symbol,
                 owner?.offset ?: -1,
                 bases,
-                parameters,
+                parameters.ifEmpty { emptyMap() },
                 python || export != Export.LOCAL,
                 export == Export.DEFAULT,
                 kind == NavigationSymbolKind.METHOD && isStatic(node, name),
-                receivers,
+                receivers.ifEmpty { emptyMap() },
             ),
         )
         return symbol
