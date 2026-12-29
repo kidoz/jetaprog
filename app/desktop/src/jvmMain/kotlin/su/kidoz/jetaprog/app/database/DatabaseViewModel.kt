@@ -26,6 +26,7 @@ import su.kidoz.jetaprog.database.DatabaseSchema
 import su.kidoz.jetaprog.database.DatabaseSessionService
 import su.kidoz.jetaprog.database.DatabaseSslMode
 import su.kidoz.jetaprog.database.DatabaseTable
+import su.kidoz.jetaprog.database.DatabaseTransferService
 import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
 import su.kidoz.jetaprog.database.SqlCommand
 import su.kidoz.jetaprog.database.SqlStatementExtractor
@@ -69,6 +70,12 @@ public enum class DatabaseOperation {
 
     /** A SQL statement is executing. */
     EXECUTING,
+
+    /** Writing a new file from a result or a read-only table stream. */
+    EXPORTING,
+
+    /** Applying a reviewed batch to the manual transaction. */
+    IMPORTING,
 }
 
 /** Status of an in-dialog connection test for an unsaved profile draft. */
@@ -241,6 +248,8 @@ public data class DatabaseState(
     val transactionStatus: TransactionAction? = null,
     /** Current shared database operation. */
     val operation: DatabaseOperation = DatabaseOperation.IDLE,
+    /** Recent file operations in this project, newest first. */
+    val transfers: List<TransferRecord> = emptyList(),
     /** User-facing failure message. */
     val error: String? = null,
     /** Whether the last error appears to be an authentication failure. */
@@ -725,7 +734,11 @@ public class DatabaseViewModel(
             }
 
             DatabaseIntent.CancelOperation -> {
-                if (transaction != null && currentState.operation == DatabaseOperation.EXECUTING) {
+                if (transaction != null && (
+                        currentState.operation == DatabaseOperation.EXECUTING ||
+                            currentState.operation == DatabaseOperation.IMPORTING
+                    )
+                ) {
                     updateState { copy(stopRequestedFor = run?.id) }
                 } else {
                     cancelOperation()
@@ -1133,6 +1146,18 @@ public class DatabaseViewModel(
 
     private suspend fun handleSql(intent: SqlIntent) {
         when (intent) {
+            is ExportRequest -> {
+                exportRows(intent)
+            }
+
+            is ImportRequest -> {
+                importRows(intent)
+            }
+
+            ClearTransfers -> {
+                if (!currentState.isBusy) updateState { copy(transfers = emptyList()) }
+            }
+
             is SqlIntent.BindPanel -> {
                 val target = currentState.profiles.firstOrNull { it.id == intent.id } ?: return
                 updateState {
@@ -1244,7 +1269,10 @@ public class DatabaseViewModel(
                 if (intent.runId == currentState.stopRequestedFor) {
                     updateState { copy(stopRequestedFor = null) }
                     if (intent.stop && currentState.run?.id == intent.runId && currentState.transaction != null &&
-                        currentState.operation == DatabaseOperation.EXECUTING
+                        (
+                            currentState.operation == DatabaseOperation.EXECUTING ||
+                                currentState.operation == DatabaseOperation.IMPORTING
+                        )
                     ) {
                         cancelOperation()
                     }
@@ -1261,7 +1289,9 @@ public class DatabaseViewModel(
 
             is SqlIntent.CloseOwner -> {
                 if (currentState.transaction?.token == intent.token) {
-                    if (currentState.operation == DatabaseOperation.EXECUTING) {
+                    if (currentState.operation == DatabaseOperation.EXECUTING ||
+                        currentState.operation == DatabaseOperation.IMPORTING
+                    ) {
                         cancelOperation()
                     } else {
                         sessions?.abort()
@@ -1417,6 +1447,7 @@ public class DatabaseViewModel(
                     review = null,
                     transactionStatus = null,
                     run = run?.finished(),
+                    transfers = transferOutcomes(tx.token, outcome),
                     pinned = pinned?.copy(run = pinned.run.finished()),
                     otherPins = otherPins.map { it.copy(run = it.run.finished()) },
                 )
@@ -1445,7 +1476,9 @@ public class DatabaseViewModel(
             val message = "$target\n${tx.summary()}\nClosing will discard all pending changes."
             if (!confirm(message)) return@withIntentLock false
             if (currentState.transaction?.token != tx.token) return@withIntentLock false
-            if (currentState.operation == DatabaseOperation.EXECUTING) {
+            if (currentState.operation == DatabaseOperation.EXECUTING ||
+                currentState.operation == DatabaseOperation.IMPORTING
+            ) {
                 cancelOperation()
                 return@withIntentLock true
             }
@@ -1540,6 +1573,111 @@ public class DatabaseViewModel(
                 profileId = profile.id,
             ),
         )
+    }
+
+    private fun startTransfer(record: TransferRecord) {
+        updateState { copy(transfers = (listOf(record) + transfers).take(20)) }
+    }
+
+    private fun exportRows(request: ExportRequest) {
+        val state = currentState
+        val pinned = state.pinned?.takeIf { state.showPinned }
+        val entry = pinned?.run ?: state.run ?: return
+        val original = pinned?.result ?: state.result ?: return
+        if (state.isBusy || state.review != null || entry.id != request.runId || !request.confirmed) return
+        val profile = state.profiles.singleOrNull { it.id == entry.context.profileId } ?: return
+        val source = if (request.matching) state.transferSource(entry) ?: return else null
+        val service = executionService as? DatabaseTransferService
+        if (source != null && service == null) return
+        val kind = if (source != null) TransferKind.MATCHING else TransferKind.VISIBLE
+        val receipt = TransferRecord(entry.transferScope(), kind, request.options, profile.name)
+        val columns = (if (source == null) request.visible else original).columns.map { it.label }
+        startTransfer(receipt)
+        startOperation(DatabaseOperation.EXPORTING, profile, PendingDatabaseAction.TEST) {
+            val command =
+                source?.let {
+                    (state.activeFilter ?: SourceFilter(emptyList())).select(it, entry.serverPage?.keys.orEmpty())
+                }
+            val credential = if (command == null) DatabaseCredential.Empty else approvedCredential(profile)
+            val count =
+                writeTransfer(request.file, request.options, columns, { rows ->
+                    updateState { transferUpdate(receipt.id, rows) }
+                }) { emit ->
+                    if (command == null) {
+                        request.visible.rows.forEach(emit)
+                    } else {
+                        checkNotNull(service).streamRows(profile, credential, command, columns, emit)
+                    }
+                }
+            updateState { transferUpdate(receipt.id, count, "Saved") }
+        }
+    }
+
+    private suspend fun importRows(request: ImportRequest) {
+        val state = currentState
+        val entry = state.run ?: return
+        val tx = state.transaction ?: return
+        val result = state.result ?: return
+        val profile = state.profileForDocument(tx.uri) ?: return
+        val source = entry.origin?.resolve(state) ?: return
+        if (state.isBusy || state.showPinned || state.review != null || entry.id != request.runId ||
+            entry.transaction != tx.token || entry.table != source.target || profile.id != tx.profileId ||
+            profile.readOnly || profile.dialect != DatabaseDialect.POSTGRESQL || !request.confirmed
+        ) {
+            return
+        }
+        val columns = result.columns.dropLast(2)
+        val issue =
+            withContext(Dispatchers.Default) {
+                importIssue(columns, source.table, request.fields, request.rows)
+            }
+        if (issue != null) {
+            emitEffect(DatabaseEffect.ShowMessage(issue))
+            return
+        }
+        val receipt =
+            TransferRecord(
+                entry.transferScope(),
+                TransferKind.IMPORT,
+                request.options,
+                profile.name,
+                transaction = tx.token,
+            )
+        val count = request.rows.size
+        if (!request.bulk) {
+            val draft = tx.changes ?: GridChanges(entry.id)
+            if (draft.runId != entry.id || draft.size + count > GRID_CHANGE_LIMIT) return
+            val inserts = request.rows.map { row -> request.fields.zip(row).toMap() }
+            startTransfer(receipt)
+            updateState {
+                copy(transaction = tx.stage(draft.copy(inserts = draft.inserts + inserts)))
+                    .transferUpdate(receipt.id, count.toLong(), "Staged")
+            }
+            return
+        }
+        if (tx.changes != null || count <= GRID_CHANGE_LIMIT) return
+        val service = executionService as? DatabaseTransferService ?: return
+        val fields = request.fields.map { columns[it].label }
+        startTransfer(receipt)
+        startOperation(DatabaseOperation.IMPORTING, profile, PendingDatabaseAction.TEST) {
+            service.insertRows(profile, tx.token, source.schema.name, source.table.name, fields, request.rows) { rows ->
+                updateState { transferUpdate(receipt.id, rows.toLong()) }
+            }
+            currentCoroutineContext().ensureActive()
+            updateState {
+                if (transaction?.token != tx.token || operation != DatabaseOperation.IMPORTING) return@updateState this
+                val line = "Import · $count inserts · ${entry.table}"
+                val next =
+                    tx.copy(
+                        gridUpdates = tx.gridUpdates + count,
+                        activity = (tx.activity + line).takeLast(20),
+                    )
+                copy(
+                    transaction = next,
+                    stopRequestedFor = null,
+                ).transferUpdate(receipt.id, count.toLong(), "Awaiting commit")
+            }
+        }
     }
 
     private fun fetchPage(request: SqlIntent.FetchPage) {
@@ -1930,7 +2068,12 @@ public class DatabaseViewModel(
         val operation = currentState.operation
         val query = operation == DatabaseOperation.EXECUTING
         if (query) updateState { finishRun("Failed") }
-        val aborted = (operation == DatabaseOperation.TRANSACTION || query) && currentState.transaction != null
+        updateState { stopTransfer("Failed") }
+        val aborted =
+            (
+                operation == DatabaseOperation.TRANSACTION || operation == DatabaseOperation.IMPORTING ||
+                    query
+            ) && currentState.transaction != null
         if (aborted) sessions?.abort()
         if (operation == DatabaseOperation.TRANSACTION && !aborted) sessions?.abort()
         val authFailure = isAuthenticationError(error) && !aborted
@@ -1969,6 +2112,7 @@ public class DatabaseViewModel(
                             "${profile.name} · $message"
                         }
                     },
+                transfers = if (aborted) transferOutcomes(transaction?.token, "Session closed") else transfers,
                 transaction = if (aborted) null else transaction,
                 failedBatch = (error as? GridBatchFailure)?.batch ?: failedBatch,
                 stopRequestedFor = null,
@@ -2001,12 +2145,15 @@ public class DatabaseViewModel(
         executionService.cancel()
         val query = currentState.operation == DatabaseOperation.EXECUTING
         val abort =
-            (query && currentState.transaction != null) || currentState.operation == DatabaseOperation.TRANSACTION
+            (query && currentState.transaction != null) || currentState.operation == DatabaseOperation.TRANSACTION ||
+                currentState.operation == DatabaseOperation.IMPORTING
         if (abort) sessions?.abort()
         if (query) updateState { finishRun("Stopped") }
+        updateState { stopTransfer("Cancelled") }
         updateState {
             copy(
                 operation = DatabaseOperation.IDLE,
+                transfers = if (abort) transferOutcomes(transaction?.token, "Session closed") else transfers,
                 transaction = if (abort) null else transaction,
                 stopRequestedFor = null,
                 transactionStatus = if (abort) null else transactionStatus,

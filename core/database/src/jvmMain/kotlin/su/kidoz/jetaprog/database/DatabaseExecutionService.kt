@@ -56,7 +56,8 @@ public interface DatabaseExecutionService : Disposable {
 /** JDBC and native drivers with a single cancellable operation lane. */
 public class JvmDatabaseExecutionService public constructor(
     private val connectionFactory: JdbcConnectionFactory,
-) : DatabaseSessionService {
+) : DatabaseSessionService,
+    DatabaseTransferService {
     /** Creates a service backed by the bundled drivers. */
     public constructor() : this(DriverManagerJdbcConnectionFactory())
 
@@ -265,6 +266,95 @@ public class JvmDatabaseExecutionService public constructor(
                             truncated = false,
                             warnings = statement.collectWarnings(),
                         )
+                    }
+                } finally {
+                    activeStatement.compareAndSet(statement, null)
+                }
+            }
+        }
+    }
+
+    override suspend fun streamRows(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential,
+        command: SqlCommand,
+        columns: List<String>,
+        consume: (List<String?>) -> Unit,
+    ) {
+        val dialect = profile.dialect
+        require(dialect.canStream && command.transaction == null && command.sql.startsWith("SELECT * FROM "))
+        require(SqlStatementExtractor.splitStatements(command.sql, dialect).size == 1)
+        val parameters = SqlParameters.parse(command.sql, dialect)
+        require(parameters.names.toSet() == command.values.keys)
+        withConnection(profile.copy(readOnly = true), credential) { connection ->
+            // PostgreSQL uses a server cursor only with autocommit disabled.
+            if (dialect == DatabaseDialect.POSTGRESQL) connection.autoCommit = false
+            connection.prepareStatement(parameters.jdbcSql).use { statement ->
+                activeStatement.set(statement)
+                try {
+                    if (dialect != DatabaseDialect.SQLITE) statement.fetchSize = TRANSFER_BATCH
+                    statement.bind(parameters, command.values, dialect)
+                    statement.executeQuery().use { rows ->
+                        val meta = rows.metaData
+                        check((1..meta.columnCount).map { meta.getColumnLabel(it) } == columns) {
+                            "The columns changed. Refresh the table and review the export again."
+                        }
+                        val context = currentCoroutineContext()
+                        while (rows.next()) {
+                            context.ensureActive()
+                            consume(List(columns.size) { rows.transferCell(it + 1) })
+                        }
+                    }
+                } finally {
+                    activeStatement.compareAndSet(statement, null)
+                }
+            }
+        }
+    }
+
+    override suspend fun insertRows(
+        profile: DatabaseConnectionProfile,
+        token: String,
+        schema: String,
+        table: String,
+        columns: List<String>,
+        rows: List<List<String?>>,
+        progress: (Int) -> Unit,
+    ) {
+        val dialect = profile.dialect
+        require(dialect == DatabaseDialect.POSTGRESQL && !profile.readOnly)
+        require(columns.isNotEmpty() && columns.distinct() == columns && rows.isNotEmpty())
+        require(rows.all { it.size == columns.size })
+        val target = dialect.quoteIdentifier(schema) + "." + dialect.quoteIdentifier(table)
+        val fields = columns.joinToString { dialect.quoteIdentifier(it) }
+        val slots = columns.joinToString { "?" }
+        val sql = "INSERT INTO $target ($fields) VALUES ($slots)"
+        withConnection(profile, DatabaseCredential.Empty, token) { connection ->
+            connection.prepareStatement(sql).use { statement ->
+                activeStatement.set(statement)
+                try {
+                    for (start in rows.indices step TRANSFER_BATCH) {
+                        val end = minOf(rows.size, start + TRANSFER_BATCH)
+                        currentCoroutineContext().ensureActive()
+                        try {
+                            for (i in start until end) {
+                                rows[i].forEachIndexed { column, value ->
+                                    statement.setObject(column + 1, value, Types.OTHER)
+                                }
+                                statement.addBatch()
+                            }
+                            val counts = statement.executeBatch()
+                            check(
+                                counts.size == end - start && counts.all { it == 1 || it == Statement.SUCCESS_NO_INFO },
+                            ) {
+                                "Expected one insert per record in rows ${start + 1}–$end."
+                            }
+                        } catch (error: SQLException) {
+                            currentCoroutineContext().ensureActive()
+                            val code = error.sqlState ?: "unknown"
+                            throw IllegalStateException("Import rows ${start + 1}–$end failed (SQLSTATE $code).", error)
+                        }
+                        progress(end)
                     }
                 } finally {
                     activeStatement.compareAndSet(statement, null)

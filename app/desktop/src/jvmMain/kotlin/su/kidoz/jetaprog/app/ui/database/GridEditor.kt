@@ -33,7 +33,7 @@ import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.database.DatabaseQueryResult
 
-internal enum class GridDialog { COLUMNS, EDIT, INSERT, REVIEW, EXPORT, IMPORT, PLAN }
+internal enum class GridDialog { COLUMNS, EDIT, INSERT, REVIEW, PLAN }
 
 private fun display(value: String?) = value?.let { JsonPrimitive(it).toString() } ?: "NULL"
 

@@ -656,20 +656,69 @@ server.
 
 ## Transfer rows
 
-From **Grid actions → Export visible data…**, preview the loaded rows and
-choose CSV, JSON or XLSX. The export follows the current filter, sort and
-visible columns. Choose a new filename. Apply or discard local edits first.
-CSV writes raw text and represents both NULL and empty strings as empty
-fields. Use XLSX for literal spreadsheet text. JSON exports an array of
-objects with string or null values and requires distinct column labels.
+### Choose the export scope
+
+| Grid action | Included rows and columns |
+| --- | --- |
+| **Export visible data…** | Loaded rows after grid search and sorting, in the visible column order. On a server page this includes only that page. Shortened values stay shortened. |
+| **Export all matching rows…** | A fresh read of every matching row and all table columns. Uses the source conditions and sort, including primary key tie-breakers from server paging. Ignores grid search, hidden columns and the preview limit. |
+
+Full export is available from the active read-only table or view preview
+on PostgreSQL, MySQL, MariaDB and SQLite. Finish any manual transaction
+first. Return from a pin to the current run. Check the target and generated
+SQL and confirm the scope. A full export can differ from a preview if the
+database has changed. Use **Filter at source…** to narrow the read.
+
+Choose CSV, JSON or XLSX, review the sample and choose **Export…**. Use
+a new filename. Progress stays in the results panel while the export runs.
+**Cancel transfer** stops the operation. JetaProg writes a temporary file
+beside the destination and publishes the completed file without overwriting
+an existing one.
+
+- CSV supports comma, semicolon, tab and pipe delimiters. Choose UTF-8,
+  UTF-16LE or Windows-1252. Double quotes protect embedded line breaks,
+  delimiters and quotes. Choose **Always** to quote all text. The default
+  reads blank fields as empty strings. Select a NULL marker to preserve
+  SQL NULL separately. Only the unquoted marker represents SQL NULL.
+  CSV is raw text. Use XLSX when values must be literal spreadsheet text.
+- JSON writes a UTF-8 array of objects containing strings or nulls.
+  Column labels must be distinct.
+- XLSX has one sheet of literal text, up to 1,048,575 records plus the header.
+  A cell may contain up to 32,767 characters. Choose CSV or JSON for larger data.
+
+### Validate and import
 
 In an editable PostgreSQL preview, choose **Grid actions → Import rows…**.
-Select a UTF-8 CSV with a header, a JSON array with matching fields, or an XLSX
-workbook containing one data sheet. Review example values and mappings.
-Each destination column can be used once. **Skip** omits a field.
-**Stage inserts** adds the mapped rows to the same review workflow as manual
-edits. The importer accepts files up to 8 MiB and 256 columns, subject to
-the remaining 500-row batch limit. Excel formulas must be converted to values.
-The importer reads raw values, including numeric date serials. JSON nulls
-and missing spreadsheet cells become SQL NULL. Blank CSV fields become
-empty strings.
+Set CSV options before choosing a file. Use a header row, a JSON array
+of objects with matching fields, or an XLSX workbook with one data sheet.
+The importer accepts up to 8 MiB, 256 columns, 100,000 data rows and
+500,000 data cells. Worksheet XML is also limited to 8 MiB. Convert Excel
+formulas to values. Numeric dates are imported as raw serials.
+
+Check the examples and map each input field to one destination column.
+**Skip** omits the field, allowing server defaults. The preview checks
+duplicate destinations, row shape, explicit NULL in known required fields
+and common integer, boolean and UUID values. It reports the first invalid
+record, counting data rows from one. The database checks constraints,
+defaults and other types when applying changes.
+
+- For up to 500 records use **Stage inserts**, then review and apply the
+  grid changes. Existing local changes count toward the 500-row limit.
+- For more than 500 records, first apply or discard local edits. Review
+  the target, mapping and row count. **Apply inserts** writes batches of
+  256 to the current manual transaction. Commit explicitly to keep the rows.
+  A failed batch reports the affected input range and SQL state when available.
+  Failure or cancellation rolls back the entire transaction, including
+  earlier uncommitted changes. Start a fresh transaction to isolate an import.
+
+### Reuse transfer settings
+
+**Save settings** stores the selected format and CSV options on this computer
+for the current connection, target and transfer type. With an input file
+open it also saves the mapping for matching source and destination headers.
+Use **Forget settings** with the corresponding file open to remove both.
+
+**Grid actions → Transfer history…** lists the last 20 operations in this
+project session. **Reuse settings** opens a new review on a compatible
+current result. Choose the file again. History does not retain file paths,
+row values or passwords. **Clear history** leaves saved preferences intact.

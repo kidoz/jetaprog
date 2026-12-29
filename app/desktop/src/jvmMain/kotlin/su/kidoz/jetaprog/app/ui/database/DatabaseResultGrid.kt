@@ -102,7 +102,11 @@ import su.kidoz.jetaprog.app.database.GridChanges
 import su.kidoz.jetaprog.app.database.QueryContext
 import su.kidoz.jetaprog.app.database.SqlIntent
 import su.kidoz.jetaprog.app.database.SqlRun
+import su.kidoz.jetaprog.app.database.TransferKind
+import su.kidoz.jetaprog.app.database.TransferOptions
 import su.kidoz.jetaprog.app.database.pageTarget
+import su.kidoz.jetaprog.app.database.transferScope
+import su.kidoz.jetaprog.app.database.transferSource
 import su.kidoz.jetaprog.app.keymap.EditorActions
 import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
 import su.kidoz.jetaprog.app.keymap.primaryShortcut
@@ -337,20 +341,29 @@ internal fun QueryResultGrid(
         val initial = state.activeFilter.takeIf { state.run?.id == id && !state.showPinned }
         SourceFilterDialog(state, source, initial, dispatch) { filterSource = false }
     }
-    if (dialog == GridDialog.EXPORT || (editable && dialog == GridDialog.IMPORT)) {
-        GridTransferDialog(
-            complete.result,
-            visible.columns.map { it.label },
-            importing = dialog == GridDialog.IMPORT,
-            remaining = GRID_CHANGE_LIMIT - (draft?.size ?: 0),
-            stage = { rows ->
-                if (editable) {
-                    val changes = draft ?: GridChanges(run.id)
-                    dispatch(SqlIntent.Stage(changes.copy(inserts = changes.inserts + rows)))
+    var transfer by remember(id) { mutableStateOf<TransferKind?>(null) }
+    var preset by remember(id) { mutableStateOf<TransferOptions?>(null) }
+    var history by remember(id) { mutableStateOf(false) }
+    val matching = run != null && state.transferSource(run) != null
+    val transferable = !state.isBusy && draft == null && loaded != null && run != null
+    if (history && run != null) {
+        TransferHistory(state, { item ->
+            item.scope == run.transferScope() &&
+                when (item.kind) {
+                    TransferKind.VISIBLE -> transferable
+                    TransferKind.MATCHING -> matching && transferable
+                    TransferKind.IMPORT -> editable
                 }
-            },
-            dismiss = dismiss,
-        )
+        }, { item ->
+            preset = item.options
+            transfer = item.kind
+            history = false
+        }, dispatch) { history = false }
+    }
+    transfer?.let { kind ->
+        if (run != null && !state.isBusy && (kind != TransferKind.MATCHING || matching)) {
+            GridTransferDialog(state, run, complete.result, visible, kind, preset, dispatch, { transfer = null })
+        }
     }
     if (dialog == GridDialog.PLAN) PlanDialog(original, dismiss)
     if (dialog == GridDialog.COLUMNS) {
@@ -565,10 +578,24 @@ internal fun QueryResultGrid(
                         add(
                             IdeContextMenuItem(
                                 "Export visible data…",
-                                { dialog = GridDialog.EXPORT },
-                                enabled = draft == null && loaded != null,
+                                {
+                                    preset = null
+                                    transfer = TransferKind.VISIBLE
+                                },
+                                enabled = transferable,
                             ),
                         )
+                        if (matching) {
+                            add(
+                                IdeContextMenuItem("Export all matching rows…", {
+                                    preset = null
+                                    transfer = TransferKind.MATCHING
+                                }, enabled = transferable),
+                            )
+                        }
+                        if (state.transfers.isNotEmpty()) {
+                            add(IdeContextMenuItem("Transfer history…", { history = true }))
+                        }
                         add(
                             IdeContextMenuItem(
                                 "Clear sort",
@@ -582,7 +609,12 @@ internal fun QueryResultGrid(
                             add(IdeContextMenuItem("Undo edit", { move(false) }, enabled = undo))
                             add(IdeContextMenuItem("Redo edit", { move(true) }, enabled = redo))
                             add(IdeContextMenuItem("Add row", { dialog = GridDialog.INSERT }, enabled = room))
-                            add(IdeContextMenuItem("Import rows…", { dialog = GridDialog.IMPORT }, enabled = room))
+                            add(
+                                IdeContextMenuItem("Import rows…", {
+                                    preset = null
+                                    transfer = TransferKind.IMPORT
+                                }, enabled = room),
+                            )
                             val changes = draft ?: GridChanges(run.id)
                             val label = if (row in changes.deletes) "Undo delete" else "Stage row deletion"
                             add(

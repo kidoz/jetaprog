@@ -625,6 +625,8 @@ internal fun ResultTabs(
     if (current != null) {
         val status =
             when {
+                state.operation == DatabaseOperation.EXPORTING -> "Exporting…"
+                state.operation == DatabaseOperation.IMPORTING -> "Importing…"
                 paging && !state.showPinned -> "Fetching…"
                 current.transaction == null -> current.outcome
                 current.transaction == state.transaction?.token -> "Manual · ${current.outcome}"

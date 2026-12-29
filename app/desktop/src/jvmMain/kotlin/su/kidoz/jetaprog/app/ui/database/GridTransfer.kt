@@ -6,10 +6,14 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import su.kidoz.jetaprog.app.database.GRID_CHANGE_LIMIT
+import su.kidoz.jetaprog.app.database.IMPORT_CELLS
+import su.kidoz.jetaprog.app.database.IMPORT_ROWS
+import su.kidoz.jetaprog.app.database.TransferOptions
+import su.kidoz.jetaprog.app.database.writeTransfer
 import su.kidoz.jetaprog.database.DatabaseQueryResult
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardOpenOption
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
 
 internal const val INPUT_BYTES = 8 * 1024 * 1024
 internal const val MAX_FIELDS = 256
@@ -24,7 +28,9 @@ internal data class ImportRows(
         ) {
             "Use 1–$MAX_FIELDS distinct nonempty headers"
         }
-        require(rows.size in 1..GRID_CHANGE_LIMIT) { "Import 1–$GRID_CHANGE_LIMIT rows at a time" }
+        require(rows.size in 1..IMPORT_ROWS && rows.size * headers.size <= IMPORT_CELLS) {
+            "Import 1–$IMPORT_ROWS rows and up to $IMPORT_CELLS cells"
+        }
         require(rows.all { it.size == headers.size }) { "Row width differs from the header" }
     }
 
@@ -37,20 +43,29 @@ internal data class ImportRows(
     }
 }
 
-internal fun importRows(file: File): ImportRows {
+internal fun importRows(
+    file: File,
+    options: TransferOptions = TransferOptions(),
+): ImportRows {
     require(file.isFile && file.length() <= INPUT_BYTES) { "Choose a local file up to 8 MiB" }
     if (file.extension.equals("xlsx", true)) return readWorkbook(file)
     val bytes = file.inputStream().use { it.readNBytes(INPUT_BYTES + 1) }
     require(bytes.size <= INPUT_BYTES)
-    val text = bytes.decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF")
+    val charset = if (file.extension.equals("csv", true)) Charset.forName(options.encoding) else Charsets.UTF_8
+    val text =
+        charset
+            .newDecoder()
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+            .removePrefix("\uFEFF")
     return when (file.extension.lowercase()) {
         "csv" -> {
-            parseCsv(text)
+            parseCsv(text, options)
         }
 
         "json" -> {
             val array = Json.parseToJsonElement(text) as? JsonArray ?: error("Expected an array of objects")
-            require(array.size in 1..GRID_CHANGE_LIMIT)
+            require(array.size in 1..IMPORT_ROWS) { "Import up to $IMPORT_ROWS rows" }
             val headers = (array.first() as? JsonObject)?.keys?.toList() ?: error("Expected an array of objects")
             val keys = headers.toSet()
             ImportRows(
@@ -74,17 +89,28 @@ internal fun importRows(file: File): ImportRows {
     }
 }
 
-internal fun parseCsv(text: String): ImportRows {
-    val rows = delimitedRows(text, ',')
-    return ImportRows(rows.firstOrNull().orEmpty(), rows.drop(1))
+internal fun parseCsv(
+    text: String,
+    options: TransferOptions = TransferOptions(),
+): ImportRows {
+    val rows = parseDelimited(text, options.separator, options.nullText.takeIf { it.isNotEmpty() }, IMPORT_ROWS)
+    return ImportRows(rows.firstOrNull().orEmpty().map { it.orEmpty() }, rows.drop(1))
 }
 
 internal fun delimitedRows(
     text: String,
     separator: Char,
-): List<List<String>> {
-    val rows = mutableListOf<List<String>>()
-    var row = mutableListOf<String>()
+): List<List<String>> = parseDelimited(text, separator, null, GRID_CHANGE_LIMIT).map { row -> row.map { it.orEmpty() } }
+
+private fun parseDelimited(
+    text: String,
+    separator: Char,
+    nullText: String?,
+    limit: Int,
+): List<List<String?>> {
+    val rows = mutableListOf<List<String?>>()
+    var row = mutableListOf<String?>()
+    var fields = 0
     val cell = StringBuilder()
     var quoted = false
     var closed = false
@@ -92,13 +118,16 @@ internal fun delimitedRows(
 
     fun finishField() {
         require(row.size < MAX_FIELDS) { "Too many columns" }
-        row.add(cell.toString())
+        fields++
+        require(fields <= IMPORT_CELLS + MAX_FIELDS) { "Import up to $IMPORT_CELLS cells" }
+        val value = cell.toString()
+        row.add(if (rows.isNotEmpty() && !closed && value == nullText) null else value)
         cell.clear()
         closed = false
     }
 
     fun finishRow() {
-        require(rows.size <= GRID_CHANGE_LIMIT) { "Too many rows" }
+        require(rows.size <= limit) { "Too many rows" }
         finishField()
         rows.add(row)
         row = mutableListOf()
@@ -148,39 +177,10 @@ internal fun delimitedRows(
     return rows
 }
 
-internal fun exportRows(
+internal suspend fun exportRows(
     file: File,
     data: DatabaseQueryResult,
 ) {
-    val names = data.columns.map { it.label }
-    require(data.rows.size.toLong() * names.size <= 500000) { "Narrow the result before exporting" }
-    require(data.rows.sumOf { row -> row.sumOf { (it?.length ?: 0).toLong() } } <= 16L * 1024 * 1024) {
-        "Export up to 16 million characters at a time"
-    }
-    val bytes =
-        when (file.extension.lowercase()) {
-            "csv" -> {
-                resultToCsv(data).toByteArray()
-            }
-
-            "json" -> {
-                require(
-                    names.distinct().size == names.size,
-                ) { "Give duplicate columns distinct aliases before JSON export" }
-                JsonArray(
-                    data.rows.map { row ->
-                        JsonObject(names.indices.associate { names[it] to JsonPrimitive(row[it]) })
-                    },
-                ).toString().toByteArray()
-            }
-
-            "xlsx" -> {
-                writeWorkbook(data)
-            }
-
-            else -> {
-                error("Use .csv, .json or .xlsx")
-            }
-        }
-    Files.write(file.toPath(), bytes, StandardOpenOption.CREATE_NEW)
+    val options = TransferOptions(file.extension.lowercase())
+    writeTransfer(file, options, data.columns.map { it.label }, {}) { emit -> data.rows.forEach(emit) }
 }

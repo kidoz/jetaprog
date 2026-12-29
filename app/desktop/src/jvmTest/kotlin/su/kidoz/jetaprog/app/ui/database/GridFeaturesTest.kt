@@ -207,7 +207,7 @@ internal class GridFeaturesTest {
     @Test
     fun transferPreservesQuotesNullsAndOrder(
         @TempDir dir: File,
-    ) {
+    ) = kotlinx.coroutines.runBlocking<Unit> {
         val data = result.copy(rows = listOf(listOf("42", "a,\"b\"\n<&"), listOf("73", ""), listOf("83", null)))
         for (format in listOf("csv", "json", "xlsx")) {
             val file = File(dir, "data.$format")

@@ -1446,6 +1446,7 @@ public fun DatabaseQueryResultsPanel(
                     switch(ResultView.RESULTS)
                 }, { switch(ResultView.HISTORY) }, view, ::switch)
             }
+            TransferStatus(state, dispatch)
             if (!grid) {
                 androidx.compose.runtime.key(run?.id, view) {
                     WorkspaceDetails(view, workspace, state, run, shown, dispatch) { switch(ResultView.RESULTS) }

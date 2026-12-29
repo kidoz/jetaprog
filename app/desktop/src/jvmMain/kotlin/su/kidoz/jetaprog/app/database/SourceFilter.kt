@@ -69,6 +69,19 @@ public class SourceFilter internal constructor(
             require(target.supportsPaging && page.keys.isNotEmpty() && page.index in 0..(Int.MAX_VALUE / limit - 1))
         }
 
+        val selected = select(target, page?.keys.orEmpty())
+        val count = if (page == null) limit else limit + 1
+        val offset = (page?.index ?: 0) * limit
+        return SqlCommand(dialect.window(selected.sql, count, offset) + ";", selected.values)
+    }
+
+    internal fun select(
+        target: TableStructure,
+        keys: List<String> = emptyList(),
+    ): SqlCommand {
+        val dialect = target.profile.dialect
+        require(dialect.isSql && terms.size <= SOURCE_TERMS)
+
         fun field(name: String): String {
             require(target.table.columns.count { it.name == name } == 1) { "Refresh the column list" }
             return dialect.quoteIdentifier(name)
@@ -123,13 +136,10 @@ public class SourceFilter internal constructor(
                 val order =
                     buildList {
                         if (sort != null) add(field(sort) + if (descending) " DESC" else " ASC")
-                        page?.keys?.filterNot { it == sort }?.forEach { add("${field(it)} ASC") }
+                        keys.filterNot { it == sort }.forEach { add("${field(it)} ASC") }
                     }
                 if (order.isNotEmpty()) append("\nORDER BY ${order.joinToString()}")
             }
-        // The driver stops at the requested size and uses the extra record only to detect another page.
-        val count = if (page == null) limit else limit + 1
-        val offset = (page?.index ?: 0) * limit
-        return SqlCommand(dialect.window(text, count, offset) + ";", args)
+        return SqlCommand(text, args)
     }
 }
