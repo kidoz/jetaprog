@@ -134,9 +134,21 @@ public class NavigationViewModel(
                 showHierarchy(intent.filePath, intent.position, intent.mode)
             }
 
+            NavigationIntent.ShowImpact -> {
+                showImpact()
+            }
+
+            NavigationIntent.ShowModules -> {
+                val page = state.value.hierarchy ?: return
+                val path = page.root?.target?.filePath ?: page.sourcePath
+                showHierarchy(path, TextPosition(0, 0), HierarchyMode.DEPENDENTS, page)
+            }
+
             is NavigationIntent.ExploreHierarchy -> {
                 val page = state.value.hierarchy ?: return
-                val child = page.root?.children?.firstOrNull { it.target === intent.target }
+                val child =
+                    page.impact?.firstOrNull { it.node.target === intent.target }?.node
+                        ?: page.root?.children?.firstOrNull { it.target === intent.target }
                 showHierarchy(intent.target.filePath, intent.target.position, page.mode, page, child)
             }
 
@@ -147,6 +159,8 @@ public class NavigationViewModel(
                     when (page.mode) {
                         HierarchyMode.CALLERS -> HierarchyMode.CALLEES
                         HierarchyMode.CALLEES -> HierarchyMode.CALLERS
+                        HierarchyMode.IMPORTS -> HierarchyMode.DEPENDENTS
+                        HierarchyMode.DEPENDENTS -> HierarchyMode.IMPORTS
                         HierarchyMode.TYPES -> return
                     }
                 showHierarchy(root.filePath, root.position, mode, page.previous, page.root)
@@ -588,6 +602,24 @@ public class NavigationViewModel(
         _state.update { it.copy(hierarchy = previous) }
     }
 
+    private suspend fun showImpact() {
+        val page = state.value.hierarchy ?: return
+        val service = navigationService ?: return
+        if (page.root == null || page.root.chooseRoot || page.impact != null) return
+        val generation = lookupGeneration.incrementAndGet()
+        val loading = HierarchyPage(page.mode, previous = page, message = "Tracing relationships…")
+        _state.update { it.copy(hierarchy = loading) }
+        val result =
+            try {
+                withContext(Dispatchers.Default) { service.impact(page) { generation == lookupGeneration.get() } }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                loading.copy(message = error.message ?: "Could not trace relationships")
+            }
+        _state.update { if (generation == lookupGeneration.get()) it.copy(hierarchy = result) else it }
+    }
+
     private suspend fun showHierarchy(
         path: String,
         position: TextPosition,
@@ -596,19 +628,18 @@ public class NavigationViewModel(
         selected: HierarchyNode? = null,
     ) {
         val generation = lookupGeneration.incrementAndGet()
-        val page = HierarchyPage(mode, previous = previous)
+        val page = HierarchyPage(mode, previous = previous, sourcePath = path)
         _state.update { it.copy(hierarchy = page) }
         val result =
             try {
                 val root =
                     withContext(Dispatchers.Default) {
-                        selected?.expand?.invoke(mode == HierarchyMode.CALLERS) ?: when (mode) {
-                            HierarchyMode.TYPES -> navigationService?.getTypeHierarchy(path, position)
-                            else -> navigationService?.getCallHierarchy(path, position, mode == HierarchyMode.CALLERS)
-                        }
+                        val target =
+                            selected?.target ?: NavigationTarget("", "", NavigationSymbolKind.UNKNOWN, path, position)
+                        navigationService?.expandHierarchy(target, mode, selected)
                     }
                 if (root == null) {
-                    page.copy(message = "No hierarchy available for this symbol from the language server.")
+                    page.copy(message = "No hierarchy available for this symbol.")
                 } else {
                     page.copy(root = root)
                 }

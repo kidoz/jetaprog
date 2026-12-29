@@ -42,6 +42,8 @@ public enum class HierarchyMode {
 
     /** Direct parent and child types. */
     TYPES,
+    IMPORTS,
+    DEPENDENTS,
 }
 
 /** One level of the hierarchy and the path back to the original lookup. */
@@ -50,6 +52,8 @@ public data class HierarchyPage(
     val mode: HierarchyMode,
     val root: HierarchyNode? = null,
     val previous: HierarchyPage? = null,
+    val impact: List<HierarchyEdge>? = null,
+    val sourcePath: String = "",
     val message: String? = null,
 )
 
@@ -190,6 +194,11 @@ public sealed interface NavigationIntent {
         val position: TextPosition,
         val mode: HierarchyMode,
     ) : NavigationIntent
+
+    /** Trace transitive relations with explicit time and result limits. */
+    public data object ShowImpact : NavigationIntent
+
+    public data object ShowModules : NavigationIntent
 
     /** Use a related symbol as the next root. */
     public data class ExploreHierarchy(

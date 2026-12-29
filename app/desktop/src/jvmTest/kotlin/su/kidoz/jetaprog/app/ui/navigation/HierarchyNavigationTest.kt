@@ -33,6 +33,39 @@ class HierarchyNavigationTest {
     private val other = target.copy(filePath = "/w/io.go", position = TextPosition(7, 1))
 
     @Test
+    fun impactKeepsBothDiamondEdgesAndTerminatesACycle() =
+        runTest {
+            val root = HierarchyNode(target)
+            val left = HierarchyNode(other)
+            val right = HierarchyNode(target.copy(filePath = "/w/right.go"))
+            val shared = HierarchyNode(target.copy(filePath = "/w/base.go"))
+            val nodes =
+                listOf(
+                    root.copy(children = listOf(left, right)),
+                    left.copy(children = listOf(shared)),
+                    right.copy(children = listOf(shared)),
+                    shared.copy(children = listOf(root)),
+                )
+            for (node in nodes) {
+                coEvery { service.getCallHierarchy(node.target.filePath, node.target.position, true) } returns node
+            }
+            vm.processIntent(NavigationIntent.ShowHierarchy(file, caret, HierarchyMode.CALLERS))
+            vm.processIntent(NavigationIntent.ShowImpact)
+            val impact =
+                assertNotNull(
+                    vm.state.value.hierarchy
+                        ?.impact,
+                )
+            assertEquals(listOf(1, 1, 2, 2, 3), impact.map { it.depth })
+            assertEquals(2, impact.count { it.node.target == shared.target })
+            vm.processIntent(NavigationIntent.HierarchyBack)
+            assertNull(
+                vm.state.value.hierarchy
+                    ?.impact,
+            )
+        }
+
+    @Test
     fun ideaShortcutsRespectPlatformModifiersAndReleaseReboundKeys() {
         for (mac in listOf(false, true)) {
             val keys =

@@ -36,6 +36,33 @@ class HierarchyNavigationUiTest {
         NavigationTarget("Reader", "Reader", NavigationSymbolKind.CLASS, "/w/Reader.kt", TextPosition(3, 0))
 
     @Test
+    fun impactFiltersAndOutgoingSitesOpenTheCaller() =
+        runComposeUiTest {
+            val parent = reader.copy(name = "refresh", languageId = "kotlin")
+            val child = reader.copy(name = "load", filePath = "/w/Data.java", languageId = "java")
+            val sites = listOf(3, 10).map { TextRange(TextPosition(9, it), TextPosition(9, it + 4)) }
+            val edge = HierarchyEdge(parent, HierarchyNode(child, callSites = sites), 1, false)
+            val other = HierarchyEdge(child, HierarchyNode(parent), 2, true)
+            val page = HierarchyPage(HierarchyMode.CALLEES, HierarchyNode(parent), impact = listOf(edge, other))
+            val events = mutableListOf<NavigationIntent>()
+            setContent {
+                JetaProgTheme {
+                    HierarchyPopup(page, Modifier.testTag("graph"), projectPath = "/w", onIntent = events::add)
+                }
+            }
+            val popup = onNodeWithTag("graph")
+            onNodeWithText("refresh → load").assertIsDisplayed()
+            popup.saveUiArtifacts("navigation-impact")
+            onNodeWithText("Languages").performClick()
+            onNodeWithText("1 of 2 edges").assertIsDisplayed()
+            onNodeWithText("Sites (2)").performClick()
+            onNodeWithText("Line 10, column 11").performClick()
+            val intent = events.last() as NavigationIntent.OpenHierarchyTarget
+            assertEquals(parent.filePath, intent.target.filePath)
+            assertEquals(sites.last().start, intent.target.position)
+        }
+
+    @Test
     fun typeHierarchySelectExploreOpenAndDismiss() =
         runComposeUiTest {
             val parent = HierarchyNode(reader.copy(name = "Source"), isSupertype = true)
