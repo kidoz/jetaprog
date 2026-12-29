@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import su.kidoz.jetaprog.app.JetaProgApplication
+import su.kidoz.jetaprog.app.WorkspaceTrust
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
@@ -40,6 +41,8 @@ class McpSemanticLiveTest {
                 """.trimIndent()
             try {
                 source.writeText(original)
+                // Only this generated fixture needs permission to start its test server.
+                assertTrue(WorkspaceTrust(root.path, { true }).allow())
                 app.openProject(root.path)
                 val session = assertNotNull(app.session.value)
                 session.editorViewModel.perform(EditorIntent.OpenFile(source.path))

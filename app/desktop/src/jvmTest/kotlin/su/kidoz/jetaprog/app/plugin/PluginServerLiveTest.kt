@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.JetaProgApplication
 import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.WorkspaceTrust
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.editor.state.EditorIntent
@@ -50,6 +51,8 @@ class PluginServerLiveTest {
                 val b = project("beta")
                 val policy = AllSettings(performance = PerformanceSettings(pluginIdleSeconds = 1))
                 JvmSettingsStorage().save(SettingsScope.WORKSPACE, policy, root.path).getOrThrow()
+                // Only this generated fixture needs permission to start its test server.
+                assertTrue(WorkspaceTrust(root.path, { true }).allow())
                 app.openProject(solution.path)
                 val session = assertNotNull(app.session.value)
                 val editor = session.editorViewModel
@@ -111,6 +114,8 @@ class PluginServerLiveTest {
             JvmSettingsStorage().save(scope, AllSettings(performance = policy), root.path).getOrThrow()
             val app = JetaProgApplication(mcpPort = 0)
             try {
+                // Only this generated fixture needs permission to start its test server.
+                assertTrue(WorkspaceTrust(root.path, { true }).allow())
                 app.openProject(solution.path)
                 val session = assertNotNull(app.session.value)
                 assertTrue(
@@ -161,6 +166,8 @@ class PluginServerLiveTest {
             val c = root.resolve("main.c").apply { writeText("int main(void) { return 0; }\n") }
             val app = JetaProgApplication(mcpPort = 0)
             try {
+                // Only this generated fixture needs permission to start its test server.
+                assertTrue(WorkspaceTrust(root.path, { true }).allow())
                 app.openProject(solution.path)
                 val session = assertNotNull(app.session.value)
                 val initial = session.pluginReports.first()

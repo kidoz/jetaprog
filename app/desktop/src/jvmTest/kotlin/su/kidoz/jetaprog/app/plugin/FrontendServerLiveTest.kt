@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import su.kidoz.jetaprog.app.JetaProgApplication
 import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.WorkspaceTrust
 import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.fileUri
@@ -70,6 +71,8 @@ class FrontendServerLiveTest {
                 val other = admin.resolve("admin.js").apply { writeText("export const admin = 2;\n") }
                 val policy = AllSettings(performance = PerformanceSettings(pluginIdleSeconds = 1))
                 JvmSettingsStorage().save(SettingsScope.WORKSPACE, policy, root.path).getOrThrow()
+                // Only this generated fixture needs permission to start its test server.
+                assertTrue(WorkspaceTrust(root.path, { true }).allow())
                 app.openProject(solution.path)
                 val session = assertNotNull(app.session.value)
                 val editor = session.editorViewModel
