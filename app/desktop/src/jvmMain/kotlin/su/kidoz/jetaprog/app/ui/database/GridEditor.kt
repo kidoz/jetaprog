@@ -84,6 +84,9 @@ internal fun GridEditor(
     IntelliJDialog(onDismissRequest = dismiss, minWidth = Dimensions.databaseConnectionDialogMinWidth.dp) {
         Column(Modifier.padding(Spacing.lg.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
             Text("$verb · ${run.table}", color = colors.textPrimary)
+            if (review && run.context.production) {
+                Text("PRODUCTION · Check the target before applying changes.", color = colors.warning)
+            }
             Text("${run.context.profileName} · ${run.target}", color = colors.textSecondary)
             if (review) {
                 val commands = remember(draft) { draft.commands(run, original) }
