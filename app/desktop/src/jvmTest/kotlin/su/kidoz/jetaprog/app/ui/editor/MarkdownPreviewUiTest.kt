@@ -48,14 +48,20 @@ class MarkdownPreviewUiTest {
                 """.trimIndent()
             setContent { JetaProgTheme(darkTheme = true) { MarkdownPreview(markdown) } }
             waitUntilExactlyOneExists(hasText("Build and debug"), 5_000)
-            val first = onNodeWithText("Code editing with completion. Read more about editing.")
-            val third = onNodeWithText("Third step with details.")
-            val start = onNodeWithText("Features").fetchSemanticsNode().boundsInRoot.left
+            // Each list item merges marker and content into one accessibility node; measure the content text itself.
+            val first = onNodeWithText("Code editing with completion. Read more about editing.", useUnmergedTree = true)
+            val third = onNodeWithText("Third step with details.", useUnmergedTree = true)
+            val start = onNodeWithText("Features", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
             val left = first.fetchSemanticsNode().boundsInRoot.left
             assertEquals(24f, left - start, 1f)
-            assertEquals(left, onNodeWithText("Build and debug").fetchSemanticsNode().boundsInRoot.left)
+            assertEquals(
+                left,
+                onNodeWithText("Build and debug", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left,
+            )
             assertEquals(left, third.fetchSemanticsNode().boundsInRoot.left)
-            assertTrue(onNodeWithText("Nested item").fetchSemanticsNode().boundsInRoot.left > left)
+            assertTrue(
+                onNodeWithText("Nested item", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left > left,
+            )
             assertEquals(listOf("docs/editor.md"), first.urls())
             assertEquals(listOf("docs/steps.md"), third.urls())
             onRoot().saveUiArtifacts("markdown-lists-dark")
