@@ -39,10 +39,11 @@ export JETAPROG_TEST_MCP_PYTHON="$client_home/venv/bin/python"
 uv pip install --python "$JETAPROG_TEST_MCP_PYTHON" mcp==1.30.0
 ```
 
-With the PostgreSQL fixture and this variable set, `McpEndpointTest`
-runs `mcp_database_clients.py` from the desktop test resources. The Python
-SDK and Codex app server list tools, read a known row and verify rejection
-of a second table. The SDK also reads the schema resource and retrieves
+With this variable set, `McpDatabaseStartupTest` runs the external clients
+after reopening a SQLite project with saved sharing. With the PostgreSQL
+fixture, `McpEndpointTest` also runs `mcp_database_clients.py` against a
+reviewed insert. The Python SDK and Codex app server list tools, read a
+known row and verify rejection of a second table. The SDK also reads the schema resource and retrieves
 a database prompt. Claude Code checks connection status and tool discovery.
 The CLIs run with temporary configuration directories and no model prompt.
 Keep the test server configuration private. It contains a session token.
@@ -71,7 +72,7 @@ fixture even when the rest of the endpoint test passes. It opens a real
 project session, reads its generated client configuration, approves a write
 in the test process and checks both read-back and revocation.
 
-When using external clients, check the Gradle output for three success
+When using external clients, check each test's XML output for three success
 messages, one per client. Remove the temporary Python environment and
 unset `JETAPROG_TEST_MCP_PYTHON` after verification.
 

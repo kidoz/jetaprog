@@ -268,6 +268,8 @@ public data class DatabaseState(
     val mcpAccess: Map<String, DatabaseAccess> = emptyMap(),
     /** Project-specific object restrictions. */
     val mcpScopes: Map<String, DatabaseScope> = emptyMap(),
+    /** Project-local sharing preferences, including connections waiting for a session password. */
+    val mcpStartup: Map<String, DatabaseStartup> = emptyMap(),
     /** Latest redacted activity snapshot for the inspected profile. */
     val mcpActivity: Pair<DatabaseConnectionProfile, List<String>>? = null,
 ) : State {
@@ -341,6 +343,10 @@ public sealed interface DatabaseIntent : Intent {
         val access: DatabaseAccess?,
         /** Object restrictions and migration policy. */
         val scope: DatabaseScope = DatabaseScope(),
+        /** Restore a scoped grant on subsequent opens of this project. */
+        val onOpen: Boolean = false,
+        /** Session-only password when resuming a paused preference. */
+        val password: DatabaseCredential? = null,
     ) : DatabaseIntent
 
     /** Loads saved connection profiles. */
@@ -530,6 +536,7 @@ public class DatabaseViewModel(
     private val credentialStore: SessionDatabaseCredentialStore,
     private val executionService: DatabaseExecutionService,
     private val auditDirectory: java.io.File? = null,
+    sharingDirectory: java.io.File? = null,
     private val confirmUnverified: suspend (DatabaseConnectionProfile) -> Boolean = { false },
 ) : MviViewModel<DatabaseIntent, DatabaseState, DatabaseEffect>(DatabaseState()) {
     internal val mcpDatabase = McpDatabase(profileStore, credentialStore, auditDirectory)
@@ -553,22 +560,82 @@ public class DatabaseViewModel(
             currentState
         }
 
-    private fun share(intent: DatabaseIntent.ShareWithMcp) {
+    private val sharing = sharingDirectory?.let(::DatabaseSharingStore)
+
+    /** Run before publishing the project. No database or driver is opened during restoration. */
+    internal suspend fun restoreSharing() {
+        if (sharing?.hasSettings() != true) return
+        withIntentLock {
+            if (!currentState.profilesLoaded) loadProfiles()
+            for (profile in currentState.profiles) {
+                val startup = currentState.mcpStartup[profile.id] ?: continue
+                if (startup.needsPassword == (credentialStore.get(profile.id)?.hasPassword == true)) {
+                    activate(profile, startup.access, startup.scope)
+                }
+            }
+        }
+    }
+
+    private fun activate(
+        profile: DatabaseConnectionProfile,
+        access: DatabaseAccess,
+        scope: DatabaseScope,
+    ) {
+        mcpDatabase.share(profile, access, scope)
+        updateState {
+            copy(
+                mcpAccess = mcpAccess + (profile.id to access),
+                mcpScopes = mcpScopes + (profile.id to scope),
+            )
+        }
+    }
+
+    private suspend fun forgetSharing(id: String): Boolean {
+        revoke(id)
+        if (sharing?.forget(id) == false) {
+            emitEffect(DatabaseEffect.ShowMessage("Access stopped for this session. Could not clear sharing on open."))
+            return false
+        }
+        updateState { copy(mcpStartup = mcpStartup - id) }
+        return true
+    }
+
+    private suspend fun share(intent: DatabaseIntent.ShareWithMcp) {
         val profile = intent.profile
         val access = intent.access
         if (access == null) {
-            revoke(profile.id)
-        } else if (profile in currentState.profiles && profile.canShare() &&
-            intent.scope.valid(profile, access)
+            forgetSharing(profile.id)
+            return
+        }
+        if (currentState.profiles.singleOrNull { it.id == profile.id } != profile ||
+            !profile.canShare() || !intent.scope.valid(profile, access)
         ) {
-            mcpDatabase.share(profile, access, intent.scope)
+            return
+        }
+        val password = intent.password ?: credentialStore.get(profile.id)
+        if (currentState.mcpStartup[profile.id]?.needsPassword == true && password?.hasPassword != true) return
+        if (intent.onOpen) {
+            val startup = DatabaseStartup(access, intent.scope, password?.hasPassword == true)
+            if (!startup.allowed(profile)) return
+            if (sharing?.save(profile, startup) != true) {
+                emitEffect(DatabaseEffect.ShowMessage("Could not save project sharing. Permissions unchanged."))
+                return
+            }
+            updateState { copy(mcpStartup = mcpStartup + (profile.id to startup)) }
+        } else if (!forgetSharing(profile.id)) {
+            return
+        }
+        intent.password?.let {
+            revoke(profile.id)
+            credentialStore.put(profile.id, it)
             updateState {
                 copy(
-                    mcpAccess = mcpAccess + (profile.id to access),
-                    mcpScopes = mcpScopes + (profile.id to intent.scope),
+                    profilesWithCredential = profilesWithCredential + profile.id,
+                    connectionInfoByProfileId = connectionInfoByProfileId - profile.id,
                 )
             }
         }
+        activate(profile, access, intent.scope)
     }
 
     override suspend fun handleIntent(intent: DatabaseIntent) {
@@ -784,6 +851,7 @@ public class DatabaseViewModel(
             .onSuccess { loaded ->
                 currentState.mcpAccess.keys.forEach(::revoke)
                 val profiles = loaded.sortedBy { it.name.lowercase() }
+                val startup = sharing?.load(profiles).orEmpty()
                 val preferences =
                     withContext(Dispatchers.IO) {
                         profiles.associate { profile ->
@@ -803,6 +871,7 @@ public class DatabaseViewModel(
                             selectedProfileId?.takeIf { id -> profiles.any { it.id == id } }
                                 ?: profiles.firstOrNull()?.id,
                         layouts = preferences,
+                        mcpStartup = startup,
                         profilesWithCredential = cachedCredentials,
                         profilesLoaded = true,
                         isLoadingProfiles = false,
@@ -844,7 +913,7 @@ public class DatabaseViewModel(
         profileStore
             .save(profiles)
             .onSuccess {
-                revoke(profile.id)
+                forgetSharing(profile.id)
                 when {
                     credential != null -> credentialStore.put(profile.id, credential)
                     clearCredential -> credentialStore.remove(profile.id)
@@ -881,7 +950,7 @@ public class DatabaseViewModel(
         profileStore
             .save(profiles)
             .onSuccess {
-                revoke(profileId)
+                forgetSharing(profileId)
                 credentialStore.remove(profileId)
                 withContext(Dispatchers.IO) { runCatching { DatabaseLayouts.write(profileId, DatabaseLayout()) } }
                 updateState {
@@ -1987,7 +2056,7 @@ public class DatabaseViewModel(
         credential: DatabaseCredential,
     ) {
         val prompt = currentState.pendingPasswordPrompt
-        revoke(profileId)
+        forgetSharing(profileId)
         credentialStore.put(profileId, credential)
         updateState {
             copy(

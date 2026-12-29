@@ -11,11 +11,15 @@ connection. Passwords stay in memory for the session. Use **Connection actions**
 to test, edit, delete or **Duplicate without password**.
 
 Use **MCP** on a selected connection to [share it with this project's MCP
-clients](mcp.md#share-a-database-connection). Access starts disabled. Sharing
-is temporary. Choose a preset under **Permissions**, then check the
+clients](mcp.md#share-a-database-connection). Access starts disabled.
+Choose a preset under **Permissions**, then check the
 allowed objects and individual permissions. **Limits** bounds the rows,
 result size and execution time. **Activity** filters the local audit log.
 Custom SELECT requests require a separate opt-in on supported SQL connections.
+For a non-production profile with an explicit object list, use **Share when
+this project opens** to [restore permissions](mcp.md#restore-sharing-when-a-project-opens).
+Use **MCP paused** to resume with a session password or **Revoke** to remove
+the saved preference.
 
 SQL Server, Oracle and ClickHouse profiles start read-only. Use an account
 with matching database permissions. MCP accepts generated queries for all

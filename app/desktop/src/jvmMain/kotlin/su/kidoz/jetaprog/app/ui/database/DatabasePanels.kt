@@ -81,6 +81,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -91,6 +92,7 @@ import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseLayout
 import su.kidoz.jetaprog.app.database.DatabaseOperation
 import su.kidoz.jetaprog.app.database.DatabaseScope
+import su.kidoz.jetaprog.app.database.DatabaseStartup
 import su.kidoz.jetaprog.app.database.DatabaseState
 import su.kidoz.jetaprog.app.database.PendingDatabaseAction
 import su.kidoz.jetaprog.app.database.SqlIntent
@@ -122,6 +124,7 @@ import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.database.DatabaseColumn
 import su.kidoz.jetaprog.database.DatabaseConnectionProfile
+import su.kidoz.jetaprog.database.DatabaseCredential
 import su.kidoz.jetaprog.database.DatabaseDialect
 import su.kidoz.jetaprog.database.DatabaseQueryResult
 import su.kidoz.jetaprog.database.DatabaseSchema
@@ -574,15 +577,21 @@ internal fun CompactTag(
 }
 
 @Composable
-private fun DatabaseSharing(
+internal fun DatabaseSharing(
     profile: DatabaseConnectionProfile,
-    current: DatabaseAccess?,
-    initial: DatabaseScope,
-    activity: List<String>?,
-    refresh: () -> Unit,
+    state: DatabaseState,
+    dispatch: (DatabaseIntent) -> Unit,
     dismiss: () -> Unit,
-    apply: (DatabaseAccess?, DatabaseScope) -> Unit,
 ) {
+    val startup = state.mcpStartup[profile.id]
+    val active = state.mcpAccess[profile.id]
+    val current = active ?: startup?.access
+    val initial = state.mcpScopes[profile.id] ?: startup?.scope ?: DatabaseScope()
+    val activity = state.mcpActivity?.takeIf { it.first == profile }?.second
+    val refresh = { dispatch(DatabaseIntent.InspectMcpActivity(profile)) }
+    val locked = startup?.needsPassword == true && !state.hasSessionCredential(profile.id)
+    var password by remember { mutableStateOf("") }
+    var onOpen by remember { mutableStateOf(startup != null) }
     var rows by remember { mutableStateOf(current?.rows == true) }
     var writes by remember { mutableStateOf(current?.writes == true) }
     var sql by remember { mutableStateOf(current?.sql == true) }
@@ -608,6 +617,13 @@ private fun DatabaseSharing(
             rows -> DatabaseAccess.READ
             else -> DatabaseAccess.METADATA
         }
+    val canRestore = DatabaseStartup(access, scope, locked).allowed(profile)
+
+    fun apply(level: DatabaseAccess?) {
+        val credential = if (locked && level != null) DatabaseCredential.fromPassword(password) else null
+        dispatch(DatabaseIntent.ShareWithMcp(profile, level, scope, level != null && onOpen && canRestore, credential))
+        dismiss()
+    }
     val colors = LocalIntelliJColors.current
     IntelliJDialog(dismiss, minWidth = Dimensions.dialogMinWidth.dp, maxWidth = Dimensions.dialogMinWidth.dp) {
         Column(
@@ -715,17 +731,50 @@ private fun DatabaseSharing(
                     }
                 }
             }
+            if (section == "Permissions" && profile.canShare()) {
+                IntelliJCheckbox(
+                    checked = onOpen && canRestore,
+                    enabled = canRestore,
+                    onCheckedChange = { onOpen = it },
+                    label = "Share when this project opens",
+                )
+                Text(
+                    when {
+                        profile.production -> "Production connections are shared for this session only."
+                        sql || ddl -> "Custom SQL and migration execution are available for this session only."
+                        objects.isBlank() -> "Specify allowed objects to enable sharing on open."
+                        onOpen -> "All project clients regain access. Passwords stay in memory until you quit."
+                        else -> "Closing the project ends sharing. Revoke also clears saved permissions."
+                    },
+                    color = colors.textSecondary,
+                )
+                if (locked) {
+                    @Suppress("DEPRECATION")
+                    IntelliJTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = "Session password to resume sharing",
+                        visualTransformation = PasswordVisualTransformation(),
+                        inputModifier = Modifier.semantics { contentDescription = "MCP session password" },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
             if (!scope.valid(profile, access)) {
                 Text("Check allowed objects and operation limits.", color = colors.warning)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End)) {
-                if (current != null) IntelliJButton("Revoke", { apply(null, DatabaseScope()) })
+                if (current != null) IntelliJButton("Revoke", { apply(null) })
                 IntelliJButton("Cancel", dismiss)
                 IntelliJButton(
-                    if (current == null) "Share" else "Update",
-                    { apply(access, scope) },
+                    when {
+                        active != null -> "Update"
+                        startup != null -> "Resume"
+                        else -> "Share"
+                    },
+                    { apply(access) },
                     style = ButtonStyle.PRIMARY,
-                    enabled = profile.canShare() && scope.valid(profile, access),
+                    enabled = profile.canShare() && scope.valid(profile, access) && (!locked || password.isNotEmpty()),
                 )
             }
         }
@@ -788,18 +837,7 @@ private fun ConnectionToolbar(
     val access = state.mcpAccess[profile?.id]
     var sharing by remember(profile, access) { mutableStateOf(false) }
     if (sharing && profile != null) {
-        val initial = state.mcpScopes[profile.id] ?: DatabaseScope()
-        DatabaseSharing(
-            profile,
-            access,
-            initial,
-            state.mcpActivity?.takeIf { it.first == profile }?.second,
-            { dispatch(DatabaseIntent.InspectMcpActivity(profile)) },
-            { sharing = false },
-        ) { level, scope ->
-            sharing = false
-            dispatch(DatabaseIntent.ShareWithMcp(profile, level, scope))
-        }
+        DatabaseSharing(profile, state, dispatch) { sharing = false }
     }
     FlowRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
@@ -817,7 +855,12 @@ private fun ConnectionToolbar(
             enabled = state.selectedProfile != null,
         )
         IntelliJButton(
-            text = if (access == null) "MCP" else "MCP on",
+            text =
+                when {
+                    access != null -> "MCP on"
+                    profile?.id in state.mcpStartup -> "MCP paused"
+                    else -> "MCP"
+                },
             onClick = { sharing = true },
             enabled = profile != null,
         )

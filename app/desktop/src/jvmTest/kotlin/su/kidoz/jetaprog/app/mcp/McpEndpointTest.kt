@@ -339,25 +339,6 @@ class McpEndpointTest {
         }
     }
 
-    private fun verifyExternalClients(
-        app: JetaProgApplication,
-        schema: String,
-    ) {
-        val python = System.getenv("JETAPROG_TEST_MCP_PYTHON") ?: return
-        val file = projectUserData(assertNotNull(app.session.value).projectPath).resolve("mcp.json")
-        val script =
-            checkNotNull(javaClass.getResourceAsStream("/mcp_database_clients.py"))
-                .bufferedReader()
-                .use { it.readText() }
-        val process = ProcessBuilder(python, "-c", script, file.absolutePath, schema).inheritIO().start()
-        try {
-            assertTrue(process.waitFor(90, java.util.concurrent.TimeUnit.SECONDS))
-            assertEquals(0, process.exitValue())
-        } finally {
-            process.destroyForcibly()
-        }
-    }
-
     private suspend fun verifyDatabaseSharing(
         app: JetaProgApplication,
         call: (String, String) -> String,
@@ -496,5 +477,24 @@ class McpEndpointTest {
                 .toString()
                 .contains(id),
         )
+    }
+}
+
+internal fun verifyExternalClients(
+    app: JetaProgApplication,
+    schema: String,
+) {
+    val python = System.getenv("JETAPROG_TEST_MCP_PYTHON") ?: return
+    val file = projectUserData(assertNotNull(app.session.value).projectPath).resolve("mcp.json")
+    val script =
+        checkNotNull(McpEndpointTest::class.java.getResourceAsStream("/mcp_database_clients.py"))
+            .bufferedReader()
+            .use { it.readText() }
+    val process = ProcessBuilder(python, "-c", script, file.absolutePath, schema).inheritIO().start()
+    try {
+        assertTrue(process.waitFor(90, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(0, process.exitValue())
+    } finally {
+        process.destroyForcibly()
     }
 }

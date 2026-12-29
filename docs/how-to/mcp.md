@@ -194,6 +194,40 @@ in the IDE. If authentication fails, enter the password in Database, test
 the connection and share again. The selected editor tab and its transaction
 are independent of MCP.
 
+### Restore sharing when a project opens
+
+Sharing ends on close by default. To reuse a scope for this project, open
+**Database → MCP**, choose **Read only** or **Developer**, and enter
+**Allowed objects** such as `dev.items`. Set **Limits**, return to
+**Permissions**, check **Share when this project opens** and click **Share**
+or **Update**. Every connected client of this project gets the same access.
+Each write still requires review. Production profiles, custom SQL, migration
+execution and blank object lists are session-only.
+
+JetaProg stores this preference in private user data for the canonical project
+path. It records a fingerprint of the saved profile, the access level, allowed
+objects, limits and whether a password is needed. A checkout cannot grant
+itself access through its settings. Opening the project restores eligible
+grants without connecting to a database. The Database panel and startup
+notification show whether sharing is active or paused.
+
+- **MCP on** means a grant is active. Refresh the client's tools, call
+  `db_connections` for a fresh handle, then call `db_test` before reading.
+  Cursors, previews and approvals from a closed session do not carry over.
+- **MCP paused** means the preference exists without a live grant. After
+  quitting the IDE, enter the session password in **MCP paused** and choose
+  **Resume**. Test again with `db_test`. To correct a password, replace it
+  in Database and share the connection again.
+- **Revoke** clears the saved preference and stops access immediately.
+  To keep sharing only until close, clear the checkbox and click **Update**.
+  Saving or removing the profile or replacing its session password in this
+  project clears its preference. A changed profile cannot inherit a grant.
+
+The embedded server and the normal stdio bridge handle project reopening.
+Use the same project root for the IDE and client. After a disconnect, refresh
+the tool list and request a new handle. Check the audit history and database
+state before retrying an interrupted write.
+
 ### Use the shared schema and prompts
 
 Clients with resource support can read `jetaprog://database/schema` to get

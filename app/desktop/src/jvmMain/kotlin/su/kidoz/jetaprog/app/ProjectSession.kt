@@ -479,6 +479,7 @@ public class ProjectSession(
             credentialStore = databaseCredentialStore,
             executionService = databaseExecutionService,
             auditDirectory = projectUserData(projectPath).resolve("database-audit"),
+            sharingDirectory = projectUserData(projectPath).resolve("database-sharing"),
             confirmUnverified = { profile ->
                 launchConfirmation.confirm(
                     title = "Send a password without verified TLS?",
@@ -2058,6 +2059,16 @@ public class ProjectSession(
         report(ProjectOpeningStage.LOADING_PLUGINS)
         withContext(Dispatchers.Default) { initializeProjectServices() }
         report(ProjectOpeningStage.RESTORING_WORKSPACE)
+        databaseViewModel.restoreSharing()
+        val database = databaseViewModel.state.value
+        if (database.mcpStartup.isNotEmpty()) {
+            val active = database.mcpAccess.size
+            val paused = database.mcpStartup.size - active
+            notificationCenter.info(
+                "Project database sharing · $active active · $paused paused",
+                "Open Database to review permissions, resume sharing or revoke access for all MCP clients.",
+            )
+        }
         recoveryStore.load()
         restoreWorkspaceState()
         sessionScope.launch(start = CoroutineStart.UNDISPATCHED) {
