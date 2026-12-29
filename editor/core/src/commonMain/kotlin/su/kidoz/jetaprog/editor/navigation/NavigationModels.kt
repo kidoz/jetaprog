@@ -1,7 +1,9 @@
 package su.kidoz.jetaprog.editor.navigation
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.LibraryDocument
 
 /**
@@ -250,6 +252,8 @@ public data class FindUsagesResult(
      * Total number of usages.
      */
     val totalCount: Int,
+    val approximate: Boolean = false,
+    val truncated: Boolean = false,
 )
 
 /**
@@ -271,6 +275,15 @@ public data class HierarchyNode(
     val canExpand: Boolean = false,
     /** True for the parent side of a type hierarchy. */
     val isSupertype: Boolean = false,
+    /** Occurrences in the caller, including repeated calls to the same target. */
+    val callSites: List<TextRange> = emptyList(),
+    /** Local syntax can only establish possible relationships. */
+    val approximate: Boolean = false,
+    /** Multiple provider roots require selection before exploring a relation. */
+    val chooseRoot: Boolean = false,
+    /** Session-only expansion retains the provider's original opaque item and source ranges. */
+    @Transient
+    val expand: (suspend (Boolean) -> HierarchyNode?)? = null,
 )
 
 /**

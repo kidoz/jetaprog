@@ -4,8 +4,12 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.lsp.protocol.DocumentSymbolParams
+import su.kidoz.jetaprog.lsp.protocol.LspCallHierarchyIncomingCall
+import su.kidoz.jetaprog.lsp.protocol.LspCallHierarchyItem
+import su.kidoz.jetaprog.lsp.protocol.LspCallHierarchyOutgoingCall
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentSymbol
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
 import su.kidoz.jetaprog.lsp.protocol.LspRange
@@ -70,6 +74,54 @@ class SuperDeclarationsTest {
     fun methodInUnrelatedTypeDoesNotCountAsASuperDeclaration() =
         runTest {
             assertTrue(service.getSuperSymbols(file, TextPosition(3, 1)).isEmpty())
+        }
+
+    @Test
+    fun choosingAnOverloadKeepsOpaqueProviderStateAndBothCallSites() =
+        runTest {
+            fun call(
+                name: String,
+                line: Int,
+            ) = LspCallHierarchyItem(
+                name,
+                LspSymbolKind.Function,
+                uri = "file://$file",
+                range = range(line),
+                selectionRange = range(line),
+                data = JsonPrimitive(line),
+            )
+            val first = call("Read", 1)
+            val second = call("Read", 4)
+            val caller = call("Twice", 8)
+            coEvery { server.prepareCallHierarchy(any()) } returns listOf(first, second)
+            coEvery { server.callHierarchyIncomingCalls(match { it.item == second }) } returns
+                listOf(
+                    LspCallHierarchyIncomingCall(caller, listOf(range(9))),
+                    LspCallHierarchyIncomingCall(caller, listOf(range(10))),
+                )
+            coEvery { server.callHierarchyOutgoingCalls(match { it.item == caller }) } returns
+                listOf(LspCallHierarchyOutgoingCall(second, listOf(range(9), range(10))))
+            val choices = checkNotNull(service.getCallHierarchy(file, TextPosition(1, 0)))
+            assertTrue(choices.chooseRoot)
+            val result =
+                checkNotNull(
+                    choices.children
+                        .last()
+                        .expand
+                        ?.invoke(true),
+                )
+            val node = result.children.single()
+            assertEquals(listOf(9, 10), node.callSites.map { it.start.line })
+            assertEquals(
+                2,
+                node.expand
+                    ?.invoke(false)
+                    ?.children
+                    ?.single()
+                    ?.callSites
+                    ?.size,
+            )
+            coVerify(exactly = 1) { server.prepareCallHierarchy(any()) }
         }
 
     private fun outline(

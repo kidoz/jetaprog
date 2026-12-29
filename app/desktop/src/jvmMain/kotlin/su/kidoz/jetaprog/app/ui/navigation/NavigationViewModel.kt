@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.editor.navigation.FindUsagesResult
+import su.kidoz.jetaprog.editor.navigation.HierarchyNode
 import su.kidoz.jetaprog.editor.navigation.MatchRange
 import su.kidoz.jetaprog.editor.navigation.NavigationHistoryEntry
 import su.kidoz.jetaprog.editor.navigation.NavigationSearchResult
@@ -135,7 +136,8 @@ public class NavigationViewModel(
 
             is NavigationIntent.ExploreHierarchy -> {
                 val page = state.value.hierarchy ?: return
-                showHierarchy(intent.target.filePath, intent.target.position, page.mode, page)
+                val child = page.root?.children?.firstOrNull { it.target === intent.target }
+                showHierarchy(intent.target.filePath, intent.target.position, page.mode, page, child)
             }
 
             NavigationIntent.ToggleCallDirection -> {
@@ -147,7 +149,7 @@ public class NavigationViewModel(
                         HierarchyMode.CALLEES -> HierarchyMode.CALLERS
                         HierarchyMode.TYPES -> return
                     }
-                showHierarchy(root.filePath, root.position, mode, page.previous)
+                showHierarchy(root.filePath, root.position, mode, page.previous, page.root)
             }
 
             NavigationIntent.HierarchyBack -> {
@@ -591,6 +593,7 @@ public class NavigationViewModel(
         position: TextPosition,
         mode: HierarchyMode,
         previous: HierarchyPage? = null,
+        selected: HierarchyNode? = null,
     ) {
         val generation = lookupGeneration.incrementAndGet()
         val page = HierarchyPage(mode, previous = previous)
@@ -599,7 +602,7 @@ public class NavigationViewModel(
             try {
                 val root =
                     withContext(Dispatchers.Default) {
-                        when (mode) {
+                        selected?.expand?.invoke(mode == HierarchyMode.CALLERS) ?: when (mode) {
                             HierarchyMode.TYPES -> navigationService?.getTypeHierarchy(path, position)
                             else -> navigationService?.getCallHierarchy(path, position, mode == HierarchyMode.CALLERS)
                         }

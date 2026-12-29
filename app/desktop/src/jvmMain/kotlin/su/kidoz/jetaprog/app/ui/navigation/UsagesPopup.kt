@@ -276,8 +276,9 @@ private fun UsagesHeader(
             UsagesPopupMode.IMPLEMENTATION_CHOOSER -> "Choose implementation"
             UsagesPopupMode.SUPER_CHOOSER -> "Choose super declaration"
         }
-    val noun = if (chooserLabel == null) "usage" else "candidate"
+    val noun = if (chooserLabel == null && !result.approximate) "usage" else "candidate"
     val countNoun = if (result.totalCount == 1) noun else noun + "s"
+    val total = result.totalCount.toString() + if (result.truncated) "+" else ""
     val fileNoun = if (result.groups.size == 1) "file" else "files"
     Row(
         modifier =
@@ -305,7 +306,7 @@ private fun UsagesHeader(
             )
         }
         Text(
-            text = "(${result.totalCount} $countNoun in ${result.groups.size} $fileNoun)",
+            text = "($total $countNoun in ${result.groups.size} $fileNoun)",
             color = LocalIntelliJColors.current.textMuted,
             fontSize = 12.sp,
         )

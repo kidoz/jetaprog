@@ -84,6 +84,8 @@ internal fun navigationTool(
         fun addLocation(
             target: NavigationTarget,
             relation: String = "",
+            approximate: Boolean = false,
+            sites: Int = 0,
         ) {
             if (target.library != null || target.filePath.isBlank() || !guard.isInsideWorkspace(target.filePath)) {
                 skipped++
@@ -103,6 +105,8 @@ internal fun navigationTool(
                         put("endColumn", it.column + 1)
                     }
                     if (relation.isNotEmpty()) put("relation", relation.trim())
+                    if (approximate) put("approximate", true)
+                    if (sites > 0) put("callSites", sites)
                 }
             }
         }
@@ -111,7 +115,9 @@ internal fun navigationTool(
         when (name) {
             "find_references" -> {
                 val usages = navigation.findUsages(absolute, position, SearchScope.PROJECT) ?: return@Tool unavailable
-                usages.groups.forEach { group -> group.usages.forEach { addLocation(it.target) } }
+                usages.groups.forEach { group ->
+                    group.usages.forEach { addLocation(it.target, approximate = usages.approximate) }
+                }
             }
 
             "go_to_definition" -> {
@@ -138,15 +144,16 @@ internal fun navigationTool(
                     } else {
                         navigation.getTypeHierarchy(absolute, position)
                     } ?: return@Tool unavailable
-                addLocation(hierarchy.target, "root ")
+                if (!hierarchy.chooseRoot) addLocation(hierarchy.target, "root ", hierarchy.approximate)
                 for (child in hierarchy.children) {
                     val relation =
                         when {
+                            hierarchy.chooseRoot -> "candidate"
                             calls -> direction
                             child.isSupertype -> "supertype"
                             else -> "subtype"
                         }
-                    addLocation(child.target, "$relation ")
+                    addLocation(child.target, "$relation ", hierarchy.approximate, child.callSites.size)
                 }
             }
         }

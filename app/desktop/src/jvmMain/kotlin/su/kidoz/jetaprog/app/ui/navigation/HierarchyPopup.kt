@@ -44,6 +44,7 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.editor.navigation.HierarchyNode
+import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 
 /** Load another level only when requested, so recursive calls never expand automatically. */
 @Composable
@@ -60,6 +61,14 @@ internal fun HierarchyPopup(
     var selected by remember(page) { mutableIntStateOf(0) }
     val target = nodes.getOrNull(selected)?.target
     val title = if (page.mode == HierarchyMode.TYPES) "Type Hierarchy" else "Call Hierarchy"
+
+    fun activate(symbol: NavigationTarget) {
+        if (page.root?.chooseRoot == true) {
+            onIntent(NavigationIntent.ExploreHierarchy(symbol))
+        } else {
+            onIntent(NavigationIntent.OpenHierarchyTarget(symbol))
+        }
+    }
 
     Popup(
         popupPositionProvider = NavigationPopupPosition,
@@ -82,7 +91,7 @@ internal fun HierarchyPopup(
                         Key.DirectionUp -> selected = (selected - 1).coerceAtLeast(0)
                         Key.DirectionDown -> if (selected < nodes.lastIndex) selected++
                         Key.DirectionRight -> target?.let { onIntent(NavigationIntent.ExploreHierarchy(it)) }
-                        Key.Enter, Key.NumPadEnter -> target?.let { onIntent(NavigationIntent.OpenHierarchyTarget(it)) }
+                        Key.Enter, Key.NumPadEnter -> target?.let(::activate)
                         else -> return@onKeyEvent false
                     }
                     true
@@ -97,7 +106,11 @@ internal fun HierarchyPopup(
                     IntelliJButton("Back", { onIntent(NavigationIntent.HierarchyBack) })
                 }
                 Text(
-                    page.root?.let { "$title · ${it.target.name}" } ?: title,
+                    when {
+                        page.root?.chooseRoot == true -> "Choose a symbol"
+                        page.root?.approximate == true -> "$title · ${page.root.target.name} (syntax matches)"
+                        else -> page.root?.let { "$title · ${it.target.name}" } ?: title
+                    },
                     modifier = Modifier.weight(1f),
                     color = colors.textPrimary,
                     fontWeight = FontWeight.Medium,
@@ -105,7 +118,7 @@ internal fun HierarchyPopup(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (page.mode != HierarchyMode.TYPES && page.root != null) {
+                if (page.mode != HierarchyMode.TYPES && page.root != null && !page.root.chooseRoot) {
                     IntelliJButton(
                         if (page.mode == HierarchyMode.CALLERS) "Show callees" else "Show callers",
                         { onIntent(NavigationIntent.ToggleCallDirection) },
@@ -127,12 +140,22 @@ internal fun HierarchyPopup(
                     itemsIndexed(nodes) { index, node ->
                         PopupListRow(
                             selected = selected == index,
-                            onClick = { onIntent(NavigationIntent.OpenHierarchyTarget(node.target)) },
+                            onClick = { activate(node.target) },
                             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                         ) {
-                            Text(node.relation(page.mode), color = colors.textLink, fontSize = 11.sp)
                             Text(
-                                node.target.name,
+                                if (page.root?.chooseRoot == true) "Symbol" else node.relation(page.mode),
+                                color = colors.textLink,
+                                fontSize = 11.sp,
+                            )
+                            Text(
+                                if (node.callSites.size >
+                                    1
+                                ) {
+                                    "${node.target.name} · ${node.callSites.size} calls"
+                                } else {
+                                    node.target.name
+                                },
                                 modifier = Modifier.weight(1f),
                                 color = colors.textPrimary,
                                 fontSize = 12.sp,
@@ -157,7 +180,11 @@ internal fun HierarchyPopup(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "Enter to open   → to explore   ← to go back   Esc to close",
+                        if (page.root?.chooseRoot == true) {
+                            "Enter to choose   Esc to close"
+                        } else {
+                            "Enter to open   → to explore   ← to go back   Esc to close"
+                        },
                         modifier = Modifier.weight(1f),
                         color = colors.textMuted,
                         fontSize = 11.sp,

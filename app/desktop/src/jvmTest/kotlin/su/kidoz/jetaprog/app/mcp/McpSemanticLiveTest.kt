@@ -74,6 +74,8 @@ class McpSemanticLiveTest {
                 assertContains(implementations.toString(), "main.cpp:2:")
                 val calls = call("call_hierarchy", 3, 6)
                 assertContains(calls.toString(), "caller")
+                val rows = assertNotNull(assertIs<ToolResult.Success>(calls).structuredContent)
+                assertContains(rows.toString(), "\"callSites\":1")
                 val types = call("type_hierarchy", 2, 9)
                 assertContains(types.toString(), "supertype")
                 assertContains(types.toString(), "Base")

@@ -5,6 +5,7 @@ import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.CamelHumpMatcher
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.editor.language.LanguageDefinitionRegistry
@@ -594,18 +595,46 @@ public class DefaultNavigationService(
                 LspPosition(position.line, position.column),
             )
         for (server in hierarchyProviders(filePath, true)) {
-            val item = server.prepareCallHierarchy(params).firstOrNull() ?: continue
-            val root = item.target() ?: continue
-            val related =
-                if (incoming) {
-                    server.callHierarchyIncomingCalls(CallHierarchyIncomingCallsParams(item)).map { it.from }
-                } else {
-                    server.callHierarchyOutgoingCalls(CallHierarchyOutgoingCallsParams(item)).map { it.to }
-                }
-            val nodes = related.mapNotNull { it.target() }.map { HierarchyNode(it, canExpand = true) }
-            return HierarchyNode(root, nodes, canExpand = nodes.isNotEmpty())
+            val roots = server.prepareCallHierarchy(params).mapNotNull { callNode(server, it) }
+            if (roots.size > 1) return HierarchyNode(roots.first().target, roots, chooseRoot = true)
+            roots
+                .singleOrNull()
+                ?.expand
+                ?.invoke(incoming)
+                ?.let { return it }
         }
         return null
+    }
+
+    private fun callNode(
+        server: HierarchyProvider,
+        item: LspCallHierarchyItem,
+    ): HierarchyNode? {
+        val root = item.target() ?: return null
+        return HierarchyNode(root, canExpand = true, expand = { incoming ->
+            val edges =
+                if (incoming) {
+                    server.callHierarchyIncomingCalls(CallHierarchyIncomingCallsParams(item)).map {
+                        it.from to it.fromRanges
+                    }
+                } else {
+                    server.callHierarchyOutgoingCalls(CallHierarchyOutgoingCallsParams(item)).map {
+                        it.to to it.fromRanges
+                    }
+                }
+            val nodes =
+                edges.groupBy({ it.first }, { it.second }).mapNotNull { (related, ranges) ->
+                    val sites =
+                        ranges.flatten().distinct().map { range ->
+                            TextRange(
+                                TextPosition(range.start.line, range.start.character),
+                                TextPosition(range.end.line, range.end.character),
+                            )
+                        }
+                    callNode(server, related)?.copy(callSites = sites)
+                }
+            HierarchyNode(root, nodes, canExpand = nodes.isNotEmpty(), expand = callNode(server, item)?.expand)
+        })
     }
 
     private fun LspCallHierarchyItem.target(): NavigationTarget? =
@@ -634,23 +663,41 @@ public class DefaultNavigationService(
                 LspPosition(position.line, position.column),
             )
         for (server in hierarchyProviders(filePath, false)) {
-            val item = server.prepareTypeHierarchy(params).firstOrNull() ?: continue
-            val root = item.target() ?: continue
+            val items = server.prepareTypeHierarchy(params)
+            val roots = items.mapNotNull { typeNode(server, it) }
+            if (roots.isEmpty()) continue
+            if (!includeSubtypes) {
+                val parents =
+                    items
+                        .flatMap { server.typeHierarchySupertypes(TypeHierarchySupertypesParams(it)) }
+                        .mapNotNull { it.target() }
+                        .distinct()
+                        .map { HierarchyNode(it, isSupertype = true) }
+                return HierarchyNode(roots.first().target, parents)
+            }
+            if (roots.size > 1) return HierarchyNode(roots.first().target, roots, chooseRoot = true)
+            return roots.single().expand?.invoke(false)
+        }
+        return null
+    }
+
+    private fun typeNode(
+        server: HierarchyProvider,
+        item: LspTypeHierarchyItem,
+    ): HierarchyNode? {
+        val root = item.target() ?: return null
+        return HierarchyNode(root, canExpand = true, expand = {
             val parents =
                 server
                     .typeHierarchySupertypes(TypeHierarchySupertypesParams(item))
-                    .mapNotNull { it.target() }
-                    .map { HierarchyNode(it, canExpand = true, isSupertype = true) }
-            if (!includeSubtypes) return HierarchyNode(root, parents, canExpand = parents.isNotEmpty())
+                    .mapNotNull { typeNode(server, it)?.copy(isSupertype = true) }
             val children =
                 server
                     .typeHierarchySubtypes(TypeHierarchySubtypesParams(item))
-                    .mapNotNull { it.target() }
-                    .map { HierarchyNode(it, canExpand = true) }
+                    .mapNotNull { typeNode(server, it) }
             val nodes = parents + children
-            return HierarchyNode(root, nodes, canExpand = nodes.isNotEmpty())
-        }
-        return null
+            HierarchyNode(root, nodes, canExpand = nodes.isNotEmpty())
+        })
     }
 
     // ========================================================================

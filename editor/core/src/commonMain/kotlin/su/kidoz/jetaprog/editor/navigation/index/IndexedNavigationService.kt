@@ -263,6 +263,8 @@ public class IndexedNavigationService(
             symbol = symbol,
             groups = groups,
             totalCount = groups.sumOf { it.usages.size },
+            approximate = true,
+            truncated = remaining == 0,
         )
     }
 

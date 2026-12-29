@@ -21,6 +21,7 @@ import su.kidoz.jetaprog.app.ui.panels.ProjectPanel
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.navigation.HierarchyNode
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.NavigationTarget
@@ -59,6 +60,47 @@ class HierarchyNavigationUiTest {
             assertEquals(NavigationIntent.OpenHierarchyTarget(child.target), events.last())
             popup.performKeyInput { pressKey(Key.Escape) }
             assertEquals(NavigationIntent.HideHierarchy, events.last())
+        }
+
+    @Test
+    fun choosePreparedRootByKeyboardOrClick() =
+        runComposeUiTest {
+            val alternative = reader.copy(name = "Writer", position = TextPosition(10, 0))
+            val choices = listOf(HierarchyNode(reader), HierarchyNode(alternative))
+            val page = HierarchyPage(HierarchyMode.TYPES, HierarchyNode(reader, choices, chooseRoot = true))
+            val events = mutableListOf<NavigationIntent>()
+            setContent {
+                JetaProgTheme {
+                    HierarchyPopup(page, Modifier.testTag("choices"), projectPath = "/w", onIntent = events::add)
+                }
+            }
+            onNodeWithText("Choose a symbol").assertIsDisplayed()
+            val popup = onNodeWithTag("choices")
+            popup.saveUiArtifacts("navigation-roots")
+            popup.performKeyInput {
+                pressKey(Key.DirectionDown)
+                pressKey(Key.Enter)
+            }
+            assertEquals(NavigationIntent.ExploreHierarchy(alternative), events.last())
+            onNodeWithText("Reader").performClick()
+            assertEquals(NavigationIntent.ExploreHierarchy(reader), events.last())
+        }
+
+    @Test
+    fun syntaxCallHierarchyShowsEvidenceAndRepeatedSites() =
+        runComposeUiTest {
+            val sites = listOf(4, 12).map { TextRange(TextPosition(5, it), TextPosition(5, it + 4)) }
+            val caller = HierarchyNode(reader.copy(name = "refresh"), callSites = sites)
+            val root = HierarchyNode(reader.copy(name = "read"), listOf(caller), approximate = true)
+            val page = HierarchyPage(HierarchyMode.CALLERS, root)
+            setContent {
+                JetaProgTheme {
+                    HierarchyPopup(page, Modifier.testTag("sites"), projectPath = "/w", onIntent = {})
+                }
+            }
+            onNodeWithText("Call Hierarchy · read (syntax matches)").assertIsDisplayed()
+            onNodeWithText("refresh · 2 calls").assertIsDisplayed()
+            onNodeWithTag("sites").saveUiArtifacts("navigation-sites")
         }
 
     @Test
