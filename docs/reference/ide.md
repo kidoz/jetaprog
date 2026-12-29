@@ -919,14 +919,15 @@ The optional Python integration tests use absolute executable paths in
 
 ## Feature limits
 
-- Tree-sitter interfaces and lexer adapters exist, but no native parser is connected
-  to the desktop editor. Highlighting currently uses the lexers described above.
+- Desktop code navigation uses Tree-sitter for Python, JavaScript and TypeScript
+  when the native parser is available. Highlighting uses the lexers described above.
 - Docker configurations are retained for compatibility but cannot be run or debugged.
 - Plugin marketplace, third-party installation, and update delivery are not implemented.
   Update-policy controls are disabled; bundled plugins can be enabled or disabled.
-- Symbol-aware rename is available for Kotlin. Extract/move/inline refactorings and
-  super-symbol navigation are not implemented. External LSP call/type hierarchy
-  fallback is not connected.
+- Symbol-aware rename is available for Kotlin. Extract/move/inline refactorings
+  are unavailable. [Hierarchy and super navigation](../how-to/change-keymap.md#navigate-from-the-editor)
+  use language providers where available. Local Python, JavaScript and TypeScript
+  results are syntax matches. Dynamic calls and indirect relationships may be missing.
 - Non-JVM debuggers and external language servers require separate installations.
   Availability of a plugin does not guarantee identical capabilities across languages.
 - You can open projects in separate application windows. Remote development is unavailable.

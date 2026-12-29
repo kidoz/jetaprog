@@ -359,6 +359,12 @@ All five actions are available from **Navigate** and can be rebound in **Setting
   Use Up and Down to select a result, Right to explore it, Left to go back,
   Enter to open the source and Esc to close the popup.
 
-The hierarchy actions and Go to Super require a language server that supplies
-the relevant hierarchy. Method lookup also uses the server's document symbols.
-The built-in Kotlin index alone does not provide these results.
+If **Choose a symbol** appears, select the starting declaration and press
+Enter. A call count groups multiple call sites between the same two symbols.
+
+Python, JavaScript and TypeScript can show **syntax matches** for simple
+calls and direct inheritance when the server has no answer. The results can
+miss indirect calls and dynamic relationships. Other languages need a server
+that supplies the relevant hierarchy. Looking up a parent method through a
+server also uses document symbols. The built-in Kotlin index alone does not
+provide these results.

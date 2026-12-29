@@ -11,8 +11,9 @@ File misses a moved folder, refresh the active project.
    while JetaProg rebuilds its in-memory data.
 
 This refreshes the local symbol indexes you have used and clears cached
-file lists and text filters. It leaves unsaved edits, search history and
-other projects alone. It does not run the build or restart language servers.
+file lists, text filters and saved Python, JavaScript and TypeScript syntax
+data. It leaves unsaved edits, search history and other projects alone.
+It does not run the build or restart language servers.
 
 ## If a result is still missing
 

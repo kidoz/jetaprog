@@ -714,10 +714,13 @@ Hierarchy queries return one level at a time. Repeat the query at a returned
 location to expand it. Navigation responses include a text preview and
 structured `locations` for complete rows, with project-relative paths and
 one-based coordinates. Hierarchy rows also include a `relation` such as
-`incoming` or `supertype`. Only project files are shown. Availability depends on
-the language provider and its index. Open the source in the IDE and wait for
-the language server to initialize before querying it. A provider can support
-incoming calls without supporting outgoing calls.
+`incoming` or `supertype`. A `candidate` row identifies a possible starting
+symbol. Query its location to explore it. The optional `callSites` field
+counts known call sites. Reference and hierarchy rows marked `approximate`
+come from a local fallback. Only project files are shown. For semantic
+results, open the source in the IDE and wait for the language server to
+initialize. A provider can support incoming calls without supporting
+outgoing calls.
 
 For a rename, first save all affected files. Both `rename_symbol` and
 `write_file` must be enabled to apply changes. The first call previews the
