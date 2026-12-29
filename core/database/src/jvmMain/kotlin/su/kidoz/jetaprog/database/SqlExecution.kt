@@ -53,7 +53,7 @@ public class SqlCommand(
 
 /** Optional support for prepared statements and one explicitly owned manual transaction. */
 public interface DatabaseSessionService : DatabaseExecutionService {
-    /** Opens a dedicated PostgreSQL transaction until finish, abort or disposal. */
+    /** Opens a dedicated JDBC transaction on a transactional engine until finish, abort or disposal. */
     public suspend fun begin(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential,

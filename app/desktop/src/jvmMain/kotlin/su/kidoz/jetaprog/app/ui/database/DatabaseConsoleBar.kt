@@ -13,22 +13,39 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.adapter.TextDocumentAdapter
 import su.kidoz.jetaprog.app.database.DatabaseOperation
 import su.kidoz.jetaprog.app.database.DatabaseState
 import su.kidoz.jetaprog.app.database.DatabaseViewModel
+import su.kidoz.jetaprog.app.database.scopeLabel
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
+import su.kidoz.jetaprog.app.ui.components.CommandPopup
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
+import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
+import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -59,6 +76,7 @@ public fun isSqlDocument(
 /** Maps a [DatabaseDialect] to the editor [LanguageId] used for syntax highlighting. */
 public fun languageIdForDialect(dialect: DatabaseDialect): LanguageId =
     when (dialect) {
+        DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE -> LanguageId.SQL
         DatabaseDialect.POSTGRESQL -> LanguageId.POSTGRESQL
         DatabaseDialect.STARROCKS -> LanguageId.STARROCKS
         DatabaseDialect.MONGODB -> LanguageId.JSON
@@ -111,6 +129,8 @@ public fun DatabaseConsoleBar(
     onOpenDatabasePanel: () -> Unit,
     modifier: Modifier = Modifier,
     documentUri: String? = null,
+    hasStatement: Boolean = true,
+    needsReview: Boolean = false,
 ) {
     val colors = LocalIntelliJColors.current
     val profiles =
@@ -121,13 +141,44 @@ public fun DatabaseConsoleBar(
         }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        // A narrow editor (the default window with a side panel open) cannot fit everything: the
-        // target summary goes first and the row-limit picker next, so Run, Explain and Results
-        // stay visible.
         val owner = databaseState.transaction?.uri
-        val canRun = attachedProfile != null && !databaseState.isBusy && (owner == null || owner == documentUri)
-        val isCompact = maxWidth < Dimensions.databaseConsoleBarCompactWidth.dp
-        val isTight = maxWidth < Dimensions.databaseConsoleBarTightWidth.dp
+        val canRun =
+            attachedProfile != null && hasStatement && !databaseState.isBusy && (owner == null || owner == documentUri)
+        val running = databaseState.operation == DatabaseOperation.EXECUTING
+        val label = attachedProfile?.let { "[${it.dialect.shortBadge}] ${it.name}" }.orEmpty()
+        val measure = rememberTextMeasurer()
+        val font = MaterialTheme.typography.bodyLarge
+        val density = LocalDensity.current
+        val labelWidth =
+            with(density) {
+                measure
+                    .measure(label, font)
+                    .size.width
+                    .toDp() + (Spacing.md * 2 + Dimensions.iconLg + Spacing.sm).dp
+            }
+        val pickerWidth = labelWidth.coerceAtLeast(Dimensions.databaseProfilePickerWidth.dp)
+        val available = maxWidth / density.fontScale.coerceAtLeast(1f)
+        val tight = available < Dimensions.databaseConsoleBarTightWidth.dp
+        val compact = available < Dimensions.databaseConsoleBarCompactWidth.dp
+        // Reserve the measured profile first. A threshold must never squeeze it to make room for a new control.
+        val wideName = labelWidth > Dimensions.databaseProfilePickerWidth.dp - (Spacing.lg * 2).dp
+        val overflow =
+            (tight && (wideName || attachedProfile?.readOnly == true)) ||
+                available < (Dimensions.databaseProfilePickerWidth * 2).dp
+        val hideLimit = tight || (available < Dimensions.databaseConsoleBarTightWidth.dp + pickerWidth && wideName)
+        val showEndpoint = !compact && available >= Dimensions.databaseConsoleBarTightWidth.dp + pickerWidth
+        var details by remember(attachedProfile) { mutableStateOf(false) }
+        val explain = attachedProfile?.dialect?.isSql != false
+        if (details && attachedProfile != null) {
+            IntelliJDialog(onDismissRequest = { details = false }) {
+                Column(Modifier.padding(Spacing.lg.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                    Text(label, color = colors.textPrimary)
+                    Text(attachedProfile.scopeLabel(), color = colors.textPrimary)
+                    Text(attachedProfile.accessLabel(), color = colors.textSecondary)
+                    IntelliJButton("Close", { details = false })
+                }
+            }
+        }
 
         Column(modifier = Modifier.fillMaxWidth().background(colors.surface)) {
             Row(
@@ -145,23 +196,23 @@ public fun DatabaseConsoleBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (attachedProfile != null && profiles.isNotEmpty()) {
-                        // Tight widths drop the badge: the picker label already names the dialect.
-                        if (!isTight) {
-                            DialectBadge(dialect = attachedProfile.dialect)
-                        }
+                        val target = attachedProfile.scopeLabel()
                         IntelliJDropdown(
                             selectedItem = attachedProfile,
+                            selectionOverflow = TextOverflow.MiddleEllipsis,
                             items = profiles,
                             onItemSelected = onSelectProfile,
                             enabled = owner == null || owner != documentUri,
-                            accessibleLabel = "Connection",
+                            accessibleLabel = "Connection · $target · ${attachedProfile.accessLabel()}",
                             itemToString = { "[${it.dialect.shortBadge}] ${it.name}" },
                             modifier =
-                                Modifier
-                                    .weight(1f, fill = false)
-                                    .widthIn(max = Dimensions.databaseProfilePickerWidth.dp),
+                                if (showEndpoint) {
+                                    Modifier.width(pickerWidth)
+                                } else {
+                                    Modifier.weight(1f, fill = false).widthIn(max = pickerWidth)
+                                },
                         )
-                        if (!isCompact) {
+                        if (showEndpoint) {
                             Text(
                                 text = attachedProfile.targetSummary(),
                                 color = colors.textMuted,
@@ -190,7 +241,7 @@ public fun DatabaseConsoleBar(
                             accessibleLabel = "Choose connection",
                         )
                     } else {
-                        if (!isTight) {
+                        if (!tight) {
                             Text(
                                 text = "No database connection",
                                 color = colors.textMuted,
@@ -205,7 +256,7 @@ public fun DatabaseConsoleBar(
                     }
                 }
 
-                if (!isTight) {
+                if (!hideLimit) {
                     IntelliJDropdown(
                         selectedItem = databaseState.rowLimit,
                         items = CONSOLE_ROW_LIMIT_OPTIONS,
@@ -215,41 +266,51 @@ public fun DatabaseConsoleBar(
                     )
                 }
 
+                val action = if (needsReview) "Review…" else "Run"
+                val description =
+                    when {
+                        running -> "Stop · ${databaseState.run?.target.orEmpty()}"
+                        !hasStatement -> "No statement"
+                        hasSelection -> "$action selection"
+                        else -> action
+                    }
                 IntelliJButton(
-                    text =
+                    text = if (running) "Stop" else action,
+                    onClick = if (running) onStop else onRun,
+                    style = if (running) ButtonStyle.DANGER else ButtonStyle.PRIMARY,
+                    enabled = running || canRun,
+                    icon =
                         when {
-                            databaseState.operation == DatabaseOperation.EXECUTING -> "Running…"
-                            hasSelection -> "Run selection"
-                            else -> "Run"
+                            running -> Icons.Default.Cancel;
+                            needsReview -> null;
+                            else -> Icons.Default.PlayArrow
                         },
-                    onClick = onRun,
-                    style = ButtonStyle.PRIMARY,
-                    enabled = canRun,
-                    icon = Icons.Default.PlayArrow,
+                    modifier =
+                        Modifier.width((Dimensions.buttonHeight * 3).dp).semantics {
+                            contentDescription = description
+                        },
                 )
-
-                if (attachedProfile?.dialect?.isSql != false) {
-                    IntelliJButton(
-                        text = "Explain",
-                        onClick = onExplain,
-                        enabled = canRun,
-                    )
+                if (!overflow) {
+                    if (explain) IntelliJButton("Explain", onExplain, enabled = canRun)
+                    IntelliJButton("Results", onOpenResults)
                 }
-
-                if (databaseState.isBusy && databaseState.operation != DatabaseOperation.TRANSACTION) {
-                    IntelliJButton(
-                        text = "Stop",
-                        onClick = onStop,
-                        style = ButtonStyle.DANGER,
-                        icon = Icons.Default.Cancel,
-                    )
+                DatabaseActions("Console actions") {
+                    if (attachedProfile != null) add(IdeContextMenuItem("Target details", { details = true }))
+                    if (overflow && explain) add(IdeContextMenuItem("Explain", onExplain, enabled = canRun))
+                    if (overflow) add(IdeContextMenuItem("Results", onOpenResults))
+                    if (hideLimit) {
+                        CONSOLE_ROW_LIMIT_OPTIONS.forEach { limit ->
+                            add(
+                                IdeContextMenuItem(
+                                    "Limit $limit",
+                                    { onRowLimitChange(limit) },
+                                    enabled = databaseState.rowLimit != limit,
+                                ),
+                            )
+                        }
+                    }
+                    add(IdeContextMenuItem("Manage connections", onOpenDatabasePanel))
                 }
-
-                IntelliJButton(
-                    text = "Results",
-                    onClick = onOpenResults,
-                    icon = Icons.Default.Storage,
-                )
             }
             Box(
                 modifier =
@@ -258,6 +319,36 @@ public fun DatabaseConsoleBar(
                         .height(Dimensions.editorGuideWidth.dp)
                         .background(colors.divider),
             )
+        }
+    }
+}
+
+internal fun DatabaseConnectionProfile.accessLabel(): String =
+    when {
+        readOnly && dialect.isSql -> "Read-only requested"
+        readOnly -> "Read-only"
+        dialect.isSql -> "Writes enabled"
+        else -> "Writes take effect immediately"
+    }
+
+@Composable
+internal fun DatabaseActions(
+    label: String,
+    onOpenChanged: (Boolean) -> Unit = {},
+    build: MutableList<IdeContextMenuItem>.() -> Unit,
+) {
+    var open by remember(label) { mutableStateOf(false) }
+    var height by remember { mutableStateOf(0) }
+    Box(Modifier.onSizeChanged { height = it.height }) {
+        ToolWindowButton(Icons.Default.MoreHoriz, {
+            open = true
+            onOpenChanged(true)
+        }, contentDescription = label)
+        if (open) {
+            CommandPopup(IntOffset(0, height), buildList(build), {
+                open = false
+                onOpenChanged(false)
+            }, initialIndex = 0)
         }
     }
 }

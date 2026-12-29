@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.database
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.text.TextRange
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -29,6 +30,21 @@ import su.kidoz.jetaprog.database.SqlStatementExtractor
 import java.sql.SQLException
 import java.util.UUID
 
+/** Driver action currently being awaited for a manual session. */
+public enum class TransactionAction(
+    /** User-facing progress text. */
+    public val label: String,
+) {
+    /** Acquiring a session. */
+    OPEN("Opening transaction…"),
+
+    /** Awaiting commit confirmation. */
+    COMMIT("Committing…"),
+
+    /** Awaiting rollback confirmation. */
+    ROLLBACK("Rolling back…"),
+}
+
 /** Database operation currently occupying the shared execution service. */
 public enum class DatabaseOperation {
     /** No operation is active. */
@@ -39,6 +55,9 @@ public enum class DatabaseOperation {
 
     /** Schema metadata is being imported. */
     INTROSPECTING,
+
+    /** Object details are being fetched on request. */
+    DESCRIBING,
 
     /** An explicit transaction is opening or finishing. */
     TRANSACTION,
@@ -61,6 +80,8 @@ public sealed interface ConnectionTestState {
     public data class Success(
         /** Server and driver metadata reported by JDBC. */
         val info: DatabaseConnectionInfo,
+        /** Destination of the completed test. */
+        val target: String = "",
     ) : ConnectionTestState
 
     /** Draft connection test failed. */
@@ -147,6 +168,10 @@ public data class DatabaseState(
     val schemaFilter: String = "",
     /** SQL text in the query editor. */
     val query: String = "SELECT 1;",
+    /** Preserve a user-owned draft across previews, editor executions and retries. */
+    val panelEdited: Boolean = false,
+    /** Selection in the panel draft, including a collapsed caret. */
+    val panelSelection: TextRange = TextRange.Zero,
     /** Bottom editor target, independent of subsequent explorer selection. */
     val panelProfileId: String? = null,
     /** Maximum number of rows materialized for query execution. */
@@ -171,14 +196,24 @@ public data class DatabaseState(
     val history: List<SqlRun> = emptyList(),
     /** A separate retained result, never serialized. */
     val pinned: PinnedResult? = null,
+    /** Other retained snapshots under the same project memory budget. */
+    val otherPins: List<PinnedResult> = emptyList(),
+    /** Loaded candidates for definition navigation or the selected object. */
+    val browser: List<TableStructure> = emptyList(),
     /** Whether the retained result is selected. */
     val showPinned: Boolean = false,
     /** Pending statement choice or parameter review. */
     val review: SqlReview? = null,
     /** Explicit manual PostgreSQL session. */
     val transaction: SqlTransaction? = null,
+    /** Latest failed submission for manual reconciliation. Never automatically replayed. */
+    val failedBatch: FailedGridBatch? = null,
     /** Last metadata refresh per profile. */
     val loads: Map<String, SchemaLoad> = emptyMap(),
+    /** Execution awaiting the user's decision to abandon the entire manual session. */
+    val stopRequestedFor: Long? = null,
+    /** Current transaction lifecycle action. */
+    val transactionStatus: TransactionAction? = null,
     /** Current shared database operation. */
     val operation: DatabaseOperation = DatabaseOperation.IDLE,
     /** User-facing failure message. */
@@ -204,7 +239,24 @@ public data class DatabaseState(
 
     /** Preserve any edited or executed query when the explorer selection changes. */
     internal fun withStarter(): DatabaseState =
-        if (panelProfileId == null) copy(query = selectedProfile?.dialect.starter()) else this
+        if (panelProfileId == null && !panelEdited) copy(query = selectedProfile?.dialect.starter()) else this
+
+    /** Generated commands may fill an unused panel, never replace typed text or a deliberate binding. */
+    internal fun withSuggestion(
+        text: String,
+        id: String,
+        schema: String? = null,
+    ): DatabaseState =
+        if (panelEdited) {
+            this
+        } else {
+            copy(
+                query = text,
+                panelProfileId = id,
+                panelSchema = schema,
+                panelSelection = TextRange.Zero,
+            )
+        }
 
     /** Currently selected connection profile. */
     public val selectedProfile: DatabaseConnectionProfile?
@@ -302,6 +354,8 @@ public sealed interface DatabaseIntent : Intent {
     public data class UpdateQuery(
         /** New SQL text. */
         val query: String,
+        /** Selection after this edit. */
+        val selection: TextRange = TextRange(query.length),
     ) : DatabaseIntent
 
     /** Updates the row limit used for subsequent SQL executions. */
@@ -356,6 +410,8 @@ public sealed interface DatabaseIntent : Intent {
         val schema: DatabaseSchema,
         /** Target table or view. */
         val table: DatabaseTable,
+        /** Retain the completed preview as its own result tab. */
+        val keep: Boolean = false,
     ) : DatabaseIntent
 
     /** Generates and executes a dialect-appropriate DDL/column inspection query for [table]. */
@@ -478,6 +534,18 @@ public class DatabaseViewModel(
             emitEffect(DatabaseEffect.ShowMessage("Finish the transaction before changing its connection."))
             return
         }
+        if (transaction?.changes != null && (
+                intent is DatabaseIntent.PreviewTable || intent is DatabaseIntent.InspectTableDdl ||
+                    intent == DatabaseIntent.ClearResult || intent is SqlIntent.Request ||
+                    intent == SqlIntent.ReopenPreview ||
+                    (intent is SqlIntent.Finish && intent.commit)
+            )
+        ) {
+            emitEffect(DatabaseEffect.ShowMessage("Review and apply or discard local edits in Results first."))
+            emitEffect(DatabaseEffect.OpenQueryResults)
+            updateState { copy(showPinned = false) }
+            return
+        }
         when (intent) {
             is DatabaseIntent.ShareWithMcp -> {
                 share(intent)
@@ -528,7 +596,14 @@ public class DatabaseViewModel(
             }
 
             is DatabaseIntent.UpdateQuery -> {
-                updateState { copy(query = intent.query, panelProfileId = panelProfileId ?: selectedProfileId) }
+                updateState {
+                    copy(
+                        query = intent.query,
+                        panelSelection = intent.selection,
+                        panelEdited = true,
+                        panelProfileId = panelProfileId ?: selectedProfileId,
+                    )
+                }
             }
 
             is DatabaseIntent.UpdateRowLimit -> {
@@ -560,7 +635,7 @@ public class DatabaseViewModel(
             }
 
             is DatabaseIntent.PreviewTable -> {
-                previewTable(intent.schema, intent.table)
+                previewTable(intent.schema, intent.table, intent.keep)
             }
 
             is DatabaseIntent.InspectTableDdl -> {
@@ -584,7 +659,11 @@ public class DatabaseViewModel(
             }
 
             DatabaseIntent.CancelOperation -> {
-                cancelOperation()
+                if (transaction != null && currentState.operation == DatabaseOperation.EXECUTING) {
+                    updateState { copy(stopRequestedFor = run?.id) }
+                } else {
+                    cancelOperation()
+                }
             }
 
             DatabaseIntent.ClearResult -> {
@@ -733,6 +812,8 @@ public class DatabaseViewModel(
 
     private fun testConnection() {
         val profile = selectedProfileOrFail() ?: return
+        if (currentState.isBusy) return
+        updateState { copy(connectionInfoByProfileId = connectionInfoByProfileId - profile.id) }
         startOperation(
             operation = DatabaseOperation.TESTING,
             profile = profile,
@@ -743,7 +824,12 @@ public class DatabaseViewModel(
             updateState {
                 copy(connectionInfoByProfileId = connectionInfoByProfileId + (profile.id to info))
             }
-            emitEffect(DatabaseEffect.ShowMessage("Connected to ${info.productName} ${info.productVersion}"))
+            emitEffect(
+                DatabaseEffect
+                    .ShowMessage(
+                        "Test passed · ${profile.targetSummary()} · ${info.productName} ${info.productVersion}",
+                    ),
+            )
         }
     }
 
@@ -780,7 +866,15 @@ public class DatabaseViewModel(
                             approvedCredential(profile, effectiveCredential),
                         )
                     currentCoroutineContext().ensureActive()
-                    updateState { copy(dialogTestState = ConnectionTestState.Success(info)) }
+                    if (generation == operationGeneration) {
+                        updateState {
+                            if (dialogTestState == ConnectionTestState.Testing) {
+                                copy(dialogTestState = ConnectionTestState.Success(info, profile.targetSummary()))
+                            } else {
+                                this
+                            }
+                        }
+                    }
                 } catch (_: CancellationException) {
                     if (generation == operationGeneration) {
                         updateState { copy(dialogTestState = ConnectionTestState.Idle) }
@@ -788,7 +882,13 @@ public class DatabaseViewModel(
                 } catch (error: Exception) {
                     if (generation != operationGeneration) return@launch
                     val message = error.message?.takeIf { it.isNotBlank() } ?: "Connection test failed"
-                    updateState { copy(dialogTestState = ConnectionTestState.Failure(message)) }
+                    updateState {
+                        if (dialogTestState == ConnectionTestState.Testing) {
+                            copy(dialogTestState = ConnectionTestState.Failure(message))
+                        } else {
+                            this
+                        }
+                    }
                 } finally {
                     if (operationGeneration == generation) {
                         updateState { copy(operation = DatabaseOperation.IDLE) }
@@ -873,13 +973,40 @@ public class DatabaseViewModel(
         request(SqlReview(profile, choices, explain, currentState.transaction?.token, panelScope), false)
     }
 
+    private fun describe(target: TableStructure) {
+        val state = currentState
+        val profile = target.profile
+        val service = sessions ?: return
+        if (state.isBusy || state.browser.singleOrNull() != target || profile !in state.profiles ||
+            profile.dialect != DatabaseDialect.POSTGRESQL || state.transaction != null
+        ) {
+            return
+        }
+        startOperation(DatabaseOperation.DESCRIBING, profile, PendingDatabaseAction.TEST) {
+            val result = service.executeCommand(profile, approvedCredential(profile), target.detailsCommand(), 500)
+            currentCoroutineContext().ensureActive()
+            updateState {
+                if (browser.singleOrNull() === target) copy(browser = listOf(target.copy(details = result))) else this
+            }
+        }
+    }
+
+    private suspend fun reportPinLimit() {
+        emitEffect(
+            DatabaseEffect.ShowMessage(
+                "Up to four tabs and 16 MiB can be pinned. Unpin a result or lower the row limit.",
+            ),
+        )
+    }
+
     private suspend fun handleSql(intent: SqlIntent) {
         when (intent) {
             is SqlIntent.BindPanel -> {
                 val target = currentState.profiles.firstOrNull { it.id == intent.id } ?: return
                 updateState {
                     copy(
-                        query = if (panelProfileId == null) target.dialect.starter() else query,
+                        query = if (panelProfileId == null && !panelEdited) target.dialect.starter() else query,
+                        panelEdited = true,
                         panelProfileId = intent.id,
                         panelSchema = null,
                     )
@@ -897,23 +1024,39 @@ public class DatabaseViewModel(
                 }
             }
 
+            is SqlIntent.Browse -> {
+                updateState { copy(browser = intent.choices) }
+            }
+
+            is SqlIntent.Describe -> {
+                describe(intent.target)
+            }
+
             SqlIntent.CancelReview -> {
                 updateState { copy(review = null) }
             }
 
             SqlIntent.Pin -> {
-                val result = currentState.result ?: return
-                val run = currentState.run ?: return
-                if (currentState.pinned != null) return
-                if (result.canPin()) {
-                    updateState { copy(pinned = PinnedResult(run, result), showPinned = true) }
-                } else {
-                    emitEffect(DatabaseEffect.ShowMessage("Result exceeds the 16 MiB pin budget. Lower the row limit."))
-                }
+                if (currentState.transaction?.changes != null || currentState.result == null) return
+                val id = currentState.run?.id ?: return
+                updateState { retainSnapshot() }
+                if (currentState.pinned?.run?.id != id) reportPinLimit()
             }
 
             SqlIntent.Unpin -> {
-                updateState { copy(pinned = null, showPinned = false) }
+                updateState {
+                    copy(
+                        pinned = otherPins.lastOrNull(),
+                        otherPins = otherPins.dropLast(1),
+                        showPinned = false,
+                    )
+                }
+            }
+
+            is SqlIntent.SelectPin -> {
+                val pins = currentState.snapshots()
+                val choice = pins.firstOrNull { it.run.id == intent.id } ?: return
+                updateState { copy(pinned = choice, otherPins = pins - choice, showPinned = true) }
             }
 
             is SqlIntent.ShowPinned -> {
@@ -928,17 +1071,79 @@ public class DatabaseViewModel(
                 finishTransaction(intent)
             }
 
-            is SqlIntent.CloseOwner -> {
-                if (currentState.transaction?.token == intent.token) {
-                    cancelOperation()
-                    sessions?.abort()
-                    updateState { copy(transaction = null, review = null) }
-                    emitEffect(DatabaseEffect.ShowMessage("Console closed. Transaction rolled back."))
+            is SqlIntent.ResolveStop -> {
+                if (intent.runId == currentState.stopRequestedFor) {
+                    updateState { copy(stopRequestedFor = null) }
+                    if (intent.stop && currentState.run?.id == intent.runId && currentState.transaction != null &&
+                        currentState.operation == DatabaseOperation.EXECUTING
+                    ) {
+                        cancelOperation()
+                    }
                 }
             }
 
-            is SqlIntent.EditCell -> {
-                editCell(intent)
+            SqlIntent.ReopenPreview -> {
+                val tx = currentState.transaction ?: return
+                val preview = tx.preview ?: return
+                if (currentState.isBusy) return
+                updateState { copy(selectedProfileId = tx.profileId) }
+                previewTable(preview.schema, preview.table)
+            }
+
+            is SqlIntent.CloseOwner -> {
+                if (currentState.transaction?.token == intent.token) {
+                    if (currentState.operation == DatabaseOperation.EXECUTING) {
+                        cancelOperation()
+                    } else {
+                        sessions?.abort()
+                    }
+                    updateState {
+                        copy(transaction = null, review = null, transactionStatus = null)
+                    }
+                    emitEffect(DatabaseEffect.ShowMessage("Console closed. Manual session ended."))
+                }
+            }
+
+            is SqlIntent.Stage -> {
+                val tx = currentState.transaction ?: return
+                val run = currentState.run ?: return
+                val draft = intent.draft
+                if (currentState.isBusy || currentState.showPinned || run.transaction != tx.token ||
+                    run.table == null || run.id != draft.runId || currentState.result == null
+                ) {
+                    return
+                }
+                if (draft.size > GRID_CHANGE_LIMIT) {
+                    emitEffect(DatabaseEffect.ShowMessage("Apply at most $GRID_CHANGE_LIMIT rows at a time."))
+                    return
+                }
+                updateState { copy(transaction = tx.stage(draft)) }
+            }
+
+            is SqlIntent.MoveEdit -> {
+                val tx = currentState.transaction ?: return
+                val run = currentState.run ?: return
+                if (currentState.isBusy || currentState.showPinned || run.transaction != tx.token ||
+                    run.table == null || run.id != intent.runId || currentState.result == null
+                ) {
+                    return
+                }
+                updateState { copy(transaction = tx.moveEdit(run.id, intent.forward)) }
+            }
+
+            is SqlIntent.DiscardEdits -> {
+                val tx = currentState.transaction ?: return
+                if (!currentState.isBusy && tx.changes === intent.reviewed) {
+                    updateState { copy(transaction = tx.withoutEdits()) }
+                }
+            }
+
+            is SqlIntent.ForgetFailedBatch -> {
+                if (currentState.failedBatch === intent.batch) updateState { copy(failedBatch = null) }
+            }
+
+            is SqlIntent.Apply -> {
+                applyChanges(intent.reviewed)
             }
 
             is SqlIntent.ShowSource -> {
@@ -994,7 +1199,7 @@ public class DatabaseViewModel(
         if (SqlStatementExtractor.splitStatements(choice.sql, profile.dialect).size != 1) return
         val sql = if (review.explain) profile.dialect.explainQuery(choice.sql) else choice.sql
         updateState {
-            copy(query = choice.sql, selectedProfileId = profile.id, panelProfileId = profile.id, panelSchema = schema)
+            withSuggestion(choice.sql, profile.id, schema)
         }
         runSqlStatement(profile, sql, !review.explain, choice = choice, values = values, schema = schema)
     }
@@ -1007,12 +1212,12 @@ public class DatabaseViewModel(
         ) {
             return
         }
-        val tx = SqlTransaction(UUID.randomUUID().toString(), intent.uri, profile.id)
-        updateState { copy(selectedProfileId = profile.id) }
+        val tx = SqlTransaction(UUID.randomUUID().toString(), intent.uri, profile.id, intent.owner)
+        updateState { copy(transactionStatus = TransactionAction.OPEN) }
         startOperation(DatabaseOperation.TRANSACTION, profile, PendingDatabaseAction.TEST) {
             service.begin(profile, approvedCredential(profile), tx.token)
             currentCoroutineContext().ensureActive()
-            updateState { copy(transaction = tx, selectedProfileId = profile.id) }
+            updateState { copy(transaction = tx, transactionStatus = null) }
         }
     }
 
@@ -1021,33 +1226,78 @@ public class DatabaseViewModel(
         if (currentState.isBusy || tx.token != intent.token) return
         val service = sessions ?: return
         val profile = resolveProfileOrFail(tx.profileId) ?: return
+        val action = if (intent.commit) TransactionAction.COMMIT else TransactionAction.ROLLBACK
+        updateState { copy(transactionStatus = action) }
         startOperation(DatabaseOperation.TRANSACTION, profile, PendingDatabaseAction.TEST) {
             service.finish(tx.token, intent.commit)
-            updateState { copy(transaction = null) }
+            val outcome = if (intent.commit) "Committed" else "Rolled back"
+
+            fun SqlRun.finished(): SqlRun = if (transaction == tx.token) copy(sessionOutcome = outcome) else this
+            updateState {
+                copy(
+                    transaction = null,
+                    review = null,
+                    transactionStatus = null,
+                    run = run?.finished(),
+                    pinned = pinned?.copy(run = pinned.run.finished()),
+                    otherPins = otherPins.map { it.copy(run = it.run.finished()) },
+                )
+            }
             emitEffect(
                 DatabaseEffect.ShowMessage(if (intent.commit) "Transaction committed" else "Transaction rolled back"),
             )
         }
     }
 
-    private suspend fun editCell(intent: SqlIntent.EditCell) {
-        val tx = currentState.transaction ?: return
-        val run = currentState.run ?: return
-        val result = currentState.result ?: return
-        if (currentState.isBusy || currentState.showPinned || run.transaction != tx.token ||
-            run.id != intent.runId || run.table == null || intent.column !in 0 until result.columns.size - 2
+    /** Guard both tab batches and project transitions before their owners can disappear. */
+    internal suspend fun beforeClose(
+        targets: Set<String>?,
+        confirm: suspend (String) -> Boolean,
+    ): Boolean =
+        withIntentLock {
+            val state = currentState
+            if (state.operation == DatabaseOperation.TRANSACTION) {
+                emitEffect(DatabaseEffect.ShowMessage("Wait for the transaction to finish before closing."))
+                return@withIntentLock false
+            }
+            val tx = state.transaction ?: return@withIntentLock true
+            if (targets != null && tx.uri !in targets) return@withIntentLock true
+            val profile = state.profileForDocument(tx.uri) ?: return@withIntentLock false
+            val target = "${profile.name} · ${profile.scopeLabel()}"
+            val message = "$target\n${tx.summary()}\nClosing will discard all pending changes."
+            if (!confirm(message)) return@withIntentLock false
+            if (currentState.transaction?.token != tx.token) return@withIntentLock false
+            if (currentState.operation == DatabaseOperation.EXECUTING) {
+                cancelOperation()
+                return@withIntentLock true
+            }
+            if (currentState.isBusy) cancelOperation()
+            finishTransaction(SqlIntent.Finish(tx.token, false))
+            operationJob?.join()
+            currentState.transaction == null && currentState.error == null
+        }
+
+    private suspend fun applyChanges(changes: GridChanges) {
+        val state = currentState
+        val tx = state.transaction ?: return
+        val run = state.run ?: return
+        val result = state.result ?: return
+        val profile = state.profileForDocument(tx.uri) ?: return
+        if (state.isBusy || state.showPinned || tx.changes !== changes || changes.runId != run.id ||
+            run.transaction != tx.token || run.table == null || profile.id != tx.profileId ||
+            profile.readOnly || profile.dialect != DatabaseDialect.POSTGRESQL
         ) {
             return
         }
-        val row = result.rows.getOrNull(intent.row) ?: return
-        val profile = resolveProfileOrFail(tx.profileId) ?: return
-        val values =
-            mapOf(
-                "value" to intent.value,
-                "row_id" to (row[row.size - 2] ?: return),
-                "version" to (row.last() ?: return),
-            )
-        runSqlStatement(profile, run.updateSql(result, intent.column), true, values = values, edit = true)
+        val batch = changes.commands(run, result)
+        val submission = GridSubmission(run, result, changes)
+        runSqlStatement(
+            profile,
+            batch.joinToString(";\n") { it.sql },
+            recordInHistory = true,
+            batch = batch,
+            submission = submission,
+        )
     }
 
     private fun bindDocumentProfile(
@@ -1080,6 +1330,7 @@ public class DatabaseViewModel(
         val uri = "$SQL_CONSOLE_URI_PREFIX${profile.id}/$consoleSequence"
         val ext =
             when (profile.dialect) {
+                DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE -> "sql"
                 DatabaseDialect.POSTGRESQL -> "pgsql"
                 DatabaseDialect.STARROCKS -> "starrocks.sql"
                 DatabaseDialect.MONGODB -> "mongo.json"
@@ -1110,6 +1361,7 @@ public class DatabaseViewModel(
     private suspend fun previewTable(
         schema: DatabaseSchema,
         table: DatabaseTable,
+        keep: Boolean = false,
     ) {
         if (currentState.isBusy) return
         val profile = selectedProfileOrFail() ?: return
@@ -1127,8 +1379,17 @@ public class DatabaseViewModel(
             } else {
                 profile.dialect.previewQuery(schema, table, limit)
             }
-        updateState { copy(query = sql, panelProfileId = profile.id, panelSchema = null) }
-        runSqlStatement(profile, sql, recordInHistory = true, table = target.takeIf { editable })
+        updateState { withSuggestion(sql, profile.id) }
+        runSqlStatement(
+            profile,
+            sql,
+            recordInHistory = true,
+            table = target.takeIf { editable },
+            previewLimit = limit,
+            preview = if (editable) DatabaseIntent.PreviewTable(schema, table) else null,
+            objectName = table.name,
+            keep = keep,
+        )
     }
 
     private suspend fun inspectTableDdl(
@@ -1139,7 +1400,7 @@ public class DatabaseViewModel(
         val profile = selectedProfileOrFail() ?: return
         if (!profile.dialect.isSql) return
         val sql = profile.dialect.showDdlQuery(schema, table)
-        updateState { copy(query = sql, panelProfileId = profile.id, panelSchema = null) }
+        updateState { withSuggestion(sql, profile.id) }
         runSqlStatement(profile, sql, recordInHistory = true)
     }
 
@@ -1151,10 +1412,20 @@ public class DatabaseViewModel(
         choice: SqlChoice = SqlChoice(sql),
         values: Map<String, String> = emptyMap(),
         table: String? = null,
-        edit: Boolean = false,
+        batch: List<SqlCommand> = emptyList(),
+        submission: GridSubmission? = null,
+        objectName: String? = null,
+        keep: Boolean = false,
+        previewLimit: Int? = null,
+        preview: DatabaseIntent.PreviewTable? = null,
         schema: String? = null,
     ) {
         val tx = currentState.transaction
+        val edit = batch.isNotEmpty()
+        if (tx?.changes != null && !edit) {
+            emitEffect(DatabaseEffect.ShowMessage("Review local edits before running another statement."))
+            return
+        }
         if (tx != null && tx.profileId != profile.id) {
             emitEffect(DatabaseEffect.ShowMessage("Finish the transaction before switching connections."))
             return
@@ -1171,6 +1442,9 @@ public class DatabaseViewModel(
                 effective.scopeLabel(),
                 schema = scope,
                 table = table,
+                previewLimit = previewLimit,
+                gridUpdate = edit,
+                objectName = objectName,
                 transaction = tx?.token,
             )
         updateState {
@@ -1191,6 +1465,7 @@ public class DatabaseViewModel(
                 queryContext = context,
                 queryStopped = false,
                 run = entry,
+                transaction = if (edit) tx else tx?.withoutEdits(),
                 history = recent,
                 queryHistory = recent.map { it.choice.sql.trim() },
                 showPinned = false,
@@ -1199,7 +1474,34 @@ public class DatabaseViewModel(
         emitEffect(DatabaseEffect.OpenQueryResults)
         startOperation(DatabaseOperation.EXECUTING, profile, PendingDatabaseAction.EXECUTE_QUERY) {
             val result =
-                if (tx == null && values.isEmpty()) {
+                if (batch.isNotEmpty()) {
+                    val driver = requireNotNull(sessions)
+                    var elapsed = 0L
+                    val warnings = mutableSetOf<String>()
+                    for ((index, command) in batch.withIndex()) {
+                        currentCoroutineContext().ensureActive()
+                        val changed =
+                            try {
+                                driver.executeCommand(effective, DatabaseCredential.Empty, command, rowLimit).also {
+                                    check(it.affectedRows == 1L) { "Row changed or disappeared. Reload the preview." }
+                                }
+                            } catch (error: Exception) {
+                                currentCoroutineContext().ensureActive()
+                                if (error is CancellationException) throw error
+                                throw GridBatchFailure(requireNotNull(submission).failed(index), error)
+                            }
+                        elapsed += changed.elapsedMillis
+                        warnings += changed.warnings
+                    }
+                    DatabaseQueryResult(
+                        emptyList(),
+                        emptyList(),
+                        batch.size.toLong(),
+                        elapsed,
+                        false,
+                        warnings.toList(),
+                    )
+                } else if (tx == null && values.isEmpty()) {
                     executionService.execute(profile, approvedCredential(profile), sql, rowLimit)
                 } else {
                     checkNotNull(
@@ -1207,12 +1509,28 @@ public class DatabaseViewModel(
                     ).executeCommand(
                         effective,
                         if (tx == null) approvedCredential(effective) else DatabaseCredential.Empty,
-                        SqlCommand(sql, values, tx?.token, edit),
+                        SqlCommand(sql, values, tx?.token),
                         rowLimit,
                     )
                 }
             currentCoroutineContext().ensureActive()
-            updateState { finishRun("Done").copy(result = result) }
+            updateState {
+                if (run?.id != entry.id || operation != DatabaseOperation.EXECUTING) return@updateState this
+                val recorded = transaction?.record(entry, preview)
+                val session =
+                    if (batch.isEmpty() || recorded == null) {
+                        recorded
+                    } else {
+                        recorded.withoutEdits().copy(gridUpdates = recorded.gridUpdates + batch.size - 1)
+                    }
+                val finished =
+                    finishRun(
+                        "Done",
+                        result.elapsedMillis,
+                    ).copy(result = result, transaction = session, stopRequestedFor = null)
+                if (keep) finished.retainSnapshot() else finished
+            }
+            if (keep && currentState.pinned?.run?.id != entry.id) reportPinLimit()
         }
     }
 
@@ -1287,6 +1605,7 @@ public class DatabaseViewModel(
                         context.rowLimit,
                         original.choice,
                         schema = original.schema,
+                        previewLimit = original.previewLimit,
                     )
                 }
             }
@@ -1349,11 +1668,33 @@ public class DatabaseViewModel(
                 operation = DatabaseOperation.IDLE,
                 error =
                     when {
-                        aborted -> "Manual session closed. Check transaction outcome. $message"
-                        selected -> message
-                        else -> "${profile.name} · $message"
+                        aborted && transactionStatus == TransactionAction.COMMIT -> {
+                            "Commit outcome unknown. Verify on server before retrying. $message"
+                        }
+
+                        aborted -> {
+                            "Manual session closed. Check transaction outcome. $message"
+                        }
+
+                        selected -> {
+                            message
+                        }
+
+                        else -> {
+                            "${profile.name} · $message"
+                        }
                     },
                 transaction = if (aborted) null else transaction,
+                failedBatch = (error as? GridBatchFailure)?.batch ?: failedBatch,
+                stopRequestedFor = null,
+                transactionStatus =
+                    if (aborted ||
+                        operation == DatabaseOperation.TRANSACTION
+                    ) {
+                        null
+                    } else {
+                        transactionStatus
+                    },
                 loads =
                     if (operation == DatabaseOperation.INTROSPECTING && profile.id in loads) {
                         loads + (profile.id to loads.getValue(profile.id).copy(stale = true))
@@ -1382,6 +1723,8 @@ public class DatabaseViewModel(
             copy(
                 operation = DatabaseOperation.IDLE,
                 transaction = if (abort) null else transaction,
+                stopRequestedFor = null,
+                transactionStatus = if (abort) null else transactionStatus,
                 error = if (abort) "Manual session closed. Check transaction outcome." else error,
                 queryStopped = queryStopped || operation == DatabaseOperation.EXECUTING,
                 dialogTestState =
@@ -1454,7 +1797,11 @@ public class DatabaseViewModel(
                         "SELECT current_database(), current_schema(), version();\n"
                 }
 
-                DatabaseDialect.STARROCKS -> {
+                DatabaseDialect.SQLITE -> {
+                    "SELECT sqlite_version();"
+                }
+
+                DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.STARROCKS -> {
                     "-- ${profile.name} (${profile.targetSummary()})\n" +
                         "-- Run the statement at the caret or the selection.\n\n" +
                         "SHOW DATABASES;\n"

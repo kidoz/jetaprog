@@ -49,6 +49,8 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
  * - Subtle shadow on dropdown for depth
  * - Checkmark for selected item
  * - Better hover states
+ *
+ * @param selectionOverflow How to shorten the selected label when space is limited.
  */
 @Composable
 public fun <T> IntelliJDropdown(
@@ -60,6 +62,7 @@ public fun <T> IntelliJDropdown(
     itemToString: (T) -> String = { it.toString() },
     enabled: Boolean = true,
     accessibleLabel: String? = label,
+    selectionOverflow: TextOverflow = TextOverflow.Ellipsis,
 ) {
     val available = enabled && items.isNotEmpty()
     var expanded by remember(available) { mutableStateOf(false) }
@@ -113,7 +116,7 @@ public fun <T> IntelliJDropdown(
                     color = if (available) colors.textPrimary else colors.textDisabled,
                     style = typography.bodyLarge,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    overflow = selectionOverflow,
                     modifier = Modifier.weight(1f),
                 )
                 Icon(

@@ -67,6 +67,7 @@ internal fun DatabaseConnectionDialog(
     onClearTestState: () -> Unit,
     onSave: (DatabaseConnectionProfile, DatabaseCredential?, Boolean) -> Unit,
     onDismiss: () -> Unit,
+    testing: Boolean = testState is ConnectionTestState.Testing,
 ) {
     var profile by remember(initialProfile.id) { mutableStateOf(initialProfile) }
     var portText by remember(initialProfile.id) { mutableStateOf(initialProfile.port.toString()) }
@@ -99,7 +100,7 @@ internal fun DatabaseConnectionDialog(
 
     fun markEdited(field: DatabaseProfileField) {
         touchedFields = touchedFields + field
-        if (testState !is ConnectionTestState.Idle) onClearTestState()
+        onClearTestState()
     }
 
     IntelliJDialog(
@@ -125,6 +126,7 @@ internal fun DatabaseConnectionDialog(
                 modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             ) {
+                Text("Destination", color = LocalIntelliJColors.current.textPrimary, fontWeight = FontWeight.Medium)
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
                     IntelliJDropdown(
                         label = "Database engine",
@@ -155,33 +157,34 @@ internal fun DatabaseConnectionDialog(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-                    IntelliJTextField(
-                        value = profile.host,
-                        onValueChange = {
-                            profile = profile.copy(host = it)
-                            markEdited(DatabaseProfileField.HOST)
-                        },
-                        label = "Host",
-                        placeholder = "localhost",
-                        error = fieldError(DatabaseProfileField.HOST),
-                        modifier = Modifier.weight(1f),
-                    )
-                    IntelliJTextField(
-                        value = portText,
-                        onValueChange = { input ->
-                            if (input.length <= MAX_PORT_DIGITS && input.all(Char::isDigit)) {
-                                portText = input
-                                markEdited(DatabaseProfileField.PORT)
-                            }
-                        },
-                        label = if (profile.dialect == DatabaseDialect.STARROCKS) "FE Port" else "Port",
-                        placeholder = profile.dialect.defaultPort.toString(),
-                        error = fieldError(DatabaseProfileField.PORT),
-                        modifier = Modifier.width(Dimensions.databasePortFieldWidth.dp),
-                    )
+                if (profile.dialect != DatabaseDialect.SQLITE) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                        IntelliJTextField(
+                            value = profile.host,
+                            onValueChange = {
+                                profile = profile.copy(host = it)
+                                markEdited(DatabaseProfileField.HOST)
+                            },
+                            label = "Host",
+                            placeholder = "localhost",
+                            error = fieldError(DatabaseProfileField.HOST),
+                            modifier = Modifier.weight(1f),
+                        )
+                        IntelliJTextField(
+                            value = portText,
+                            onValueChange = { input ->
+                                if (input.length <= MAX_PORT_DIGITS && input.all(Char::isDigit)) {
+                                    portText = input
+                                    markEdited(DatabaseProfileField.PORT)
+                                }
+                            },
+                            label = if (profile.dialect == DatabaseDialect.STARROCKS) "FE Port" else "Port",
+                            placeholder = profile.dialect.defaultPort.toString(),
+                            error = fieldError(DatabaseProfileField.PORT),
+                            modifier = Modifier.width(Dimensions.databasePortFieldWidth.dp),
+                        )
+                    }
                 }
-
                 if (profile.dialect == DatabaseDialect.STARROCKS) {
                     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
                         IntelliJTextField(
@@ -220,7 +223,12 @@ internal fun DatabaseConnectionDialog(
                                 profile = profile.copy(database = it)
                                 markEdited(DatabaseProfileField.DATABASE)
                             },
-                            label = if (profile.dialect == DatabaseDialect.REDIS) "Database index" else "Database",
+                            label =
+                                when (profile.dialect) {
+                                    DatabaseDialect.SQLITE -> "Existing SQLite file · absolute path"
+                                    DatabaseDialect.REDIS -> "Database index"
+                                    else -> "Database"
+                                },
                             placeholder = profile.dialect.defaultDatabase,
                             error = fieldError(DatabaseProfileField.DATABASE),
                             modifier = Modifier.weight(1f),
@@ -253,147 +261,156 @@ internal fun DatabaseConnectionDialog(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-                    IntelliJTextField(
-                        value = profile.username,
-                        onValueChange = {
-                            profile = profile.copy(username = it)
-                            markEdited(DatabaseProfileField.USERNAME)
-                        },
-                        label = "Username",
-                        placeholder =
-                            when (profile.dialect) {
-                                DatabaseDialect.STARROCKS -> "root"
-                                DatabaseDialect.POSTGRESQL -> "postgres"
-                                else -> "Optional"
+                if (profile.dialect != DatabaseDialect.SQLITE) {
+                    Text("Access", color = LocalIntelliJColors.current.textPrimary, fontWeight = FontWeight.Medium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                        IntelliJTextField(
+                            value = profile.username,
+                            onValueChange = {
+                                profile = profile.copy(username = it)
+                                markEdited(DatabaseProfileField.USERNAME)
                             },
-                        error = fieldError(DatabaseProfileField.USERNAME),
-                        modifier = Modifier.weight(1f),
-                    )
-                    @Suppress("DEPRECATION")
-                    IntelliJTextField(
-                        value = password,
-                        onValueChange = {
-                            password = it
-                            if (it.isNotEmpty()) clearStoredPassword = false
-                            if (testState !is ConnectionTestState.Idle) onClearTestState()
-                        },
-                        label = "Password",
-                        placeholder =
-                            when {
-                                !isNew && hasStoredCredential && !clearStoredPassword -> "Saved for session"
-                                profile.dialect == DatabaseDialect.STARROCKS -> "Empty password"
-                                else -> "Optional"
-                            },
-                        visualTransformation =
-                            if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingContent = {
-                            Icon(
-                                imageVector =
-                                    if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = if (showPassword) "Hide password" else "Show password",
-                                tint = LocalIntelliJColors.current.textSecondary,
-                                modifier =
-                                    Modifier
-                                        .size(Dimensions.iconMd.dp)
-                                        .clickable { showPassword = !showPassword },
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Passwords are kept in memory for this session only.",
-                        color = LocalIntelliJColors.current.textSecondary,
-                        fontSize = 11.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (!isNew && hasStoredCredential && password.isEmpty()) {
-                        IntelliJCheckbox(
-                            checked = clearStoredPassword,
-                            onCheckedChange = {
-                                clearStoredPassword = it
+                            label = "Username",
+                            placeholder =
+                                when (profile.dialect) {
+                                    DatabaseDialect.STARROCKS -> "root"
+                                    DatabaseDialect.POSTGRESQL -> "postgres"
+                                    else -> "Optional"
+                                },
+                            error = fieldError(DatabaseProfileField.USERNAME),
+                            modifier = Modifier.weight(1f),
+                        )
+                        @Suppress("DEPRECATION")
+                        IntelliJTextField(
+                            value = password,
+                            onValueChange = {
+                                password = it
+                                if (it.isNotEmpty()) clearStoredPassword = false
                                 onClearTestState()
                             },
-                            label = "Use empty password",
+                            label = "Password",
+                            placeholder =
+                                when {
+                                    !isNew && hasStoredCredential && !clearStoredPassword -> "Saved for session"
+                                    profile.dialect == DatabaseDialect.STARROCKS -> "Empty password"
+                                    else -> "Optional"
+                                },
+                            visualTransformation =
+                                if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingContent = {
+                                Icon(
+                                    imageVector =
+                                        if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showPassword) "Hide password" else "Show password",
+                                    tint = LocalIntelliJColors.current.textSecondary,
+                                    modifier =
+                                        Modifier
+                                            .size(Dimensions.iconMd.dp)
+                                            .clickable { showPassword = !showPassword },
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Passwords are kept in memory for this session only.",
+                            color = LocalIntelliJColors.current.textSecondary,
+                            fontSize = 11.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!isNew && hasStoredCredential && password.isEmpty()) {
+                            IntelliJCheckbox(
+                                checked = clearStoredPassword,
+                                onCheckedChange = {
+                                    clearStoredPassword = it
+                                    onClearTestState()
+                                },
+                                label = "Use empty password",
+                            )
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        IntelliJDropdown(
+                            selectedItem = profile.sslMode,
+                            items = profile.dialect.sslModes,
+                            onItemSelected = {
+                                profile = profile.copy(sslMode = it)
+                                onClearTestState()
+                            },
+                            label = "TLS / SSL mode",
+                            itemToString = { it.displayName },
+                            modifier = Modifier.weight(1f),
+                        )
+                        IntelliJTextField(
+                            value = timeoutText,
+                            onValueChange = { input ->
+                                if (input.length <= MAX_TIMEOUT_DIGITS && input.all(Char::isDigit)) {
+                                    timeoutText = input
+                                    markEdited(DatabaseProfileField.CONNECT_TIMEOUT)
+                                }
+                            },
+                            label = "Timeout (s)",
+                            placeholder = "10",
+                            error = fieldError(DatabaseProfileField.CONNECT_TIMEOUT),
+                            modifier = Modifier.width(Dimensions.databaseTimeoutFieldWidth.dp),
                         )
                     }
                 }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    IntelliJDropdown(
-                        selectedItem = profile.sslMode,
-                        items = profile.dialect.sslModes,
-                        onItemSelected = {
-                            profile = profile.copy(sslMode = it)
-                            onClearTestState()
-                        },
-                        label = "TLS / SSL mode",
-                        itemToString = { it.displayName },
-                        modifier = Modifier.weight(1f),
-                    )
-                    IntelliJTextField(
-                        value = timeoutText,
-                        onValueChange = { input ->
-                            if (input.length <= MAX_TIMEOUT_DIGITS && input.all(Char::isDigit)) {
-                                timeoutText = input
-                                markEdited(DatabaseProfileField.CONNECT_TIMEOUT)
-                            }
-                        },
-                        label = "Timeout (s)",
-                        placeholder = "10",
-                        error = fieldError(DatabaseProfileField.CONNECT_TIMEOUT),
-                        modifier = Modifier.width(Dimensions.databaseTimeoutFieldWidth.dp),
-                    )
-                }
-
                 IntelliJCheckbox(
                     checked = profile.readOnly,
                     onCheckedChange = {
                         profile = profile.copy(readOnly = it)
                         onClearTestState()
                     },
-                    label = "Read-only session (recommended for production connections)",
+                    label = if (profile.dialect.isSql) "Request read-only access from driver" else "Read-only session",
                 )
 
-                if (profile.dialect.isSql) {
-                    var scope by remember(initialProfile) { mutableStateOf(profile.includedSchemas.joinToString(", ")) }
-                    IntelliJTextField(
-                        value = scope,
-                        onValueChange = { input ->
-                            scope = input
-                            profile =
-                                profile.copy(
-                                    includedSchemas =
-                                        input
-                                            .split(',')
-                                            .map { it.trim() }
-                                            .filter { it.isNotEmpty() }
-                                            .toSet(),
-                                )
-                            onClearTestState()
-                        },
-                        label =
-                            if (profile.dialect ==
-                                DatabaseDialect.POSTGRESQL
-                            ) {
-                                "Schemas to load"
-                            } else {
-                                "Databases to load"
+                if (profile.dialect != DatabaseDialect.SQLITE) {
+                    Text("Discovery", color = LocalIntelliJColors.current.textPrimary, fontWeight = FontWeight.Medium)
+                    if (profile.dialect.isSql) {
+                        var scope by remember(initialProfile) {
+                            mutableStateOf(profile.includedSchemas.joinToString(", "))
+                        }
+                        IntelliJTextField(
+                            value = scope,
+                            onValueChange = { input ->
+                                scope = input
+                                profile =
+                                    profile.copy(
+                                        includedSchemas =
+                                            input
+                                                .split(',')
+                                                .map { it.trim() }
+                                                .filter { it.isNotEmpty() }
+                                                .toSet(),
+                                    )
+                                onClearTestState()
                             },
-                        placeholder = "Comma-separated names · empty for all eligible",
-                    )
+                            label =
+                                if (profile.dialect ==
+                                    DatabaseDialect.POSTGRESQL
+                                ) {
+                                    "Schemas to load"
+                                } else {
+                                    "Databases to load"
+                                },
+                            placeholder = "Comma-separated names · empty for all eligible",
+                        )
+                    } else {
+                        val objects = if (profile.dialect == DatabaseDialect.REDIS) "keys" else "collections"
+                        Text("Load up to 500 $objects on demand.", color = LocalIntelliJColors.current.textSecondary)
+                    }
                 }
-
                 val target = draftProfile.copy(port = parsedPort ?: profile.dialect.defaultPort)
                 val previewUrl = if (profile.dialect.isSql) target.jdbcUrl() else target.targetSummary()
                 Box(
@@ -430,14 +447,14 @@ internal fun DatabaseConnectionDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IntelliJButton(
-                    text = if (testState is ConnectionTestState.Testing) "Testing…" else "Test connection",
+                    text = if (testing) "Testing…" else "Test connection",
                     onClick = {
                         showValidation = true
                         if (fieldErrors.isEmpty()) {
                             onTestConnection(draftProfile, effectiveCredential, clearStoredPassword)
                         }
                     },
-                    enabled = testState !is ConnectionTestState.Testing,
+                    enabled = !testing,
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 IntelliJButton(text = "Cancel", onClick = onDismiss)
@@ -488,7 +505,9 @@ private fun ConnectionTestBanner(testState: ConnectionTestState) {
                     modifier = Modifier.size(Dimensions.iconSm.dp),
                 )
                 Text(
-                    text = "Connected: ${testState.info.productName} ${testState.info.productVersion}",
+                    text =
+                        "Test passed · ${testState.target} · " +
+                            "${testState.info.productName} ${testState.info.productVersion}",
                     color = LocalIntelliJColors.current.textPrimary,
                     fontSize = 11.sp,
                     maxLines = 2,
@@ -620,18 +639,23 @@ private fun DatabaseConnectionProfile.withDialect(
 ): DatabaseConnectionProfile =
     copy(
         dialect = next,
+        host = if (next == DatabaseDialect.SQLITE) "localhost" else host,
+        username = if (next == DatabaseDialect.SQLITE) "" else username,
+        includedSchemas = emptySet(),
         name = if (name.isBlank() || name == dialect.displayName) next.displayName else name,
         port = enteredPort?.takeUnless { it == dialect.defaultPort } ?: next.defaultPort,
         database =
             when {
+                next == DatabaseDialect.SQLITE || dialect == DatabaseDialect.SQLITE -> next.defaultDatabase
                 next == DatabaseDialect.REDIS -> next.defaultDatabase
                 database == dialect.defaultDatabase || database.isBlank() -> next.defaultDatabase
                 else -> database
             },
         catalog = catalog.ifBlank { DatabaseConnectionProfile.DEFAULT_STARROCKS_CATALOG },
-        readOnly = readOnly || !next.isSql,
+        readOnly = readOnly || !next.isSql || next == DatabaseDialect.SQLITE,
         sslMode =
             when {
+                next == DatabaseDialect.SQLITE -> next.defaultSslMode
                 sslMode == dialect.defaultSslMode -> next.defaultSslMode
                 sslMode !in next.sslModes -> DatabaseSslMode.VERIFY_FULL
                 else -> sslMode

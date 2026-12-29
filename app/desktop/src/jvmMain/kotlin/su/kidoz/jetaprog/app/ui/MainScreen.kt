@@ -96,6 +96,8 @@ import su.kidoz.jetaprog.app.database.DatabaseViewModel
 import su.kidoz.jetaprog.app.database.GoToSql
 import su.kidoz.jetaprog.app.database.SqlIntent
 import su.kidoz.jetaprog.app.database.SqlReview
+import su.kidoz.jetaprog.app.database.TableStructure
+import su.kidoz.jetaprog.app.database.summary
 import su.kidoz.jetaprog.app.gradle.GradleSyncState
 import su.kidoz.jetaprog.app.jumpKey
 import su.kidoz.jetaprog.app.keymap.ACTION_DISPLAY_NAMES
@@ -182,6 +184,7 @@ import su.kidoz.jetaprog.app.ui.database.DatabaseQueryResultsPanel
 import su.kidoz.jetaprog.app.ui.database.DatabaseToolWindow
 import su.kidoz.jetaprog.app.ui.database.SqlContextBar
 import su.kidoz.jetaprog.app.ui.database.SqlReviewDialog
+import su.kidoz.jetaprog.app.ui.database.TableBrowser
 import su.kidoz.jetaprog.app.ui.database.inlineTiming
 import su.kidoz.jetaprog.app.ui.database.isSqlDocument
 import su.kidoz.jetaprog.app.ui.database.languageIdForDialect
@@ -297,6 +300,7 @@ import su.kidoz.jetaprog.configuration.SpringBootSettings
 import su.kidoz.jetaprog.configuration.TomcatLocalSettings
 import su.kidoz.jetaprog.configuration.TomcatRemoteSettings
 import su.kidoz.jetaprog.database.DatabaseDialect
+import su.kidoz.jetaprog.database.SqlSchemaCompletion
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
@@ -938,6 +942,7 @@ private fun MainScreenContent(
     // composed for an unrelated reason.
     var editorFocusRequest by remember(session) { mutableStateOf(0) }
 
+    var focusDatabaseResults by remember(session) { mutableStateOf(false) }
     var terminalFocusRequest by remember(session) { mutableStateOf(0) }
     val closeBottomPanel: () -> Unit = { selectedBottomTab = null }
 
@@ -1192,7 +1197,7 @@ private fun MainScreenContent(
                     } else {
                         notificationCenter.info(
                             title = "Database",
-                            message = "Source changed or closed. Open the query from History.",
+                            message = "Source changed or closed. Use View source in Results.",
                         )
                     }
                 }
@@ -2612,7 +2617,18 @@ private fun MainScreenContent(
                                     null
                                 }
                             val requestSql: (Boolean) -> Unit = { explain ->
-                                if (attachedSqlProfile == null || sqlRange == null) {
+                                if (databaseState.isBusy ||
+                                    (
+                                        databaseState.transaction?.uri != null &&
+                                            databaseState.transaction?.uri != activeUri?.value
+                                    )
+                                ) {
+                                    notificationCenter
+                                        .info(
+                                            title = "Database",
+                                            message = "Wait for the current operation or use the transaction owner.",
+                                        )
+                                } else if (attachedSqlProfile == null || sqlRange == null) {
                                     notificationCenter.info(title = "Database", message = "Choose a connection first.")
                                 } else {
                                     session.databaseViewModel.dispatch(
@@ -2635,6 +2651,8 @@ private fun MainScreenContent(
                                     databaseState = databaseState,
                                     attachedProfile = attachedSqlProfile,
                                     hasSelection = workspace.hasSelection,
+                                    hasStatement = sqlRange.choices.isNotEmpty(),
+                                    needsReview = sqlRange.ambiguous || sqlRange.choices.size > 1,
                                     onSelectProfile = { profile ->
                                         session.databaseViewModel.dispatch(
                                             DatabaseIntent.BindDocumentProfile(activeUri.value, profile.id),
@@ -2652,7 +2670,10 @@ private fun MainScreenContent(
                                     onStop = {
                                         session.databaseViewModel.dispatch(DatabaseIntent.CancelOperation)
                                     },
-                                    onOpenResults = openDatabaseTab,
+                                    onOpenResults = {
+                                        focusDatabaseResults = true
+                                        openDatabaseTab()
+                                    },
                                     onOpenDatabasePanel = {
                                         onSelectedActivityItemChange(ActivityBarItem.DATABASE)
                                     },
@@ -2663,6 +2684,47 @@ private fun MainScreenContent(
                                     attachedSqlProfile,
                                     sqlRange,
                                     session.databaseViewModel::dispatch,
+                                    ownerName = editor.value.activeTab?.name,
+                                    selection = workspace.hasSelection,
+                                    definition = {
+                                        val doc = editor.value
+                                        val offset = TextDocumentAdapter(doc).offsetAt(doc.cursor.position)
+                                        val profile =
+                                            databaseState.profiles.firstOrNull {
+                                                it.id ==
+                                                    attachedSqlProfile?.id
+                                            }
+                                        val schemas = databaseState.schemasByProfileId[profile?.id].orEmpty()
+                                        val matches =
+                                            SqlSchemaCompletion.definitions(
+                                                doc.content,
+                                                offset,
+                                                sqlDialect,
+                                                schemas,
+                                            )
+                                        if (profile == null || matches.isEmpty()) {
+                                            notificationCenter.info(
+                                                title = "Database",
+                                                message = "No match. Load objects or check scope.",
+                                            )
+                                        } else {
+                                            val choices =
+                                                matches.map { (schema, table) ->
+                                                    TableStructure(profile, schema, table)
+                                                }
+                                            session.databaseViewModel.dispatch(SqlIntent.Browse(choices))
+                                        }
+                                    },
+                                    goToOwner = {
+                                        val owner = databaseState.transaction?.uri
+                                        val index = editor.value.tabs.indexOfFirst { it.uri.value == owner }
+                                        if (index >=
+                                            0
+                                        ) {
+                                            session.editorViewModel
+                                                .dispatch(EditorIntent.SwitchTab(index, requestFocus = true))
+                                        }
+                                    },
                                 ) {
                                     val state = editor.value
                                     val offset = TextDocumentAdapter(state).offsetAt(state.cursor.position)
@@ -3315,6 +3377,8 @@ private fun MainScreenContent(
                                 LaunchedEffect(session) { session.databaseViewModel.ensureProfiles() }
                                 DatabaseQueryResultsPanel(
                                     state = databaseState,
+                                    focusResults = focusDatabaseResults,
+                                    onFocusHandled = { focusDatabaseResults = false },
                                     dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
                                 )
                             }
@@ -3461,8 +3525,18 @@ private fun MainScreenContent(
             )
         }
 
+        if (databaseState.browser.isNotEmpty()) TableBrowser(databaseState, session.databaseViewModel::dispatch)
         databaseState.review?.let { SqlReviewDialog(it, session.databaseViewModel::dispatch) }
         databaseState.transaction?.let { tx ->
+            databaseState.stopRequestedFor?.let { runId ->
+                ConfirmationDialog(
+                    title = "Stop and end transaction?",
+                    message = "${databaseState.run?.target}\n${tx.summary()}\nStopping discards all pending changes.",
+                    confirmLabel = "Stop and discard",
+                    onConfirm = { session.databaseViewModel.dispatch(SqlIntent.ResolveStop(runId, true)) },
+                    onDismiss = { session.databaseViewModel.dispatch(SqlIntent.ResolveStop(runId, false)) },
+                )
+            }
             LaunchedEffect(tx, editorTabs.value) {
                 if (editorTabs.value.none { it.uri.value == tx.uri }) {
                     session.databaseViewModel.dispatch(SqlIntent.CloseOwner(tx.token))
@@ -3893,7 +3967,8 @@ private fun WorkspaceEditorTabs(
                     } else {
                         tab.name
                     }
-                tab.copy(name = "$name [$label]")
+                val marker = if (database.transaction?.uri == tab.uri.value) "Manual · " else ""
+                tab.copy(name = "$marker$name [$label]")
             } else {
                 tab
             }

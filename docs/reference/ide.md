@@ -740,7 +740,7 @@ are willing to run.
   to load the private file when connecting.
 
 ### Database tools
-- PostgreSQL and StarRocks connection profiles, schema browsing, SQL execution,
+- PostgreSQL, StarRocks, MySQL, MariaDB and SQLite connection profiles, schema browsing, SQL execution,
   cancellation, and query results
 - [MongoDB and Redis](../how-to/database-console.md#browse-mongodb-and-redis)
   connection profiles, collection and key previews, and native command consoles

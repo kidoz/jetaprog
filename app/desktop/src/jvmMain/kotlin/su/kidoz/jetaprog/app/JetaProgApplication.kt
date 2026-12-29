@@ -270,6 +270,7 @@ public class JetaProgApplication(
             },
             openProjectAction = ::replaceProject,
             closeProjectAction = ::closeCurrentProject,
+            beforeClose = { _session.value?.beforeDatabaseClose() != false },
         )
 
     internal val pendingProjectTransition: StateFlow<PendingProjectTransition?> = projectTransitions.pending
@@ -732,6 +733,7 @@ internal class ProjectTransitionGuard(
     private val openProjectAction: suspend (String) -> Unit,
     private val closeProjectAction: suspend () -> Unit,
     private val reviewPreview: suspend () -> Boolean = { false },
+    private val beforeClose: suspend () -> Boolean = { true },
 ) {
     private val _pending = MutableStateFlow<PendingProjectTransition?>(null)
     public val pending: StateFlow<PendingProjectTransition?> = _pending.asStateFlow()
@@ -748,7 +750,7 @@ internal class ProjectTransitionGuard(
         if (_pending.value != null) return
         if (hasUnsavedChanges()) {
             _pending.compareAndSet(null, PendingProjectTransition.Exit)
-        } else {
+        } else if (beforeClose()) {
             onExit()
         }
     }
@@ -789,8 +791,9 @@ internal class ProjectTransitionGuard(
         }
     }
 
-    private suspend fun resume(transition: PendingProjectTransition): PendingProjectTransition? =
-        when (transition) {
+    private suspend fun resume(transition: PendingProjectTransition): PendingProjectTransition? {
+        if (!beforeClose()) return null
+        return when (transition) {
             is PendingProjectTransition.OpenProject -> {
                 openProjectAction(transition.projectPath)
                 null
@@ -805,6 +808,7 @@ internal class ProjectTransitionGuard(
                 transition
             }
         }
+    }
 }
 
 internal fun newProjectMcpServer(

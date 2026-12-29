@@ -844,6 +844,87 @@ internal class DatabaseViewModelTest {
             }
         }
 
+    @Test
+    fun previewPreservesUnsentPanelDraft() =
+        runBlocking {
+            val profile = DatabaseConnectionProfile.create().copy(name = "A")
+            val other = DatabaseConnectionProfile.create().copy(name = "B")
+            val vm =
+                DatabaseViewModel(
+                    InMemoryProfileStore(listOf(profile, other)),
+                    SessionDatabaseCredentialStore(),
+                    FakeExecutionService(),
+                )
+            try {
+                val draft = "SELECT 12 + 30 AS answer"
+                val schema = DatabaseSchema(null, "billing", emptyList())
+                val table = DatabaseTable("orders", "TABLE", emptyList())
+                assertEquals(draft, vm.perform(DatabaseIntent.UpdateQuery(draft)).query)
+                vm.perform(DatabaseIntent.SelectProfile(other.id))
+                vm.perform(DatabaseIntent.PreviewTable(schema, table))
+                awaitCondition { !vm.state.value.isBusy }
+                assertEquals(draft, vm.state.value.query)
+                assertEquals(
+                    profile.id,
+                    vm.state.value.panelProfile
+                        ?.id,
+                )
+                assertEquals(
+                    other.id,
+                    vm.state.value.run
+                        ?.context
+                        ?.profileId,
+                )
+                assertEquals(
+                    100,
+                    vm.state.value.run
+                        ?.previewLimit,
+                )
+                assertEquals(draft.length, vm.state.value.panelSelection.start)
+                vm.perform(DatabaseIntent.InspectTableDdl(schema, table))
+                awaitCondition { !vm.state.value.isBusy }
+                assertEquals(draft, vm.state.value.query)
+                assertTrue(
+                    vm.state.value.history
+                        .none { it.choice.sql == draft },
+                )
+            } finally {
+                vm.dispose()
+            }
+        }
+
+    @Test
+    fun lateTestFeedbackStaysCleared() {
+        checkDismissedTest(fail = false)
+        checkDismissedTest(fail = true)
+    }
+
+    private fun checkDismissedTest(fail: Boolean): Unit =
+        runBlocking {
+            val profile = DatabaseConnectionProfile.create().copy(username = "analyst")
+            val release = CompletableDeferred<Unit>()
+            val started = CompletableDeferred<Unit>()
+            val service =
+                FakeExecutionService(onTest = { _, _ ->
+                    started.complete(Unit)
+                    release.await()
+                    if (fail) throw SQLException("Connection refused")
+                    DatabaseConnectionInfo("PostgreSQL", "17", "JDBC")
+                })
+            val vm = DatabaseViewModel(InMemoryProfileStore(emptyList()), SessionDatabaseCredentialStore(), service)
+            try {
+                vm.perform(DatabaseIntent.TestProfileDraft(profile, null))
+                started.await()
+                assertIs<ConnectionTestState.Idle>(vm.perform(DatabaseIntent.ClearDialogTestState).dialogTestState)
+                release.complete(Unit)
+                awaitCondition { !vm.state.value.isBusy }
+                assertIs<ConnectionTestState.Idle>(vm.state.value.dialogTestState)
+            } finally {
+                release.complete(Unit)
+                vm.dispose()
+            }
+        }
+
     private suspend fun awaitCondition(
         timeoutMs: Long = 3_000L,
         predicate: () -> Boolean,
@@ -879,7 +960,7 @@ private class InMemoryProfileStore(
 }
 
 private class FakeExecutionService(
-    private val onTest: (DatabaseConnectionProfile, DatabaseCredential) -> DatabaseConnectionInfo = { _, _ ->
+    private val onTest: suspend (DatabaseConnectionProfile, DatabaseCredential) -> DatabaseConnectionInfo = { _, _ ->
         DatabaseConnectionInfo("PostgreSQL", "16.4", "pgJDBC")
     },
     private val onIntrospect: (

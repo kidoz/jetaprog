@@ -32,6 +32,15 @@ public enum class DatabaseDialect(
         defaultSslMode = DatabaseSslMode.DISABLE,
     ),
 
+    /** MySQL server over the MariaDB JDBC driver. */
+    MYSQL("MySQL", "MY", 3306, DatabaseSslMode.VERIFY_FULL),
+
+    /** MariaDB server. */
+    MARIADB("MariaDB", "MA", 3306, DatabaseSslMode.VERIFY_FULL),
+
+    /** Local SQLite database file. */
+    SQLITE("SQLite", "SQ", 0, DatabaseSslMode.DISABLE),
+
     /** MongoDB document database. */
     MONGODB("MongoDB", "MG", 27017, DatabaseSslMode.DISABLE),
 
@@ -40,28 +49,37 @@ public enum class DatabaseDialect(
     ;
 
     /** Whether the engine accepts SQL and supports JDBC console features. */
-    public val isSql: Boolean get() = this == POSTGRESQL || this == STARROCKS
+    public val isSql: Boolean get() = this != MONGODB && this != REDIS
+
+    /** MySQL-family statement quoting rules. */
+    public val mysqlSyntax: Boolean get() = this == STARROCKS || this == MYSQL || this == MARIADB
 
     /** Initial database name or Redis logical database index. */
     public val defaultDatabase: String
         get() =
             when (this) {
                 POSTGRESQL -> "postgres"
-                STARROCKS -> ""
+                STARROCKS, MYSQL, MARIADB, SQLITE -> ""
                 MONGODB -> "test"
                 REDIS -> "0"
             }
 
     /** TLS modes supported by the selected driver. */
     public val sslModes: List<DatabaseSslMode>
-        get() = if (isSql) DatabaseSslMode.entries else listOf(DatabaseSslMode.DISABLE, DatabaseSslMode.VERIFY_FULL)
+        get() =
+            when (this) {
+                SQLITE -> listOf(DatabaseSslMode.DISABLE)
+                MYSQL, MARIADB -> listOf(DatabaseSslMode.DISABLE, DatabaseSslMode.REQUIRE, DatabaseSslMode.VERIFY_FULL)
+                REDIS, MONGODB -> listOf(DatabaseSslMode.DISABLE, DatabaseSslMode.VERIFY_FULL)
+                else -> DatabaseSslMode.entries
+            }
 
     /** Quotes a single SQL identifier using this dialect's quoting rules. */
     public fun quoteIdentifier(identifier: String): String =
         when (this) {
-            POSTGRESQL -> "\"${identifier.replace("\"", "\"\"")}\""
+            POSTGRESQL, SQLITE -> "\"${identifier.replace("\"", "\"\"")}\""
             MONGODB, REDIS -> JsonPrimitive(identifier).toString()
-            STARROCKS -> "`${identifier.replace("`", "``")}`"
+            STARROCKS, MYSQL, MARIADB -> "`${identifier.replace("`", "``")}`"
         }
 
     /** Formats a qualified table reference for SQL queries. */
@@ -74,7 +92,7 @@ public enum class DatabaseDialect(
                 table.name
             }
 
-            POSTGRESQL -> {
+            POSTGRESQL, MYSQL, MARIADB, SQLITE -> {
                 "${quoteIdentifier(schema.name)}.${quoteIdentifier(table.name)}"
             }
 
@@ -106,7 +124,8 @@ public enum class DatabaseDialect(
         return when (this) {
             MONGODB, REDIS -> error("Explain requires SQL")
             POSTGRESQL -> "EXPLAIN (ANALYZE FALSE)\n$trimmed;"
-            STARROCKS -> "EXPLAIN\n$trimmed;"
+            SQLITE -> "EXPLAIN QUERY PLAN\n$trimmed;"
+            STARROCKS, MYSQL, MARIADB -> "EXPLAIN\n$trimmed;"
         }
     }
 
@@ -134,7 +153,12 @@ public enum class DatabaseDialect(
                 }
             }
 
-            STARROCKS -> {
+            SQLITE -> {
+                val name = table.name.replace("'", "''")
+                "SELECT sql FROM main.sqlite_schema WHERE tbl_name='$name' ORDER BY type, name;"
+            }
+
+            STARROCKS, MYSQL, MARIADB -> {
                 if (table.type.contains("MATERIALIZED", ignoreCase = true)) {
                     "SHOW CREATE MATERIALIZED VIEW ${qualifyTableName(schema, table)};"
                 } else if (table.type.contains("VIEW", ignoreCase = true)) {
@@ -242,6 +266,18 @@ public data class DatabaseConnectionProfile(
     public fun fieldValidationErrors(): Map<DatabaseProfileField, String> =
         buildMap {
             if (name.isBlank()) put(DatabaseProfileField.NAME, "Connection name is required")
+            if (dialect == DatabaseDialect.SQLITE) {
+                val path = java.io.File(database)
+                if (!path.isAbsolute || database.startsWith("//") || database.startsWith("\\") ||
+                    database.any { it == '?' || it == '#' || it.isISOControl() }
+                ) {
+                    put(DatabaseProfileField.DATABASE, "Use an absolute local SQLite file path")
+                }
+                if (connectTimeoutSeconds !in MIN_TIMEOUT_SECONDS..MAX_TIMEOUT_SECONDS) {
+                    put(DatabaseProfileField.CONNECT_TIMEOUT, "Invalid timeout")
+                }
+                return@buildMap
+            }
             if (host.isBlank()) {
                 put(DatabaseProfileField.HOST, "Host is required")
             } else if ('@' in host) {
@@ -296,6 +332,15 @@ public data class DatabaseConnectionProfile(
                 error("This engine does not use JDBC")
             }
 
+            DatabaseDialect.SQLITE -> {
+                val mode = if (readOnly) "ro" else "rw"
+                "jdbc:sqlite:${java.io.File(database).toURI().toASCIIString()}?mode=$mode"
+            }
+
+            DatabaseDialect.MYSQL, DatabaseDialect.MARIADB -> {
+                "jdbc:mariadb://$host:$port/$database"
+            }
+
             DatabaseDialect.POSTGRESQL -> {
                 "jdbc:postgresql://$host:$port/$database"
             }
@@ -310,7 +355,13 @@ public data class DatabaseConnectionProfile(
     /** Compact target summary displayed beneath the connection name. */
     public fun targetSummary(): String =
         when (dialect) {
-            DatabaseDialect.POSTGRESQL, DatabaseDialect.MONGODB, DatabaseDialect.REDIS -> {
+            DatabaseDialect.SQLITE -> {
+                database
+            }
+
+            DatabaseDialect.MYSQL, DatabaseDialect.MARIADB,
+            DatabaseDialect.POSTGRESQL, DatabaseDialect.MONGODB, DatabaseDialect.REDIS,
+            -> {
                 "$host:$port/$database"
             }
 
@@ -334,7 +385,7 @@ public data class DatabaseConnectionProfile(
                 host = "localhost",
                 port = dialect.defaultPort,
                 database = dialect.defaultDatabase,
-                readOnly = !dialect.isSql,
+                readOnly = !dialect.isSql || dialect == DatabaseDialect.SQLITE,
                 username = "",
                 sslMode = dialect.defaultSslMode,
             )

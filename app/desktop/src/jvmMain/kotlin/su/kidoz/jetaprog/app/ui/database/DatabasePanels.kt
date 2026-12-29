@@ -30,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -52,19 +52,24 @@ import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -75,6 +80,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -85,11 +91,14 @@ import su.kidoz.jetaprog.app.database.DatabaseOperation
 import su.kidoz.jetaprog.app.database.DatabaseState
 import su.kidoz.jetaprog.app.database.PendingDatabaseAction
 import su.kidoz.jetaprog.app.database.SqlIntent
+import su.kidoz.jetaprog.app.database.TableStructure
+import su.kidoz.jetaprog.app.database.snapshots
 import su.kidoz.jetaprog.app.keymap.EditorActions
 import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
 import su.kidoz.jetaprog.app.mcp.canShare
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.HorizontalDragHandle
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
 import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
@@ -99,6 +108,7 @@ import su.kidoz.jetaprog.app.ui.components.ToolWindow
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.coerceInDp
 import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.components.inputFrame
 import su.kidoz.jetaprog.app.ui.dialogs.ConfirmationDialog
 import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
 import su.kidoz.jetaprog.app.ui.editor.editorBindings
@@ -132,7 +142,17 @@ public fun DatabaseToolWindow(
 ) {
     var dialogRequest by remember { mutableStateOf<ConnectionDialogRequest?>(null) }
     var pendingDeleteProfile by remember { mutableStateOf<DatabaseConnectionProfile?>(null) }
-    var connectionsHeight by remember { mutableStateOf(Dimensions.databaseConnectionListHeight.dp) }
+    var customHeight by remember { mutableStateOf<Dp?>(null) }
+    val connectionsHeight =
+        customHeight ?: minOf(
+            Dimensions.databaseConnectionListHeight.dp,
+            (state.profiles.size.coerceAtLeast(1) * Dimensions.databaseConnectionRowHeight).dp,
+        )
+    val canEdit = !state.isBusy && state.transaction == null
+    val edit = { profile: DatabaseConnectionProfile ->
+        dispatch(DatabaseIntent.ClearDialogTestState)
+        dialogRequest = ConnectionDialogRequest(profile, isNew = false)
+    }
 
     val addConnection = {
         dispatch(DatabaseIntent.ClearDialogTestState)
@@ -151,55 +171,51 @@ public fun DatabaseToolWindow(
                 contentDescription = "Add connection",
                 enabled = state.transaction == null && !state.isBusy,
             )
-            ToolWindowButton(
-                icon = Icons.Default.Terminal,
-                onClick = { dispatch(DatabaseIntent.OpenSqlConsole()) },
-                contentDescription = "New database console tab",
-                enabled = state.selectedProfile != null,
-            )
-            ToolWindowButton(
-                icon = Icons.Default.Edit,
-                onClick = {
-                    state.selectedProfile?.let { selected ->
-                        dispatch(DatabaseIntent.ClearDialogTestState)
-                        dialogRequest = ConnectionDialogRequest(selected, isNew = false)
+            state.selectedProfile?.let { profile ->
+                DatabaseActions("Connection actions") {
+                    add(
+                        IdeContextMenuItem(
+                            "Test connection",
+                            { dispatch(DatabaseIntent.TestConnection) },
+                            enabled = !state.isBusy,
+                        ),
+                    )
+                    add(IdeContextMenuItem("Edit connection", { edit(profile) }, enabled = canEdit))
+                    add(
+                        IdeContextMenuItem("Duplicate without password", {
+                            dispatch(DatabaseIntent.ClearDialogTestState)
+                            dialogRequest =
+                                ConnectionDialogRequest(
+                                    profile.copy(
+                                        id = DatabaseConnectionProfile.create().id,
+                                        name = "${profile.name} copy",
+                                    ),
+                                    isNew = true,
+                                )
+                        }, enabled = canEdit),
+                    )
+                    if (profile.dialect.isSql) {
+                        val verb = if (state.includeSystemSchemas) "Exclude" else "Include"
+                        val label = "$verb system schemas"
+                        add(
+                            IdeContextMenuItem(
+                                label,
+                                { dispatch(DatabaseIntent.ToggleSystemSchemas(!state.includeSystemSchemas)) },
+                                enabled = !state.isBusy,
+                            ),
+                        )
                     }
-                },
-                contentDescription = "Edit connection",
-                enabled = state.selectedProfile != null && !state.isBusy && state.transaction == null,
-            )
-            ToolWindowButton(
-                icon = Icons.Default.Refresh,
-                onClick = {
-                    if (state.selectedProfile != null && !state.isBusy) dispatch(DatabaseIntent.RefreshSchema)
-                },
-                contentDescription = "Refresh schema",
-                enabled = state.selectedProfile != null && !state.isBusy,
-            )
-            ToolWindowButton(
-                icon = Icons.Default.ContentCopy,
-                onClick = {
-                    state.selectedProfile?.let { original ->
-                        dispatch(DatabaseIntent.ClearDialogTestState)
-                        dialogRequest =
-                            ConnectionDialogRequest(
-                                original.copy(
-                                    id = DatabaseConnectionProfile.create().id,
-                                    name = "${original.name} copy",
-                                ),
-                                isNew = true,
-                            )
-                    }
-                },
-                contentDescription = "Duplicate connection without password",
-                enabled = state.selectedProfile != null && !state.isBusy && state.transaction == null,
-            )
-            ToolWindowButton(
-                icon = Icons.Default.Delete,
-                onClick = { pendingDeleteProfile = state.selectedProfile },
-                contentDescription = "Delete connection",
-                enabled = state.selectedProfile != null && !state.isBusy && state.transaction == null,
-            )
+                    add(
+                        IdeContextMenuItem(
+                            "Delete connection…",
+                            { pendingDeleteProfile = profile },
+                            enabled = canEdit,
+                            isDestructive = true,
+                            startsGroup = true,
+                        ),
+                    )
+                }
+            }
         },
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -229,7 +245,7 @@ public fun DatabaseToolWindow(
                 )
                 HorizontalDragHandle(
                     onDelta = { delta ->
-                        connectionsHeight =
+                        customHeight =
                             (connectionsHeight + delta).coerceInDp(
                                 min = Dimensions.databaseConnectionListMinHeight.dp,
                                 max = Dimensions.databaseConnectionListMaxHeight.dp,
@@ -237,12 +253,15 @@ public fun DatabaseToolWindow(
                     },
                 )
                 ConnectionToolbar(state = state, dispatch = dispatch)
+                val dialect = state.selectedProfile?.dialect
+                val count = state.schemas.sumOf { it.tables.size }
                 state.loads[state.selectedProfileId]?.let { load ->
                     val label =
                         when {
                             state.operation == DatabaseOperation.INTROSPECTING -> "Refreshing…"
                             load.stale -> "Stale"
-                            load.limited -> "Partial · Edit scope"
+                            load.limited -> "$count ${dialect.objectLabel()} · limit reached"
+                            dialect?.isSql == false -> "$count ${dialect.objectLabel()} loaded"
                             state.schemas.isEmpty() -> "No schemas in scope"
                             else -> "${state.schemas.size} loaded"
                         }
@@ -263,8 +282,10 @@ public fun DatabaseToolWindow(
                     profile = state.selectedProfile,
                     schemas = state.schemas,
                     filter = state.schemaFilter,
-                    includeSystemSchemas = state.includeSystemSchemas,
                     loaded = state.selectedProfileId in state.loads,
+                    limited = state.loads[state.selectedProfileId]?.limited == true,
+                    onScope = { state.selectedProfile?.let(edit) },
+                    canEdit = canEdit,
                     isLoading = state.operation == DatabaseOperation.INTROSPECTING,
                     dispatch = dispatch,
                     modifier = Modifier.weight(1f),
@@ -287,11 +308,13 @@ public fun DatabaseToolWindow(
             isNew = request.isNew,
             hasStoredCredential = state.hasSessionCredential(request.profile.id),
             testState = state.dialogTestState,
+            testing = state.operation == DatabaseOperation.TESTING,
             onTestConnection = { draft, credential, useEmpty ->
                 dispatch(DatabaseIntent.TestProfileDraft(draft, credential, useEmptyCredential = useEmpty))
             },
             onClearTestState = { dispatch(DatabaseIntent.ClearDialogTestState) },
             onSave = { savedProfile, credential, clearCredential ->
+                dispatch(DatabaseIntent.ClearDialogTestState)
                 dispatch(DatabaseIntent.SaveProfile(savedProfile, credential, clearCredential = clearCredential))
                 dialogRequest = null
             },
@@ -341,7 +364,7 @@ private fun ConnectionList(
                         ConnectionRow(
                             profile = profile,
                             selected = profile.id == state.selectedProfileId,
-                            connected = profile.id in state.connectionInfoByProfileId,
+                            tested = profile.id in state.connectionInfoByProfileId,
                             access = state.mcpAccess[profile.id],
                             hasSessionPassword = state.hasSessionCredential(profile.id),
                             onSelect = { dispatch(DatabaseIntent.SelectProfile(profile.id)) },
@@ -362,7 +385,7 @@ private fun ConnectionList(
 private fun ConnectionRow(
     profile: DatabaseConnectionProfile,
     selected: Boolean,
-    connected: Boolean,
+    tested: Boolean,
     access: DatabaseAccess?,
     hasSessionPassword: Boolean,
     onSelect: () -> Unit,
@@ -443,10 +466,11 @@ private fun ConnectionRow(
                             modifier = Modifier.size(Dimensions.iconXs.dp),
                         )
                     }
-                    if (connected) {
+                    if (tested) {
                         Box(
                             modifier =
                                 Modifier
+                                    .semantics { contentDescription = "Last test passed" }
                                     .size(Dimensions.databaseStatusDotSize.dp)
                                     .clip(CircleShape)
                                     .background(colors.success),
@@ -477,9 +501,14 @@ internal fun DialectBadge(dialect: DatabaseDialect) {
     val colors = LocalIntelliJColors.current
     val (bg, fg) =
         when (dialect) {
-            DatabaseDialect.POSTGRESQL -> colors.infoMuted to colors.info
+            DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE,
+            DatabaseDialect.POSTGRESQL,
+            -> colors.infoMuted to colors.info
+
             DatabaseDialect.STARROCKS -> colors.warningMuted to colors.warning
+
             DatabaseDialect.MONGODB -> colors.successMuted to colors.success
+
             DatabaseDialect.REDIS -> colors.errorMuted to colors.error
         }
     Box(
@@ -607,12 +636,7 @@ private fun ConnectionToolbar(
         verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
     ) {
         IntelliJButton(
-            text = "Test",
-            onClick = { dispatch(DatabaseIntent.TestConnection) },
-            enabled = state.selectedProfile != null && !state.isBusy,
-        )
-        IntelliJButton(
-            text = "Load",
+            text = if (profile?.id in state.loads) "Refresh" else "Load",
             onClick = { dispatch(DatabaseIntent.RefreshSchema) },
             enabled = state.selectedProfile != null && !state.isBusy,
         )
@@ -636,10 +660,30 @@ private fun ConnectionToolbar(
     }
     state.connectionInfo?.let { info ->
         InlineStatus(
-            text = "${info.productName} ${info.productVersion}",
+            text = "Last test passed · ${info.productName} ${info.productVersion}",
             color = LocalIntelliJColors.current.success,
         )
     }
+}
+
+private fun DatabaseDialect?.objectLabel(): String =
+    when (this) {
+        DatabaseDialect.MONGODB -> "collections"
+        DatabaseDialect.REDIS -> "keys"
+        else -> "objects"
+    }
+
+internal fun redisScanDraft(filter: String): String {
+    val pattern =
+        buildString {
+            append('*')
+            for (c in filter) {
+                if (c in "*?[]\\") append('\\')
+                append(c)
+            }
+            append('*')
+        }
+    return "SCAN 0 MATCH ${DatabaseDialect.REDIS.quoteIdentifier(pattern)}"
 }
 
 @Composable
@@ -647,7 +691,9 @@ private fun DatabaseSchemaTree(
     profile: DatabaseConnectionProfile?,
     schemas: List<DatabaseSchema>,
     filter: String,
-    includeSystemSchemas: Boolean,
+    limited: Boolean,
+    onScope: () -> Unit,
+    canEdit: Boolean,
     loaded: Boolean,
     isLoading: Boolean,
     dispatch: (DatabaseIntent) -> Unit,
@@ -671,7 +717,7 @@ private fun DatabaseSchemaTree(
                 IntelliJTextField(
                     value = filter,
                     onValueChange = { dispatch(DatabaseIntent.UpdateSchemaFilter(it)) },
-                    placeholder = "Filter loaded objects",
+                    placeholder = "Filter loaded ${profile.dialect.objectLabel()}",
                     inputModifier =
                         Modifier
                             .semantics { contentDescription = "Filter database objects" }
@@ -694,13 +740,14 @@ private fun DatabaseSchemaTree(
                             },
                     modifier = Modifier.weight(1f),
                 )
-                if (profile.dialect.isSql) {
-                    IntelliJCheckbox(
-                        checked = includeSystemSchemas,
-                        onCheckedChange = { dispatch(DatabaseIntent.ToggleSystemSchemas(it)) },
-                        label = "Sys",
-                    )
-                }
+            }
+            if (loaded && profile.dialect.isSql && (limited || schemas.isEmpty())) {
+                IntelliJButton(
+                    "Change scope…",
+                    onScope,
+                    enabled = canEdit,
+                    modifier = Modifier.padding(horizontal = Spacing.sm.dp),
+                )
             }
         }
 
@@ -738,11 +785,31 @@ private fun DatabaseSchemaTree(
                 )
             }
 
-            nodes.size == 0 -> {
-                EmptyNavigatorMessage(
-                    text = "No database objects match \"$filter\".",
-                    modifier = Modifier.weight(1f),
-                )
+            nodes.size == 0 || (!profile.dialect.isSql && schemas.all { it.tables.isEmpty() }) -> {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().padding(Spacing.md.dp),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                ) {
+                    val count = schemas.sumOf { it.tables.size }
+                    val objects = profile.dialect.objectLabel()
+                    val message =
+                        when {
+                            !searching -> "No ${profile.dialect.objectLabel()} loaded."
+                            limited || !profile.dialect.isSql -> "No match in $count loaded $objects."
+                            else -> "No database objects match \"$filter\"."
+                        }
+                    Text(message, color = LocalIntelliJColors.current.textSecondary)
+                    if (searching) IntelliJButton("Clear filter", { dispatch(DatabaseIntent.UpdateSchemaFilter("")) })
+                    if (limited && profile.dialect == DatabaseDialect.REDIS) {
+                        Text(
+                            "Other keys may exist. SCAN uses a case-sensitive pattern. Review it before running.",
+                            color = LocalIntelliJColors.current.textSecondary,
+                        )
+                        IntelliJButton("Prepare SCAN", {
+                            dispatch(DatabaseIntent.OpenSqlConsole(profile.id, redisScanDraft(filter)))
+                        })
+                    }
+                }
             }
 
             else -> {
@@ -768,6 +835,15 @@ private fun DatabaseSchemaTree(
                                 },
                                 onOpenConsole = { schema ->
                                     dispatch(DatabaseIntent.OpenSqlConsole(profile.id, schema = schema.name))
+                                },
+                                onPrepare = { command ->
+                                    dispatch(DatabaseIntent.OpenSqlConsole(profile.id, command))
+                                },
+                                onStructure = { schema, table ->
+                                    dispatch(SqlIntent.Browse(listOf(TableStructure(profile, schema, table))))
+                                },
+                                onOpenTab = { schema, table ->
+                                    dispatch(DatabaseIntent.PreviewTable(schema, table, keep = true))
                                 },
                                 onPreviewTable = { schema, table ->
                                     dispatch(DatabaseIntent.PreviewTable(schema, table))
@@ -798,6 +874,9 @@ private fun SchemaTreeRow(
     expanded: Boolean,
     onToggle: () -> Unit,
     onOpenConsole: (DatabaseSchema) -> Unit,
+    onPrepare: (String) -> Unit,
+    onStructure: (DatabaseSchema, DatabaseTable) -> Unit,
+    onOpenTab: (DatabaseSchema, DatabaseTable) -> Unit,
     onPreviewTable: (DatabaseSchema, DatabaseTable) -> Unit,
     onInspectDdl: (DatabaseSchema, DatabaseTable) -> Unit,
     onCopyQualifiedName: (String) -> Unit,
@@ -846,7 +925,13 @@ private fun SchemaTreeRow(
                     enabled = node.expandable || node is SchemaTreeNode.TableNode,
                     interactionSource = interactionSource,
                     indication = null,
-                    onClick = onToggle,
+                    onClick = {
+                        if (node is SchemaTreeNode.TableNode && !node.expandable) {
+                            onPreviewTable(node.schema, node.table)
+                        } else {
+                            onToggle()
+                        }
+                    },
                 )
         }
     Row(
@@ -935,6 +1020,8 @@ private fun SchemaTreeRow(
                     onClick = { onOpenConsole(node.schema) },
                     contentDescription = "Open console for ${node.schema.name}",
                 )
+            } else {
+                Spacer(Modifier.width(Dimensions.compactActionSize.dp))
             }
             Text(
                 text =
@@ -947,47 +1034,62 @@ private fun SchemaTreeRow(
         }
 
         if (node is SchemaTreeNode.TableNode) {
-            if (showActions) {
-                ToolWindowButton(
-                    icon = Icons.Default.PlayArrow,
-                    onClick = { onPreviewTable(node.schema, node.table) },
-                    contentDescription =
-                        if (dialect.isSql) {
-                            "Preview 100 rows from ${node.table.name}"
-                        } else {
-                            "Preview ${node.table.name}"
-                        },
-                )
-                if (dialect.isSql) {
-                    ToolWindowButton(
-                        icon = Icons.Default.Code,
-                        onClick = { onInspectDdl(node.schema, node.table) },
-                        contentDescription = "Inspect DDL for ${node.table.name}",
+            val name = node.table.name
+            var menuOpen by remember(node.key) { mutableStateOf(false) }
+            val preview = if (dialect.isSql) "Preview 100 rows from $name" else "Preview $name"
+            ToolWindowButton(Icons.Default.PlayArrow, { onPreviewTable(node.schema, node.table) }, preview)
+            if (showActions || menuOpen) {
+                DatabaseActions("Actions for $name", { menuOpen = it }) {
+                    add(IdeContextMenuItem("Open in result tab", { onOpenTab(node.schema, node.table) }))
+                    if (dialect.isSql) {
+                        add(IdeContextMenuItem("Table structure…", { onStructure(node.schema, node.table) }))
+                        val inspect =
+                            when {
+                                dialect == DatabaseDialect.STARROCKS -> "Show create statement"
+                                node.table.type.contains("VIEW", true) -> "View definition"
+                                else -> "Inspect columns"
+                            }
+                        add(IdeContextMenuItem(inspect, { onInspectDdl(node.schema, node.table) }))
+                    } else if (dialect == DatabaseDialect.REDIS) {
+                        val key = dialect.quoteIdentifier(name)
+                        add(IdeContextMenuItem("Prepare TYPE", { onPrepare("TYPE $key") }))
+                        add(IdeContextMenuItem("Prepare TTL", { onPrepare("TTL $key") }))
+                    }
+                    val copy = if (dialect.isSql) "Copy qualified name" else "Copy name"
+                    add(
+                        IdeContextMenuItem(copy, {
+                            val fullName = dialect.qualifyTableName(node.schema, node.table)
+                            onCopyQualifiedName(if (dialect.isSql) fullName else name)
+                        }),
                     )
                 }
-                ToolWindowButton(
-                    icon = Icons.Default.ContentCopy,
-                    onClick = { onCopyQualifiedName(dialect.qualifyTableName(node.schema, node.table)) },
-                    contentDescription = "Copy qualified name for ${node.table.name}",
-                )
             } else {
                 Text(
                     text = compactTableType(node.table.type),
                     color = colors.textMuted,
                     fontSize = 10.sp,
                     fontFamily = JetaProgFonts.codeFont,
+                    modifier = Modifier.width(Dimensions.compactActionSize.dp),
+                    maxLines = 1,
                 )
             }
         }
     }
 }
 
-/** Full-width SQL editor and bounded query result grid for the bottom tool window. */
+/**
+ * Full-width editor and bounded result grid for the bottom tool window.
+ *
+ * @param focusResults Request keyboard focus only on explicit Results navigation.
+ * @param onFocusHandled Consume the request so later queries preserve editor focus.
+ */
 @Composable
 public fun DatabaseQueryResultsPanel(
     state: DatabaseState,
     dispatch: (DatabaseIntent) -> Unit,
     modifier: Modifier = Modifier,
+    focusResults: Boolean = false,
+    onFocusHandled: () -> Unit = {},
 ) {
     val colors = LocalIntelliJColors.current
 
@@ -1004,19 +1106,31 @@ public fun DatabaseQueryResultsPanel(
         val bindings = editorBindings()
         val manager = LocalKeymapManager.current
         val memory = remember { GridMemory() }
-        LaunchedEffect(state.run?.id, state.pinned?.run?.id) {
-            memory.retain(setOf(state.run?.id, state.pinned?.run?.id))
-        }
+        val liveIds = state.snapshots().map { it.run.id }.toSet() + state.run?.id
+        LaunchedEffect(liveIds) { memory.retain(liveIds) }
         var history by remember { mutableStateOf(false) }
         if (history) SqlHistory(state, dispatch) { history = false }
         val canRun =
             state.panelProfile != null && !state.isBusy && state.transaction == null && state.query.isNotBlank()
-        var showInput by remember(state.run?.id) { mutableStateOf(state.run == null) }
-        Column(Modifier.fillMaxSize()) {
-            if (state.run != null || state.pinned != null || (narrow && state.history.isNotEmpty())) {
+        var showInput by remember(state.run?.id, state.transaction?.token) {
+            mutableStateOf(state.run == null && state.transaction == null)
+        }
+        val inputVisible by rememberUpdatedState(showInput && state.transaction == null)
+        val focus = remember { FocusRequester() }
+        val fallback = if (shown?.columns.isNullOrEmpty()) Modifier.focusRequester(focus).focusGroup() else Modifier
+        LaunchedEffect(focusResults) {
+            if (focusResults) {
+                focus.requestFocus()
+                onFocusHandled()
+            }
+        }
+        Column(Modifier.fillMaxSize().then(fallback)) {
+            if (state.run != null || state.pinned != null || state.failedBatch != null ||
+                (narrow && state.history.isNotEmpty())
+            ) {
                 ResultTabs(state, dispatch, showInput, { showInput = !showInput }, { history = true })
             }
-            if (showInput) {
+            if (showInput && state.transaction == null) {
                 Row(
                     modifier =
                         Modifier
@@ -1108,19 +1222,43 @@ public fun DatabaseQueryResultsPanel(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    IntelliJTextField(
-                        value = state.query,
-                        onValueChange = { dispatch(DatabaseIntent.UpdateQuery(it)) },
-                        placeholder =
-                            if (sql) {
-                                bindings.label(EditorActions.RUN_SQL)?.let { "SQL · $it to run" }
-                                    ?: "Enter SQL statement"
-                            } else {
-                                "Enter a ${state.panelProfile?.dialect?.displayName} command"
-                            },
+                    val placeholder =
+                        if (sql) {
+                            bindings.label(EditorActions.RUN_SQL)?.let { "SQL · $it to run" } ?: "Enter SQL statement"
+                        } else {
+                            "Enter a ${state.panelProfile?.dialect?.displayName} command"
+                        }
+                    var composition by remember { mutableStateOf<androidx.compose.ui.text.TextRange?>(null) }
+                    var focused by remember { mutableStateOf(false) }
+                    val inputHeight = if (compact) Dimensions.inputHeight else Dimensions.databaseQueryEditorHeight
+                    // The controlled overload keeps the draft selection synchronous with Run and panel replacement.
+                    @Suppress("DEPRECATION")
+                    BasicTextField(
+                        value = TextFieldValue(state.query, state.panelSelection, composition),
+                        onValueChange = {
+                            composition = it.composition
+                            // BasicTextField collapses selection on blur, including disposal during a preview.
+                            if (inputVisible && (focused || it.text != state.query)) {
+                                dispatch(DatabaseIntent.UpdateQuery(it.text, it.selection))
+                            }
+                        },
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.textPrimary),
+                        cursorBrush = SolidColor(colors.accent),
+                        decorationBox = { inner ->
+                            Box(
+                                Modifier.padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (state.query.isEmpty()) Text(placeholder, color = colors.textMuted)
+                                inner()
+                            }
+                        },
                         singleLine = false,
-                        inputModifier =
+                        modifier =
                             Modifier
+                                .heightIn(max = inputHeight.dp)
+                                .inputFrame(enabled = true)
+                                .onFocusChanged { focused = it.isFocused }
                                 .semantics { contentDescription = if (sql) "SQL statement" else "Database command" }
                                 .onPreviewKeyEvent { keyEvent ->
                                     val isRunShortcut =
@@ -1134,15 +1272,6 @@ public fun DatabaseQueryResultsPanel(
                                         false
                                     }
                                 },
-                        modifier =
-                            Modifier.fillMaxWidth().heightIn(
-                                max =
-                                    if (compact) {
-                                        Dimensions.inputHeight.dp
-                                    } else {
-                                        Dimensions.databaseQueryEditorHeight.dp
-                                    },
-                            ),
                     )
                 }
 
@@ -1166,6 +1295,7 @@ public fun DatabaseQueryResultsPanel(
             if (shown != null) {
                 QueryResultGrid(
                     original = shown,
+                    focus = focus,
                     memory = memory,
                     state = state,
                     run = run,

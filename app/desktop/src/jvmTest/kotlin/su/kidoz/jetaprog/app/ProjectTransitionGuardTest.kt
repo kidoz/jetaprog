@@ -9,6 +9,32 @@ import kotlin.test.assertTrue
 
 class ProjectTransitionGuardTest {
     @Test
+    fun sessionCanVetoTransitionsAfterUnsavedFileReview() =
+        runTest {
+            var dirty = false
+            var checks = 0
+            val guard =
+                ProjectTransitionGuard(
+                    hasUnsavedChanges = { dirty },
+                    saveAll = { true },
+                    openProjectAction = { error("Opened") },
+                    closeProjectAction = { error("Closed") },
+                    beforeClose = {
+                        checks++
+                        false
+                    },
+                )
+            guard.openProject("next")
+            guard.closeProject()
+            guard.requestExit { error("Exited") }
+            dirty = true
+            guard.requestExit { error("Exited") }
+            assertEquals(3, checks)
+            assertNull(guard.discardPending())
+            assertEquals(4, checks)
+        }
+
+    @Test
     fun cleanOpenAndCloseProceedImmediately() =
         runTest {
             val harness = TransitionHarness(dirty = false)

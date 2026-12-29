@@ -108,6 +108,25 @@ public class JvmDatabaseExecutionService internal constructor(
                     introspectPostgres(connection.metaData, profile, includeSystemSchemas)
                 }
 
+                DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE -> {
+                    val sqlite = profile.dialect == DatabaseDialect.SQLITE
+                    val schema = if (sqlite) "main" else profile.database
+                    if (profile.includedSchemas.isNotEmpty() &&
+                        schema !in profile.includedSchemas
+                    ) {
+                        return@withConnection emptyList()
+                    }
+                    val tables =
+                        readTablesWithBatchedColumns(
+                            connection.metaData,
+                            if (sqlite) null else profile.database,
+                            null,
+                            arrayOf("TABLE", "BASE TABLE", "VIEW"),
+                            MAX_TABLES_PER_SCHEMA,
+                        )
+                    listOf(DatabaseSchema(null, schema, tables.filterNot { sqlite && it.name.startsWith("sqlite_") }))
+                }
+
                 DatabaseDialect.STARROCKS -> {
                     introspectStarRocks(connection, profile, includeSystemSchemas)
                 }
@@ -127,7 +146,7 @@ public class JvmDatabaseExecutionService internal constructor(
         credential: DatabaseCredential,
         token: String,
     ) {
-        require(profile.dialect == DatabaseDialect.POSTGRESQL && !profile.readOnly)
+        require(profile.dialect.isSql && profile.dialect != DatabaseDialect.STARROCKS && !profile.readOnly)
         require(profile.validationErrors().isEmpty())
         operationMutex.withLock {
             withContext(Dispatchers.IO) {
@@ -312,7 +331,7 @@ public class JvmDatabaseExecutionService internal constructor(
                     }
                 activeConnection.set(connection)
                 try {
-                    if (profile.readOnly) {
+                    if (profile.readOnly && profile.dialect != DatabaseDialect.SQLITE) {
                         connection.isReadOnly = true
                     }
                     block(connection)
@@ -684,6 +703,29 @@ private class DriverManagerJdbcConnectionFactory(
                         }
                     }
 
+                    DatabaseDialect.SQLITE -> {
+                        require(java.io.File(profile.database).isFile) { "Select an existing SQLite file" }
+                        remove("user")
+                        remove("password")
+                        setProperty("foreign_keys", "true")
+                        setProperty("busy_timeout", (profile.connectTimeoutSeconds * MILLIS_PER_SECOND).toString())
+                        setProperty("enable_load_extension", "false")
+                    }
+
+                    DatabaseDialect.MYSQL, DatabaseDialect.MARIADB -> {
+                        val ssl =
+                            when (profile.sslMode) {
+                                DatabaseSslMode.DISABLE -> "disable"
+                                DatabaseSslMode.REQUIRE -> "trust"
+                                DatabaseSslMode.VERIFY_FULL -> "verify-full"
+                                else -> error("Unsupported TLS mode")
+                            }
+                        setProperty("sslMode", ssl)
+                        setProperty("allowLocalInfile", "false")
+                        setProperty("connectTimeout", (profile.connectTimeoutSeconds * MILLIS_PER_SECOND).toString())
+                        timeoutSeconds?.let { setProperty("socketTimeout", (it * MILLIS_PER_SECOND).toString()) }
+                    }
+
                     DatabaseDialect.STARROCKS -> {
                         setProperty("connectTimeout", (profile.connectTimeoutSeconds * MILLIS_PER_SECOND).toString())
                         setProperty("sslMode", profile.sslMode.starRocksValue)
@@ -692,6 +734,23 @@ private class DriverManagerJdbcConnectionFactory(
                 }
             }
         val connection = DriverManager.getConnection(profile.jdbcUrl(), properties)
+        if (profile.dialect == DatabaseDialect.SQLITE || profile.dialect == DatabaseDialect.MYSQL ||
+            profile.dialect == DatabaseDialect.MARIADB
+        ) {
+            try {
+                connection.createStatement().use { statement ->
+                    if (profile.dialect == DatabaseDialect.SQLITE) {
+                        statement.execute("PRAGMA trusted_schema = OFF")
+                        if (profile.readOnly) statement.execute("PRAGMA query_only = ON")
+                    } else if (profile.readOnly) {
+                        statement.execute("SET SESSION TRANSACTION READ ONLY")
+                    }
+                }
+            } catch (error: SQLException) {
+                connection.close()
+                throw error
+            }
+        }
         if (profile.dialect == DatabaseDialect.STARROCKS && profile.database.isBlank() &&
             profile.catalog != DatabaseConnectionProfile.DEFAULT_STARROCKS_CATALOG
         ) {

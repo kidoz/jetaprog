@@ -13,6 +13,8 @@ kotlin {
                 implementation(libs.mongodb.driver)
                 implementation(libs.jedis)
                 runtimeOnly(libs.postgresql)
+                runtimeOnly(libs.sqlite.jdbc)
+                runtimeOnly(libs.maria.jdbc)
                 runtimeOnly(libs.starrocks.connector)
             }
         }

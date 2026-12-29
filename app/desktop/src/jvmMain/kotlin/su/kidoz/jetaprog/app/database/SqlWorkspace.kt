@@ -35,7 +35,12 @@ public data class SqlChoice(
 ) {
     /** Compact location for the result header. */
     public val location: String
-        get() = source?.let { "${it.name} · L${it.line}–${it.line + sql.count { ch -> ch == '\n' }}" }.orEmpty()
+        get() {
+            val origin = source ?: return ""
+            val start = "${origin.name} · L${origin.line}"
+            val lines = sql.count { it == '\n' }
+            return if (lines == 0) start else "$start–${origin.line + lines}"
+        }
 }
 
 /** Review prompt with immutable target and SQL. Parameter values stay outside the state. */
@@ -72,8 +77,18 @@ public data class SqlRun(
     val outcome: String = "Running",
     /** Editable PostgreSQL table, only for generated previews in the matching transaction. */
     val table: String? = null,
+    /** Bound used by a generated preview, independent of the global query limit. */
+    val previewLimit: Int? = null,
+    /** Whether the command was a reviewed grid update. */
+    val gridUpdate: Boolean = false,
     /** Manual session identifier, if any. */
     val transaction: String? = null,
+    /** Confirmed outcome of the owning transaction, if available. */
+    val sessionOutcome: String? = null,
+    /** Duration reported by the driver for a completed run. */
+    val elapsedMillis: Long? = null,
+    /** Table label for named snapshot tabs. */
+    val objectName: String? = null,
 )
 
 /** An in-memory result retained until unpinned or the project closes. */
@@ -94,6 +109,22 @@ public data class SqlTransaction(
     val uri: String,
     /** Original profile identifier. */
     val profileId: String,
+    /** Human-readable owner at Begin. */
+    val owner: String = uri.substringAfterLast('/'),
+    /** Successful grid submissions only. Other SQL may also have effects. */
+    val gridUpdates: Int = 0,
+    /** Number of successful commands excluding grid submissions. */
+    val statements: Int = 0,
+    /** Most recent editable preview, with no row values or row versions. */
+    val preview: DatabaseIntent.PreviewTable? = null,
+    /** Recent successful statements for review, excluding parameter values and row contents. */
+    val activity: List<String> = emptyList(),
+    /** Local changes awaiting explicit review. */
+    val changes: GridChanges? = null,
+    /** Reversible local actions in the current editable preview. */
+    val undo: List<GridChanges> = emptyList(),
+    /** Local actions eligible for redo until the next edit. */
+    val redo: List<GridChanges> = emptyList(),
 )
 
 /** Snapshot of the last successful metadata refresh. */
@@ -116,7 +147,7 @@ internal fun List<DatabaseSchema>.loadStatus(): SchemaLoad =
 
 internal fun DatabaseConnectionProfile.inSchema(schema: String?): DatabaseConnectionProfile =
     when {
-        schema == null -> this
+        schema == null || dialect == DatabaseDialect.SQLITE -> this
         dialect == DatabaseDialect.POSTGRESQL -> copy(defaultSchema = schema)
         else -> copy(database = schema)
     }
@@ -129,7 +160,7 @@ internal fun DatabaseConnectionProfile.scopeLabel(): String =
     }
 
 private val destructive =
-    Regex("""\b(DELETE|UPDATE|DROP|TRUNCATE|ALTER|INSERT|MERGE|GRANT|REVOKE|COPY)\b""", RegexOption.IGNORE_CASE)
+    Regex("""\b(DELETE|UPDATE|DROP|TRUNCATE|ALTER|INSERT|MERGE|CREATE|GRANT|REVOKE|COPY)\b""", RegexOption.IGNORE_CASE)
 
 internal fun SqlChoice.needsReview(
     profile: DatabaseConnectionProfile,
@@ -142,9 +173,20 @@ internal fun SqlChoice.needsReview(
             (!explain && destructive.containsMatchIn(SqlStatementExtractor.executableText(sql, profile.dialect)))
     }
 
-internal fun DatabaseQueryResult.canPin(): Boolean {
+internal fun DatabaseState.snapshots(): List<PinnedResult> = (otherPins + listOfNotNull(pinned)).sortedBy { it.run.id }
+
+internal fun DatabaseState.retainSnapshot(): DatabaseState {
+    val latest = run ?: return this
+    val data = result ?: return this
+    val previous = snapshots()
+    if (previous.size >= 4 || previous.any { it.run.id == latest.id }) return this
+    if (!(previous.map { it.result } + data).withinBudget()) return this
+    return copy(pinned = PinnedResult(latest, data), otherPins = previous, showPinned = true)
+}
+
+private fun List<DatabaseQueryResult>.withinBudget(): Boolean {
     var bytes = 0L
-    for (row in rows) {
+    for (row in asSequence().flatMap { it.rows.asSequence() }) {
         for (value in row) {
             bytes += 32L + (value?.length ?: 0) * 2L
             if (bytes > 16L * 1024 * 1024) return false
@@ -153,8 +195,11 @@ internal fun DatabaseQueryResult.canPin(): Boolean {
     return true
 }
 
-internal fun DatabaseState.finishRun(outcome: String): DatabaseState {
-    val finished = run?.copy(outcome = outcome) ?: return this
+internal fun DatabaseState.finishRun(
+    outcome: String,
+    millis: Long? = null,
+): DatabaseState {
+    val finished = run?.copy(outcome = outcome, elapsedMillis = millis) ?: return this
     return copy(run = finished, history = history.map { if (it.id == finished.id) finished else it })
 }
 
@@ -174,11 +219,23 @@ internal sealed interface SqlIntent : DatabaseIntent {
         val values: Map<String, String>,
     ) : SqlIntent
 
+    data class Browse(
+        val choices: List<TableStructure>,
+    ) : SqlIntent
+
+    data class Describe(
+        val target: TableStructure,
+    ) : SqlIntent
+
     data object CancelReview : SqlIntent
 
     data object Pin : SqlIntent
 
     data object Unpin : SqlIntent
+
+    data class SelectPin(
+        val id: Long,
+    ) : SqlIntent
 
     data class ShowPinned(
         val show: Boolean,
@@ -187,6 +244,7 @@ internal sealed interface SqlIntent : DatabaseIntent {
     data class Begin(
         val uri: String,
         val profileId: String,
+        val owner: String = uri.substringAfterLast('/'),
     ) : SqlIntent
 
     data class Finish(
@@ -194,15 +252,36 @@ internal sealed interface SqlIntent : DatabaseIntent {
         val commit: Boolean,
     ) : SqlIntent
 
+    data class ResolveStop(
+        val runId: Long,
+        val stop: Boolean,
+    ) : SqlIntent
+
+    data object ReopenPreview : SqlIntent
+
     data class CloseOwner(
         val token: String,
     ) : SqlIntent
 
-    data class EditCell(
+    data class Stage(
+        val draft: GridChanges,
+    ) : SqlIntent
+
+    data class MoveEdit(
         val runId: Long,
-        val row: Int,
-        val column: Int,
-        val value: String,
+        val forward: Boolean,
+    ) : SqlIntent
+
+    data class DiscardEdits(
+        val reviewed: GridChanges,
+    ) : SqlIntent
+
+    data class ForgetFailedBatch(
+        val batch: FailedGridBatch,
+    ) : SqlIntent
+
+    data class Apply(
+        val reviewed: GridChanges,
     ) : SqlIntent
 
     data class ShowSource(
@@ -214,11 +293,37 @@ internal data class GoToSql(
     val choice: SqlChoice,
 ) : DatabaseEffect
 
-internal fun SqlRun.updateSql(
-    result: DatabaseQueryResult,
-    column: Int,
-): String {
-    val target = requireNotNull(table)
-    val name = DatabaseDialect.POSTGRESQL.quoteIdentifier(result.columns[column].label)
-    return "UPDATE ONLY $target SET $name = :value WHERE ctid = :row_id::tid AND xmin = :version::xid"
+private const val ACTIVITY_LIMIT = 8
+private const val ACTIVITY_PREVIEW_LENGTH = 100
+
+internal fun SqlTransaction.record(
+    run: SqlRun,
+    tablePreview: DatabaseIntent.PreviewTable?,
+): SqlTransaction {
+    val sql =
+        run.choice.sql
+            .trimStart()
+            .take(ACTIVITY_PREVIEW_LENGTH)
+    val statement = sql.replace('\n', ' ')
+    val kind =
+        when {
+            run.gridUpdate -> "Grid update"
+            run.context.explain -> "Explain"
+            tablePreview != null -> "Preview"
+            else -> "SQL"
+        }
+    val line = "#${run.id} · $kind · $statement"
+    return copy(
+        gridUpdates = gridUpdates + if (run.gridUpdate) 1 else 0,
+        statements = statements + if (run.gridUpdate) 0 else 1,
+        preview = tablePreview ?: preview,
+        activity = (activity + line).takeLast(ACTIVITY_LIMIT),
+    )
+}
+
+internal fun SqlTransaction.summary(): String {
+    val updates = if (gridUpdates == 1) "1 grid change" else "$gridUpdates grid changes"
+    val others = if (statements == 1) "1 other statement" else "$statements other statements"
+    val local = changes?.let { " · ${it.size} local edits" }.orEmpty()
+    return "$owner · $updates · $others$local"
 }

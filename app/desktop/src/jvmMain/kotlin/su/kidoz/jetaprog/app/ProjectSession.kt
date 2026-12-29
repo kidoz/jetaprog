@@ -490,6 +490,11 @@ public class ProjectSession(
             },
         )
 
+    internal suspend fun beforeDatabaseClose(targets: Set<String>? = null): Boolean =
+        databaseViewModel.beforeClose(targets) { message ->
+            launchConfirmation.confirm("End manual transaction?", message, "Roll back and close", "Cancel")
+        }
+
     // ========================================================================
     // LSP
     // ========================================================================
@@ -1271,6 +1276,7 @@ public class ProjectSession(
                     kotlinQuickFixesFor(path)?.quickFixes(path, content, position).orEmpty()
                 },
             sessionActive = { isCurrent(this) },
+            beforeTabsClose = ::beforeDatabaseClose,
             javaLevel = { path -> buildModelService.languageLevel(path, "java") },
             autoImportProvider =
                 AutoImportProvider { path, content, name ->

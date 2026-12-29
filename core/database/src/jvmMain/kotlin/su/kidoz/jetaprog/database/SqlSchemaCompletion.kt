@@ -26,7 +26,7 @@ public object SqlSchemaCompletion {
         val qualifierChain = extractQualifierChain(beforeCaret)
         val statementText =
             SqlStatementExtractor.extractToExecute(sql, clamped, dialect = dialect)?.sql ?: sql
-        val referencedTables = resolveReferencedTables(statementText, schemas)
+        val referencedTables = resolveReferencedTables(statementText, schemas, dialect)
 
         if (qualifierChain.isNotEmpty()) {
             return completeAfterDot(beforeCaret, qualifierChain, dialect, schemas, referencedTables)
@@ -246,6 +246,7 @@ public object SqlSchemaCompletion {
                 when (dialect) {
                     DatabaseDialect.POSTGRESQL -> POSTGRES_KEYWORDS
                     DatabaseDialect.STARROCKS -> STARROCKS_KEYWORDS
+                    DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE -> emptyList<String>()
                     else -> return
                 }
         keywords.forEach { kw ->
@@ -265,6 +266,7 @@ public object SqlSchemaCompletion {
                 when (dialect) {
                     DatabaseDialect.POSTGRESQL -> POSTGRES_FUNCTIONS
                     DatabaseDialect.STARROCKS -> STARROCKS_FUNCTIONS
+                    DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE -> emptyList<String>()
                 }
         functions.forEach { fn ->
             out.putIfAbsent(
@@ -284,6 +286,7 @@ public object SqlSchemaCompletion {
             when (dialect) {
                 DatabaseDialect.POSTGRESQL -> POSTGRES_TYPES
                 DatabaseDialect.STARROCKS -> STARROCKS_TYPES
+                DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE -> emptyList<String>()
             }
         types.forEach { typeName ->
             out.putIfAbsent(
@@ -347,16 +350,57 @@ public object SqlSchemaCompletion {
         return prevWord in TABLE_CLAUSE_KEYWORDS
     }
 
+    /** Resolves a table, alias or column at the caret against the loaded snapshot without fetching metadata. */
+    public fun definitions(
+        sql: String,
+        caret: Int,
+        dialect: DatabaseDialect,
+        schemas: List<DatabaseSchema>,
+    ): List<Pair<DatabaseSchema, DatabaseTable>> {
+        if (!dialect.isSql) return emptyList()
+        val part = SqlStatementExtractor.extractToExecute(sql, caret, dialect = dialect) ?: return emptyList()
+        val offset = (caret - part.startOffset).coerceIn(0, part.sql.length)
+        val token =
+            Regex("""$IDENT(?:\.$IDENT){0,2}""")
+                .findAll(part.sql)
+                .firstOrNull { offset in it.range.first..it.range.last + 1 } ?: return emptyList()
+        val chain = Regex(IDENT).findAll(token.value).map { it.value.trim('"', '`') }.toList()
+        val references = resolveReferencedTables(part.sql, schemas, dialect)
+        val name = chain.last()
+        val qualifier = chain.dropLast(1).lastOrNull()
+        val alias = references[(qualifier ?: name).lowercase()]
+        if (alias != null && (qualifier == null || alias.table.columns.any { it.name.equals(name, true) })) {
+            return listOf(alias.schema to alias.table)
+        }
+        val candidates =
+            schemas.flatMap { schema ->
+                schema.tables
+                    .filter { table ->
+                        table.name.equals(name, true) && (qualifier == null || schema.name.equals(qualifier, true))
+                    }.map { schema to it }
+            }
+        if (candidates.isNotEmpty()) return candidates
+        return references.values
+            .filter { ref ->
+                (qualifier == null || ref.table.name.equals(qualifier, true)) &&
+                    ref.table.columns.any { it.name.equals(name, true) }
+            }.map { it.schema to it.table }
+            .distinct()
+    }
+
     private fun resolveReferencedTables(
         statement: String,
         schemas: List<DatabaseSchema>,
+        dialect: DatabaseDialect,
     ): Map<String, ResolvedTable> {
         if (schemas.isEmpty()) return emptyMap()
         val resolved = LinkedHashMap<String, ResolvedTable>()
+        val executable = SqlStatementExtractor.executableText(statement, dialect)
         TABLE_REF_REGEX.findAll(statement).forEach { match ->
+            if (executable[match.range.first].isWhitespace()) return@forEach
             val rawTarget = match.groupValues[1]
             val rawAlias = match.groupValues[2].takeIf { it.isNotBlank() && it.uppercase() !in NON_ALIAS_KEYWORDS }
-            val segments = rawTarget.split('.').map { it.trim('"', '`') }
+            val segments = Regex(IDENT).findAll(rawTarget).toList().map { it.value.trim('"', '`') }
             val tableName = segments.lastOrNull() ?: return@forEach
             val schemaName = if (segments.size >= 2) segments[segments.size - 2] else null
             val found = findTable(schemas, schemaName, tableName) ?: return@forEach
@@ -379,11 +423,16 @@ public object SqlSchemaCompletion {
             } else {
                 schemas
             }
-        for (schema in candidateSchemas) {
-            val table = schema.tables.firstOrNull { it.name.equals(tableName, ignoreCase = true) }
-            if (table != null) return ResolvedTable(schema, table)
-        }
-        return null
+        return candidateSchemas
+            .mapNotNull { schema ->
+                schema.tables
+                    .firstOrNull {
+                        it.name.equals(
+                            tableName,
+                            ignoreCase = true,
+                        )
+                    }?.let { ResolvedTable(schema, it) }
+            }.singleOrNull()
     }
 
     private fun Char.isSqlIdentPart(): Boolean = isLetterOrDigit() || this == '_' || this == '$'
@@ -428,7 +477,7 @@ public object SqlSchemaCompletion {
     private const val IDENT = """(?:[A-Za-z_][A-Za-z0-9_$]*|"[^"]+"|`[^`]+`)"""
     private val TABLE_REF_REGEX =
         Regex(
-            """\b(?:FROM|JOIN|UPDATE|INTO)\s+($IDENT(?:\.$IDENT){0,2})(?:\s+(?:AS\s+)?($IDENT))?""",
+            """\b(?:FROM|JOIN|UPDATE|INTO)\s+($IDENT(?:\.$IDENT){0,2})(?=(?:\s+(?:AS\s+)?($IDENT))?)""",
             RegexOption.IGNORE_CASE,
         )
 

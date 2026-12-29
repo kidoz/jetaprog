@@ -106,7 +106,11 @@ class DatabaseConsoleBarUiTest {
             onNodeWithText("Commit…").performClick()
             onNodeWithText("Cancel").performClick()
             assertTrue(actions.isEmpty())
-            onNodeWithText("Rollback").performClick()
+            onNodeWithText("Rollback…").performClick()
+            onNodeWithText("Cancel").performClick()
+            assertTrue(actions.isEmpty())
+            onNodeWithText("Rollback…").performClick()
+            onNodeWithText("Roll back").performClick()
             assertEquals(listOf<DatabaseIntent>(SqlIntent.Finish(tx.token, false)), actions)
         }
 

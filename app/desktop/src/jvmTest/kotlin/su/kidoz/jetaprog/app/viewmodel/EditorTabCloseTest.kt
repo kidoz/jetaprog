@@ -50,6 +50,26 @@ class EditorTabCloseTest {
     }
 
     @Test
+    fun ownerCanVetoIndividualAndBulkRemoval() =
+        runTest {
+            val editor =
+                EditorViewModel(fileSystem, settingsService, beforeTabsClose = { targets ->
+                    targets.none { it.endsWith("owner.sql") }
+                })
+            try {
+                openTabs(editor, "/project/owner.sql", "/project/other.sql")
+                editor.perform(EditorIntent.CloseTab(0))
+                editor.perform(EditorIntent.CloseOtherTabs(1))
+                editor.perform(EditorIntent.CloseAllTabs())
+                assertEquals(2, tabPaths(editor).size)
+                editor.perform(EditorIntent.CloseOtherTabs(0))
+                assertEquals(listOf("/project/owner.sql"), tabPaths(editor))
+            } finally {
+                editor.dispose()
+            }
+        }
+
+    @Test
     fun removingPathsClosesNestedFilesButPreservesDirtyTabsAndSimilarSiblingNames() =
         runTest {
             val viewModel = EditorViewModel(fileSystem, settingsService)

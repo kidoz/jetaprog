@@ -144,7 +144,7 @@ public object SqlStatementExtractor {
                 }
 
                 // StarRocks / MySQL `#` line comment
-                dialect == DatabaseDialect.STARROCKS && ch == '#' -> {
+                dialect.mysqlSyntax && ch == '#' -> {
                     i = skipToLineEnd(sql, i + 1)
                 }
 
@@ -175,16 +175,16 @@ public object SqlStatementExtractor {
 
                 // Single-quoted string
                 ch == '\'' -> {
-                    i = skipQuoted(sql, i + 1, quote = '\'', backslashEscapes = dialect == DatabaseDialect.STARROCKS)
+                    i = skipQuoted(sql, i + 1, quote = '\'', backslashEscapes = dialect.mysqlSyntax)
                 }
 
                 // Double-quoted identifier (PG) or string (StarRocks)
                 ch == '"' -> {
-                    i = skipQuoted(sql, i + 1, quote = '"', backslashEscapes = dialect == DatabaseDialect.STARROCKS)
+                    i = skipQuoted(sql, i + 1, quote = '"', backslashEscapes = dialect.mysqlSyntax)
                 }
 
                 // Backtick-quoted identifier (StarRocks)
-                dialect == DatabaseDialect.STARROCKS && ch == '`' -> {
+                dialect.mysqlSyntax && ch == '`' -> {
                     i = skipQuoted(sql, i + 1, quote = '`', backslashEscapes = false)
                 }
 

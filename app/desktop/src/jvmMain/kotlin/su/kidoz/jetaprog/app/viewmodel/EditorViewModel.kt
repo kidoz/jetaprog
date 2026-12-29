@@ -146,6 +146,7 @@ private val logger = KotlinLogging.logger {}
  * @param lintService Service running registered lint rules to produce editor diagnostics.
  * @param quickFixProvider Supplies quick fixes for the caret position (Alt+Enter).
  * @param formatters Registry shared with the plugins in this project.
+ * @param beforeTabsClose Checks session-owned work before single and bulk tab removal.
  * @param javaLevel Resolves the effective language level for Java completion and quick fixes.
  * @param autoImportProvider Adds imports when an accepted completion needs one.
  * @param pluginEditorService Publishes editor lifecycle events to installed plugins.
@@ -169,6 +170,7 @@ public class EditorViewModel(
     private val formatters: FormatterRegistry = FormatterRegistry,
     private val breakpointModel: ((file: String, restoring: Boolean) -> DebugViewModel?)? = null,
     private val sessionActive: () -> Boolean = { true },
+    private val beforeTabsClose: suspend (Set<String>) -> Boolean = { true },
     private val javaLevel: (String) -> LanguageLevel? = { null },
 ) : MviViewModel<EditorIntent, EditorState, EditorEffect>(EditorState()) {
     private val completionUsage = completionStatistics ?: CompletionStatistics()
@@ -2053,7 +2055,8 @@ public class EditorViewModel(
         }
     }
 
-    private fun finishClose(request: TabCloseRequest) {
+    private suspend fun finishClose(request: TabCloseRequest) {
+        if (!beforeTabsClose(request.targets.map { it.value }.toSet()) || !request.matches(currentState.tabs)) return
         when {
             request.single -> closeTab(currentState.tabs.indexOfFirst(request::includes))
             request.keep != null -> closeOtherTabs(currentState.tabs.indexOfFirst { it.uri == request.keep })
