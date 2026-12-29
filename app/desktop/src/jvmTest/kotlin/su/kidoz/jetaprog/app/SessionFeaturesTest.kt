@@ -618,6 +618,63 @@ class SessionFeaturesTest {
             assertTrue(assertNotNull(usages).groups.any { it.fileName == "Use.java" })
         }
 
+    @Test
+    fun scriptNavigationFollowsImportsAndRebindsAfterReplacement() =
+        withProject({ root ->
+            root.resolve("a.js").writeText("export function run() {}")
+            root.resolve("b.js").writeText("export function run() {}")
+            root.resolve("main.js").writeText("import { run } from './b.js'\nrun()\n// run\nconst label = 'run'")
+            root
+                .resolve("demo.py")
+                .writeText("class Base:\n def go(self): pass\nclass Child(Base):\n def go(self): pass")
+            root
+        }) { session, root ->
+            val api = session.navigationService
+            val main = root.resolve("main.js").path
+            val py = root.resolve("demo.py").path
+            val target = root.resolve("b.js")
+            val call = TextPosition(1, 1)
+            assertEquals(target.path, api.getDefinition(main, call)?.filePath)
+            val local = su.kidoz.jetaprog.editor.navigation.SearchScope.FILE
+            assertEquals(2, api.findUsages(main, call, local)?.totalCount)
+            assertFalse(session.workspaceIndex.started)
+            val hits = assertNotNull(api.findUsages(main, call))
+            assertTrue(hits.approximate)
+            assertEquals(3, hits.totalCount)
+            assertEquals(setOf("b.js", "main.js"), hits.groups.map { it.fileName }.toSet())
+            assertEquals(
+                "main.js",
+                api
+                    .getCallHierarchy(target.path, TextPosition(0, 17))
+                    ?.children
+                    ?.single()
+                    ?.target
+                    ?.name,
+            )
+            assertEquals(
+                "Child",
+                api
+                    .getTypeHierarchy(py, TextPosition(0, 7))
+                    ?.children
+                    ?.single()
+                    ?.target
+                    ?.name,
+            )
+            assertEquals(1, api.getSuperSymbol(py, TextPosition(3, 6))?.position?.line)
+            assertEquals(
+                3,
+                api
+                    .getImplementations(py, TextPosition(1, 6))
+                    .single()
+                    .position.line,
+            )
+            target.writeText("export function other() {}")
+            session.workspaceIndex.changed(target.path)
+            assertNull(api.getDefinition(main, call))
+            session.rebuildProjectIndexes()
+            assertNull(api.getDefinition(main, call))
+        }
+
     private fun withProject(
         prepare: (File) -> File,
         verify: suspend (ProjectSession, File) -> Unit,

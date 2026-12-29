@@ -94,6 +94,11 @@ kotlin {
                 implementation(libs.markdown.renderer.m3)
                 implementation(libs.jsvg)
                 implementation(libs.tomlj)
+                implementation(libs.treesitter.core)
+                implementation(libs.treesitter.python)
+                implementation(libs.treesitter.javascript)
+                implementation(libs.treesitter.typescript)
+                implementation(libs.treesitter.tsx)
 
                 implementation(libs.coroutines.core)
                 implementation(libs.coroutines.swing)

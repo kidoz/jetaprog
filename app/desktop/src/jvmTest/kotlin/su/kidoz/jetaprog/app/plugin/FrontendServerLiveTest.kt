@@ -95,6 +95,10 @@ class FrontendServerLiveTest {
                     definitions.any { it.uri.filePath() == shared.path },
                     "Missing tsconfig path alias in $definitions",
                 )
+                assertEquals(
+                    shared.path,
+                    session.navigationService.getDefinition(ts.path, TextPosition(0, 10))?.filePath,
+                )
                 assertEquals(first.pid(), session.openSource(js, "javascript", "helper").pid())
                 val second = session.openSource(other, "javascript", "admin")
                 assertNotEquals(first.pid(), second.pid())

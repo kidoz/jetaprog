@@ -1,0 +1,148 @@
+package su.kidoz.jetaprog.app.navigation
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.navigation.FindUsagesResult
+import su.kidoz.jetaprog.editor.navigation.HierarchyNode
+import su.kidoz.jetaprog.editor.navigation.NavigationService
+import su.kidoz.jetaprog.editor.navigation.NavigationTarget
+import su.kidoz.jetaprog.editor.navigation.SearchScope
+import su.kidoz.jetaprog.editor.navigation.index.FileContentProvider
+import su.kidoz.jetaprog.editor.navigation.index.toNavigationTarget
+
+/** Semantic providers have priority. Never substitute a same-spelled declaration from another module. */
+internal class ScriptNavigationService(
+    private val indexed: NavigationService,
+    private val providers: NavigationService,
+    private val graph: suspend (String?) -> ScriptGraph,
+    private val eligible: suspend (String) -> Boolean,
+    private val openPaths: () -> List<String>,
+    private val content: FileContentProvider,
+) : NavigationService by indexed {
+    private fun supports(path: String): Boolean {
+        val ext = path.substringAfterLast('.').lowercase()
+        return ext in pythonSyntax.extensions || ext in webSyntax.extensions
+    }
+
+    private suspend fun localGraph(
+        path: String,
+        position: TextPosition,
+    ): ScriptGraph =
+        withContext(Dispatchers.IO) {
+            var snapshot = graph(path)
+            for (dependency in snapshot.dependencies(path, position)) {
+                if (eligible(dependency)) snapshot = graph(dependency)
+            }
+            snapshot
+        }
+
+    override suspend fun getDefinition(
+        filePath: String,
+        position: TextPosition,
+    ): NavigationTarget? = getDefinitions(filePath, position).firstOrNull()
+
+    override suspend fun getDefinitions(
+        filePath: String,
+        position: TextPosition,
+    ): List<NavigationTarget> {
+        if (!supports(filePath)) return indexed.getDefinitions(filePath, position)
+        val answers = providers.getDefinitions(filePath, position)
+        if (answers.isNotEmpty()) return answers
+        val local = localGraph(filePath, position)
+        if (!local.contains(filePath)) return indexed.getDefinitions(filePath, position)
+        return withContext(Dispatchers.Default) {
+            listOfNotNull(local.definition(filePath, position)?.toNavigationTarget())
+        }
+    }
+
+    override suspend fun findUsages(
+        filePath: String,
+        position: TextPosition,
+        scope: SearchScope,
+    ): FindUsagesResult? {
+        if (!supports(filePath)) return indexed.findUsages(filePath, position, scope)
+        val open = if (scope == SearchScope.OPEN_FILES) openPaths().toSet() else emptySet()
+
+        fun include(path: String) =
+            when (scope) {
+                SearchScope.FILE -> path == filePath
+                SearchScope.OPEN_FILES -> path == filePath || path in open
+                else -> true
+            }
+        providers.findUsages(filePath, position, scope)?.let { result ->
+            val groups = result.groups.filter { include(it.filePath) }
+            return result.copy(groups = groups, totalCount = groups.sumOf { it.usages.size })
+        }
+        if (scope == SearchScope.OPEN_FILES) {
+            for (path in open.filter(::supports)) {
+                val _ = graph(path)
+            }
+        }
+        val snapshot =
+            if (scope == SearchScope.FILE || scope == SearchScope.OPEN_FILES) {
+                localGraph(filePath, position)
+            } else {
+                graph(null)
+            }
+        if (!snapshot.contains(filePath)) return indexed.findUsages(filePath, position, scope)?.copy(approximate = true)
+        val symbol = snapshot.definition(filePath, position) ?: return null
+        return withContext(Dispatchers.IO) { snapshot.usages(symbol, content, ::include) }
+    }
+
+    override suspend fun getCallHierarchy(
+        filePath: String,
+        position: TextPosition,
+        incoming: Boolean,
+    ): HierarchyNode? {
+        indexed.getCallHierarchy(filePath, position, incoming)?.let { return it }
+        if (!supports(filePath)) return null
+        val snapshot = graph(null)
+        return withContext(Dispatchers.Default) {
+            snapshot.definition(filePath, position)?.let { snapshot.calls(it, incoming) }
+        }
+    }
+
+    override suspend fun getTypeHierarchy(
+        filePath: String,
+        position: TextPosition,
+    ): HierarchyNode? {
+        indexed.getTypeHierarchy(filePath, position)?.let { return it }
+        if (!supports(filePath)) return null
+        val snapshot = graph(null)
+        return withContext(Dispatchers.Default) {
+            snapshot.definition(filePath, position)?.let(snapshot::hierarchy)
+        }
+    }
+
+    override suspend fun getSuperSymbol(
+        filePath: String,
+        position: TextPosition,
+    ): NavigationTarget? = getSuperSymbols(filePath, position).singleOrNull()
+
+    override suspend fun getSuperSymbols(
+        filePath: String,
+        position: TextPosition,
+    ): List<NavigationTarget> {
+        val answers = indexed.getSuperSymbols(filePath, position)
+        if (answers.isNotEmpty() || !supports(filePath)) return answers
+        return withContext(Dispatchers.Default) {
+            val snapshot = graph(null)
+            val symbol = snapshot.definition(filePath, position) ?: return@withContext emptyList()
+            snapshot.supers(symbol).map { it.toNavigationTarget() }
+        }
+    }
+
+    override suspend fun getImplementations(
+        filePath: String,
+        position: TextPosition,
+    ): List<NavigationTarget> {
+        val answers = indexed.getImplementations(filePath, position)
+        if (answers.isNotEmpty() || !supports(filePath)) return answers
+        return withContext(Dispatchers.Default) {
+            val snapshot = graph(null)
+            val symbol = snapshot.definition(filePath, position) ?: return@withContext emptyList()
+            snapshot.implementations(symbol).map { it.toNavigationTarget() }
+        }
+    }
+}

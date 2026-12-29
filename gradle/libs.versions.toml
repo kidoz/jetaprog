@@ -28,6 +28,11 @@ markdownRenderer = "0.47.0"
 jsvg = "2.2.0"
 
 [libraries]
+treesitter-core = "io.github.bonede:tree-sitter:0.26.6"
+treesitter-python = "io.github.bonede:tree-sitter-python:0.25.0"
+treesitter-javascript = "io.github.bonede:tree-sitter-javascript:0.25.0"
+treesitter-typescript = "io.github.bonede:tree-sitter-typescript:0.23.2"
+treesitter-tsx = "io.github.bonede:tree-sitter-tsx:0.23.2"
 snakeyaml-engine = { module = "org.snakeyaml:snakeyaml-engine", version.ref = "snakeyaml-engine" }
 tomlj = { module = "org.tomlj:tomlj", version.ref = "tomlj" }
 # Compose Desktop

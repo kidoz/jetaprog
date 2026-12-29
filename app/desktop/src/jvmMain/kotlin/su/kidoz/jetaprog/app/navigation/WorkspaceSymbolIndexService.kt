@@ -28,7 +28,10 @@ public class WorkspaceSymbolIndexService(
     private val fileSystem: FileSystem = JvmFileSystem(),
     private val onReadFailure: (String) -> Unit = {},
 ) {
+    internal var scripts: ScriptIndex? = null
+
     internal fun remove(path: String) {
+        scripts?.remove(path)
         indexer.removeFile(path)
     }
 
@@ -102,8 +105,18 @@ public class WorkspaceSymbolIndexService(
         try {
             val content = liveText ?: fileSystem.readText(path).getOrThrow()
             val extractor = indexer.extractorFor(path) ?: return
-            val symbols = extractor.extractSymbols(content, path)
-            publish(path) { indexer.getIndex().indexFile(path, symbols) }
+            val store = scripts
+            if (store != null && extractor is ScriptExtractor) {
+                val (key, data) = store.extract(path, content, liveText != null, extractor)
+                val symbols = data?.declarations?.map { it.symbol } ?: extractor.fallback(path, content)
+                publish(path) {
+                    store.publish(path, key, data)
+                    indexer.getIndex().indexFile(path, symbols)
+                }
+            } else {
+                val symbols = extractor.extractSymbols(content, path)
+                publish(path) { indexer.getIndex().indexFile(path, symbols) }
+            }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {

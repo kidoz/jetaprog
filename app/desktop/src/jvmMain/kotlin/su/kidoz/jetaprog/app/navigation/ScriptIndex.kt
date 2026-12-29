@@ -1,0 +1,251 @@
+package su.kidoz.jetaprog.app.navigation
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+/** Only syntax from verified disk reads is persisted. Rebind imports in the current workspace. */
+internal class ScriptCache(
+    private val location: () -> File,
+) {
+    private val file by lazy(location)
+    private var archive: ZipFile? = null
+
+    fun key(
+        path: String,
+        text: String,
+    ): String =
+        MessageDigest
+            .getInstance("SHA-256")
+            .apply {
+                update(path.encodeToByteArray())
+                update(0.toByte())
+                update(text.encodeToByteArray())
+            }.digest()
+            .toHexString()
+
+    @Synchronized
+    fun load(
+        key: String,
+        path: String,
+    ): ScriptFile? =
+        try {
+            val zip = archive ?: if (file.length() in 1..BUDGET) ZipFile(file).also { archive = it } else null
+            zip?.getEntry(key)?.let { entry ->
+                if (entry.size !in 1..MAX_RECORD) return null
+                val bytes = zip.getInputStream(entry).use { it.readNBytes(MAX_RECORD.toInt() + 1) }
+                if (bytes.size.toLong() != entry.size || CRC32().apply { update(bytes) }.value != entry.crc) return null
+                Json.decodeFromString<ScriptFile>(bytes.decodeToString()).takeIf { data ->
+                    data.declarations.all { it.symbol.filePath == path }
+                }
+            }
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+
+    @Synchronized
+    fun close() {
+        try {
+            archive?.close()
+        } catch (_: java.io.IOException) {
+            // Cache failures must never affect navigation.
+        }
+        archive = null
+    }
+
+    @Synchronized
+    fun invalidate() {
+        close()
+        file.delete()
+    }
+
+    suspend fun save(records: Map<String, ScriptFile>) {
+        val context = currentCoroutineContext()
+        Files.createDirectories(file.parentFile.toPath())
+        val temp = Files.createTempFile(file.parentFile.toPath(), "syntax-", ".tmp")
+        try {
+            ZipOutputStream(Files.newOutputStream(temp).buffered()).use { out ->
+                var bytes = 0L
+                for ((key, record) in records) {
+                    context.ensureActive()
+                    val data = Json.encodeToString(record).encodeToByteArray()
+                    if (data.size > MAX_RECORD) continue
+                    bytes += data.size + 256L
+                    if (bytes > BUDGET) break
+                    out.putNextEntry(ZipEntry(key))
+                    out.write(data)
+                    out.closeEntry()
+                }
+            }
+            context.ensureActive()
+            synchronized(this) {
+                context.ensureActive()
+                close()
+                Files.move(temp, file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            Files.deleteIfExists(temp)
+        }
+    }
+
+    private companion object {
+        const val BUDGET = 16L * 1024 * 1024
+        const val MAX_RECORD = 512L * 1024
+    }
+}
+
+internal class ScriptIndex(
+    private val scope: CoroutineScope,
+    private val cache: ScriptCache,
+) {
+    private val files = mutableMapOf<String, ScriptFile>()
+    private val disk = mutableMapOf<String, Pair<String, ScriptFile>>()
+    private var pending: Job? = null
+    private var graph: ScriptGraph? = null
+    private var version = 0L
+    private var complete = false
+    private var saved = false
+    private var dirty = false
+
+    /** Parsing and cache I/O happen before the guarded publication step. */
+    fun extract(
+        path: String,
+        content: String,
+        live: Boolean,
+        extractor: ScriptExtractor,
+    ): Pair<String?, ScriptFile?> {
+        val key =
+            if (live ||
+                System.getProperty("jetaprog.index.treeSitter") == "false"
+            ) {
+                null
+            } else {
+                cache.key(path, content)
+            }
+        val hit =
+            key?.let { id ->
+                synchronized(this) { disk[path]?.takeIf { it.first == id }?.second } ?: cache.load(id, path)
+            }
+        if (hit != null) return key to hit
+        val parsed = extractor.parse(path, content)
+        if (key != null && parsed != null) synchronized(this) { dirty = true }
+        return key to parsed
+    }
+
+    @Synchronized
+    fun publish(
+        path: String,
+        key: String?,
+        data: ScriptFile?,
+    ) {
+        if (data == null) {
+            remove(path)
+            return
+        }
+        files[path] = data
+        graph = null
+        version++
+        if (key != null) {
+            disk[path] = key to data
+            schedule()
+        }
+    }
+
+    @Synchronized
+    fun remove(path: String) {
+        if (files.remove(path) == null) return
+        graph = null
+        version++
+        if (disk.remove(path) != null) {
+            dirty = true
+            schedule()
+        }
+    }
+
+    @Synchronized
+    fun removeDirectory(path: String) {
+        files.keys.filter { it.startsWith("$path/") || it.startsWith("$path\\") }.forEach(::remove)
+    }
+
+    @Synchronized
+    fun clear() {
+        pending?.cancel()
+        complete = false
+        files.clear()
+        disk.clear()
+        graph = null
+        version++
+        dirty = false
+        cache.close()
+    }
+
+    @Synchronized
+    fun invalidateCache() {
+        pending?.cancel()
+        disk.clear()
+        cache.invalidate()
+    }
+
+    @Synchronized
+    fun scanning(
+        value: Boolean,
+        success: Boolean = true,
+    ) {
+        complete = !value && success
+        if (value) pending?.cancel() else cache.close()
+        schedule()
+    }
+
+    private fun schedule() {
+        if (!complete || !dirty) return
+        pending?.cancel()
+        val wait = if (saved) 30000L else 1500L
+        pending =
+            scope.launch(Dispatchers.IO) {
+                delay(wait)
+                val snapshot =
+                    synchronized(this@ScriptIndex) {
+                        if (!complete) return@launch
+                        dirty = false
+                        saved = true
+                        disk.values.toMap()
+                    }
+                try {
+                    cache.save(snapshot)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: java.io.IOException) {
+                    // A read-only profile still has a working memory index.
+                }
+            }
+    }
+
+    fun snapshot(root: String): ScriptGraph {
+        val (revision, current) =
+            synchronized(this) {
+                graph?.let { return it }
+                version to files.toMap()
+            }
+        val result = ScriptGraph(root, current)
+        synchronized(this) {
+            if (version == revision) graph = result
+        }
+        return result
+    }
+}

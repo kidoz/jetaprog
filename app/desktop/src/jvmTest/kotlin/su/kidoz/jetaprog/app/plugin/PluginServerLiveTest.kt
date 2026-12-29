@@ -11,6 +11,7 @@ import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.WorkspaceTrust
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.common.fileUri
+import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.settings.SettingsScope
 import su.kidoz.jetaprog.settings.model.AllSettings
@@ -21,6 +22,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -45,7 +47,9 @@ class PluginServerLiveTest {
                             .inheritIO()
                             .start()
                     assertEquals(0, venv.waitFor())
-                    return directory.resolve("main.py").apply { writeText("value = 42\n") }
+                    return directory.resolve("main.py").apply {
+                        writeText("value = 42\ndef run(): pass\ndef twice(): run(); run()\n")
+                    }
                 }
                 val a = project("alpha")
                 val b = project("beta")
@@ -78,6 +82,14 @@ class PluginServerLiveTest {
                         ).toPath().startsWith(file.parentFile.resolve(".venv").toPath()),
                     )
                 }
+                val calls = assertNotNull(session.navigationService.getCallHierarchy(a.path, TextPosition(1, 5)))
+                assertFalse(calls.approximate)
+                assertEquals(
+                    2,
+                    calls.children
+                        .single()
+                        .callSites.size,
+                )
                 assertNull(registry.synchronizedServer("pyright · ${a.parent}", fileUri(b.path), b.readText()))
                 editor.perform(EditorIntent.CloseTab(0))
                 withTimeout(15_000) { awaitExit(first) }

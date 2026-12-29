@@ -89,10 +89,15 @@ import su.kidoz.jetaprog.app.navigation.IndexedSymbolLookup
 import su.kidoz.jetaprog.app.navigation.IndexedSymbolSearch
 import su.kidoz.jetaprog.app.navigation.KotlinIndexNavigationService
 import su.kidoz.jetaprog.app.navigation.ProjectSearchIndex
+import su.kidoz.jetaprog.app.navigation.ScriptCache
+import su.kidoz.jetaprog.app.navigation.ScriptIndex
+import su.kidoz.jetaprog.app.navigation.ScriptNavigationService
 import su.kidoz.jetaprog.app.navigation.SessionIndex
 import su.kidoz.jetaprog.app.navigation.WorkspaceSymbolIndexService
 import su.kidoz.jetaprog.app.navigation.heapUnderPressure
 import su.kidoz.jetaprog.app.navigation.monitorIndexPressure
+import su.kidoz.jetaprog.app.navigation.pythonSyntax
+import su.kidoz.jetaprog.app.navigation.webSyntax
 import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.notification.NotificationCenterBridge
 import su.kidoz.jetaprog.app.plugin.ClangdServers
@@ -219,7 +224,6 @@ import su.kidoz.jetaprog.editor.navigation.index.javaSymbols
 import su.kidoz.jetaprog.editor.navigation.index.prologSymbols
 import su.kidoz.jetaprog.editor.navigation.index.rustSymbols
 import su.kidoz.jetaprog.editor.navigation.index.sqlSymbols
-import su.kidoz.jetaprog.editor.navigation.index.typeScriptSymbols
 import su.kidoz.jetaprog.editor.quickfix.AutoImportProvider
 import su.kidoz.jetaprog.editor.quickfix.QuickFixProvider
 import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
@@ -576,7 +580,8 @@ public class ProjectSession(
         SymbolExtractorRegistry().apply {
             // Kotlin uses its own symbol index.
             register(javaSymbols)
-            register(typeScriptSymbols)
+            register(webSyntax)
+            register(pythonSyntax)
             register(goSymbols)
             register(rustSymbols)
             register(csharpSymbols)
@@ -586,13 +591,26 @@ public class ProjectSession(
         }
     internal val initializedWorkspaceExtractors: Set<String> get() = workspaceExtractors.getInitializedLanguages()
 
+    private val scripts =
+        ScriptIndex(sessionScope, ScriptCache { projectUserData(projectPath).resolve("syntax-v1.zip") })
     private val workspaceSymbolIndexer = SymbolIndexer(workspaceSymbolIndex, workspaceExtractors)
     private val workspaceSymbolIndexService =
-        WorkspaceSymbolIndexService(workspaceSymbolIndexer, fileSystem, ::retryWorkspaceRead)
+        WorkspaceSymbolIndexService(workspaceSymbolIndexer, fileSystem, ::retryWorkspaceRead).also {
+            it.scripts = scripts
+        }
     internal val workspaceIndex =
         SessionIndex(
             sessionScope,
-            scan = { publish -> workspaceSymbolIndexService.indexWorkspace(projectPath, publish = publish) },
+            scan = { publish ->
+                scripts.scanning(true)
+                var success = false
+                try {
+                    workspaceSymbolIndexService.indexWorkspace(projectPath, publish = publish)
+                    success = true
+                } finally {
+                    scripts.scanning(false, success)
+                }
+            },
             clearIfIdle = ::clearWorkspaceIndexIfIdle,
             recoverDirectory = { workspaceSymbolIndexService.indexWorkspace(projectPath, it) },
             dirtyFiles = { dirtySources(workspaceSymbolIndexer::canIndex) },
@@ -608,6 +626,7 @@ public class ProjectSession(
 
     private fun clearWorkspaceIndexIfIdle(): Boolean {
         if (!workspaceSymbolIndex.clearIfIdle()) return false
+        scripts.clear()
         workspaceExtractors.releaseExtractors()
         return true
     }
@@ -708,32 +727,34 @@ public class ProjectSession(
      * (native providers + external LSP), the Kotlin index, then the generic workspace
      * symbol index as the LSP-free fallback for other languages.
      */
-    public val navigationService: NavigationService =
+    private val providerNavigation =
+        KotlinIndexNavigationService(
+            delegate =
+                DefaultNavigationService(
+                    lspClient = null,
+                    fileSystem = fileSystem,
+                    embeddedServerRegistry = embeddedServerRegistry,
+                    workspacePath = projectPath,
+                    projectFiles = searchIndex::files,
+                    // Lazy: the registry (and its LSP servers) spins up after navigation is built
+                    languageRegistryProvider = { languageRegistry },
+                    history = navigationHistory,
+                    liveContent = ::openDocumentContent,
+                    csharpDecompileFallback = { filePath, position -> decompileCSharpAt(filePath, position) },
+                ),
+            symbols = kotlinSymbols,
+            fileSystem = fileSystem,
+            workspacePath = projectPath,
+            projectSearch = kotlinProjectSearch,
+            semanticAnalyzer = kotlinSemanticAnalyzer,
+            liveContent = ::openDocumentContent,
+            openPaths = ::openFilePaths,
+        )
+
+    private val indexedNavigation =
         IndexedNavigationService(
             symbolIndex = workspaceSymbolIndex,
-            lspDelegate =
-                KotlinIndexNavigationService(
-                    delegate =
-                        DefaultNavigationService(
-                            lspClient = null,
-                            fileSystem = fileSystem,
-                            embeddedServerRegistry = embeddedServerRegistry,
-                            workspacePath = projectPath,
-                            projectFiles = searchIndex::files,
-                            // Lazy: the registry (and its LSP servers) spins up after navigation is built
-                            languageRegistryProvider = { languageRegistry },
-                            history = navigationHistory,
-                            liveContent = ::openDocumentContent,
-                            csharpDecompileFallback = { filePath, position -> decompileCSharpAt(filePath, position) },
-                        ),
-                    symbols = kotlinSymbols,
-                    fileSystem = fileSystem,
-                    workspacePath = projectPath,
-                    projectSearch = kotlinProjectSearch,
-                    semanticAnalyzer = kotlinSemanticAnalyzer,
-                    liveContent = ::openDocumentContent,
-                    openPaths = ::openFilePaths,
-                ),
+            lspDelegate = providerNavigation,
             history = navigationHistory,
             fileContentProvider =
                 DiskFileContentProvider(
@@ -742,6 +763,21 @@ public class ProjectSession(
                 ),
             usageFiles = ::usageFiles,
         )
+
+    public val navigationService: NavigationService =
+        ScriptNavigationService(
+            indexedNavigation,
+            providerNavigation,
+            ::scriptGraph,
+            ::indexableFile,
+            ::openFilePaths,
+            DiskFileContentProvider(File(projectPath), ::openDocumentContent),
+        )
+
+    private suspend fun scriptGraph(path: String?): su.kidoz.jetaprog.app.navigation.ScriptGraph {
+        workspaceIndex.prepare(path)
+        return scripts.snapshot(projectPath)
+    }
 
     /** The editor's current text for [path] when it is open, so navigation sees unsaved edits. */
     private fun openDocumentContent(path: String): String? = editorViewModel.openDocumentContent(path)
@@ -2216,6 +2252,7 @@ public class ProjectSession(
     internal suspend fun rebuildProjectIndexes() {
         searchIndex.clear()
         kotlinIndex.rescan()
+        withContext(Dispatchers.IO) { scripts.invalidateCache() }
         workspaceIndex.rescan()
     }
 
@@ -2436,6 +2473,7 @@ public class ProjectSession(
                 kotlinSymbolIndex.indexDirectory(projectPath, path)
             }
             workspaceIndex.subtree(path) {
+                scripts.removeDirectory(path)
                 workspaceSymbolIndex.removeDirectory(path)
                 workspaceSymbolIndexService.indexWorkspace(projectPath, path)
             }
@@ -2797,6 +2835,7 @@ public class ProjectSession(
         debugger.dispose()
         embeddedServerRegistry.dispose()
         sessionScope.coroutineContext[Job]?.cancelAndJoin()
+        scripts.clear()
         searchIndex.clear()
     }
 
@@ -2814,6 +2853,7 @@ public class ProjectSession(
         gradle.history.clear()
         debugger.dispose()
         sessionScope.cancel()
+        scripts.clear()
         searchIndex.clear()
         kotlinSemanticAnalyzer.dispose()
         pythonConsoleCommandDisposable?.dispose()
