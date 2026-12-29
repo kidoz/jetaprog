@@ -85,6 +85,7 @@ import su.kidoz.jetaprog.app.mcp.McpConnections
 import su.kidoz.jetaprog.app.navigation.DefaultNavigationService
 import su.kidoz.jetaprog.app.navigation.DiskFileContentProvider
 import su.kidoz.jetaprog.app.navigation.EmbeddedServerDocumentSync
+import su.kidoz.jetaprog.app.navigation.IndexPower
 import su.kidoz.jetaprog.app.navigation.IndexedSymbolLookup
 import su.kidoz.jetaprog.app.navigation.IndexedSymbolSearch
 import su.kidoz.jetaprog.app.navigation.KotlinIndexNavigationService
@@ -519,12 +520,15 @@ public class ProjectSession(
     internal val currentKotlinSymbolIndex: KotlinSymbolIndex?
         get() = if (kotlinSymbols.isInitialized()) kotlinSymbols.value else null
 
+    private val indexPower = IndexPower()
     internal val kotlinIndex =
         SessionIndex(
             sessionScope,
             scan = { kotlinSymbolIndex.indexDirectory(projectPath, publish = it) },
             clearIfIdle = { currentKotlinSymbolIndex?.clearIfIdle() == true },
             externalFiles = kotlinFilesPresent,
+            foregroundBusy = ::foregroundBusy,
+            onBattery = indexPower::onBattery,
             recoverDirectory = { kotlinSymbolIndex.indexDirectory(projectPath, it) },
             dirtyFiles = { dirtySources(::isKotlinSource) },
             indexLive = { path, text -> if (indexableFile(path)) kotlinSymbolIndex.indexFile(path, text) },
@@ -591,8 +595,17 @@ public class ProjectSession(
         }
     internal val initializedWorkspaceExtractors: Set<String> get() = workspaceExtractors.getInitializedLanguages()
 
+    private suspend fun pauseIndexWrite() {
+        while (foregroundBusy()) delay(100)
+        if (indexPower.onBattery() || heapUnderPressure(75)) delay(20)
+    }
+
     private val scripts =
-        ScriptIndex(sessionScope, ScriptCache { projectUserData(projectPath).resolve("syntax-v3.zip") })
+        ScriptIndex(
+            sessionScope,
+            ScriptCache { projectUserData(projectPath).resolve("syntax-v3.zip") },
+            pause = ::pauseIndexWrite,
+        )
     internal val indexingActivity = scripts.progress.asStateFlow()
     private val workspaceSymbolIndexer = SymbolIndexer(workspaceSymbolIndex, workspaceExtractors)
     private val workspaceSymbolIndexService =
@@ -614,6 +627,7 @@ public class ProjectSession(
             },
             clearIfIdle = ::clearWorkspaceIndexIfIdle,
             foregroundBusy = ::foregroundBusy,
+            onBattery = indexPower::onBattery,
             recoverDirectory = { workspaceSymbolIndexService.indexWorkspace(projectPath, it) },
             dirtyFiles = { dirtySources(workspaceSymbolIndexer::canIndex) },
             indexLive = { path, text -> if (indexableFile(path)) workspaceSymbolIndexService.indexFile(path, text) },
@@ -2216,7 +2230,7 @@ public class ProjectSession(
                 editorViewModel.state.first { it.activeDocumentUri != null }
                 delay(3000)
                 val busy = { foregroundBusy() || heapUnderPressure(80) }
-                while (busy()) delay(1000)
+                while (busy() || indexPower.onBattery()) delay(1000)
                 val current =
                     editorViewModel.state.value.activeDocumentUri
                         ?.value
@@ -2498,7 +2512,8 @@ public class ProjectSession(
     private var lastEditNanos: Long? = null
 
     private fun foregroundBusy(): Boolean =
-        gradle.state.value.isRunning || lastEditNanos?.let { System.nanoTime() - it < 1_000_000_000L } == true
+        gradle.state.value.isRunning || maven.state.value.busy ||
+            lastEditNanos?.let { System.nanoTime() - it < 1_000_000_000L } == true
 
     /** Unsaved editor changes also invalidate command results, before a disk event arrives. */
     private suspend fun observeAgentCheckEdits() {

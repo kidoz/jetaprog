@@ -88,7 +88,10 @@ internal class ScriptCache(
         file.delete()
     }
 
-    suspend fun save(records: Map<String, ScriptFile>) {
+    suspend fun save(
+        records: Map<String, ScriptFile>,
+        pause: suspend () -> Unit = {},
+    ) {
         val context = currentCoroutineContext()
         Files.createDirectories(file.parentFile.toPath())
         val temp = Files.createTempFile(file.parentFile.toPath(), "syntax-", ".tmp")
@@ -97,7 +100,9 @@ internal class ScriptCache(
                 var bytes = 0L
                 var raw = 0L
                 val data = ScriptRecordWriter()
+                var count = 0
                 for ((key, record) in records) {
+                    if (++count % 128 == 0) pause()
                     context.ensureActive()
                     if (!data.encode(record)) continue
                     // Reserve space for both headers and the worst case of a deflated record.
@@ -129,6 +134,7 @@ internal class ScriptCache(
 internal class ScriptIndex(
     private val scope: CoroutineScope,
     private val cache: ScriptCache,
+    private val pause: suspend () -> Unit = {},
 ) {
     private val parsers = ScriptParsers()
     private val files = mutableMapOf<String, ScriptFile>()
@@ -256,6 +262,7 @@ internal class ScriptIndex(
         pending =
             scope.launch(Dispatchers.IO) {
                 delay(wait)
+                pause()
                 val snapshot =
                     synchronized(this@ScriptIndex) {
                         if (!complete) return@launch
@@ -264,7 +271,7 @@ internal class ScriptIndex(
                         disk.values.toMap()
                     }
                 try {
-                    cache.save(snapshot)
+                    cache.save(snapshot, pause)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: java.io.IOException) {

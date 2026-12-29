@@ -30,6 +30,52 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionIndexTest {
     @Test
+    fun powerSamplingIsLazyAndThrottled() =
+        runTest {
+            val clock = kotlin.time.TestTimeSource()
+            var probes = 0
+            val power = IndexPower(clock) { ++probes == 1 }
+            assertEquals(0, probes)
+            assertTrue(power.onBattery())
+            clock += 29.seconds
+            assertTrue(power.onBattery())
+            clock += 1.seconds
+            assertFalse(power.onBattery())
+            assertEquals(2, probes)
+        }
+
+    @Test
+    fun batteryStopsWarmupButStillAllowsARequestedWalk() =
+        runTest {
+            var count = 0
+            val index =
+                SessionIndex(backgroundScope, scan = { publish ->
+                    assertEquals(1, kotlinx.coroutines.currentCoroutineContext()[ScanBudget]?.workers())
+                    repeat(17) { publish("$it.py") { count++ } }
+                }, update = {}, clearIfIdle = { true }, onBattery = { true })
+            index.warm { false }
+            assertFalse(index.started)
+            index.prepare(null)
+            assertEquals(17, count)
+        }
+
+    @Test
+    fun busyBudgetWaitsBeforeReadingAndCapsRequestedWork() =
+        runTest {
+            var speculative = true
+            val budget = ScanBudget({ speculative }, { true }, { false })
+            val read = async { budget.beforeRead(1024L * 1024) }
+            advanceTimeBy(200)
+            assertFalse(read.isCompleted)
+            speculative = false
+            runCurrent()
+            assertFalse(read.isCompleted)
+            assertEquals(1, budget.workers())
+            advanceTimeBy(9)
+            assertTrue(read.isCompleted)
+        }
+
+    @Test
     fun idleWarmupIndexesOpenTabsBeforeDiscoveryAndSkipsLateDiskResults() =
         runTest {
             val order = mutableListOf<String>()

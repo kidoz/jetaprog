@@ -64,6 +64,7 @@ public class WorkspaceSymbolIndexService(
                 if (workers == 1 || batch.size == 1) {
                     for (path in batch) {
                         ensureActive()
+                        budget?.beforeRead(0)
                         publish(path, prepareFile(path))
                     }
                 } else {
@@ -98,6 +99,7 @@ public class WorkspaceSymbolIndexService(
                 // Closing the project cancels the scope; stop the walk instead of finishing it.
                 ensureActive()
                 if (entry.size <= MAX_INDEXED_FILE_BYTES && indexer.canIndex(entry.path)) {
+                    budget?.beforeRead(entry.size)
                     if (budget != null && scripts != null && indexer.extractorFor(entry.path) is ScriptExtractor) {
                         batch.add(entry.path)
                         if (batch.size == 16) flush()

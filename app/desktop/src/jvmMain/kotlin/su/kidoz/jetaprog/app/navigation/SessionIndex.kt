@@ -26,6 +26,8 @@ private val warmup = Mutex()
 /** Sample pressure at batch boundaries. Leave cores free for typing and language providers. */
 internal class ScanBudget(
     private val speculative: () -> Boolean,
+    private val busy: () -> Boolean,
+    private val power: suspend () -> Boolean,
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ScanBudget>
 
@@ -34,10 +36,42 @@ internal class ScanBudget(
         java.lang.management.ManagementFactory
             .getOperatingSystemMXBean()
 
+    private var battery = false
+    private var bytes = 0L
+
+    suspend fun refreshPower() {
+        battery = power()
+    }
+
+    /** Stop before the next speculative read. A project request can promote the walk while paused. */
+    suspend fun beforeRead(size: Long) {
+        while (speculative() && (busy() || battery)) {
+            delay(100)
+            refreshPower()
+        }
+        bytes += size
+        if (bytes >= 1024 * 1024) {
+            bytes = 0
+            if (speculative() || busy() || battery) delay(8)
+        }
+    }
+
+    suspend fun checkpoint() {
+        refreshPower()
+        beforeRead(0)
+        when {
+            speculative() -> delay(if (loaded() || heapUnderPressure(60)) 20 else 4)
+            battery || busy() -> delay(8)
+            else -> yield()
+        }
+    }
+
+    private fun loaded(): Boolean = system.systemLoadAverage > cores * 0.85
+
     fun workers(): Int =
         when {
-            speculative() || heapUnderPressure(75) || cores < 4 -> 1
-            heapUnderPressure(60) || system.systemLoadAverage > cores * 0.85 -> 2
+            speculative() || busy() || battery || heapUnderPressure(75) || cores < 4 -> 1
+            heapUnderPressure(60) || loaded() -> 2
             else -> (cores / 2).coerceAtMost(4)
         }
 }
@@ -56,6 +90,7 @@ internal class SessionIndex(
     private val dirtyFiles: () -> Map<String, String> = { emptyMap() },
     private val recoverDirectory: suspend (String) -> Unit = {},
     private val foregroundBusy: () -> Boolean = { false },
+    private val onBattery: suspend () -> Boolean = { false },
 ) : ResidentIndex {
     private var overlays = emptyMap<String, WeakReference<String>>()
     private val unreadable = ConcurrentHashMap.newKeySet<String>()
@@ -111,10 +146,10 @@ internal class SessionIndex(
         busy: () -> Boolean,
     ) {
         warmup.withLock {
-            if (started || busy()) return
+            if (started || busy() || onBattery()) return
             for (file in priority) {
                 if (started) return
-                while (busy() && !started) delay(100)
+                while ((busy() || onBattery()) && !started) delay(100)
                 if (started) return
                 prepare(file)
             }
@@ -146,14 +181,19 @@ internal class SessionIndex(
                 if (busy != null && started) return
                 speculative = busy != null
                 lastUse = clock.markNow()
-                initial ?: scope
-                    .async(ScanBudget { speculative || foregroundBusy() }) {
+                initial?.let { return@withLock it }
+                val budget =
+                    ScanBudget(
+                        { speculative },
+                        { foregroundBusy() || (speculative && busy?.invoke() == true) },
+                        onBattery,
+                    )
+                scope
+                    .async(budget) {
+                        budget.refreshPower()
                         var batch = 0
                         scan { file, commit ->
-                            if (++batch % 16 == 0) {
-                                while (speculative && busy?.invoke() == true) delay(100)
-                                if (speculative) delay(4) else yield()
-                            }
+                            if (++batch % 16 == 0) budget.checkpoint()
                             publish(file, commit)
                         }
                         lock.withLock {
