@@ -222,7 +222,11 @@ public fun IntelliJStatusBar(
                         StatusBarDivider()
                         StatusBarItem(
                             text = it,
-                            modifier = Modifier.semantics { contentDescription = "Language server activity: $it" },
+                            modifier =
+                                Modifier.semantics {
+                                    contentDescription =
+                                        if (it.startsWith("Indexing ")) it else "Language server activity: $it"
+                                },
                         )
                     }
                 }

@@ -30,6 +30,23 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionIndexTest {
     @Test
+    fun idleWarmupIndexesOpenTabsBeforeDiscoveryAndSkipsLateDiskResults() =
+        runTest {
+            val order = mutableListOf<String>()
+            val index =
+                SessionIndex(
+                    backgroundScope,
+                    scan = { publish ->
+                        for (file in listOf("other", "active", "open")) publish(file) { order.add(file) }
+                    },
+                    update = { order.add(it) },
+                    clearIfIdle = { true },
+                )
+            index.warm(listOf("active", "open")) { false }
+            assertEquals(listOf("active", "open", "other"), order)
+        }
+
+    @Test
     fun failedWalkCanBeRetried() =
         runTest {
             var attempts = 0

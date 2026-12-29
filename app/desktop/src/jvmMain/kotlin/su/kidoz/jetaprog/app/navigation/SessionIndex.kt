@@ -14,12 +14,33 @@ import kotlinx.coroutines.yield
 import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 // Only speculative walks compete for this slot. A direct user request bypasses it.
 private val warmup = Mutex()
+
+/** Sample pressure at batch boundaries. Leave cores free for typing and language providers. */
+internal class ScanBudget(
+    private val speculative: () -> Boolean,
+) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ScanBudget>
+
+    private val cores = Runtime.getRuntime().availableProcessors()
+    private val system =
+        java.lang.management.ManagementFactory
+            .getOperatingSystemMXBean()
+
+    fun workers(): Int =
+        when {
+            speculative() || heapUnderPressure(75) || cores < 4 -> 1
+            heapUnderPressure(60) || system.systemLoadAverage > cores * 0.85 -> 2
+            else -> (cores / 2).coerceAtMost(4)
+        }
+}
 
 internal typealias PublishFile = suspend (String, suspend () -> Unit) -> Unit
 
@@ -34,6 +55,7 @@ internal class SessionIndex(
     private val indexLive: suspend (String, String) -> Unit = { _, _ -> },
     private val dirtyFiles: () -> Map<String, String> = { emptyMap() },
     private val recoverDirectory: suspend (String) -> Unit = {},
+    private val foregroundBusy: () -> Boolean = { false },
 ) : ResidentIndex {
     private var overlays = emptyMap<String, WeakReference<String>>()
     private val unreadable = ConcurrentHashMap.newKeySet<String>()
@@ -82,9 +104,20 @@ internal class SessionIndex(
     @Volatile
     private var speculative = false
 
-    suspend fun warm(busy: () -> Boolean) {
+    suspend fun warm(busy: () -> Boolean) = warm(emptyList(), busy)
+
+    suspend fun warm(
+        priority: List<String>,
+        busy: () -> Boolean,
+    ) {
         warmup.withLock {
             if (started || busy()) return
+            for (file in priority) {
+                if (started) return
+                while (busy() && !started) delay(100)
+                if (started) return
+                prepare(file)
+            }
             prepare(null, busy)
         }
     }
@@ -114,7 +147,7 @@ internal class SessionIndex(
                 speculative = busy != null
                 lastUse = clock.markNow()
                 initial ?: scope
-                    .async {
+                    .async(ScanBudget { speculative || foregroundBusy() }) {
                         var batch = 0
                         scan { file, commit ->
                             if (++batch % 16 == 0) {

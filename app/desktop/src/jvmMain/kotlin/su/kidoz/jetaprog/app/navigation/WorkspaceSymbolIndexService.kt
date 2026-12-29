@@ -2,6 +2,8 @@ package su.kidoz.jetaprog.app.navigation
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.common.text.TextPosition
@@ -16,6 +18,7 @@ import java.io.File
 import java.io.IOException
 
 private val logger = KotlinLogging.logger {}
+private val scriptWorkers = Dispatchers.IO.limitedParallelism(4)
 
 /**
  * Indexes workspace source files into the generic symbol index.
@@ -52,6 +55,39 @@ public class WorkspaceSymbolIndexService(
             if (!isCanonicalPathInside(root, target) || !fileSystem.isDirectory(subtree)) return@withContext
             workspaceRoot = root
 
+            val batch = mutableListOf<String>()
+            val budget = coroutineContext[ScanBudget]
+
+            suspend fun flush() {
+                if (batch.isEmpty()) return
+                val workers = budget?.workers() ?: 1
+                if (workers == 1 || batch.size == 1) {
+                    for (path in batch) {
+                        ensureActive()
+                        publish(path, prepareFile(path))
+                    }
+                } else {
+                    val next =
+                        java.util.concurrent.atomic
+                            .AtomicInteger()
+                    val results = arrayOfNulls<suspend () -> Unit>(batch.size)
+                    // An uneven group of files must not leave the other workers idle behind a large parse.
+                    List(minOf(workers, batch.size)) {
+                        async(scriptWorkers) {
+                            while (true) {
+                                ensureActive()
+                                val index = next.getAndIncrement()
+                                if (index >= batch.size) break
+                                results[index] = prepareFile(batch[index])
+                            }
+                        }
+                    }.awaitAll()
+                    // Restore traversal order so scheduling never affects search ties or cache eviction.
+                    for (i in batch.indices) publish(batch[i], checkNotNull(results[i]))
+                }
+                batch.clear()
+            }
+
             ContainedFileWalker(fileSystem, onFailure = onReadFailure).walk(
                 rootPath = subtree,
                 onDirectory = { entry ->
@@ -62,10 +98,17 @@ public class WorkspaceSymbolIndexService(
                 // Closing the project cancels the scope; stop the walk instead of finishing it.
                 ensureActive()
                 if (entry.size <= MAX_INDEXED_FILE_BYTES && indexer.canIndex(entry.path)) {
-                    indexSafely(entry.path, publish = publish)
+                    if (budget != null && scripts != null && indexer.extractorFor(entry.path) is ScriptExtractor) {
+                        batch.add(entry.path)
+                        if (batch.size == 16) flush()
+                    } else {
+                        flush()
+                        publish(entry.path, prepareFile(entry.path))
+                    }
                 }
                 true
             }
+            flush()
         }
 
     /**
@@ -94,37 +137,35 @@ public class WorkspaceSymbolIndexService(
                 remove(path)
                 return@withContext
             }
-            indexSafely(path, liveText)
+            prepareFile(path, liveText).invoke()
         }
 
-    private suspend fun indexSafely(
+    private suspend fun prepareFile(
         path: String,
         liveText: String? = null,
-        publish: suspend (String, suspend () -> Unit) -> Unit = { _, commit -> commit() },
-    ) {
+    ): suspend () -> Unit {
         try {
             val content = liveText ?: fileSystem.readText(path).getOrThrow()
-            val extractor = indexer.extractorFor(path) ?: return
+            val extractor = indexer.extractorFor(path) ?: return {}
             val store = scripts
             if (store != null && extractor is ScriptExtractor) {
                 val (key, data) = store.extract(path, content, liveText != null, extractor)
                 val symbols = data?.declarations?.map { it.symbol } ?: extractor.fallback(path, content)
-                publish(path) {
+                return {
                     store.publish(path, key, data)
                     indexer.getIndex().indexFile(path, symbols)
                 }
-            } else {
-                val symbols = extractor.extractSymbols(content, path)
-                publish(path) { indexer.getIndex().indexFile(path, symbols) }
             }
+            val symbols = extractor.extractSymbols(content, path)
+            return { indexer.getIndex().indexFile(path, symbols) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            publish(path) {
+            logger.debug { "Could not index $path: ${error.message}" }
+            return {
                 onReadFailure(path)
                 remove(path)
             }
-            logger.debug { "Could not index $path: ${error.message}" }
         }
     }
 

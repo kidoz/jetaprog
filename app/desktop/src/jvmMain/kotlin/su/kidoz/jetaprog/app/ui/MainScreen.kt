@@ -3333,6 +3333,7 @@ private fun MainScreenContent(
             Row(Modifier.fillMaxWidth()) {
                 Box(Modifier.weight(1f)) {
                     WorkspaceStatusBar(
+                        indexing = session.indexingActivity.collectAsState(),
                         onRemote = if (remoteProject != null) ({ remoteDialog = FileActions.REMOTE }) else null,
                         editor = editor,
                         javaLabel = javaScope?.effective(editorSettings.languages.javaLevels)?.javaLabel,
@@ -3926,6 +3927,7 @@ private fun WorkspaceEditorTabs(
 /** Read the live buffer and caret here so a column change only updates the status and editor. */
 @Composable
 private fun WorkspaceStatusBar(
+    indexing: State<String?>,
     onRemote: (() -> Unit)?,
     javaLabel: String?,
     pythonLabel: String?,
@@ -3994,7 +3996,7 @@ private fun WorkspaceStatusBar(
             } else {
                 null
             },
-        activityInfo = if (showingEditor) editorState.languageServerActivity else null,
+        activityInfo = if (showingEditor) editorState.languageServerActivity ?: indexing.value else indexing.value,
         languageSelector =
             editorState.activeTab
                 ?.takeIf { it.isPlSource }

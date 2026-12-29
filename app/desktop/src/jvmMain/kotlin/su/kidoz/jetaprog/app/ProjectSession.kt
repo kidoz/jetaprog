@@ -593,6 +593,7 @@ public class ProjectSession(
 
     private val scripts =
         ScriptIndex(sessionScope, ScriptCache { projectUserData(projectPath).resolve("syntax-v2.zip") })
+    internal val indexingActivity = scripts.progress.asStateFlow()
     private val workspaceSymbolIndexer = SymbolIndexer(workspaceSymbolIndex, workspaceExtractors)
     private val workspaceSymbolIndexService =
         WorkspaceSymbolIndexService(workspaceSymbolIndexer, fileSystem, ::retryWorkspaceRead).also {
@@ -612,6 +613,7 @@ public class ProjectSession(
                 }
             },
             clearIfIdle = ::clearWorkspaceIndexIfIdle,
+            foregroundBusy = ::foregroundBusy,
             recoverDirectory = { workspaceSymbolIndexService.indexWorkspace(projectPath, it) },
             dirtyFiles = { dirtySources(workspaceSymbolIndexer::canIndex) },
             indexLive = { path, text -> if (indexableFile(path)) workspaceSymbolIndexService.indexFile(path, text) },
@@ -2213,13 +2215,17 @@ public class ProjectSession(
             sessionScope.launch {
                 editorViewModel.state.first { it.activeDocumentUri != null }
                 delay(3000)
-                val busy = {
-                    gradle.state.value.isRunning || heapUnderPressure(80) ||
-                        System.nanoTime() - lastEditNanos < 1_000_000_000L
-                }
+                val busy = { foregroundBusy() || heapUnderPressure(80) }
                 while (busy()) delay(1000)
-                workspaceIndex.warm(busy)
-                if (projectPlugins.features.value.kotlin) kotlinIndex.warm(busy)
+                val current =
+                    editorViewModel.state.value.activeDocumentUri
+                        ?.value
+                val active = current?.takeIf { it.startsWith("file:") }?.filePath()
+                val priority = (listOfNotNull(active) + openFilePaths()).distinct().take(12)
+                workspaceIndex.warm(priority.filter(workspaceSymbolIndexer::canIndex), busy)
+                if (projectPlugins.features.value.kotlin) {
+                    kotlinIndex.warm(priority.filter { it.endsWith(".kt") || it.endsWith(".kts") }, busy)
+                }
             }
         }
 
@@ -2489,7 +2495,10 @@ public class ProjectSession(
     }
 
     @Volatile
-    private var lastEditNanos = System.nanoTime()
+    private var lastEditNanos: Long? = null
+
+    private fun foregroundBusy(): Boolean =
+        gradle.state.value.isRunning || lastEditNanos?.let { System.nanoTime() - it < 1_000_000_000L } == true
 
     /** Unsaved editor changes also invalidate command results, before a disk event arrives. */
     private suspend fun observeAgentCheckEdits() {

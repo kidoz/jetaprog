@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -129,6 +130,9 @@ internal class ScriptIndex(
     private var pending: Job? = null
     private var graph: ScriptGraph? = null
     private var version = 0L
+    val progress = MutableStateFlow<String?>(null)
+    private var scanned = 0
+    private var hits = 0
     private var complete = false
     private var saved = false
     private var dirty = false
@@ -152,6 +156,12 @@ internal class ScriptIndex(
             key?.let { id ->
                 synchronized(this) { disk[path]?.takeIf { it.first == id }?.second } ?: cache.load(id, path)
             }
+        synchronized(this) {
+            if (progress.value != null && !live) {
+                if (hit != null) hits++
+                if (++scanned % 128 == 0) progress.value = "Indexing $scanned scripts · $hits cached"
+            }
+        }
         if (hit != null) return key to hit
         val retain = live || synchronized(this) { path in files }
         val parsed = extractor.parse(path, content, parsers, retain)
@@ -220,6 +230,13 @@ internal class ScriptIndex(
         value: Boolean,
         success: Boolean = true,
     ) {
+        if (value) {
+            scanned = 0
+            hits = 0
+            progress.value = "Indexing symbols…"
+        } else {
+            progress.value = null
+        }
         complete = !value && success
         if (value) pending?.cancel() else cache.close()
         schedule()
