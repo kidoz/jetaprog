@@ -38,17 +38,12 @@ internal class ScriptCache(
             }.digest()
             .toHexString()
 
-    @Synchronized
     fun load(
         key: String,
         path: String,
     ): ScriptFile? =
         try {
-            val zip = archive ?: if (file.length() in 1..BUDGET) ZipFile(file).also { archive = it } else null
-            zip?.getEntry(key)?.let { entry ->
-                if (entry.size !in 1..MAX_RECORD) return null
-                val bytes = zip.getInputStream(entry).use { it.readNBytes(MAX_RECORD.toInt() + 1) }
-                if (bytes.size.toLong() != entry.size || CRC32().apply { update(bytes) }.value != entry.crc) return null
+            read(key)?.let { bytes ->
                 Json.decodeFromString<ScriptFile>(bytes.decodeToString()).takeIf { data ->
                     data.declarations.all { it.symbol.filePath == path }
                 }
@@ -58,6 +53,16 @@ internal class ScriptCache(
         } catch (_: IllegalArgumentException) {
             null
         }
+
+    @Synchronized
+    private fun read(key: String): ByteArray? {
+        val zip = archive ?: if (file.length() in 1..BUDGET) ZipFile(file).also { archive = it } else return null
+        val entry = zip.getEntry(key) ?: return null
+        if (entry.size !in 1..MAX_RECORD) return null
+        val bytes = zip.getInputStream(entry).use { it.readNBytes(MAX_RECORD.toInt() + 1) }
+        if (bytes.size.toLong() != entry.size || CRC32().apply { update(bytes) }.value != entry.crc) return null
+        return bytes
+    }
 
     @Synchronized
     fun close() {
@@ -82,15 +87,19 @@ internal class ScriptCache(
         try {
             ZipOutputStream(Files.newOutputStream(temp).buffered()).use { out ->
                 var bytes = 0L
+                var raw = 0L
                 for ((key, record) in records) {
                     context.ensureActive()
                     val data = Json.encodeToString(record).encodeToByteArray()
                     if (data.size > MAX_RECORD) continue
-                    bytes += data.size + 256L
-                    if (bytes > BUDGET) break
-                    out.putNextEntry(ZipEntry(key))
+                    // Reserve space for both headers and the worst case of a deflated record.
+                    raw += data.size
+                    if (bytes + data.size + 1024L > BUDGET || raw > 4 * BUDGET) break
+                    val entry = ZipEntry(key)
+                    out.putNextEntry(entry)
                     out.write(data)
                     out.closeEntry()
+                    bytes += entry.compressedSize + 256L
                 }
             }
             context.ensureActive()
@@ -114,6 +123,7 @@ internal class ScriptIndex(
     private val scope: CoroutineScope,
     private val cache: ScriptCache,
 ) {
+    private val parsers = ScriptParsers()
     private val files = mutableMapOf<String, ScriptFile>()
     private val disk = mutableMapOf<String, Pair<String, ScriptFile>>()
     private var pending: Job? = null
@@ -143,7 +153,8 @@ internal class ScriptIndex(
                 synchronized(this) { disk[path]?.takeIf { it.first == id }?.second } ?: cache.load(id, path)
             }
         if (hit != null) return key to hit
-        val parsed = extractor.parse(path, content)
+        val retain = live || synchronized(this) { path in files }
+        val parsed = extractor.parse(path, content, parsers, retain)
         if (key != null && parsed != null) synchronized(this) { dirty = true }
         return key to parsed
     }
@@ -169,6 +180,7 @@ internal class ScriptIndex(
 
     @Synchronized
     fun remove(path: String) {
+        parsers.forget(path)
         if (files.remove(path) == null) return
         graph = null
         version++
@@ -187,6 +199,7 @@ internal class ScriptIndex(
     fun clear() {
         pending?.cancel()
         complete = false
+        parsers.close()
         files.clear()
         disk.clear()
         graph = null
@@ -234,6 +247,12 @@ internal class ScriptIndex(
                     // A read-only profile still has a working memory index.
                 }
             }
+    }
+
+    @Synchronized
+    fun settingsChanged() {
+        graph = null
+        version++
     }
 
     fun snapshot(root: String): ScriptGraph {

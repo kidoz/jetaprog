@@ -20,6 +20,236 @@ class ScriptIndexTest {
     ): ScriptFile = assertNotNull(ScriptExtractor(path.endsWith(".py")).parse(path, text))
 
     @Test
+    fun factoriesWithAmbiguousOrAsynchronousResultsDoNotInheritTheReturnedType() {
+        for ((path, code) in listOf(
+            "main.py" to
+                """
+                class A:
+                    def run(self): pass
+                def factory(): return A()
+                def ambiguous(x):
+                    if x: return A()
+                    return None
+                async def later(): return A()
+                factory().run()
+                ambiguous(True).run()
+                later().run()
+                """.trimIndent(),
+            "main.ts" to
+                """
+                class A { run() {} }
+                function factory() { return new A() }
+                function ambiguous(x) { if (x) return new A(); return null }
+                async function later() { return new A() }
+                factory().run()
+                ambiguous(true).run()
+                later().run()
+                """.trimIndent(),
+        )) {
+            val file = parse(path, code)
+            val index = ScriptGraph(".", mapOf(path to file))
+            val calls = file.uses.filter { it.name == "run" }.map { index.definition(path, it.position) }
+            assertEquals(listOf(file.declarations[1].symbol, null, null), calls)
+        }
+    }
+
+    @Test
+    fun pythonNamedReexportsAndParameterShadowingHaveSeparateTargets() {
+        val root = File("/w")
+        val main = root.resolve("main.py").path
+        val bridge = root.resolve("bridge.py").path
+        val lib = root.resolve("lib.py").path
+        val code = "from bridge import alias\nalias()\ndef f(alias): alias()"
+        val files =
+            mapOf(
+                main to parse(main, code),
+                bridge to parse(bridge, "from lib import run as alias"),
+                lib to parse(lib, "def run(): pass"),
+            )
+        val graph = ScriptGraph(root.path, files)
+        assertEquals(lib, graph.definition(main, TextPosition(1, 1))?.filePath)
+        val local = assertNotNull(graph.definition(main, TextPosition(2, 15)))
+        assertEquals(NavigationSymbolKind.PARAMETER, local.kind)
+        assertEquals(6, local.column)
+        assertEquals(local, graph.definition(main, TextPosition(2, 7)))
+        assertEquals(
+            1,
+            graph
+                .calls(
+                    files
+                        .getValue(lib)
+                        .declarations
+                        .single()
+                        .symbol,
+                    true,
+                ).children.size,
+        )
+    }
+
+    @Test
+    fun anonymousBaseFieldsStayOutOfTheOuterScope() {
+        val body = "const Store = class extends class { hidden = 1 } { count = 2; read() { return this.count } }"
+        val file = parse("example.ts", body)
+        assertEquals(listOf("Store", "count", "read"), file.declarations.map { it.symbol.name })
+        assertEquals("Store", file.declarations[1].symbol.containerName)
+        assertEquals(
+            NavigationSymbolKind.CLASS,
+            file.declarations
+                .first()
+                .symbol.kind,
+        )
+    }
+
+    @Test
+    fun rootAliasesStayInsideTheProjectAndRebindWithoutReparsing() =
+        runTest {
+            val root = createTempDirectory().toFile()
+            val store = ScriptIndex(backgroundScope, ScriptCache { root.resolve("unused.zip") })
+            try {
+                val config = root.resolve("tsconfig.json")
+                val path = root.resolve("app.ts").path
+                val main = "import { run } from '@lib/tools'\nrun()"
+                store.publish(path, null, parse(path, main))
+                for (folder in listOf("first", "second")) {
+                    val module = root.resolve(folder).resolve("tools.ts").path
+                    store.publish(module, null, parse(module, "export function run() {}"))
+                }
+                for (folder in listOf("first", "second", "../outside")) {
+                    config.writeText("""{"compilerOptions":{"paths":{"@lib/*":["$folder/*"],},}}""")
+                    store.settingsChanged()
+                    val graph = store.snapshot(root.path)
+                    val target = graph.definition(path, TextPosition(1, 1))
+                    if (folder.startsWith(".")) {
+                        assertNull(target)
+                        assertTrue(graph.dependencies(path, TextPosition(1, 1)).isEmpty())
+                    } else {
+                        assertEquals(root.resolve(folder).resolve("tools.ts").path, target?.filePath)
+                    }
+                }
+            } finally {
+                store.clear()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun incrementalParsingMatchesFreshTreesAfterUnicodeAndMultilineEdits() {
+        ScriptParsers().use { parsers ->
+            for (ext in listOf("js", "ts", "tsx", "py")) {
+                val path = "source.$ext"
+                val source = if (ext == "py") "def f(): return '😀'" else "function f() { return '😀' }"
+                val extractor = ScriptExtractor(ext == "py")
+                val revisions =
+                    listOf(source, source.replace("😀", "😎"), "\r\n$source", "", source, "$source\n$source")
+                for (text in revisions) {
+                    assertEquals(parse(path, text), extractor.parse(path, text, parsers, true))
+                }
+            }
+            assertEquals(20, parsers.incrementalParses)
+        }
+    }
+
+    @Test
+    fun typedReceiversAndConstructorsFollowInheritedMethodsAcrossAnIntermediateClass() {
+        for ((path, code) in listOf(
+            "main.py" to
+                """
+                class Base:
+                    def load(self): pass
+                class Middle(Base): pass
+                class Child(Middle):
+                    def load(self): pass
+                def use(obj: Middle):
+                    obj.load()
+                other = Child()
+                other.load()
+                class Unrelated:
+                    @staticmethod
+                    def load(): pass
+                """.trimIndent(),
+            "main.ts" to
+                """
+                class Base<T> { load() {} }
+                class Middle extends Base<string> {}
+                class Child extends Middle { override load() {} }
+                function use(obj: Middle) { obj.load() }
+                const other = new Child()
+                other.load()
+                """.trimIndent(),
+        )) {
+            val file = parse(path, code)
+            val graph = ScriptGraph(".", mapOf(path to file))
+            val (base, child) = file.declarations.filter { it.symbol.name == "load" }.map { it.symbol }
+            assertEquals(listOf(base), graph.supers(child))
+            val calls = file.uses.filter { it.name == "load" }
+            assertEquals(listOf(base, child), calls.map { graph.definition(path, it.position) })
+            assertEquals(
+                "use",
+                graph
+                    .calls(base, true)
+                    .children
+                    .single()
+                    .target.name,
+            )
+            if (path.endsWith(".py")) assertTrue(file.declarations.last().static)
+        }
+    }
+
+    @Test
+    fun explicitBarrelAndCommonJsBindingsResolveInBothDirectionsAndBreakCycles() {
+        val root = File("/w")
+        val main = root.resolve("main.js").path
+        val bridge = root.resolve("bridge.js").path
+        val lib = root.resolve("lib.js").path
+        val entry = parse(main, "import { run as doIt } from './bridge.js'\nfunction caller() { doIt() }")
+        val file = parse(lib, "export function work() {}")
+        val forward = parse(bridge, "export { work as run } from './lib.js'")
+        val graph = ScriptGraph(root.path, mapOf(main to entry, bridge to forward, lib to file))
+        assertEquals(
+            bridge,
+            graph
+                .modules(main, false)
+                ?.children
+                ?.single()
+                ?.target
+                ?.filePath,
+        )
+        assertEquals(
+            bridge,
+            graph
+                .modules(lib, true)
+                ?.children
+                ?.single()
+                ?.target
+                ?.filePath,
+        )
+        val symbol = file.declarations.single().symbol
+        val pos = TextPosition(1, 21)
+        assertEquals(symbol, graph.definition(main, pos))
+        assertEquals(
+            "caller",
+            graph
+                .calls(symbol, true)
+                .children
+                .single()
+                .target.name,
+        )
+        val cycle = parse(bridge, "export { run } from './bridge.js'")
+        assertNull(ScriptGraph(root.path, mapOf(main to entry, bridge to cycle)).definition(main, pos))
+        val common = parse(lib, "function work() {}\nmodule.exports = {run: work}")
+        for (code in listOf(
+            "const { run: go } = require('./lib')\ngo()",
+            "const tools = require('./lib')\ntools.run()",
+        )) {
+            val index = ScriptGraph(root.path, mapOf(main to parse(main, code), lib to common))
+            assertEquals(
+                common.declarations.single().symbol,
+                index.definition(main, TextPosition(1, code.lines()[1].indexOf('(') - 1)),
+            )
+        }
+    }
+
+    @Test
     fun syntaxPreservesOffsetsAndIgnoresTextInCommentsAndStrings() {
         for (ext in listOf("js", "ts", "tsx", "jsx", "mjs", "cjs")) {
             val text =

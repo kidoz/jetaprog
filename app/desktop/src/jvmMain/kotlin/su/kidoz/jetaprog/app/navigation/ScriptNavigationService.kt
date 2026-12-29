@@ -11,6 +11,13 @@ import su.kidoz.jetaprog.editor.navigation.SearchScope
 import su.kidoz.jetaprog.editor.navigation.index.FileContentProvider
 import su.kidoz.jetaprog.editor.navigation.index.toNavigationTarget
 
+internal interface ModuleNavigation {
+    suspend fun modules(
+        path: String,
+        reverse: Boolean,
+    ): HierarchyNode?
+}
+
 /** Semantic providers have priority. Never substitute a same-spelled declaration from another module. */
 internal class ScriptNavigationService(
     private val indexed: NavigationService,
@@ -19,7 +26,13 @@ internal class ScriptNavigationService(
     private val eligible: suspend (String) -> Boolean,
     private val openPaths: () -> List<String>,
     private val content: FileContentProvider,
-) : NavigationService by indexed {
+) : NavigationService by indexed,
+    ModuleNavigation {
+    override suspend fun modules(
+        path: String,
+        reverse: Boolean,
+    ): HierarchyNode? = withContext(Dispatchers.Default) { graph(null).modules(path, reverse) }
+
     private fun supports(path: String): Boolean {
         val ext = path.substringAfterLast('.').lowercase()
         return ext in pythonSyntax.extensions || ext in webSyntax.extensions
@@ -31,8 +44,16 @@ internal class ScriptNavigationService(
     ): ScriptGraph =
         withContext(Dispatchers.IO) {
             var snapshot = graph(path)
-            for (dependency in snapshot.dependencies(path, position)) {
-                if (eligible(dependency)) snapshot = graph(dependency)
+            val checked = mutableSetOf<String>()
+            repeat(32) {
+                var loaded = false
+                for (dependency in snapshot.dependencies(path, position)) {
+                    if (checked.add(dependency) && eligible(dependency)) {
+                        snapshot = graph(dependency)
+                        loaded = true
+                    }
+                }
+                if (!loaded) return@withContext snapshot
             }
             snapshot
         }

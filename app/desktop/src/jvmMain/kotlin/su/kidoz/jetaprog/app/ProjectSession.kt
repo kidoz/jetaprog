@@ -592,7 +592,7 @@ public class ProjectSession(
     internal val initializedWorkspaceExtractors: Set<String> get() = workspaceExtractors.getInitializedLanguages()
 
     private val scripts =
-        ScriptIndex(sessionScope, ScriptCache { projectUserData(projectPath).resolve("syntax-v1.zip") })
+        ScriptIndex(sessionScope, ScriptCache { projectUserData(projectPath).resolve("syntax-v2.zip") })
     private val workspaceSymbolIndexer = SymbolIndexer(workspaceSymbolIndex, workspaceExtractors)
     private val workspaceSymbolIndexService =
         WorkspaceSymbolIndexService(workspaceSymbolIndexer, fileSystem, ::retryWorkspaceRead).also {
@@ -2441,6 +2441,7 @@ public class ProjectSession(
             } else if (changed.extension == "rs" && event.type != FileSystemEventType.MODIFIED) {
                 cargoRefresh.trySend(Unit)
             }
+            if (changed.name in JavaScriptProjects.markers) scripts.settingsChanged()
             if (changed.name in JavaScriptProjects.markers &&
                 languageRegistry.openDocuments.value.values
                     .any { it == "javascript" || it == "typescript" }
