@@ -64,6 +64,7 @@ public class KotlinIndexNavigationService internal constructor(
     /** Text of a file as the editor currently holds it, or null when it is not open. */
     private val liveContent: (String) -> String? = { null },
     private val openPaths: () -> List<String> = { emptyList() },
+    private val links: KotlinLinks? = null,
 ) : NavigationService {
     /** Creates a standalone navigation layer with its own on-demand usage search. */
     public constructor(
@@ -326,14 +327,10 @@ public class KotlinIndexNavigationService internal constructor(
         val offset = position.toOffset(content)
         val references =
             withContext(Dispatchers.Default) {
-                runCatching {
-                    analyzer.references(
-                        text = content,
-                        offset = offset,
-                        contextFiles = context,
-                        filePath = filePath,
-                    )
-                }.getOrNull()
+                val analyze = {
+                    runCatching { analyzer.references(content, offset, context, filePath) }.getOrNull()
+                }
+                if (links == null) analyze() else links.references(filePath, content, offset, context, analyze)
             }?.takeIf { it.isNotEmpty() } ?: return null
 
         return references
@@ -540,7 +537,9 @@ public class KotlinIndexNavigationService internal constructor(
         }
         val result =
             withContext(Dispatchers.Default) {
-                analyzer.hierarchy(source, position.toOffset(source), context, filePath)
+                val offset = position.toOffset(source)
+                val analyze = { analyzer.hierarchy(source, offset, context, filePath) }
+                if (links == null) analyze() else links.hierarchy(filePath, source, offset, context, analyze)
             } ?: return null
 
         fun target(location: KotlinCrossFileDefinition): NavigationTarget? {

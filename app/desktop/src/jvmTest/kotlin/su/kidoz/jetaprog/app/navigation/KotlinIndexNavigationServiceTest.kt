@@ -94,6 +94,53 @@ class KotlinIndexNavigationServiceTest {
     }
 
     @Test
+    fun reopenedCompilerHierarchyUsesOnlyMatchingSavedSources() =
+        runTest {
+            val parent = projectDir.resolve("Parent.kt").apply { writeText("interface Parent { fun run() }") }
+            val child =
+                projectDir.resolve("Child.kt").apply { writeText("class Child : Parent { override fun run() {} }") }
+            val library =
+                File(
+                    Unit::class.java.protectionDomain.codeSource.location
+                        .toURI(),
+                ).absolutePath
+            val analyzer = KotlinSemanticAnalyzer(classpathProvider = { listOf(library) })
+            val files = JvmFileSystem()
+            val delegate =
+                DefaultNavigationService(lspClient = null, fileSystem = files, workspacePath = projectDir.path)
+            val archive = projectDir.resolve("links.bin")
+
+            fun service(links: NavigationLinks) =
+                KotlinIndexNavigationService(
+                    delegate,
+                    lazyOf(symbolIndex),
+                    files,
+                    projectDir.path,
+                    lazy { ProjectTextSearcher(files) },
+                    analyzer,
+                    links = KotlinLinks(links) { listOf(library) },
+                )
+            val first = NavigationLinks(backgroundScope, { archive })
+            val second = NavigationLinks(backgroundScope, { archive })
+            val position = TextPosition(0, child.readText().indexOf("run"))
+            try {
+                assertNotNull(service(first).getSuperSymbol(child.path, position))
+                first.flush()
+                val reopened = service(second)
+                assertEquals(
+                    parent.name,
+                    File(assertNotNull(reopened.getSuperSymbol(child.path, position)).filePath).name,
+                )
+                assertEquals(1L, second.hits)
+                parent.writeText("interface Parent { fun sun() }")
+                assertNull(reopened.getSuperSymbol(child.path, position))
+                assertEquals(1L, second.hits)
+            } finally {
+                analyzer.dispose()
+            }
+        }
+
+    @Test
     fun compilerResolvesOverridesAcrossSourceFiles() =
         runTest {
             val parent = projectDir.resolve("Parent.kt").apply { writeText("interface Parent { fun run() }") }

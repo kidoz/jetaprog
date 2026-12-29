@@ -89,6 +89,8 @@ import su.kidoz.jetaprog.app.navigation.IndexPower
 import su.kidoz.jetaprog.app.navigation.IndexedSymbolLookup
 import su.kidoz.jetaprog.app.navigation.IndexedSymbolSearch
 import su.kidoz.jetaprog.app.navigation.KotlinIndexNavigationService
+import su.kidoz.jetaprog.app.navigation.KotlinLinks
+import su.kidoz.jetaprog.app.navigation.NavigationLinks
 import su.kidoz.jetaprog.app.navigation.ProjectSearchIndex
 import su.kidoz.jetaprog.app.navigation.ScriptCache
 import su.kidoz.jetaprog.app.navigation.ScriptIndex
@@ -600,11 +602,14 @@ public class ProjectSession(
         if (indexPower.onBattery() || heapUnderPressure(75)) delay(20)
     }
 
+    private val navigationLinks =
+        NavigationLinks(sessionScope, { projectUserData(projectPath).resolve("navigation-v1.bin") }, ::pauseIndexWrite)
     private val scripts =
         ScriptIndex(
             sessionScope,
             ScriptCache { projectUserData(projectPath).resolve("syntax-v3.zip") },
-            pause = ::pauseIndexWrite,
+            navigationLinks,
+            ::pauseIndexWrite,
         )
     internal val indexingActivity = scripts.progress.asStateFlow()
     private val workspaceSymbolIndexer = SymbolIndexer(workspaceSymbolIndex, workspaceExtractors)
@@ -765,6 +770,7 @@ public class ProjectSession(
             semanticAnalyzer = kotlinSemanticAnalyzer,
             liveContent = ::openDocumentContent,
             openPaths = ::openFilePaths,
+            links = KotlinLinks(navigationLinks, ::kotlinClasspath),
         )
 
     private val indexedNavigation =
@@ -792,6 +798,7 @@ public class ProjectSession(
 
     private suspend fun scriptGraph(path: String?): su.kidoz.jetaprog.app.navigation.ScriptGraph {
         workspaceIndex.prepare(path)
+        navigationLinks.prepare()
         return scripts.snapshot(projectPath)
     }
 
@@ -2860,6 +2867,7 @@ public class ProjectSession(
         debugger.dispose()
         embeddedServerRegistry.dispose()
         sessionScope.coroutineContext[Job]?.cancelAndJoin()
+        kotlinx.coroutines.withTimeoutOrNull(1000) { navigationLinks.flush() }
         scripts.clear()
         searchIndex.clear()
     }

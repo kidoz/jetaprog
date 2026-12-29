@@ -25,6 +25,9 @@ internal class ScriptPaths(
     private val root: File,
 ) {
     private val config by lazy { read() }
+    val fingerprint by lazy {
+        navigationDigest((root.path + "\u0000" + Json.encodeToString(config)).encodeToByteArray())
+    }
 
     @OptIn(ExperimentalSerializationApi::class)
     private fun read(): ScriptConfig.Options? {

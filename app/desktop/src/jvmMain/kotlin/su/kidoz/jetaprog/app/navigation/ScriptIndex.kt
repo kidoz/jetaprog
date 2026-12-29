@@ -134,6 +134,7 @@ internal class ScriptCache(
 internal class ScriptIndex(
     private val scope: CoroutineScope,
     private val cache: ScriptCache,
+    private val links: NavigationLinks? = null,
     private val pause: suspend () -> Unit = {},
 ) {
     private val parsers = ScriptParsers()
@@ -141,7 +142,7 @@ internal class ScriptIndex(
     private val disk = mutableMapOf<String, Pair<String, ScriptFile>>()
     private var pending: Job? = null
     private var graph: ScriptGraph? = null
-    private var version = 0L
+    private var postings = ScriptPostings()
     val progress = MutableStateFlow<String?>(null)
     private var scanned = 0
     private var hits = 0
@@ -191,9 +192,11 @@ internal class ScriptIndex(
             remove(path)
             return
         }
-        files[path] = data
+        val previous = files.put(path, data)
+        if (previous === data && key != null && disk[path]?.first == key) return
+        postings.replace(path, previous, data)
+        links?.changed(path, key)
         graph = null
-        version++
         if (key != null) {
             disk[path] = key to data
             schedule()
@@ -203,9 +206,10 @@ internal class ScriptIndex(
     @Synchronized
     fun remove(path: String) {
         parsers.forget(path)
-        if (files.remove(path) == null) return
+        val previous = files.remove(path) ?: return
+        postings.replace(path, previous, null)
+        links?.changed(path, null)
         graph = null
-        version++
         if (disk.remove(path) != null) {
             dirty = true
             schedule()
@@ -224,9 +228,10 @@ internal class ScriptIndex(
         parsers.close()
         cache.releaseNames()
         files.clear()
+        postings = ScriptPostings()
+        links?.clear()
         disk.clear()
         graph = null
-        version++
         dirty = false
         cache.close()
     }
@@ -236,6 +241,8 @@ internal class ScriptIndex(
         pending?.cancel()
         disk.clear()
         cache.invalidate()
+        links?.invalidate()
+        graph = null
     }
 
     @Synchronized
@@ -282,20 +289,23 @@ internal class ScriptIndex(
 
     @Synchronized
     fun settingsChanged() {
+        postings = ScriptPostings()
         graph = null
-        version++
     }
 
+    @Synchronized
     fun snapshot(root: String): ScriptGraph {
-        val (revision, current) =
-            synchronized(this) {
-                graph?.let { return it }
-                version to files.toMap()
+        graph?.let { return it }
+        val revisions =
+            if (links == null) {
+                emptyMap()
+            } else {
+                buildMap {
+                    for ((path, pair) in disk) {
+                        if (files[path] === pair.second) put(path, pair.first)
+                    }
+                }
             }
-        val result = ScriptGraph(root, current)
-        synchronized(this) {
-            if (version == revision) graph = result
-        }
-        return result
+        return ScriptGraph(root, files.toMap(), postings, links, revisions).also { graph = it }
     }
 }

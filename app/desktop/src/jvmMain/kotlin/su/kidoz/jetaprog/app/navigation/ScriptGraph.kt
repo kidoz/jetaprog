@@ -19,6 +19,9 @@ import java.io.File
 internal class ScriptGraph(
     private val root: String,
     private val files: Map<String, ScriptFile>,
+    private val postings: ScriptPostings = ScriptPostings(),
+    private val links: NavigationLinks? = null,
+    private val revisions: Map<String, String> = emptyMap(),
 ) {
     private data class Reference(
         val path: String,
@@ -27,52 +30,66 @@ internal class ScriptGraph(
     )
 
     private val scriptPaths = ScriptPaths(File(root))
-    private val declarations by lazy { files.values.flatMap { it.declarations } }
-    private val parents by lazy {
-        declarations.filter { it.bases.isNotEmpty() }.associate { entry ->
-            entry.symbol to
-                entry.bases
-                    .mapNotNull { name ->
-                        resolve(entry.symbol.filePath, entry.owner, name)?.takeIf {
-                            it.kind in types && it != entry.symbol
-                        }
-                    }.distinct()
-        }
+    private val resolver = ScriptResolver(root, files, scriptPaths)
+    private val generation = postings.revision
+    private val fallback by lazy { ScriptPostings() }
+
+    // A caller can retain an immutable snapshot across an edit.
+    private fun candidatesFor(symbol: IndexedSymbol) =
+        postings.find(generation, files, symbol) ?: checkNotNull(fallback.find(0, files, symbol))
+
+    private fun bind(
+        path: String,
+        use: ScriptUse,
+    ): IndexedSymbol? {
+        if (use.localTarget >= 0 || links == null) return resolver.bind(path, use)
+        val query = LinkQuery(path, "use", use.position.line, use.position.column)
+        return memo(query) { listOfNotNull(it.bind(path, use)) }.singleOrNull()
     }
 
-    private val overrides by lazy {
-        declarations.filter { it.symbol.kind == NavigationSymbolKind.METHOD && !it.static }.associate { method ->
-            val owner = files[method.symbol.filePath]?.byOffset?.get(method.owner)?.symbol
-            method.symbol to
-                parents[owner].orEmpty().mapNotNull { base ->
-                    inherited(listOf(base), method.symbol.name)?.takeIf { it.kind == NavigationSymbolKind.METHOD }
-                }
-        }
-    }
-
-    private val reverseNames by lazy {
-        val result = mutableMapOf<String, MutableList<String>>()
-        for ((path, file) in files) {
-            for (name in file.uses.mapTo(mutableSetOf()) { it.name }) {
-                result.getOrPut(name) { mutableListOf() }.add(path)
+    private fun memo(
+        query: LinkQuery,
+        compute: (ScriptResolver) -> List<IndexedSymbol>,
+    ): List<IndexedSymbol> {
+        val store = links ?: return compute(resolver)
+        if (query.path !in revisions) return compute(resolver)
+        val environment = scriptPaths.fingerprint
+        val cached = store.lookup(query)
+        if (cached != null && cached.environment == environment &&
+            cached.inputs.all { (path, key) ->
+                if (key == null) path !in files else revisions[path] == key
+            }
+        ) {
+            val result = cached.targets.mapNotNull { files[it.path]?.byOffset?.get(it.offset)?.symbol }
+            if (result.size == cached.targets.size) {
+                store.reused()
+                return result
             }
         }
-        result
+        val reads = mutableSetOf(query.path)
+        val result = compute(ScriptResolver(root, files, scriptPaths, reads))
+        if (result.isEmpty() || result.any { it.kind == NavigationSymbolKind.PARAMETER }) return result
+        if (reads.size <= 96 && reads.none { it in files && it !in revisions }) {
+            store.remember(
+                LinkRecord(
+                    query,
+                    environment,
+                    reads.associateWith { revisions[it] },
+                    result.map { LinkTarget(it.filePath, it.offset) },
+                ),
+            )
+        }
+        return result
     }
 
-    private val aliases by lazy { files.values.flatMap { it.imports }.groupBy { it.original } }
+    fun dependencies(
+        path: String,
+        position: TextPosition,
+    ): List<String> = resolver.dependencies(path, position)
 
-    /** Alias postings narrow candidates. Always bind in the source scope before reporting a reference. */
     private fun incoming(symbol: IndexedSymbol): Sequence<Reference> {
-        val names = mutableSetOf(symbol.name)
-        if (files[symbol.filePath]?.byOffset?.get(symbol.offset)?.defaultExport == true) names.add("default")
-        val pending = ArrayDeque(names)
-        while (pending.isNotEmpty()) {
-            for (alias in aliases[pending.removeFirst()].orEmpty()) {
-                if (names.add(alias.local)) pending.addLast(alias.local)
-            }
-        }
-        return names.asSequence().flatMap { reverseNames[it].orEmpty() }.distinct().flatMap { path ->
+        val (names, paths) = candidatesFor(symbol)
+        return paths.asSequence().flatMap { path ->
             files
                 .getValue(path)
                 .uses
@@ -88,30 +105,6 @@ internal class ScriptGraph(
             bind(symbol.filePath, use)?.let { Reference(symbol.filePath, use, it) }
         }
 
-    private val moduleEdges by lazy {
-        files.mapValues { (path, file) ->
-            file.imports
-                .filter { it.module.isNotEmpty() }
-                .distinctBy { it.module }
-                .mapNotNull { edge ->
-                    val paths = candidates(path, edge)
-                    if (path.substringAfterLast('.').lowercase() in pythonSyntax.extensions) {
-                        paths.firstOrNull { it in files }
-                    } else {
-                        paths.singleOrNull { it in files }
-                    }
-                }.distinct()
-        }
-    }
-
-    private val dependents by lazy {
-        val reverse = mutableMapOf<String, MutableList<String>>()
-        for ((path, imports) in moduleEdges) {
-            for (target in imports) reverse.getOrPut(target) { mutableListOf() }.add(path)
-        }
-        reverse
-    }
-
     fun modules(
         path: String,
         reverse: Boolean,
@@ -120,230 +113,14 @@ internal class ScriptGraph(
 
         fun target(file: String) =
             NavigationTarget(File(file).name, file, NavigationSymbolKind.MODULE, file, TextPosition(0, 0))
-        val paths = if (reverse) dependents[path].orEmpty() else moduleEdges[path].orEmpty()
+        val paths =
+            postings.neighbors(generation, files, resolver, path, reverse)
+                ?: checkNotNull(fallback.neighbors(0, files, resolver, path, reverse))
         val children = paths.map { HierarchyNode(target(it), canExpand = true, approximate = true) }
         return HierarchyNode(target(path), children, canExpand = children.isNotEmpty(), approximate = true)
     }
 
     fun contains(path: String): Boolean = path in files
-
-    private fun member(
-        type: IndexedSymbol,
-        name: String,
-    ): IndexedSymbol? =
-        files[type.filePath]
-            ?.byName
-            ?.get(type.offset to name)
-            ?.singleOrNull { !it.static }
-            ?.symbol
-
-    private fun inherited(
-        bases: List<IndexedSymbol>,
-        name: String,
-    ): IndexedSymbol? {
-        val pending = ArrayDeque(bases)
-        val seen = mutableSetOf<IndexedSymbol>()
-        val matches = mutableSetOf<IndexedSymbol>()
-        while (pending.isNotEmpty()) {
-            val type = pending.removeFirst()
-            if (!seen.add(type)) continue
-            val member = member(type, name)
-            if (member == null) pending.addAll(parents[type].orEmpty()) else matches.add(member)
-        }
-        return matches.singleOrNull()
-    }
-
-    private fun receiverType(
-        file: ScriptFile,
-        scope: Int,
-        name: String,
-    ): String? {
-        var owner = scope
-        while (true) {
-            val locals = file.byName[owner to name].orEmpty()
-            if (locals.isNotEmpty()) return locals.singleOrNull()?.receiverTypes?.get(name)
-            val enclosing = file.byOffset[owner] ?: return null
-            if (name in enclosing.parameters) return enclosing.receiverTypes[name]
-            owner = enclosing.owner
-        }
-    }
-
-    private fun resolve(
-        path: String,
-        scope: Int,
-        name: String,
-    ): IndexedSymbol? {
-        val file = files[path] ?: return null
-        return file.lexical(scope, name) {
-            file.imports.singleOrNull { !it.reexport && it.local == name }?.let { imported(path, it) }
-        }
-    }
-
-    /** Load explicit dependencies for a local query without walking unrelated directories. */
-    fun dependencies(
-        path: String,
-        position: TextPosition,
-    ): List<String> {
-        val file = files[path] ?: return emptyList()
-        val use = useAt(file, position) ?: return emptyList()
-        val names = mutableSetOf(use.receiver ?: use.name)
-        if (use.receiver in setOf("super", "this", "self", "cls")) {
-            val method = file.byOffset[use.owner]
-            file.byOffset[method?.owner]?.bases?.let { names.addAll(it) }
-        }
-        use.receiver?.let { receiverType(file, use.owner, it) }?.let { names.add(it) }
-        if (use.calledReceiver && use.receiver != null) {
-            val factory = resolve(path, use.owner, use.receiver)
-            if (factory?.filePath == path) file.constructedResults[factory.offset]?.let { names.add(it) }
-        }
-        val missing = mutableSetOf<String>()
-        val seen = mutableSetOf<Pair<String, ScriptImport>>()
-
-        fun collect(
-            source: String,
-            edge: ScriptImport,
-        ) {
-            if (seen.size >= 64 || !seen.add(source to edge)) return
-            val symbol = if (edge.original == "*") use.name else edge.original
-            for (candidate in candidates(source, edge)) {
-                val target = files[candidate]
-                if (target == null) {
-                    missing.add(candidate)
-                } else {
-                    val python = candidate.substringAfterLast('.').lowercase() in pythonSyntax.extensions
-                    for (forward in target.imports.filter { (it.reexport || python) && it.local == symbol }) {
-                        collect(candidate, forward)
-                    }
-                }
-            }
-        }
-        for (binding in file.imports) {
-            if (binding.local in names || (use.kind == UsageKind.IMPORT && binding.original in names)) {
-                collect(path, binding)
-            }
-        }
-        return missing.toList()
-    }
-
-    private fun candidates(
-        path: String,
-        binding: ScriptImport,
-    ): List<String> {
-        if (binding.module.isEmpty()) return listOf(path)
-        val directory = File(path).parentFile ?: return emptyList()
-        if (path.substringAfterLast('.').lowercase() in pythonSyntax.extensions) {
-            val dots = binding.module.takeWhile { it == '.' }.length
-            var base = if (dots == 0) File(root) else directory
-            repeat((dots - 1).coerceAtLeast(0)) { base = base.parentFile ?: return emptyList() }
-            val stem = base.resolve(binding.module.drop(dots).replace('.', '/')).normalize()
-            return listOf(
-                "${stem.path}.pyi",
-                "${stem.path}.py",
-                stem.resolve("__init__.pyi").path,
-                stem.resolve("__init__.py").path,
-            )
-        }
-        val stem =
-            if (binding.module.startsWith("./") || binding.module.startsWith("../")) {
-                directory.resolve(binding.module).normalize()
-            } else {
-                scriptPaths.resolve(binding.module) ?: return emptyList()
-            }
-        if (stem.extension in webSyntax.extensions) return listOf(stem.path)
-        return webSyntax.extensions.flatMap { listOf("${stem.path}.$it", stem.resolve("index.$it").path) }
-    }
-
-    private fun imported(
-        path: String,
-        binding: ScriptImport,
-    ): IndexedSymbol? {
-        val python = path.substringAfterLast('.').lowercase() in pythonSyntax.extensions
-        var source = path
-        var edge = binding
-        repeat(32) {
-            val candidates = candidates(source, edge)
-            val target = if (python) candidates.firstOrNull { it in files } else candidates.singleOrNull { it in files }
-            val file = files[target] ?: return null
-            val declaration =
-                file.byOwner[-1]?.singleOrNull {
-                    when {
-                        edge.module.isEmpty() -> it.symbol.name == edge.original
-                        edge.original == "default" -> it.defaultExport
-                        else -> it.exported && !it.defaultExport && it.symbol.name == edge.original
-                    }
-                }
-            if (declaration != null) return declaration.symbol
-            val forward =
-                file.imports.singleOrNull {
-                    (python || it.reexport == edge.module.isNotEmpty()) && it.local == edge.original
-                } ?: return null
-            source = target ?: return null
-            edge = forward
-        }
-        return null
-    }
-
-    private fun bind(
-        path: String,
-        use: ScriptUse,
-    ): IndexedSymbol? {
-        if (use.localTarget >= 0) {
-            return files[path]
-                ?.byOffset
-                ?.get(use.localTarget)
-                ?.symbol
-                ?.takeIf { it.name == use.name }
-        }
-        if (use.kind == UsageKind.IMPORT) {
-            val binding =
-                files[path]?.imports?.singleOrNull { it.local == use.name || it.original == use.name } ?: return null
-            return imported(path, binding)
-        }
-        val receiver = use.receiver ?: return resolve(path, use.owner, use.name)
-        if (use.calledReceiver) {
-            val callee = resolve(path, use.owner, receiver) ?: return null
-            val instance =
-                if (callee.kind == NavigationSymbolKind.CLASS) {
-                    callee
-                } else {
-                    val constructor = files[callee.filePath]?.constructedResults?.get(callee.offset) ?: return null
-                    resolve(callee.filePath, callee.offset, constructor)?.takeIf {
-                        it.kind == NavigationSymbolKind.CLASS
-                    }
-                        ?: return null
-                }
-            return inherited(listOf(instance), use.name)
-        }
-        if (receiver !in setOf("self", "cls", "this", "super")) {
-            val file = files[path] ?: return null
-            val inferred = receiverType(file, use.owner, receiver)
-            if (inferred != null) {
-                val type = resolve(path, use.owner, inferred)?.takeIf { it.kind in types } ?: return null
-                return inherited(listOf(type), use.name)
-            }
-            val module = file.imports.singleOrNull { it.local == receiver && it.original == "*" } ?: return null
-            var owner = use.owner
-            while (true) {
-                val locals = file.byName[owner to receiver]
-                if (locals != null && (
-                        module.namespaceOffset == null ||
-                            locals.singleOrNull()?.symbol?.offset != module.namespaceOffset
-                    )
-                ) {
-                    return null
-                }
-                val enclosing = file.byOffset[owner] ?: break
-                if (receiver in enclosing.parameters) return null
-                owner = enclosing.owner
-            }
-            return imported(path, module.copy(original = use.name))
-        }
-        val method = files[path]?.byOffset?.get(use.owner) ?: return null
-        val type = files[path]?.byOffset?.get(method.owner)?.symbol ?: return null
-        if (method.static || type.kind !in types) return null
-        if (receiver != "super") member(type, use.name)?.let { return it }
-        return inherited(parents[type].orEmpty(), use.name)
-    }
 
     fun definition(
         path: String,
@@ -355,7 +132,7 @@ internal class ScriptGraph(
                 val symbol = it.symbol
                 symbol.line == position.line && position.column in symbol.column..(symbol.column + symbol.nameLength)
             }?.let { return it.symbol }
-        useAt(file, position)?.let { return bind(path, it) }
+        file.useAt(position)?.let { return bind(path, it) }
         for (declaration in file.declarations) {
             for ((name, parameter) in declaration.parameters) {
                 val point = parameter.position
@@ -367,31 +144,28 @@ internal class ScriptGraph(
         return null
     }
 
-    private fun useAt(
-        file: ScriptFile,
-        position: TextPosition,
-    ): ScriptUse? =
-        file.uses.firstOrNull {
-            it.position.line == position.line &&
-                position.column in it.position.column..(it.position.column + it.name.length)
-        }
-
-    fun supers(symbol: IndexedSymbol): List<IndexedSymbol> =
-        if (symbol.kind in types) parents[symbol].orEmpty() else overrides[symbol].orEmpty()
-
-    private val subtypes by lazy { reverse(parents) }
-    private val overriding by lazy { reverse(overrides) }
-
-    private fun reverse(edges: Map<IndexedSymbol, List<IndexedSymbol>>): Map<IndexedSymbol, List<IndexedSymbol>> {
-        val result = mutableMapOf<IndexedSymbol, MutableList<IndexedSymbol>>()
-        for ((child, bases) in edges) {
-            for (base in bases.distinct()) result.getOrPut(base) { mutableListOf() }.add(child)
-        }
-        return result
+    fun supers(symbol: IndexedSymbol): List<IndexedSymbol> {
+        if (symbol.kind !in types && symbol.kind != NavigationSymbolKind.METHOD) return emptyList()
+        return memo(LinkQuery(symbol.filePath, "super", symbol.offset)) { it.supers(symbol) }
     }
 
-    fun implementations(symbol: IndexedSymbol): List<IndexedSymbol> =
-        (if (symbol.kind in types) subtypes else overriding)[symbol].orEmpty()
+    fun implementations(symbol: IndexedSymbol): List<IndexedSymbol> {
+        if (symbol.kind !in types && symbol.kind != NavigationSymbolKind.METHOD) return emptyList()
+        val (names, paths) = candidatesFor(symbol)
+        return paths.flatMap { path ->
+            files.getValue(path).declarations.mapNotNull { declaration ->
+                val candidate = declaration.symbol
+                val possible =
+                    if (symbol.kind in types) {
+                        declaration.bases.any { it in names }
+                    } else {
+                        candidate.kind == NavigationSymbolKind.METHOD && !declaration.static &&
+                            candidate.name == symbol.name
+                    }
+                candidate.takeIf { possible && symbol in supers(candidate) }
+            }
+        }
+    }
 
     fun hierarchy(symbol: IndexedSymbol): HierarchyNode {
         val direct =
