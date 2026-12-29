@@ -1,11 +1,11 @@
 # Background indexing, code search and navigation graphs
 
-A file lookup can finish while the workspace scan is still running.
-On the TypeScript source and test corpus, the compact cache cut the live
-heap after reopening from **161 MiB to 79 MiB** in an isolated service.
-Project scans still start on demand by default. The limited-resource tests
-below used a workstation with JVM limits. Physical low-power hardware,
-battery cost and end-to-end rendering remain untested.
+Project scans start on demand by default. A file lookup can finish while
+the workspace scan is still running. On a workstation the cached TypeScript
+scan took **2.85 seconds** for 19,682 files. Under a two-processor JVM limit
+with a 256 MiB heap it took **3.41 seconds**. Background indexing remains
+opt-in. Physical low-power hardware, battery cost and end-to-end rendering
+remain untested.
 
 ## Desktop behavior
 
@@ -18,8 +18,9 @@ battery cost and end-to-end rendering remain untested.
   is possible. Fuzzy symbol scoring uses snapshots of per-file lists.
 - A requested walk normally uses up to half the available processors, capped
   at four parallel script workers across the process. High system load or
-  60% heap use reduces the batch to two workers. During typing, Gradle work,
-  75% heap use or on fewer than four processors the scan uses one worker.
+  60% heap use reduces the batch to two workers. The scan uses one worker
+  while typing, during Gradle or Maven work, on battery, at 75% heap use
+  or with fewer than four processors.
   These checks happen between batches. The status bar reports progress and
   cache hits every 128 scripts when space and server activity permit.
 - Set the desktop JVM property `-Djetaprog.index.idle=true` to try background
@@ -27,8 +28,17 @@ battery cost and end-to-end rendering remain untested.
   idle job waits three seconds and prioritizes up to 12 open files, active
   file first. It warms workspace symbols and then Kotlin where enabled.
   One speculative walk runs across all sessions, with a single worker and a
-  4 ms delay per 16 publications. It pauses for recent typing (one second),
-  Gradle work or 80% heap pressure. A project query promotes that walk.
+  4 ms delay per 16 publications. High load or 60% heap use raises the
+  delay to 20 ms. Recent typing (one second), Gradle or Maven work, battery
+  use or 80% heap pressure pause the idle walk. A project request promotes
+  the walk even when paused. A requested walk waits 8 ms per 16 files while
+  typing, building or on battery.
+- [IndexPower] samples the operating system on demand and reuses the result
+  for 30 seconds. Unknown power status permits normal scans. Workspace
+  discovery checks before reading eligible files and adds an 8 ms pause
+  per MiB of file sizes while speculative, busy or on battery. Kotlin's
+  separate scan checks at publication boundaries. Cache writes wait for
+  typing and builds to stop, then slow down on battery or at 75% heap use.
 - [ScriptSyntax] uses the [JVM Tree-sitter binding] for Python, JavaScript,
   TypeScript, JSX and TSX. [ScriptParsers] keeps at most eight idle parsers
   and trees for up to four recently edited buffers of at most 131,072 UTF-16
@@ -59,11 +69,33 @@ battery cost and end-to-end rendering remain untested.
 
 ### What the graph can resolve
 
-Semantic providers take priority. [ScriptGraph] builds reverse lookups and
-cross-file links on demand from the current snapshot. Replacing a module
-invalidates that snapshot even if file length stays the same. Only per-file
-syntax facts survive a restart. Definition and file-scoped usage queries can
-load explicit project dependencies without scanning the whole workspace.
+Semantic providers take priority. Definition and file-scoped usage queries
+can load explicit dependencies without scanning the whole workspace.
+[ScriptGraph] builds reverse lookups on demand. [ScriptPostings] maps names
+and aliases to candidate files. A binding check determines which candidates
+actually refer to the symbol. Editing one file updates its entries.
+[ScriptModules] also tracks missing module candidates. Adding a Python stub
+can redirect a binding, and adding a second JavaScript or TypeScript match
+can make one ambiguous. Directory changes refresh affected imports. A
+change to the root alias configuration rebuilds those tables on demand.
+
+[NavigationLinks] saves successful lookups in `navigation-v1.bin` under
+per-project user data. It retains up to 4,096 recent queries within a 4 MiB
+archive, with at most 96 inputs and 500 targets per query. Writes start
+after 1.5 seconds and replace the file atomically. A failed checksum causes
+a fresh lookup. [Manual refresh] clears both archives. Bump the link format
+version when resolution rules or the interpretation of saved facts change.
+
+- For scripts, reuse a reference, call target, direct base or overridden
+  method only when the root, alias settings and every consulted file still
+  match the snapshot. Include previously absent candidates. Rebuild callers
+  and subtypes from current occurrences so new files can contribute.
+  Unsaved inputs bypass persistence. Local script results remain approximate.
+- [KotlinLinks] caches embedded compiler references and hierarchy answers
+  for saved project sources. It verifies source contents, ordered context,
+  Kotlin and JVM versions, and the paths and contents of classpath entries.
+  The cache requires 1–64 classpath files totaling at most 32 MiB.
+  Directories bypass the cache. External server answers stay live.
 
 | Source | Relationships and limits |
 | --- | --- |
@@ -84,6 +116,73 @@ unresolved traversal. Even a completed traversal depends on provider coverage.
 MCP queries continue to return a single level and counts for known call sites.
 
 ## Measurements after the change
+
+### Scheduling and link reuse
+
+On the TypeScript corpus and 3 GiB setup described below, one cold walk
+took 14.06 s. Three fresh processes with the resulting 13.20 MB syntax
+archive finished in 2.88, 2.85 and 2.85 s. All four walks returned the same
+19,682 files and 138,760 declarations. Timing covers workspace preparation,
+excluding delayed saves, graph queries, UI startup and language servers.
+A single cached run with 256 MiB and two JVM processors took 3.41 s while
+other checks ran. With that corpus resident, a two-file fixture verified
+symbol search, subtype, override, parent, reverse import and both call sites.
+
+The 2,000-file fixture described under “Small project and idle pacing”
+compares `de277491` with the updated scheduler. Each cell gives the
+median in milliseconds before → after. The tests used AC policy and
+excluded power detection. Cached requested times changed by less than
+1 ms. The added pacing cost 102–116 ms on the cached idle walks.
+
+| Language | Requested, empty | Requested, cached | Idle, empty | Idle, cached |
+| --- | ---: | ---: | ---: | ---: |
+| JavaScript | 549 → 520 | 52.8 → 52.1 | 1,905 → 2,042 | 772 → 888 |
+| Python | 448 → 419 | 45.3 → 45.5 | 1,687 → 1,789 | 761 → 862 |
+
+**Foreground checks.** In three headless Compose runs with a 256 MiB
+heap and two JVM processors, insert one character at a time in a 250-line
+editor and wait for Compose to become idle. Warm up with 180 edits.
+Measure 250 edits before indexing, start a speculative scan, set the busy
+flag and allow 200 ms to settle. Verify that publication remains paused
+through another 250 edits. Finally request the project while still busy
+and time 100 edits. Median per-run percentiles follow.
+
+| Phase | p50 (ms) | p95 (ms) | p99 (ms) |
+| --- | ---: | ---: | ---: |
+| Before scan | 4.27 | 5.10 | 6.59 |
+| Idle walk paused | 4.00 | 5.32 | 8.48 |
+| Promoted walk | 3.89 | 4.88 | 7.65 |
+
+Paused p95 rose 4.4% and p99 rose 28.6%. Fixed phase order and a small
+number of slow samples limit the comparison. A separate four-second
+sample of the service process with simulated busy state and no editor
+used 0.95% of one core. This measures a paused walk. It cannot establish
+a CPU ceiling while typing or during an active scan.
+
+A follow-up used separate processes with the same warmup, edit counts
+and delays. Run in the order on, off, off, on, on, off. In the on runs,
+start the walk and pause it for the whole measurement. In the off runs,
+leave the index unstarted. Compare the same phase across processes.
+
+| Edits after settling | Off p50 / p95 / p99 (ms) | Paused p50 / p95 / p99 (ms) |
+| --- | ---: | ---: |
+| First 250 | 3.89 / 4.93 / 6.90 | 3.96 / 4.90 / 6.79 |
+| Next 750 | 3.59 / 4.33 / 5.62 | 3.62 / 4.31 / 5.40 |
+
+The p99 increase did not repeat in this comparison. The first 200 ms
+after typing starts and physical display latency still need measurement.
+
+**Link checks.** In a fixture with 200 independent TypeScript imports,
+all 200 saved call targets were reused after rebuilding the script index
+and reopening the link archive. Renaming one target without changing its
+length left 199 hits and one unresolved call. The archive used 425 kB.
+In that process, reading it took 15 ms and querying the 200 targets took
+0.56 ms. Include loading cost when evaluating the first query. Ten Git
+branch switches alternated full rescans and directory events in a temporary
+repository with 128 modules. Each switch verified the active definition,
+reverse import, symbol count and removal of the old path. A separate
+42-file test completed 120 edit, save, discard and deletion cycles with
+four rescans.
 
 ### Memory and responsiveness
 
@@ -243,8 +342,9 @@ Run the focused checks from the repository root with JDK 25.
 
 ```sh
 ./gradlew :app:desktop:jvmTest --tests '*SessionIndexTest' --tests '*ScriptIndexTest' \
-  --tests '*SessionFeaturesTest' --tests '*SuperDeclarationsTest' \
+  --tests '*SessionFeaturesTest' --tests '*SuperDeclarationsTest' --tests '*NavigationLinksTest' \
   --tests '*KotlinIndexNavigationServiceTest' --tests '*HierarchyNavigationTest'
+./gradlew :core:platform:jvmTest --tests '*SystemPowerTest'
 ./gradlew :plugins:bundled:kotlin:jvmTest --tests '*KotlinSemanticAnalyzerTest'
 ./gradlew :app:desktop:uiTest --tests '*HierarchyNavigationUiTest'
 ```
@@ -556,3 +656,8 @@ JetaProg's accuracy.
 [KotlinIndexNavigationService]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/KotlinIndexNavigationService.kt
 [Impact]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ui/navigation/HierarchyImpact.kt
 [ScriptRecord]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptRecord.kt
+[IndexPower]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/IndexPower.kt
+[NavigationLinks]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/NavigationLinks.kt
+[ScriptPostings]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptPostings.kt
+[ScriptModules]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptModules.kt
+[KotlinLinks]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/KotlinLinks.kt

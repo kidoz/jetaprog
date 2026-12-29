@@ -12,7 +12,8 @@ File misses a moved folder, refresh the active project.
 
 This refreshes the local symbol indexes you have used and clears cached
 file lists, text filters and saved Python, JavaScript and TypeScript syntax
-data. It leaves unsaved edits, search history and other projects alone.
+data. It also removes saved navigation links for these languages and Kotlin.
+It leaves unsaved edits, search history and other projects alone.
 It does not run the build or restart language servers.
 
 ## If a result is still missing
