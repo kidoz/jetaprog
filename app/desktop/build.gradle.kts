@@ -14,12 +14,6 @@ plugins {
 val appVersion = rootProject.version.toString()
 val desktopMainClass = "su.kidoz.jetaprog.app.MainKt"
 
-// Windows MSI limits MAJOR and MINOR to 255, so the calendar year uses its last two digits.
-val windowsVersion =
-    appVersion.split('.').let { parts ->
-        if (parts.size == 3) "${parts[0].takeLast(2)}.${parts[1]}.${parts[2]}" else appVersion
-    }
-
 val generateAppVersion =
     tasks.register("generateAppVersion") {
         description = "Writes the project version to a resource used by the app UI."
@@ -356,7 +350,6 @@ compose.desktop {
             windows {
                 iconFile.set(project.file("src/jvmMain/resources/icon.ico"))
                 menuGroup = "JetaProg"
-                msiPackageVersion = windowsVersion
             }
             linux {
                 iconFile.set(project.file("src/jvmMain/resources/icon.png"))

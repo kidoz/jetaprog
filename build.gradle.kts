@@ -1,5 +1,6 @@
 group = "su.kidoz.jetaprog"
-version = "2026.12.1"
+// YY.m.build uses an unpadded month and restarts at build 1 each month (26.12.1, 27.1.1).
+version = "26.12.1"
 
 val projectTaskPaths: (String) -> List<String> = { taskName ->
     subprojects
