@@ -6,6 +6,35 @@ import kotlin.test.assertTrue
 
 internal class DatabaseModelsTest {
     @Test
+    fun additionalServerProfilesAndWindows() {
+        val sql = "SELECT id FROM items"
+        val server = DatabaseDialect.SQLSERVER
+        assertEquals("[a]]b]", server.quoteIdentifier("a]b"))
+        assertEquals("SELECT TOP (9) id FROM items", server.window(sql, 9))
+        val page = "$sql ORDER BY id"
+        assertEquals("$page OFFSET 5 ROWS FETCH NEXT 3 ROWS ONLY", server.window(page, 3, 5))
+        assertEquals("$sql OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY", DatabaseDialect.ORACLE.window(sql, 1))
+        assertEquals("$sql LIMIT 5 OFFSET 2", DatabaseDialect.CLICKHOUSE.window(sql, 5, 2))
+        val statement = "SELECT [a;:name]]b] FROM [dbo].[items] WHERE id=:key"
+        assertEquals(listOf("key"), SqlParameters.parse(statement, server).names)
+        assertEquals(1, SqlStatementExtractor.splitStatements(statement, server).size)
+        for (engine in listOf(server, DatabaseDialect.ORACLE, DatabaseDialect.CLICKHOUSE)) {
+            val profile = DatabaseConnectionProfile.create(engine).copy(database = "demo", username = "test_user")
+            assertTrue(profile.readOnly)
+            assertEquals(DatabaseSslMode.VERIFY_FULL, profile.sslMode)
+            assertTrue(profile.validationErrors().isEmpty())
+            assertTrue(profile.copy(host = "host;extra=true").validationErrors().isNotEmpty())
+            assertTrue(profile.copy(database = "one?option").validationErrors().isNotEmpty())
+            assertTrue("test_user" !in profile.jdbcUrl())
+            assertTrue(
+                java.sql.DriverManager
+                    .getDriver(profile.jdbcUrl())
+                    .acceptsURL(profile.jdbcUrl()),
+            )
+        }
+    }
+
+    @Test
     fun `builds dialect-specific JDBC URLs`() {
         val postgresql = profile(DatabaseDialect.POSTGRESQL)
         val starRocksWithDb =

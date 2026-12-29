@@ -225,6 +225,7 @@ internal fun DatabaseConnectionDialog(
                             },
                             label =
                                 when (profile.dialect) {
+                                    DatabaseDialect.ORACLE -> "Service name"
                                     DatabaseDialect.SQLITE -> "Existing SQLite file · absolute path"
                                     DatabaseDialect.REDIS -> "Database index"
                                     else -> "Database"
@@ -275,7 +276,8 @@ internal fun DatabaseConnectionDialog(
                                 when (profile.dialect) {
                                     DatabaseDialect.STARROCKS -> "root"
                                     DatabaseDialect.POSTGRESQL -> "postgres"
-                                    else -> "Optional"
+                                    DatabaseDialect.CLICKHOUSE -> "default"
+                                    else -> if (profile.dialect.isSql) "Required" else "Optional"
                                 },
                             error = fieldError(DatabaseProfileField.USERNAME),
                             modifier = Modifier.weight(1f),
@@ -375,10 +377,19 @@ internal fun DatabaseConnectionDialog(
                     label = if (profile.dialect.isSql) "Request read-only access from driver" else "Read-only session",
                 )
 
+                IntelliJCheckbox(
+                    checked = profile.production,
+                    onCheckedChange = {
+                        profile = profile.copy(production = it)
+                        onClearTestState()
+                    },
+                    label = "Production · review every console run",
+                )
+
                 if (profile.dialect != DatabaseDialect.SQLITE) {
                     Text("Discovery", color = LocalIntelliJColors.current.textPrimary, fontWeight = FontWeight.Medium)
                     if (profile.dialect.isSql) {
-                        var scope by remember(initialProfile) {
+                        var scope by remember(initialProfile, profile.dialect) {
                             mutableStateOf(profile.includedSchemas.joinToString(", "))
                         }
                         IntelliJTextField(
@@ -397,14 +408,17 @@ internal fun DatabaseConnectionDialog(
                                 onClearTestState()
                             },
                             label =
-                                if (profile.dialect ==
-                                    DatabaseDialect.POSTGRESQL
-                                ) {
+                                if (profile.dialect.hasSchemas) {
                                     "Schemas to load"
                                 } else {
                                     "Databases to load"
                                 },
-                            placeholder = "Comma-separated names · empty for all eligible",
+                            placeholder =
+                                when (profile.dialect) {
+                                    DatabaseDialect.ORACLE -> "Exact owners · empty for the login schema"
+                                    DatabaseDialect.CLICKHOUSE -> "Leave empty to load the configured database"
+                                    else -> "Comma-separated names · empty for all eligible"
+                                },
                         )
                     } else {
                         val objects = if (profile.dialect == DatabaseDialect.REDIS) "keys" else "collections"
@@ -652,7 +666,7 @@ private fun DatabaseConnectionProfile.withDialect(
                 else -> database
             },
         catalog = catalog.ifBlank { DatabaseConnectionProfile.DEFAULT_STARROCKS_CATALOG },
-        readOnly = readOnly || !next.isSql || next == DatabaseDialect.SQLITE,
+        readOnly = readOnly || !next.supportsReviewedSql || next == DatabaseDialect.SQLITE,
         sslMode =
             when {
                 next == DatabaseDialect.SQLITE -> next.defaultSslMode

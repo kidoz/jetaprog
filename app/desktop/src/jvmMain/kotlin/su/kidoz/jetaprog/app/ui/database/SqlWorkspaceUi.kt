@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -138,6 +139,9 @@ internal fun SqlReviewDialog(
             val native = !review.profile.dialect.isSql
             val noun = if (native) "command" else "statement"
             Text("Review $noun · ${review.profile.name}", color = LocalIntelliJColors.current.textPrimary)
+            if (review.profile.production) {
+                Text("PRODUCTION · Check the target before running.", color = LocalIntelliJColors.current.warning)
+            }
             Text(review.profile.scopeLabel(), color = LocalIntelliJColors.current.textSecondary)
             if (native &&
                 !review.profile.readOnly
@@ -169,7 +173,7 @@ internal fun SqlReviewDialog(
                         else -> "Run · Manual"
                     },
                     { dispatch(SqlIntent.Confirm(review, selected, names.associateWith { values[it].orEmpty() })) },
-                    style = ButtonStyle.PRIMARY,
+                    style = if (review.profile.production) ButtonStyle.DANGER else ButtonStyle.PRIMARY,
                 )
             }
         }
@@ -185,53 +189,69 @@ internal fun SqlHistory(
     var search by remember { mutableStateOf("") }
     IntelliJDialog(onDismissRequest = dismiss) {
         Column(Modifier.padding(Spacing.lg.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-            IntelliJTextField(
-                search,
-                { search = it },
-                label = "Session history",
-                placeholder = "Search command or connection",
-            )
-            Column(
-                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-            ) {
-                val matches =
-                    state.history.filter {
-                        it.choice.sql.contains(search, true) || it.context.profileName.contains(search, true)
-                    }
-                if (matches.isEmpty()) Text("No matching queries", color = LocalIntelliJColors.current.textSecondary)
-                matches.forEach { run ->
-                    val available =
-                        state.profiles.any {
-                            it.id == run.context.profileId && it.inSchema(run.schema).scopeLabel() == run.target
-                        }
-                    val timing =
-                        run.elapsedMillis
-                            ?.let {
-                                if (it >=
-                                    1000
-                                ) {
-                                    " · Slow · $it ms"
-                                } else {
-                                    " · $it ms"
-                                }
-                            }.orEmpty()
-                    Text(
-                        "${run.time} · ${run.context.profileName} · ${run.outcome}$timing",
-                        color = LocalIntelliJColors.current.textSecondary,
-                    )
-                    Text(run.choice.sql, maxLines = 3, color = LocalIntelliJColors.current.textPrimary)
-                    IntelliJButton(
-                        if (available) "Open in new console" else "Connection unavailable",
-                        {
-                            dispatch(DatabaseIntent.OpenSqlConsole(run.context.profileId, run.choice.sql, run.schema))
-                            dismiss()
-                        },
-                        enabled = available,
-                    )
-                }
-            }
+            HistoryList(state, dispatch, search, { search = it }, dismiss)
             IntelliJButton("Close", dismiss)
+        }
+    }
+}
+
+@Composable
+internal fun ColumnScope.HistoryList(
+    state: DatabaseState,
+    dispatch: (DatabaseIntent) -> Unit,
+    search: String,
+    change: (String) -> Unit,
+    dismiss: () -> Unit,
+) {
+    Column(
+        Modifier.weight(1f, fill = false).fillMaxWidth().padding(Spacing.sm.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        IntelliJTextField(
+            search,
+            change,
+            label = "Session history",
+            placeholder = "Search command or connection",
+        )
+        Column(
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        ) {
+            val matches =
+                state.history.filter {
+                    it.choice.sql.contains(search, true) || it.context.profileName.contains(search, true)
+                }
+            if (matches.isEmpty()) Text("No matching queries", color = LocalIntelliJColors.current.textSecondary)
+            matches.forEach { run ->
+                val available =
+                    state.profiles.any {
+                        it.id == run.context.profileId && it.inSchema(run.schema).scopeLabel() == run.target
+                    }
+                val timing =
+                    run.elapsedMillis
+                        ?.let {
+                            if (it >=
+                                1000
+                            ) {
+                                " · Slow · $it ms"
+                            } else {
+                                " · $it ms"
+                            }
+                        }.orEmpty()
+                Text(
+                    "${run.time} · ${run.context.profileName} · ${run.outcome}$timing",
+                    color = LocalIntelliJColors.current.textSecondary,
+                )
+                Text(run.choice.sql, maxLines = 3, color = LocalIntelliJColors.current.textPrimary)
+                IntelliJButton(
+                    if (available) "Open in new console" else "Connection unavailable",
+                    {
+                        dispatch(DatabaseIntent.OpenSqlConsole(run.context.profileId, run.choice.sql, run.schema))
+                        dismiss()
+                    },
+                    enabled = available,
+                )
+            }
         }
     }
 }
@@ -247,9 +267,19 @@ internal fun SqlContextBar(
     goToOwner: () -> Unit = {},
     selection: Boolean = false,
     definition: (() -> Unit)? = null,
+    showHistory: (() -> Unit)? = null,
+    warningCount: Int = 0,
+    caretOffset: () -> Int = { 0 },
     reveal: () -> Unit,
 ) {
     var history by remember { mutableStateOf(false) }
+    val launchHistory = showHistory ?: { history = true }
+    val choice = scope.choices.singleOrNull()?.takeUnless { scope.ambiguous }
+    var inspecting by remember(uri, profile, choice) { mutableStateOf(false) }
+    val inspect = IdeContextMenuItem("Inspect SQL…", { inspecting = true }, enabled = choice != null)
+    if (inspecting && profile != null && choice != null) {
+        SqlToolsDialog(state, profile, uri, choice, caretOffset(), dispatch) { inspecting = false }
+    }
     val tx = state.transaction
     var transactionMenu by remember(tx?.token) { mutableStateOf(false) }
     var decision by remember(tx?.token) { mutableStateOf<Boolean?>(null) }
@@ -274,7 +304,9 @@ internal fun SqlContextBar(
                     "DB ${it.database}"
                 }
 
-                DatabaseDialect.SQLITE, DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.MONGODB -> {
+                DatabaseDialect.SQLSERVER, DatabaseDialect.ORACLE, DatabaseDialect.CLICKHOUSE,
+                DatabaseDialect.SQLITE, DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.MONGODB,
+                -> {
                     it.database
                 }
             }
@@ -317,6 +349,7 @@ internal fun SqlContextBar(
             verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
+            if (profile?.production == true) Text("PRODUCTION", color = colors.warning)
             if (tx?.uri == uri) {
                 val status =
                     state.transactionStatus?.label
@@ -354,6 +387,12 @@ internal fun SqlContextBar(
                     color = colors.textSecondary,
                 )
             }
+            if (warningCount > 0) {
+                IntelliJButton(
+                    if (warningCount == 1) "1 SQL warning" else "$warningCount SQL warnings",
+                    { inspecting = true },
+                )
+            }
             if (canBegin) {
                 IntelliJButton(
                     "Begin",
@@ -363,22 +402,27 @@ internal fun SqlContextBar(
             }
             if (compact) {
                 DatabaseActions("Statement actions") {
-                    add(IdeContextMenuItem("History", { history = true }))
+                    add(IdeContextMenuItem("History", launchHistory))
                     if (profile?.dialect?.isSql == true) {
+                        add(inspect)
                         if (definition != null) add(IdeContextMenuItem("Go to definition", definition))
                         add(IdeContextMenuItem("Find in loaded objects", reveal))
                     }
                 }
             } else {
-                IntelliJButton("History", { history = true })
+                IntelliJButton("History", launchHistory)
                 if (profile?.dialect?.isSql == true) {
                     if (definition != null) {
                         IntelliJButton("Definition", definition)
                         DatabaseActions(
                             "Statement actions",
-                        ) { add(IdeContextMenuItem("Find in loaded objects", reveal)) }
+                        ) {
+                            add(inspect)
+                            add(IdeContextMenuItem("Find in loaded objects", reveal))
+                        }
                     } else {
                         IntelliJButton("Find in loaded objects", reveal)
+                        DatabaseActions("Statement actions") { add(inspect) }
                     }
                 }
             }
@@ -408,7 +452,10 @@ internal fun SqlContextBar(
         val verb = if (commit) "Commit" else "Roll back"
         IntelliJDialog(onDismissRequest = { decision = null }) {
             Column(Modifier.padding(Spacing.lg.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-                Text("$verb all changes to ${profile?.name} · ${profile?.scopeLabel()}?", color = colors.textPrimary)
+                Text(
+                    "$verb all changes to ${profile?.workspaceName} · ${profile?.scopeLabel()}?",
+                    color = colors.textPrimary,
+                )
                 Text(tx.summary(), color = colors.textSecondary)
                 if (tx.activity.isNotEmpty()) {
                     Text("Recent successful statements", color = colors.textSecondary)
@@ -437,17 +484,39 @@ internal fun ResultTabs(
     showInput: Boolean,
     toggleInput: () -> Unit,
     history: () -> Unit,
+    view: ResultView = ResultView.RESULTS,
+    switch: (ResultView) -> Unit = {},
 ) {
     val pinned = state.pinned
     val pins = state.snapshots()
     val latest = state.run?.let { run -> state.result?.let { PinnedResult(run, it) } }
     val snapshots = (listOfNotNull(latest) + pins).distinctBy { it.run.id }.filter { it.result.columns.isNotEmpty() }
+    val plans = snapshots.filter { it.run.context.explain }.sortedByDescending { it.run.id }
+    val sources =
+        pins.filter {
+            !it.run.context.explain && it.run.serverPage == null && it.run.id != latest?.run?.id &&
+                it.result.columns.isNotEmpty()
+        }
+    val editable =
+        latest?.run?.table != null && state.transaction != null && !state.showPinned &&
+            latest.run.transaction == state.transaction.token && state.transaction.changes == null && !state.isBusy
+    var syncing by remember(latest?.run?.id) { mutableStateOf(false) }
+    var comparingPlans by remember { mutableStateOf(false) }
+    if (comparingPlans && plans.size >= 2) {
+        androidx.compose.runtime.key(plans.map { it.run.id }) { PlanComparison(plans) { comparingPlans = false } }
+    }
+    if (syncing && editable && sources.isNotEmpty()) {
+        androidx.compose.runtime.key(sources.map { it.run.id }) {
+            RowSyncDialog(sources, latest, dispatch) { syncing = false }
+        }
+    }
     var comparing by remember { mutableStateOf(false) }
     if (comparing && snapshots.size >= 2) CompareResults(snapshots) { comparing = false }
     val current = if (state.showPinned) pinned?.run else state.run
     val colors = LocalIntelliJColors.current
     var source by remember(current?.id) { mutableStateOf(false) }
-    val running = state.operation == DatabaseOperation.EXECUTING
+    val paging = state.operation == DatabaseOperation.PAGING
+    val running = state.operation == DatabaseOperation.EXECUTING || paging
     val draftLabel =
         when {
             showInput -> "Hide input"
@@ -483,7 +552,7 @@ internal fun ResultTabs(
                 }
             }
             val retained = pins.any { it.run.id == state.run?.id }
-            if (!retained || state.run?.table != null || !state.showPinned) {
+            if (!retained || state.run?.previewLimit != null || !state.showPinned) {
                 SnapshotTab(state.run?.let { "Run #${it.id}" } ?: "Console", !state.showPinned) {
                     dispatch(SqlIntent.ShowPinned(false))
                 }
@@ -491,7 +560,7 @@ internal fun ResultTabs(
             if (state.showPinned && !compact) {
                 IntelliJButton("Unpin", { dispatch(SqlIntent.Unpin) })
             } else if (!state.showPinned && !retained && state.result != null && state.transaction?.changes == null) {
-                IntelliJButton("Pin", { dispatch(SqlIntent.Pin) })
+                IntelliJButton("Pin", { dispatch(SqlIntent.Pin) }, enabled = !paging)
             }
             if (current != null && !running && (!compact || !state.panelEdited)) {
                 IntelliJButton("View source", { source = true })
@@ -506,9 +575,27 @@ internal fun ResultTabs(
                     enabled = !state.isBusy,
                 )
             }
-            if (!compact) IntelliJButton("History", history)
+            val views = state.views(current)
+            val inline = !compact && current != null
+            if (inline) {
+                WorkspaceTabs(views, view, switch)
+            } else if (view != ResultView.RESULTS) {
+                IntelliJButton("Results", { switch(ResultView.RESULTS) })
+            }
             DatabaseActions("Result actions") {
+                if (!inline) {
+                    for (option in views) {
+                        if (option != ResultView.RESULTS && option != ResultView.HISTORY) {
+                            add(IdeContextMenuItem(option.title, { switch(option) }, enabled = option != view))
+                        }
+                    }
+                    add(IdeContextMenuItem("History", history))
+                }
                 if (snapshots.size > 1) add(IdeContextMenuItem("Compare results…", { comparing = true }))
+                if (plans.size >= 2) add(IdeContextMenuItem("Compare plans…", { comparingPlans = true }))
+                if (editable && sources.isNotEmpty()) {
+                    add(IdeContextMenuItem("Synchronize rows…", { syncing = true }))
+                }
                 if (compact) {
                     if (state.showPinned) add(IdeContextMenuItem("Unpin", { dispatch(SqlIntent.Unpin) }))
                     if (current != null &&
@@ -521,7 +608,6 @@ internal fun ResultTabs(
                     ) {
                         add(IdeContextMenuItem(draftLabel, toggleInput))
                     }
-                    add(IdeContextMenuItem("History", history))
                 }
                 if (current?.choice?.source != null) {
                     add(IdeContextMenuItem("Go to statement", { dispatch(SqlIntent.ShowSource(current.choice)) }))
@@ -539,6 +625,7 @@ internal fun ResultTabs(
     if (current != null) {
         val status =
             when {
+                paging && !state.showPinned -> "Fetching…"
                 current.transaction == null -> current.outcome
                 current.transaction == state.transaction?.token -> "Manual · ${current.outcome}"
                 else -> current.sessionOutcome ?: "Session closed"
@@ -551,6 +638,7 @@ internal fun ResultTabs(
                 .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
+            if (current.context.production) Text("PROD", color = colors.warning, fontSize = 12.sp)
             Text(
                 origin,
                 color = colors.textPrimary,
@@ -560,7 +648,7 @@ internal fun ResultTabs(
                 fontSize = 12.sp,
             )
             val session = state.transaction
-            if (session != null && (session.gridUpdates > 0 || (state.showPinned && session.changes != null))) {
+            if (session != null && (session.gridUpdates > 0 || session.changes != null)) {
                 val pending =
                     buildList {
                         if (current.transaction != session.token) add("Other tab")
@@ -604,14 +692,15 @@ private fun FailedEdits(
 }
 
 @Composable
-private fun SnapshotTab(
+internal fun SnapshotTab(
     label: String,
     active: Boolean,
+    modifier: Modifier = Modifier,
     select: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
     Box(
-        Modifier
+        modifier
             .width(IntrinsicSize.Max)
             .focusOutline()
             .selectable(active, role = Role.Tab, onClick = select)

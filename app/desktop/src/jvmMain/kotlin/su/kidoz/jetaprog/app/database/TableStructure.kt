@@ -17,8 +17,59 @@ public data class TableStructure internal constructor(
     internal val table: DatabaseTable,
     internal val field: String? = null,
     internal val details: DatabaseQueryResult? = null,
+    internal val diagramFirst: Boolean = false,
+    internal val diagram: DatabaseQueryResult? = null,
+    internal val dependencies: DatabaseQueryResult? = null,
 ) {
     internal val target: String get() = profile.dialect.qualifyTableName(schema, table)
+
+    internal fun diagramCommand(): SqlCommand {
+        val dialect = profile.dialect
+        if (dialect == DatabaseDialect.SQLITE) {
+            return SqlCommand(
+                """
+                SELECT 'main', t.name, 'main', k."table", 'FK ' || k.id,
+                       'FOREIGN KEY (' || group_concat(k."from", ', ') || ') REFERENCES ' ||
+                       k."table" || '(' || group_concat(coalesce(k."to", 'primary key'), ', ') || ')'
+                FROM main.sqlite_schema t JOIN pragma_foreign_key_list(t.name) k
+                WHERE t.type='table'
+                GROUP BY t.name, k.id, k."table"
+                ORDER BY t.name, k.id LIMIT 501
+                """.trimIndent(),
+            )
+        }
+        if (dialect == DatabaseDialect.MYSQL || dialect == DatabaseDialect.MARIADB) {
+            return SqlCommand(
+                """
+                SELECT TABLE_SCHEMA, TABLE_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, CONSTRAINT_NAME,
+                       CONCAT('FOREIGN KEY (', GROUP_CONCAT(COLUMN_NAME ORDER BY ORDINAL_POSITION SEPARATOR ', '),
+                              ') REFERENCES ', REFERENCED_TABLE_NAME, '(',
+                              GROUP_CONCAT(REFERENCED_COLUMN_NAME ORDER BY ORDINAL_POSITION SEPARATOR ', '), ')')
+                FROM information_schema.KEY_COLUMN_USAGE
+                WHERE REFERENCED_TABLE_NAME IS NOT NULL AND (TABLE_SCHEMA=:schema OR REFERENCED_TABLE_SCHEMA=:schema)
+                GROUP BY TABLE_SCHEMA, TABLE_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, CONSTRAINT_NAME
+                ORDER BY TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME LIMIT 501
+                """.trimIndent(),
+                mapOf("schema" to schema.name),
+            )
+        }
+        require(dialect == DatabaseDialect.POSTGRESQL)
+        return SqlCommand(
+            """
+            SELECT n.nspname, src.relname, m.nspname, dest.relname, k.conname,
+                   pg_catalog.pg_get_constraintdef(k.oid)
+            FROM pg_catalog.pg_constraint k
+            JOIN pg_catalog.pg_class src ON src.oid = k.conrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = src.relnamespace
+            JOIN pg_catalog.pg_class dest ON dest.oid = k.confrelid
+            JOIN pg_catalog.pg_namespace m ON m.oid = dest.relnamespace
+            WHERE k.contype = 'f' AND (n.nspname = :schema OR m.nspname = :schema)
+            ORDER BY n.nspname, src.relname, m.nspname, dest.relname, k.conname
+            LIMIT 501
+            """.trimIndent(),
+            mapOf("schema" to schema.name),
+        )
+    }
 
     internal fun detailsCommand(): SqlCommand {
         require(profile.dialect == DatabaseDialect.POSTGRESQL)
@@ -67,6 +118,11 @@ public data class TableStructure internal constructor(
         }
     }
 }
+
+internal val DatabaseDialect.supportsDiagram: Boolean
+    get() =
+        this == DatabaseDialect.POSTGRESQL || this == DatabaseDialect.MYSQL ||
+            this == DatabaseDialect.MARIADB || this == DatabaseDialect.SQLITE
 
 internal val COLUMN_TYPES =
     listOf("text", "integer", "bigint", "numeric", "boolean", "date", "timestamptz", "uuid", "jsonb")

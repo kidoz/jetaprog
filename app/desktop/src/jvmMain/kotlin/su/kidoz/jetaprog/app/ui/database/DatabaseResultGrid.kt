@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -101,6 +102,7 @@ import su.kidoz.jetaprog.app.database.GridChanges
 import su.kidoz.jetaprog.app.database.QueryContext
 import su.kidoz.jetaprog.app.database.SqlIntent
 import su.kidoz.jetaprog.app.database.SqlRun
+import su.kidoz.jetaprog.app.database.pageTarget
 import su.kidoz.jetaprog.app.keymap.EditorActions
 import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
 import su.kidoz.jetaprog.app.keymap.primaryShortcut
@@ -217,13 +219,14 @@ internal fun QueryResultGrid(
             selections = selections - id
         }
     }
+    val searchFocus = remember { FocusRequester() }
     val editable =
         run != null && identities && run.transaction != null && run.transaction == state.transaction?.token &&
             !state.showPinned && !state.isBusy
     val draft = state.transaction?.changes?.takeIf { editable && it.runId == id }
     val view = layout.copy(widths = emptyMap())
     val background =
-        (filter.isNotBlank() || layout.sort != null || view.visible != visible.columns.indices.toList()) &&
+        (filter.isNotBlank() || layout.sort != null) &&
             visible.rows.size.toLong() * visible.columns.size >= 50_000
     var loaded by remember(id, visible, filter, view, draft) {
         mutableStateOf(if (background) null else view.project(visible, filter, draft))
@@ -250,6 +253,7 @@ internal fun QueryResultGrid(
     val page = (memory.pages[id] ?: 0).coerceIn(0, complete.rows.lastIndex.coerceAtLeast(0) / GRID_PAGE_SIZE)
     val projection = remember(complete, page) { complete.page(page) }
     val result = projection.result
+    val pageStart = page * GRID_PAGE_SIZE + (run?.serverPage?.index ?: 0) * (run?.previewLimit ?: 0)
     val selectedCell =
         selections[id]
             ?.takeIf {
@@ -320,6 +324,19 @@ internal fun QueryResultGrid(
     val redo = editable && state.transaction.redo.isNotEmpty()
     var dialog by remember(id, filter) { mutableStateOf<GridDialog?>(null) }
     val dismiss = { dialog = null }
+    val source =
+        remember(run?.origin, state.profiles, state.schemasByProfileId) {
+            run?.origin?.resolve(state)?.takeIf { it.table.columns.isNotEmpty() }
+        }
+    val browse =
+        run?.takeIf { it.previewLimit != null }?.let {
+            SqlIntent.FetchPage(it.id, 0).takeIf { action -> state.pageTarget(action) != null }
+        }
+    var filterSource by remember(id) { mutableStateOf(false) }
+    if (source != null && filterSource) {
+        val initial = state.activeFilter.takeIf { state.run?.id == id && !state.showPinned }
+        SourceFilterDialog(state, source, initial, dispatch) { filterSource = false }
+    }
     if (dialog == GridDialog.EXPORT || (editable && dialog == GridDialog.IMPORT)) {
         GridTransferDialog(
             complete.result,
@@ -411,6 +428,7 @@ internal fun QueryResultGrid(
                     } else {
                         val limitNote =
                             when {
+                                run?.serverPage != null -> ""
                                 result.truncated && run != null -> " · more available"
                                 result.truncated -> " (limit ${context?.rowLimit ?: result.rows.size})"
                                 run?.previewLimit != null -> " · Preview up to ${run.previewLimit}"
@@ -430,7 +448,11 @@ internal fun QueryResultGrid(
                 Text(
                     text =
                         if (run != null) {
-                            if (run.context.explain) "Explain · $status" else status
+                            when {
+                                run.context.explain -> "Explain · $status"
+                                run.sourceFiltered -> "Source filter · $status"
+                                else -> status
+                            }
                         } else if (context == null) {
                             status
                         } else {
@@ -454,7 +476,18 @@ internal fun QueryResultGrid(
                             selections = selections - id
                             memory.reset(id)
                         },
-                        inputModifier = Modifier.semantics { contentDescription = "Filter loaded rows" },
+                        inputModifier =
+                            Modifier
+                                .focusRequester(searchFocus)
+                                .semantics { contentDescription = "Filter loaded rows" }
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                                        focus.requestFocus()
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                },
                         placeholder = "Filter loaded rows",
                         modifier = Modifier.width(filterWidth),
                     )
@@ -486,8 +519,43 @@ internal fun QueryResultGrid(
                             icon = Icons.Default.ContentCopy,
                         )
                     }
-                    if (context?.explain == true && !tight) IntelliJButton("Plan", { dialog = GridDialog.PLAN })
+                    if (context?.explain == true && run == null &&
+                        !tight
+                    ) {
+                        IntelliJButton("Plan", { dialog = GridDialog.PLAN })
+                    }
                     DatabaseActions("Grid actions") {
+                        if (source != null) {
+                            add(IdeContextMenuItem("Filter at source…", { filterSource = true }))
+                        }
+                        if (browse != null) {
+                            val currentPage = run.serverPage
+                            if (currentPage == null) {
+                                add(
+                                    IdeContextMenuItem(
+                                        "Browse server pages",
+                                        { dispatch(browse) },
+                                        enabled = !state.isBusy,
+                                    ),
+                                )
+                            } else {
+                                val reload = browse.copy(index = currentPage.index)
+                                add(
+                                    IdeContextMenuItem(
+                                        "Reload server page",
+                                        { dispatch(reload) },
+                                        enabled = !state.isBusy,
+                                    ),
+                                )
+                                add(
+                                    IdeContextMenuItem(
+                                        "First server page",
+                                        { dispatch(browse) },
+                                        enabled = !state.isBusy,
+                                    ),
+                                )
+                            }
+                        }
                         if (context?.explain ==
                             true
                         ) {
@@ -527,6 +595,7 @@ internal fun QueryResultGrid(
                 }
             }
         }
+        if (run?.previewLimit != null) PreviewPager(state, run, original, dispatch)
         if (complete.rows.size > GRID_PAGE_SIZE) {
             fun go(next: Int) {
                 selections = selections - id
@@ -596,33 +665,38 @@ internal fun QueryResultGrid(
 
         if (result.columns.isNotEmpty()) {
             val position = memory.position(id)
+            val roomy = state.layouts[context?.profileId]?.roomy == true
+            val rowHeight = Dimensions.databaseResultRowHeight + if (roomy) Spacing.sm else 0
             key(id, position) {
-                ResultViewport(
-                    layout = layout,
-                    change = ::setLayout,
-                    projection = projection,
-                    draft = draft,
-                    focus = focus,
-                    position = position,
-                    result = result,
-                    selection = selectedCell,
-                    pageStart = page * GRID_PAGE_SIZE,
-                    editable = editable,
-                    copy = ::copyCells,
-                    paste = ::paste,
-                    move = ::move,
-                    input = input,
-                    startEdit = {
-                        val value = selectedCell?.value.orEmpty()
-                        input = TextFieldState(value, TextRange(0, value.length))
-                    },
-                    finish = ::finishInline,
-                    onSelect = {
-                        input = null
-                        selections = selections + (id to it)
-                    },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
+                CompositionLocalProvider(LocalGridRowHeight provides rowHeight.dp) {
+                    ResultViewport(
+                        layout = layout,
+                        change = ::setLayout,
+                        projection = projection,
+                        draft = draft,
+                        focus = focus,
+                        position = position,
+                        result = result,
+                        selection = selectedCell,
+                        pageStart = pageStart,
+                        editable = editable,
+                        find = { searchFocus.requestFocus() },
+                        copy = ::copyCells,
+                        paste = ::paste,
+                        move = ::move,
+                        input = input,
+                        startEdit = {
+                            val value = selectedCell?.value.orEmpty()
+                            input = TextFieldState(value, TextRange(0, value.length))
+                        },
+                        finish = ::finishInline,
+                        onSelect = {
+                            input = null
+                            selections = selections + (id to it)
+                        },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                }
             }
             selectedCell?.let { cell ->
                 if (input != null) {
@@ -647,7 +721,7 @@ internal fun QueryResultGrid(
                 CellInspectorBar(
                     onRecord = { record = true },
                     cell = cell,
-                    pageStart = page * GRID_PAGE_SIZE,
+                    pageStart = pageStart,
                     compact = compact,
                     onCopy = ::copyCells,
                     onPaste = if (editable) ::paste else null,
@@ -713,6 +787,7 @@ private fun ResultViewport(
     selection: SelectedCell?,
     pageStart: Int,
     editable: Boolean,
+    find: () -> Unit,
     copy: () -> Unit,
     paste: () -> Unit,
     move: (Boolean) -> Unit,
@@ -805,6 +880,10 @@ private fun ResultViewport(
                     }.onPreviewKeyEvent { event ->
                         if (input != null || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val action = manager?.findAction(event) ?: bindings.findAction(event)
+                        if (action == EditorActions.FIND) {
+                            find()
+                            return@onPreviewKeyEvent true
+                        }
                         if (editable && (action == EditorActions.UNDO || action == EditorActions.REDO)) {
                             move(action == EditorActions.REDO)
                             return@onPreviewKeyEvent true
@@ -872,7 +951,7 @@ private fun ResultViewport(
                             }
                         }
                         true
-                    }.focusable(enabled = result.rows.isNotEmpty())
+                    }.focusable()
                     .horizontalScroll(horizontal),
         ) {
             ResultRow(columns, visible, horizontal, "#", true, colors.surfaceContainer, frozen) { index ->
@@ -1004,7 +1083,7 @@ private fun RowNumberCell(
                     if (header) {
                         Dimensions.databaseResultHeaderHeight.dp
                     } else {
-                        Dimensions.databaseResultRowHeight.dp
+                        LocalGridRowHeight.current
                     },
                 ).border(Dimensions.editorGuideWidth.dp, colors.borderSubtle)
                 .padding(horizontal = Spacing.xs.dp),
@@ -1086,7 +1165,7 @@ private fun DataResultCell(
         modifier =
             Modifier
                 .width(width)
-                .height(Dimensions.databaseResultRowHeight.dp)
+                .height(LocalGridRowHeight.current)
                 .background(background)
                 .border(
                     Dimensions.editorGuideWidth.dp,

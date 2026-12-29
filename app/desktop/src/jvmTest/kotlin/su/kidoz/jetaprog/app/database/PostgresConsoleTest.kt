@@ -133,11 +133,30 @@ internal class PostgresConsoleTest {
                 val loaded = perform(DatabaseIntent.RefreshSchema)
                 val scope = loaded.schemas.single()
                 assertEquals(schema, scope.name)
+                val target = TableStructure(profile, scope, scope.tables.single())
+                val form = SourceFilter(listOf(FilterTerm("label", value = "original")))
+                val filter = SqlIntent.FilterTable(target, form, minOf(loaded.rowLimit, 100))
+                val filtered = perform(filter)
+                assertEquals(
+                    "original",
+                    filtered.result
+                        ?.rows
+                        ?.single()
+                        ?.single(),
+                    filtered.error,
+                )
+                assertTrue(filtered.run?.sourceFiltered == true)
+                assertEquals(form, filtered.activeFilter)
+                assertTrue(filtered.history.none { "original" in it.choice.sql })
+                val changed = target.copy(table = target.table.copy(columns = emptyList()))
+                assertEquals(filtered.run, perform(SqlIntent.FilterTable(changed, form, filter.limit)).run)
+                assertNull(perform(DatabaseIntent.ClearResult).activeFilter)
                 val preview = DatabaseIntent.PreviewTable(scope, scope.tables.single())
 
                 suspend fun edit(text: String): SqlTransaction {
                     val started = perform(SqlIntent.Begin(uri, profile.id))
                     val tx = assertNotNull(started.transaction, started.error)
+                    assertEquals(started.run, perform(filter).run)
                     val run = assertNotNull(perform(preview).run)
                     val changes = GridChanges(run.id, updates = mapOf(0 to mapOf(0 to text)))
                     perform(SqlIntent.Stage(changes))
@@ -267,6 +286,10 @@ internal class PostgresConsoleTest {
                 val details = assertNotNull(described.browser.single().details, described.error)
                 assertTrue(details.rows.any { it[0] == "Index" && it[2].orEmpty().contains("item_name_idx") })
                 assertTrue(details.rows.any { it[0] == "References" && it[4] == "parent" })
+                val linked = perform(SqlIntent.Describe(described.browser.single(), diagram = true))
+                val diagram = assertNotNull(linked.browser.single().diagram, linked.error)
+                assertEquals(listOf(schema, "items", schema, "parent"), diagram.rows.single().take(4))
+                assertEquals(details, linked.browser.single().details)
                 perform(SqlIntent.Browse(emptyList()))
                 perform(SqlIntent.Begin(uri, profile.id))
                 val interrupted = assertNotNull(perform(preview).run)

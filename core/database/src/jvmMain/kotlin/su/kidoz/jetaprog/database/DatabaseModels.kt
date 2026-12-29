@@ -38,6 +38,15 @@ public enum class DatabaseDialect(
     /** MariaDB server. */
     MARIADB("MariaDB", "MA", 3306, DatabaseSslMode.VERIFY_FULL),
 
+    /** Microsoft SQL Server using the default TCP endpoint. */
+    SQLSERVER("SQL Server", "MS", 1433, DatabaseSslMode.VERIFY_FULL),
+
+    /** Oracle JDBC Thin using a service name. */
+    ORACLE("Oracle", "OR", 1521, DatabaseSslMode.VERIFY_FULL),
+
+    /** ClickHouse over HTTPS. */
+    CLICKHOUSE("ClickHouse", "CH", 8443, DatabaseSslMode.VERIFY_FULL),
+
     /** Local SQLite database file. */
     SQLITE("SQLite", "SQ", 0, DatabaseSslMode.DISABLE),
 
@@ -51,6 +60,30 @@ public enum class DatabaseDialect(
     /** Whether the engine accepts SQL and supports JDBC console features. */
     public val isSql: Boolean get() = this != MONGODB && this != REDIS
 
+    /** Whether a connection exposes named schemas within the selected database or service. */
+    public val hasSchemas: Boolean get() = this == POSTGRESQL || this == SQLSERVER || this == ORACLE
+
+    /** Whether the engine has a single-statement, non-executing explain command. */
+    public val supportsExplain: Boolean get() = isSql && this != SQLSERVER && this != ORACLE
+
+    /** Whether MCP can offer reviewed custom SELECT statements on this dialect. */
+    public val supportsReviewedSql: Boolean get() = supportsExplain && this != CLICKHOUSE
+
+    /** Applies a validated row window to a generated SELECT. SQL Server offsets need ORDER BY. */
+    public fun window(
+        sql: String,
+        limit: Int,
+        offset: Int = 0,
+    ): String {
+        require(isSql && limit > 0 && offset >= 0 && sql.startsWith("SELECT "))
+        return when {
+            this == SQLSERVER && offset == 0 -> "SELECT TOP ($limit) " + sql.removePrefix("SELECT ")
+            this == SQLSERVER || this == ORACLE -> "$sql OFFSET $offset ROWS FETCH NEXT $limit ROWS ONLY"
+            offset > 0 -> "$sql LIMIT $limit OFFSET $offset"
+            else -> "$sql LIMIT $limit"
+        }
+    }
+
     /** MySQL-family statement quoting rules. */
     public val mysqlSyntax: Boolean get() = this == STARROCKS || this == MYSQL || this == MARIADB
 
@@ -59,6 +92,9 @@ public enum class DatabaseDialect(
         get() =
             when (this) {
                 POSTGRESQL -> "postgres"
+                SQLSERVER -> ""
+                ORACLE -> "FREEPDB1"
+                CLICKHOUSE -> "default"
                 STARROCKS, MYSQL, MARIADB, SQLITE -> ""
                 MONGODB -> "test"
                 REDIS -> "0"
@@ -69,6 +105,8 @@ public enum class DatabaseDialect(
         get() =
             when (this) {
                 SQLITE -> listOf(DatabaseSslMode.DISABLE)
+                ORACLE, CLICKHOUSE -> listOf(DatabaseSslMode.DISABLE, DatabaseSslMode.VERIFY_FULL)
+                SQLSERVER -> listOf(DatabaseSslMode.REQUIRE, DatabaseSslMode.VERIFY_FULL)
                 MYSQL, MARIADB -> listOf(DatabaseSslMode.DISABLE, DatabaseSslMode.REQUIRE, DatabaseSslMode.VERIFY_FULL)
                 REDIS, MONGODB -> listOf(DatabaseSslMode.DISABLE, DatabaseSslMode.VERIFY_FULL)
                 else -> DatabaseSslMode.entries
@@ -77,7 +115,9 @@ public enum class DatabaseDialect(
     /** Quotes a single SQL identifier using this dialect's quoting rules. */
     public fun quoteIdentifier(identifier: String): String =
         when (this) {
-            POSTGRESQL, SQLITE -> "\"${identifier.replace("\"", "\"\"")}\""
+            SQLSERVER -> "[" + identifier.replace("]", "]]") + "]"
+            CLICKHOUSE -> "\"" + identifier.replace("\\", "\\\\").replace("\"", "\"\"") + "\""
+            POSTGRESQL, SQLITE, ORACLE -> "\"${identifier.replace("\"", "\"\"")}\""
             MONGODB, REDIS -> JsonPrimitive(identifier).toString()
             STARROCKS, MYSQL, MARIADB -> "`${identifier.replace("`", "``")}`"
         }
@@ -92,7 +132,7 @@ public enum class DatabaseDialect(
                 table.name
             }
 
-            POSTGRESQL, MYSQL, MARIADB, SQLITE -> {
+            POSTGRESQL, MYSQL, MARIADB, SQLITE, SQLSERVER, ORACLE, CLICKHOUSE -> {
                 "${quoteIdentifier(schema.name)}.${quoteIdentifier(table.name)}"
             }
 
@@ -115,14 +155,15 @@ public enum class DatabaseDialect(
         when (this) {
             MONGODB -> """{"find": ${quoteIdentifier(table.name)}, "limit": $limit}"""
             REDIS -> "PREVIEW ${quoteIdentifier(table.name)} $limit"
-            else -> "SELECT * FROM ${qualifyTableName(schema, table)} LIMIT $limit;"
+            else -> window("SELECT * FROM ${qualifyTableName(schema, table)}", limit) + ";"
         }
 
     /** Builds a dialect-appropriate EXPLAIN query for [sql]. */
     public fun explainQuery(sql: String): String {
         val trimmed = sql.trim().trimEnd(';')
         return when (this) {
-            MONGODB, REDIS -> error("Explain requires SQL")
+            MONGODB, REDIS, SQLSERVER, ORACLE -> error("Single-statement explain is unavailable")
+            CLICKHOUSE -> "EXPLAIN indexes = 1\n$trimmed"
             POSTGRESQL -> "EXPLAIN (ANALYZE FALSE)\n$trimmed;"
             SQLITE -> "EXPLAIN QUERY PLAN\n$trimmed;"
             STARROCKS, MYSQL, MARIADB -> "EXPLAIN\n$trimmed;"
@@ -150,6 +191,26 @@ public enum class DatabaseDialect(
                         "FROM information_schema.columns " +
                         "WHERE table_schema = '$escapedSchema' AND table_name = '$escapedTable' " +
                         "ORDER BY ordinal_position;"
+                }
+            }
+
+            ORACLE, SQLSERVER, CLICKHOUSE -> {
+                val owner = schema.name.replace("'", "''")
+                val name = table.name.replace("'", "''")
+                when (this) {
+                    ORACLE -> {
+                        "SELECT column_name,data_type,nullable FROM all_tab_columns " +
+                            "WHERE owner='$owner' AND table_name='$name' ORDER BY column_id"
+                    }
+
+                    CLICKHOUSE -> {
+                        "DESCRIBE TABLE ${qualifyTableName(schema, table)}"
+                    }
+
+                    else -> {
+                        "SELECT column_name,data_type,is_nullable FROM information_schema.columns " +
+                            "WHERE table_schema='$owner' AND table_name='$name' ORDER BY ordinal_position"
+                    }
                 }
             }
 
@@ -254,13 +315,15 @@ public data class DatabaseConnectionProfile(
     /** Connection timeout in seconds. */
     val connectTimeoutSeconds: Int = 10,
     /** Request read-only JDBC mode or disallow native write commands. */
-    val readOnly: Boolean = !dialect.isSql,
+    val readOnly: Boolean = !dialect.supportsReviewedSql,
     /** Optional PostgreSQL initial schema (`currentSchema`); ignored by StarRocks. */
     val defaultSchema: String = "",
     /** Exact schema or database names to introspect. Empty loads all eligible names. */
     val includedSchemas: Set<String> = emptySet(),
     /** MongoDB authentication database, independent of the database being browsed. */
     val authSource: String = "admin",
+    /** User-designated production target. Console runs require explicit review. */
+    val production: Boolean = false,
 ) {
     /** Returns field-keyed validation errors, or an empty map when the profile is usable. */
     public fun fieldValidationErrors(): Map<DatabaseProfileField, String> =
@@ -284,6 +347,15 @@ public data class DatabaseConnectionProfile(
                 put(DatabaseProfileField.HOST, "Enter only the hostname or IP address. Put the login in Username.")
             } else if (host.any { it.isWhitespace() || it == '/' || it == '?' || it == '#' }) {
                 put(DatabaseProfileField.HOST, "Host contains unsupported URL characters")
+            }
+            if (dialect in setOf(DatabaseDialect.SQLSERVER, DatabaseDialect.ORACLE, DatabaseDialect.CLICKHOUSE)) {
+                if (!host.matches(Regex("""[A-Za-z0-9._-]+|\[[0-9A-Fa-f:]+]"""))) {
+                    put(DatabaseProfileField.HOST, "Enter a hostname or IP address without connection options")
+                }
+                if (!database.matches(Regex("[A-Za-z0-9_.-]+")) || database in setOf(".", "..")) {
+                    put(DatabaseProfileField.DATABASE, "Enter a database or service name without connection options")
+                }
+                if (sslMode !in dialect.sslModes) put(DatabaseProfileField.HOST, "Choose a supported TLS mode")
             }
             if (port !in MIN_PORT..MAX_PORT) {
                 put(DatabaseProfileField.PORT, "Port must be between $MIN_PORT and $MAX_PORT")
@@ -332,6 +404,20 @@ public data class DatabaseConnectionProfile(
                 error("This engine does not use JDBC")
             }
 
+            DatabaseDialect.SQLSERVER -> {
+                "jdbc:sqlserver://$host:$port"
+            }
+
+            DatabaseDialect.ORACLE -> {
+                val protocol = if (sslMode == DatabaseSslMode.VERIFY_FULL) "tcps" else "tcp"
+                "jdbc:oracle:thin:@$protocol://$host:$port/$database"
+            }
+
+            DatabaseDialect.CLICKHOUSE -> {
+                val protocol = if (sslMode == DatabaseSslMode.VERIFY_FULL) "https" else "http"
+                "jdbc:ch:$protocol://$host:$port/$database"
+            }
+
             DatabaseDialect.SQLITE -> {
                 val mode = if (readOnly) "ro" else "rw"
                 "jdbc:sqlite:${java.io.File(database).toURI().toASCIIString()}?mode=$mode"
@@ -360,6 +446,7 @@ public data class DatabaseConnectionProfile(
             }
 
             DatabaseDialect.MYSQL, DatabaseDialect.MARIADB,
+            DatabaseDialect.SQLSERVER, DatabaseDialect.ORACLE, DatabaseDialect.CLICKHOUSE,
             DatabaseDialect.POSTGRESQL, DatabaseDialect.MONGODB, DatabaseDialect.REDIS,
             -> {
                 "$host:$port/$database"
@@ -385,7 +472,7 @@ public data class DatabaseConnectionProfile(
                 host = "localhost",
                 port = dialect.defaultPort,
                 database = dialect.defaultDatabase,
-                readOnly = !dialect.isSql || dialect == DatabaseDialect.SQLITE,
+                readOnly = !dialect.supportsReviewedSql || dialect == DatabaseDialect.SQLITE,
                 username = "",
                 sslMode = dialect.defaultSslMode,
             )

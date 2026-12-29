@@ -3,17 +3,13 @@ package su.kidoz.jetaprog.app.ui.database
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -125,82 +121,6 @@ internal fun CompareResults(
                                     )
                                 }
                             }
-                        }
-                    }
-                }
-            }
-            IntelliJButton("Close", dismiss)
-        }
-    }
-}
-
-internal data class PlanLine(
-    val label: String,
-    val depth: Int,
-    val cost: Double?,
-)
-
-private val costRange = Regex("""cost=[\d.]+\.\.([\d.]+)""")
-
-internal fun planLines(result: DatabaseQueryResult): List<PlanLine> =
-    result.rows.flatMap { row ->
-        row.filterNotNull().flatMap { value ->
-            value.lines().filter { it.isNotBlank() }.map { text ->
-                val clean = text.trimStart()
-                PlanLine(
-                    clean,
-                    ((text.length - clean.length) / 2).coerceAtMost(12),
-                    costRange
-                        .find(text)
-                        ?.groupValues
-                        ?.get(1)
-                        ?.toDoubleOrNull()
-                        ?.takeIf { it.isFinite() },
-                )
-            }
-        }
-    }
-
-@Composable
-internal fun PlanDialog(
-    result: DatabaseQueryResult,
-    dismiss: () -> Unit,
-) {
-    val colors = LocalIntelliJColors.current
-    val plan = remember(result) { planLines(result) }
-    val maximum = plan.maxOfOrNull { it.cost ?: 0.0 } ?: 0.0
-    IntelliJDialog(onDismissRequest = dismiss, minWidth = Dimensions.databaseConnectionDialogMinWidth.dp) {
-        Column(Modifier.padding(Spacing.lg.dp), verticalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
-            Text("Execution plan · ${result.elapsedMillis} ms to explain", color = colors.textPrimary)
-            if (maximum >
-                0
-            ) {
-                Text(
-                    "Bars show estimated subtree cost relative to the most expensive node.",
-                    color = colors.textSecondary,
-                )
-            }
-            if (result.truncated || result.warnings.isNotEmpty()) Text("Plan may be incomplete", color = colors.warning)
-            LazyColumn(Modifier.weight(1f, fill = false)) {
-                itemsIndexed(plan) { _, line ->
-                    Column(
-                        Modifier.fillMaxWidth().padding(start = (Spacing.sm * line.depth).dp, bottom = Spacing.sm.dp),
-                    ) {
-                        SelectionContainer {
-                            Text(
-                                line.label,
-                                fontFamily = JetaProgFonts.codeFont,
-                                color = colors.textPrimary,
-                            )
-                        }
-                        if (maximum > 0 && line.cost != null) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth(
-                                        (line.cost / maximum).toFloat(),
-                                    ).height(Spacing.xs.dp)
-                                    .background(colors.accent),
-                            )
                         }
                     }
                 }

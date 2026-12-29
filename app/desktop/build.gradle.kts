@@ -107,6 +107,7 @@ kotlin {
         jvmTest {
             dependencies {
                 implementation(libs.bundles.testing)
+                implementation(libs.h2)
                 implementation(libs.compose.ui.test)
             }
         }

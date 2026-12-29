@@ -182,13 +182,17 @@ import su.kidoz.jetaprog.app.ui.database.DatabaseConsoleBar
 import su.kidoz.jetaprog.app.ui.database.DatabasePasswordPromptHost
 import su.kidoz.jetaprog.app.ui.database.DatabaseQueryResultsPanel
 import su.kidoz.jetaprog.app.ui.database.DatabaseToolWindow
+import su.kidoz.jetaprog.app.ui.database.LocalDatabaseWorkspace
+import su.kidoz.jetaprog.app.ui.database.ResultView
 import su.kidoz.jetaprog.app.ui.database.SqlContextBar
 import su.kidoz.jetaprog.app.ui.database.SqlReviewDialog
 import su.kidoz.jetaprog.app.ui.database.TableBrowser
 import su.kidoz.jetaprog.app.ui.database.inlineTiming
 import su.kidoz.jetaprog.app.ui.database.isSqlDocument
 import su.kidoz.jetaprog.app.ui.database.languageIdForDialect
+import su.kidoz.jetaprog.app.ui.database.rememberDatabaseWorkspace
 import su.kidoz.jetaprog.app.ui.database.sqlScope
+import su.kidoz.jetaprog.app.ui.database.sqlWarningRanges
 import su.kidoz.jetaprog.app.ui.debug.BreakpointsDialog
 import su.kidoz.jetaprog.app.ui.debug.DebugBottomContent
 import su.kidoz.jetaprog.app.ui.debug.DebugIntent
@@ -943,6 +947,11 @@ private fun MainScreenContent(
     var editorFocusRequest by remember(session) { mutableStateOf(0) }
 
     var focusDatabaseResults by remember(session) { mutableStateOf(false) }
+    val databaseWorkspace =
+        rememberDatabaseWorkspace(session, databaseState) { uri ->
+            val index = editor.value.tabs.indexOfFirst { it.uri.value == uri }
+            if (index >= 0) session.editorViewModel.dispatch(EditorIntent.SwitchTab(index, requestFocus = true))
+        }
     var terminalFocusRequest by remember(session) { mutableStateOf(0) }
     val closeBottomPanel: () -> Unit = { selectedBottomTab = null }
 
@@ -2307,12 +2316,14 @@ private fun MainScreenContent(
 
                                 ActivityBarItem.DATABASE -> {
                                     LaunchedEffect(session) { session.databaseViewModel.ensureProfiles() }
-                                    DatabaseToolWindow(
-                                        state = databaseState,
-                                        dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
-                                        onClose = { onSelectedActivityItemChange(null) },
-                                        modifier = panelModifier,
-                                    )
+                                    CompositionLocalProvider(LocalDatabaseWorkspace provides databaseWorkspace) {
+                                        DatabaseToolWindow(
+                                            state = databaseState,
+                                            dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
+                                            onClose = { onSelectedActivityItemChange(null) },
+                                            modifier = panelModifier,
+                                        )
+                                    }
                                 }
 
                                 else -> {
@@ -2616,6 +2627,7 @@ private fun MainScreenContent(
                                 } else {
                                     null
                                 }
+                            val warnings = sqlWarningRanges(databaseState, attachedSqlProfile, sqlRange)
                             val requestSql: (Boolean) -> Unit = { explain ->
                                 if (databaseState.isBusy ||
                                     (
@@ -2686,6 +2698,21 @@ private fun MainScreenContent(
                                     session.databaseViewModel::dispatch,
                                     ownerName = editor.value.activeTab?.name,
                                     selection = workspace.hasSelection,
+                                    warningCount = warnings.size,
+                                    showHistory = {
+                                        val active =
+                                            if (databaseState.showPinned) {
+                                                databaseState.pinned?.run
+                                            } else {
+                                                databaseState.run
+                                            }
+                                        databaseWorkspace.show(active?.id, ResultView.HISTORY)
+                                        openDatabaseTab()
+                                    },
+                                    caretOffset = {
+                                        val doc = editor.value
+                                        TextDocumentAdapter(doc).offsetAt(doc.cursor.position)
+                                    },
                                     definition = {
                                         val doc = editor.value
                                         val offset = TextDocumentAdapter(doc).offsetAt(doc.cursor.position)
@@ -2984,6 +3011,7 @@ private fun MainScreenContent(
                                             onFocusRequestHandled = { editorFocusRequest = 0 },
                                             onRunAction = if (isSqlTab) runActiveSql else null,
                                             sqlHighlight = sqlRange?.highlight,
+                                            sqlWarnings = warnings,
                                             sqlTiming = if (isSqlTab) databaseState.inlineTiming(editorState) else null,
                                             inlayHints =
                                                 rememberLspInlayHints(
@@ -3375,12 +3403,14 @@ private fun MainScreenContent(
 
                             BottomTab.DATABASE -> {
                                 LaunchedEffect(session) { session.databaseViewModel.ensureProfiles() }
-                                DatabaseQueryResultsPanel(
-                                    state = databaseState,
-                                    focusResults = focusDatabaseResults,
-                                    onFocusHandled = { focusDatabaseResults = false },
-                                    dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
-                                )
+                                CompositionLocalProvider(LocalDatabaseWorkspace provides databaseWorkspace) {
+                                    DatabaseQueryResultsPanel(
+                                        state = databaseState,
+                                        focusResults = focusDatabaseResults,
+                                        onFocusHandled = { focusDatabaseResults = false },
+                                        dispatch = { intent -> session.databaseViewModel.dispatch(intent) },
+                                    )
+                                }
                             }
                         }
                     }

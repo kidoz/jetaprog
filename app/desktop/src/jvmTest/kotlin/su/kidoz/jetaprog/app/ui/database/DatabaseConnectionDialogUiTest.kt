@@ -52,6 +52,41 @@ class DatabaseConnectionDialogUiTest {
         }
 
     @Test
+    fun newSqlEnginesUseSecureDefaults() {
+        for (dark in listOf(true, false)) {
+            runComposeUiTest {
+                val initial = DatabaseConnectionProfile.create()
+                setContent {
+                    JetaProgTheme(darkTheme = dark) {
+                        DatabaseConnectionDialog(
+                            initialProfile = initial,
+                            isNew = true,
+                            hasStoredCredential = false,
+                            testState = ConnectionTestState.Idle,
+                            onTestConnection = { _, _, _ -> },
+                            onClearTestState = {},
+                            onSave = { _, _, _ -> },
+                            onDismiss = {},
+                        )
+                    }
+                }
+                var previous = "PostgreSQL"
+                for (dialect in listOf(DatabaseDialect.SQLSERVER, DatabaseDialect.ORACLE, DatabaseDialect.CLICKHOUSE)) {
+                    onNodeWithContentDescription("Database engine, $previous, collapsed").performClick()
+                    onNodeWithText(dialect.displayName).performClick()
+                    onNodeWithContentDescription("Port").assertTextContains(dialect.defaultPort.toString())
+                    if (dialect == DatabaseDialect.ORACLE) {
+                        onNodeWithContentDescription("Service name").assertTextContains("FREEPDB1")
+                    }
+                    onNode(isRoot() and hasAnyDescendant(hasText("New database connection")))
+                        .saveUiArtifacts("database-${dialect.name}-$dark")
+                    previous = dialect.displayName
+                }
+            }
+        }
+    }
+
+    @Test
     fun nativeProfilesShowTheirOwnFieldsAndDefaults() {
         for (dark in listOf(true, false)) {
             runComposeUiTest {

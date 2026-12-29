@@ -89,6 +89,12 @@ public data class SqlRun(
     val elapsedMillis: Long? = null,
     /** Table label for named snapshot tabs. */
     val objectName: String? = null,
+    /** Origin for filtering loaded tables without guessing from arbitrary SQL. */
+    val origin: PreviewOrigin? = null,
+    /** Whether the source query used the filter builder. */
+    val sourceFiltered: Boolean = false,
+    /** Server page position for a read-only table preview, also retained by pins. */
+    val serverPage: ServerPage? = null,
 )
 
 /** An in-memory result retained until unpinned or the project closes. */
@@ -147,8 +153,17 @@ internal fun List<DatabaseSchema>.loadStatus(): SchemaLoad =
 
 internal fun DatabaseConnectionProfile.inSchema(schema: String?): DatabaseConnectionProfile =
     when {
-        schema == null || dialect == DatabaseDialect.SQLITE -> this
+        schema == null ||
+            dialect in
+            setOf(
+                DatabaseDialect.SQLITE,
+                DatabaseDialect.ORACLE,
+                DatabaseDialect.SQLSERVER,
+                DatabaseDialect.CLICKHOUSE,
+            ) -> this
+
         dialect == DatabaseDialect.POSTGRESQL -> copy(defaultSchema = schema)
+
         else -> copy(database = schema)
     }
 
@@ -160,13 +175,18 @@ internal fun DatabaseConnectionProfile.scopeLabel(): String =
     }
 
 private val destructive =
-    Regex("""\b(DELETE|UPDATE|DROP|TRUNCATE|ALTER|INSERT|MERGE|CREATE|GRANT|REVOKE|COPY)\b""", RegexOption.IGNORE_CASE)
+    Regex(
+        """\b(DELETE|UPDATE|DROP|TRUNCATE|ALTER|INSERT|MERGE|CREATE|GRANT|REVOKE|COPY|ANALYZE|VACUUM)\b""",
+        RegexOption.IGNORE_CASE,
+    )
 
 internal fun SqlChoice.needsReview(
     profile: DatabaseConnectionProfile,
     explain: Boolean,
 ): Boolean =
-    if (!profile.dialect.isSql) {
+    if (profile.production && !explain) {
+        true
+    } else if (!profile.dialect.isSql) {
         !profile.readOnly
     } else {
         SqlParameters.parse(sql, profile.dialect).names.isNotEmpty() ||
@@ -223,8 +243,46 @@ internal sealed interface SqlIntent : DatabaseIntent {
         val choices: List<TableStructure>,
     ) : SqlIntent
 
+    data class FetchPage(
+        val runId: Long,
+        val index: Int,
+    ) : SqlIntent
+
+    class FilterTable(
+        val target: TableStructure,
+        val filter: SourceFilter,
+        val limit: Int,
+    ) : SqlIntent
+
+    class SetLayout(
+        val profileId: String,
+        val layout: DatabaseLayout,
+    ) : SqlIntent
+
+    class ReadAdmin(
+        val request: AdminRequest,
+    ) : SqlIntent
+
+    data object ClearAdmin : SqlIntent
+
+    data class ClearMeasurements(
+        val profileId: String,
+    ) : SqlIntent
+
     data class Describe(
         val target: TableStructure,
+        val diagram: Boolean = false,
+    ) : SqlIntent
+
+    class Dependencies(
+        val target: TableStructure,
+    ) : SqlIntent
+
+    class SyncRows(
+        val source: Long,
+        val destination: Long,
+        val key: String,
+        val selection: Set<Int>,
     ) : SqlIntent
 
     data object CancelReview : SqlIntent

@@ -141,7 +141,7 @@ internal fun InlineGridCell(
     Box(
         Modifier
             .width(width)
-            .height(Dimensions.databaseResultRowHeight.dp)
+            .height(LocalGridRowHeight.current)
             .background(colors.inputBackground)
             .border(Dimensions.activeRule.dp, colors.accent)
             .padding(horizontal = Spacing.sm.dp),

@@ -100,7 +100,7 @@ internal data class GridLayout(
         val natural = fields.size == data.columns.size && fields.indices.all { fields[it] == it }
         val rows =
             if (filter.isBlank()) {
-                data.rows.indices.toList()
+                RowNumbers(data.rows.size)
             } else {
                 data.rows.indices.filter { row ->
                     fields.any { field ->
@@ -155,26 +155,53 @@ internal data class GridLayout(
                     }
                 }
             } ?: rows
-        // Keep immutable rows shared with the source, including for sorts and filtered views.
+        // Keep the entire logical projection available to export, but resolve only requested cells.
         val projected =
             if (natural && filter.isBlank() && sort == null && edits?.updates.isNullOrEmpty()) {
                 data
             } else {
                 data.copy(
                     columns = if (natural) data.columns else fields.map { data.columns[it] },
-                    rows =
-                        ordered.map { row ->
-                            val source = data.rows[row]
-                            val changed = edits?.updates?.get(row).orEmpty()
-                            if (natural && changed.isEmpty()) {
-                                source
-                            } else {
-                                fields.map { if (it in changed) changed[it] else source.getOrNull(it) }
-                            }
-                        },
+                    rows = ProjectedRows(data.rows, ordered, fields, natural, edits?.updates.orEmpty()),
                 )
             }
         return GridProjection(projected, ordered, fields)
+    }
+}
+
+private class RowNumbers(
+    override val size: Int,
+) : AbstractList<Int>(),
+    RandomAccess {
+    override fun get(index: Int): Int {
+        if (index !in indices) throw IndexOutOfBoundsException(index)
+        return index
+    }
+}
+
+private class ProjectedRows(
+    private val source: List<List<String?>>,
+    private val order: List<Int>,
+    private val fields: List<Int>,
+    private val natural: Boolean,
+    private val edits: Map<Int, Map<Int, String?>>,
+) : AbstractList<List<String?>>(),
+    RandomAccess {
+    override val size: Int get() = order.size
+
+    override fun get(index: Int): List<String?> {
+        val row = order[index]
+        val data = source[row]
+        val changes = edits[row].orEmpty()
+        if (natural && changes.isEmpty()) return data
+        return object : AbstractList<String?>(), RandomAccess {
+            override val size: Int get() = fields.size
+
+            override fun get(index: Int): String? {
+                val field = fields[index]
+                return if (field in changes) changes[field] else data.getOrNull(field)
+            }
+        }
     }
 }
 

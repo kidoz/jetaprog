@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.database
 
 import su.kidoz.jetaprog.common.completion.CompletionItemKind
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 internal class SqlSchemaCompletionTest {
@@ -115,5 +116,115 @@ internal class SqlSchemaCompletionTest {
                 .complete(exactTyped, exactTyped.indexOf(" FROM"), DatabaseDialect.POSTGRESQL, pgSchemas)
                 .associate { it.label to requireNotNull(it.sortText) }
         assertTrue(exact.getValue("orders") < exact.getValue("orders_total"))
+    }
+
+    @Test
+    fun dialectVocabularyAndMaskedContext() {
+        for ((dialect, terms) in mapOf(
+            DatabaseDialect.MYSQL to listOf("DATE_FORMAT", "AUTO_INCREMENT", "UNSIGNED"),
+            DatabaseDialect.MARIADB to listOf("IFNULL", "RETURNING", "BIGINT"),
+            DatabaseDialect.SQLITE to listOf("STRFTIME", "PRAGMA", "BLOB"),
+        )) {
+            val labels = SqlSchemaCompletion.complete("", 0, dialect, emptyList()).map { it.label }
+            assertTrue(labels.containsAll(terms))
+            for (text in listOf("SELECT 'orders", "SELECT /* orders", "-- orders")) {
+                assertTrue(SqlSchemaCompletion.complete(text, text.length, dialect, pgSchemas).isEmpty())
+                assertTrue(SqlSchemaCompletion.definitions(text, text.length, dialect, pgSchemas).isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun inspectAndFormatOnlyOuterClauses() {
+        val dialect = DatabaseDialect.POSTGRESQL
+        val sql = "SELECT * FROM orders WHERE note=' FROM ' /* WHERE */ AND id IN (SELECT id FROM t) ORDER BY :id"
+        val expected =
+            "SELECT *\nFROM orders\nWHERE note=' FROM ' /* WHERE */" +
+                " AND id IN (SELECT id FROM t)\nORDER BY :id"
+        assertEquals(expected, SqlStatementTools.format(sql, dialect))
+        assertEquals(expected, SqlStatementTools.format(expected, dialect))
+        assertEquals(2, SqlStatementTools.inspect(sql, dialect).size)
+        val write = "UPDATE items SET label=(SELECT value FROM t WHERE id=2) /* WHERE */"
+        assertTrue("WHERE" in SqlStatementTools.inspect(write, dialect).single())
+        assertTrue(SqlStatementTools.inspect("$write WHERE id=:id", dialect).isEmpty())
+        val sqlite = "SELECT [name FROM a;], `a WHERE b` FROM data"
+        assertEquals(
+            sqlite.replace(" FROM data", "\nFROM data"),
+            SqlStatementTools.format(sqlite, DatabaseDialect.SQLITE),
+        )
+    }
+
+    @Test
+    fun explicitAliasWinsOverOtherSchemas() {
+        val sql = "SELECT public. FROM public.orders public"
+        val items = SqlSchemaCompletion.complete(sql, sql.indexOf(" FROM"), DatabaseDialect.POSTGRESQL, pgSchemas)
+        assertTrue(items.isNotEmpty() && items.all { it.kind == CompletionItemKind.Field })
+    }
+
+    @Test
+    fun wildcardCopyPreservesScopeAndDoesNotGuessJoins() {
+        val dialect = DatabaseDialect.POSTGRESQL
+        val sql = "SELECT o.* FROM public.orders o WHERE o.order_id=:id AND label='*'"
+        val expected =
+            "SELECT o.\"order_id\",\n       o.\"total_cents\",\n       o.\"orders_total\" " +
+                "FROM public.orders o WHERE o.order_id=:id AND label='*'"
+        assertEquals(expected, SqlSchemaCompletion.expandWildcard(sql, dialect, pgSchemas))
+        for (text in listOf(
+            "SELECT * FROM orders,active_orders",
+            "SELECT * FROM orders o JOIN active_orders a ON o.order_id=a.order_id",
+            "SELECT * FROM orders WHERE order_id IN (SELECT order_id FROM active_orders)",
+            "SELECT * FROM missing",
+            "SELECT z.* FROM orders o",
+            "SELECT * FROM orders; SELECT * FROM orders",
+            "SELECT count(*) FROM orders",
+        )) {
+            assertEquals(null, SqlSchemaCompletion.expandWildcard(text, dialect, pgSchemas))
+        }
+    }
+
+    @Test
+    fun metadataWarningsRespectMaskingAndAliasedJoins() {
+        val dialect = DatabaseDialect.POSTGRESQL
+        val sql =
+            "SELECT order_id, o.wrong, 'o.literal' FROM public.orders o " +
+                "JOIN active_orders a ON o.order_id=a.order_id /* a.ignored */"
+        val notes = SqlSchemaCompletion.columnWarnings(sql, dialect, pgSchemas)
+        assertEquals(2, notes.size)
+        assertTrue(notes.any { "o.wrong" in it })
+        assertTrue(notes.any { "Qualify order_id" in it })
+        assertTrue(
+            SqlSchemaCompletion
+                .columnWarnings(
+                    "SELECT o.id FROM (SELECT * FROM orders) o",
+                    dialect,
+                    pgSchemas,
+                ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun joinedColumnCompletionsInsertExplicitAliasesAndDescribeTypes() {
+        val sql = "SELECT order_ FROM orders o JOIN active_orders a ON o.order_id = a.order_id"
+        val items = SqlSchemaCompletion.complete(sql, sql.indexOf(" FROM"), DatabaseDialect.POSTGRESQL, pgSchemas)
+        val fields = items.filter { it.label == "order_id" }
+        assertEquals(setOf("o.order_id", "a.order_id"), fields.map { it.insertText }.toSet())
+        assertTrue(fields.all { "int8" in it.documentation.orEmpty() && "Required" in it.documentation.orEmpty() })
+        assertEquals("total_cents", items.single { it.label == "total_cents" }.insertText)
+        val dot =
+            SqlSchemaCompletion.complete(
+                sql.replace("order_ FROM", "a. FROM"),
+                9,
+                DatabaseDialect.POSTGRESQL,
+                pgSchemas,
+            )
+        assertEquals("order_id", dot.single { it.label == "order_id" }.insertText)
+    }
+
+    @Test
+    fun warningsPointOnlyAtTheUnresolvedAndAmbiguousTokens() {
+        val sql = "  SELECT 'x.ghost', order_id, o.unknown FROM orders o JOIN active_orders a ON o.order_id=a.order_id"
+        val issues = SqlSchemaCompletion.columnIssues(sql, DatabaseDialect.POSTGRESQL, pgSchemas)
+        assertEquals(setOf("order_id", "o.unknown"), issues.map { sql.substring(it.range) }.toSet())
+        assertTrue(SqlSchemaCompletion.columnIssues(sql, DatabaseDialect.POSTGRESQL, emptyList()).isEmpty())
     }
 }

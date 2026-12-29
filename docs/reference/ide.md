@@ -744,7 +744,8 @@ are willing to run.
   scoped reads, limits, queries across related tables, cross-connection schema
   comparison, reviewed transactions, CSV and JSON transfers, PostgreSQL
   migration previews and filterable local audit history
-- PostgreSQL, StarRocks, MySQL, MariaDB and SQLite connection profiles, schema browsing, SQL execution,
+- PostgreSQL, StarRocks, MySQL, MariaDB, SQLite, SQL Server, Oracle and
+  ClickHouse connection profiles, schema browsing, SQL execution,
   cancellation, and query results
 - [MongoDB and Redis](../how-to/database-console.md#browse-mongodb-and-redis)
   connection profiles, collection and key previews, and native command consoles

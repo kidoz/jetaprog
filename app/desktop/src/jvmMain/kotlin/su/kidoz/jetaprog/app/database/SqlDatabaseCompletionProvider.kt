@@ -11,7 +11,7 @@ import su.kidoz.jetaprog.plugins.api.services.TextDocument
 
 /**
  * In-process SQL completion provider backed by [DatabaseViewModel]'s cached schema metadata
- * and dialect keywords/types/functions for PostgreSQL and StarRocks.
+ * and dialect keywords/types/functions for all SQL engines.
  */
 public class SqlDatabaseCompletionProvider(
     private val stateProvider: suspend () -> DatabaseState,

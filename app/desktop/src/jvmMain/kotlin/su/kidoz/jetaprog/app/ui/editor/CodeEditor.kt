@@ -212,6 +212,7 @@ public fun CodeEditor(
     onSaveSelection: ((String, Int) -> Unit)? = null,
     onInsertSnippet: (() -> Unit)? = null,
     inlayHints: List<EditorInlayHint> = emptyList(),
+    sqlWarnings: List<IntRange> = emptyList(),
 ) {
     val palette = LocalIntelliJColors.current
     val bindings = editorBindings()
@@ -856,6 +857,7 @@ public fun CodeEditor(
             diagnosticSpans,
             usageMatches,
             sqlHighlight,
+            sqlWarnings,
             navigation?.range,
             inactiveRanges,
         ) {
@@ -870,6 +872,7 @@ public fun CodeEditor(
                 diagnosticSpans,
                 usageMatches,
                 sqlHighlight,
+                sqlWarnings,
                 navigation?.range,
                 inactiveRanges,
             )
@@ -2595,6 +2598,7 @@ private fun buildHighlightedText(
     diagnostics: List<DiagnosticSpan>,
     usages: List<FindMatch>,
     sqlHighlight: IntRange?,
+    sqlWarnings: List<IntRange>,
     navigation: OffsetRange?,
     inactiveRanges: List<IntRange> = emptyList(),
 ): AnnotatedString {
@@ -2617,6 +2621,13 @@ private fun buildHighlightedText(
             }
             for (inactive in inactiveRanges) {
                 span(SpanStyle(color = palette.textMuted), inactive.first, inactive.last + 1)
+            }
+            for (issue in sqlWarnings) {
+                span(
+                    SpanStyle(background = palette.warningMuted, textDecoration = TextDecoration.Underline),
+                    issue.first,
+                    issue.last + 1,
+                )
             }
             for (diagnostic in diagnostics) {
                 val background =

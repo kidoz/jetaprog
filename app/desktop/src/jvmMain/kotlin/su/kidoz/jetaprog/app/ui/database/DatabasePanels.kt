@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Terminal
@@ -87,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.database.DatabaseAccess
 import su.kidoz.jetaprog.app.database.DatabaseIntent
+import su.kidoz.jetaprog.app.database.DatabaseLayout
 import su.kidoz.jetaprog.app.database.DatabaseOperation
 import su.kidoz.jetaprog.app.database.DatabaseScope
 import su.kidoz.jetaprog.app.database.DatabaseState
@@ -94,6 +96,7 @@ import su.kidoz.jetaprog.app.database.PendingDatabaseAction
 import su.kidoz.jetaprog.app.database.SqlIntent
 import su.kidoz.jetaprog.app.database.TableStructure
 import su.kidoz.jetaprog.app.database.snapshots
+import su.kidoz.jetaprog.app.database.supportsDiagram
 import su.kidoz.jetaprog.app.keymap.EditorActions
 import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
 import su.kidoz.jetaprog.app.mcp.canShare
@@ -142,6 +145,13 @@ public fun DatabaseToolWindow(
     modifier: Modifier = Modifier,
 ) {
     var dialogRequest by remember { mutableStateOf<ConnectionDialogRequest?>(null) }
+    val workspace = LocalDatabaseWorkspace.current ?: remember { DatabaseWorkspace() }
+    var customize by remember(state.selectedProfile) { mutableStateOf(false) }
+    if (customize) DatabaseLayoutDialog(state, dispatch, workspace) { customize = false }
+    var tools by remember(state.selectedProfile) { mutableStateOf(false) }
+    if (tools) DatabaseAdminDialog(state, dispatch) { tools = false }
+    var compare by remember { mutableStateOf(false) }
+    if (compare) SchemaComparisonDialog(state, dispatch) { compare = false }
     var pendingDeleteProfile by remember { mutableStateOf<DatabaseConnectionProfile?>(null) }
     var customHeight by remember { mutableStateOf<Dp?>(null) }
     val connectionsHeight =
@@ -174,6 +184,11 @@ public fun DatabaseToolWindow(
             )
             state.selectedProfile?.let { profile ->
                 DatabaseActions("Connection actions") {
+                    add(IdeContextMenuItem("Workspace layout…", { customize = true }))
+                    if (profile.dialect.isSql) {
+                        add(IdeContextMenuItem("Database tools…", { tools = true }))
+                        add(IdeContextMenuItem("Compare schemas…", { compare = true }))
+                    }
                     add(
                         IdeContextMenuItem(
                             "Test connection",
@@ -195,7 +210,7 @@ public fun DatabaseToolWindow(
                                 )
                         }, enabled = canEdit),
                     )
-                    if (profile.dialect.isSql) {
+                    if (profile.dialect == DatabaseDialect.POSTGRESQL || profile.dialect == DatabaseDialect.STARROCKS) {
                         val verb = if (state.includeSystemSchemas) "Exclude" else "Include"
                         val label = "$verb system schemas"
                         add(
@@ -227,7 +242,7 @@ public fun DatabaseToolWindow(
                     verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.CenterVertically),
                 ) {
                     Text(
-                        "Connect to PostgreSQL, StarRocks, MongoDB or Redis",
+                        "Connect to a SQL database, MongoDB or Redis",
                         color = LocalIntelliJColors.current.textSecondary,
                     )
                     IntelliJButton("Add connection", onClick = addConnection, style = ButtonStyle.PRIMARY)
@@ -280,6 +295,8 @@ public fun DatabaseToolWindow(
                     )
                 }
                 DatabaseSchemaTree(
+                    workspace = workspace,
+                    state = state,
                     profile = state.selectedProfile,
                     schemas = state.schemas,
                     filter = state.schemaFilter,
@@ -432,7 +449,7 @@ private fun ConnectionRow(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
                 ) {
                     Text(
-                        text = profile.name,
+                        text = profile.workspaceName,
                         color = colors.textPrimary,
                         fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
@@ -504,6 +521,7 @@ internal fun DialectBadge(dialect: DatabaseDialect) {
     val colors = LocalIntelliJColors.current
     val (bg, fg) =
         when (dialect) {
+            DatabaseDialect.SQLSERVER, DatabaseDialect.ORACLE, DatabaseDialect.CLICKHOUSE,
             DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE,
             DatabaseDialect.POSTGRESQL,
             -> colors.infoMuted to colors.info
@@ -634,7 +652,7 @@ private fun DatabaseSharing(
                         sql = false
                     }
                     IntelliJButton("Read only", { preset(false, false) })
-                    if (!profile.readOnly) {
+                    if (!profile.readOnly && profile.dialect != DatabaseDialect.CLICKHOUSE) {
                         IntelliJButton("Developer", { preset(true, false) })
                         if (profile.dialect == DatabaseDialect.POSTGRESQL) {
                             IntelliJButton("Administrator", { preset(true, true) })
@@ -664,7 +682,7 @@ private fun DatabaseSharing(
                     },
                     label = if (profile.dialect == DatabaseDialect.REDIS) "Read keys and values" else "Read data",
                 )
-                if (profile.dialect.isSql) {
+                if (profile.dialect.supportsReviewedSql) {
                     IntelliJCheckbox(
                         checked = sql,
                         onCheckedChange = { sql = it },
@@ -678,7 +696,7 @@ private fun DatabaseSharing(
                         )
                     }
                 }
-                if (!profile.readOnly) {
+                if (!profile.readOnly && profile.dialect != DatabaseDialect.CLICKHOUSE) {
                     IntelliJCheckbox(
                         checked = writes,
                         onCheckedChange = {
@@ -841,6 +859,8 @@ internal fun redisScanDraft(filter: String): String {
 
 @Composable
 private fun DatabaseSchemaTree(
+    workspace: DatabaseWorkspace,
+    state: DatabaseState,
     profile: DatabaseConnectionProfile?,
     schemas: List<DatabaseSchema>,
     filter: String,
@@ -852,15 +872,47 @@ private fun DatabaseSchemaTree(
     dispatch: (DatabaseIntent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var expanded by remember(profile?.id) { mutableStateOf(setOf<String>()) }
-    var collapsed by remember(profile?.id, filter) { mutableStateOf(setOf<String>()) }
+    val layout = state.layouts[profile?.id] ?: DatabaseLayout()
+    val navigation =
+        remember(profile?.id, layout.grouped, layout.startView) {
+            workspace.explorer(profile, layout)
+        }
+    val view = navigation.view
+    val search = remember { FocusRequester() }
+    val bindings = editorBindings()
+    val keymap = LocalKeymapManager.current
+    var target by remember(profile) { mutableStateOf<TableStructure?>(null) }
+    target?.let { SourceFilterDialog(state, it, null, dispatch) { target = null } }
+    val favorites = rememberFavorites(profile?.id)
+    var expanded by navigation::expanded
+    var collapsed by remember(profile?.id, filter, view) { mutableStateOf(setOf<String>()) }
     val searching = filter.isNotBlank()
     val toggles = if (searching) collapsed else expanded
-    val matches = remember(schemas, filter) { filterSchemas(schemas, filter) }
-    val nodes = remember(matches, toggles, searching) { SchemaRows(matches, toggles, searching) }
+    val visibleSchemas = remember(schemas, view, favorites.keys) { explorerObjects(schemas, view, favorites.keys) }
+    val matches = remember(visibleSchemas, filter) { filterSchemas(visibleSchemas, filter) }
+    val nodes =
+        remember(matches, toggles, searching, view) {
+            SchemaRows(matches, toggles, searching, view != ExplorerView.ALL)
+        }
+    val originals =
+        remember(schemas, searching) {
+            if (!searching) emptyMap() else schemas.associateWithTables()
+        }
     val focusManager = LocalFocusManager.current
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(
+        modifier =
+            modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+                if (profile != null && event.type == KeyEventType.KeyDown &&
+                    (keymap?.findAction(event) ?: bindings.findAction(event)) == EditorActions.FIND
+                ) {
+                    search.requestFocus()
+                    true
+                } else {
+                    false
+                }
+            },
+    ) {
         if (profile != null) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
@@ -873,6 +925,7 @@ private fun DatabaseSchemaTree(
                     placeholder = "Filter loaded ${profile.dialect.objectLabel()}",
                     inputModifier =
                         Modifier
+                            .focusRequester(search)
                             .semantics { contentDescription = "Filter database objects" }
                             .onPreviewKeyEvent { event ->
                                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -893,7 +946,30 @@ private fun DatabaseSchemaTree(
                             },
                     modifier = Modifier.weight(1f),
                 )
+                DatabaseActions("Object view") {
+                    ExplorerView.entries
+                        .filter {
+                            profile.dialect.isSql || it == ExplorerView.ALL ||
+                                it == ExplorerView.FAVORITES
+                        }.forEach { mode ->
+                            add(IdeContextMenuItem(mode.title, { navigation.change(mode) }, enabled = mode != view))
+                        }
+                }
             }
+            if (view != ExplorerView.ALL) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${view.title} · ${matches.sumOf { it.tables.size }}",
+                        modifier = Modifier.weight(1f),
+                        color = LocalIntelliJColors.current.textSecondary,
+                    )
+                    IntelliJButton("Show all", { navigation.change(ExplorerView.ALL) })
+                }
+            }
+            if (favorites.failed) Text("Favorites are temporary.", color = LocalIntelliJColors.current.warning)
             if (loaded && profile.dialect.isSql && (limited || schemas.isEmpty())) {
                 IntelliJButton(
                     "Change scope…",
@@ -932,7 +1008,7 @@ private fun DatabaseSchemaTree(
                         } else if (profile.dialect == DatabaseDialect.STARROCKS) {
                             "Click Load to browse StarRocks catalog databases and tables."
                         } else {
-                            "Click Load to browse PostgreSQL schemas and tables."
+                            "Click Load to browse ${profile.dialect.displayName} schemas and tables."
                         },
                     modifier = Modifier.weight(1f),
                 )
@@ -947,9 +1023,25 @@ private fun DatabaseSchemaTree(
                     val objects = profile.dialect.objectLabel()
                     val message =
                         when {
-                            !searching -> "No ${profile.dialect.objectLabel()} loaded."
-                            limited || !profile.dialect.isSql -> "No match in $count loaded $objects."
-                            else -> "No database objects match \"$filter\"."
+                            view == ExplorerView.FAVORITES && visibleSchemas.isEmpty() -> {
+                                "Use object actions to add favorites."
+                            }
+
+                            view != ExplorerView.ALL -> {
+                                "No matches in ${view.title}."
+                            }
+
+                            !searching -> {
+                                "No ${profile.dialect.objectLabel()} loaded."
+                            }
+
+                            limited || !profile.dialect.isSql -> {
+                                "No match in $count loaded $objects."
+                            }
+
+                            else -> {
+                                "No database objects match \"$filter\"."
+                            }
                         }
                     Text(message, color = LocalIntelliJColors.current.textSecondary)
                     if (searching) IntelliJButton("Clear filter", { dispatch(DatabaseIntent.UpdateSchemaFilter("")) })
@@ -966,20 +1058,39 @@ private fun DatabaseSchemaTree(
             }
 
             else -> {
-                val listState = rememberLazyListState()
-                LaunchedEffect(profile.id, filter) {
-                    if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
-                        listState.scrollToItem(0)
-                    }
-                }
+                val listState = remember(navigation, filter, view) { navigation.position(view, filter) }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                         // Filtered rows restart at the top and can reuse slots as the user types.
                         val rowKey: ((Int) -> Any)? = if (searching) null else { index -> nodes[index].key }
                         items(nodes.size, key = rowKey) { index ->
-                            val node = nodes[index]
+                            val row = nodes[index]
+                            val node = originals[row.key] ?: row
+                            val table = node as? SchemaTreeNode.TableNode
+                            val favoriteKey = table?.let { objectKey(it.schema, it.table) }
+                            if (view == ExplorerView.GROUPED && table != null && nodes.startsGroup(index)) {
+                                Text(
+                                    if (table.table.isView) "Views" else "Tables",
+                                    modifier = Modifier.padding(start = Spacing.lg.dp, top = Spacing.sm.dp),
+                                    color = LocalIntelliJColors.current.textMuted,
+                                )
+                            }
                             SchemaTreeRow(
+                                layout = layout,
                                 node = node,
+                                favorite = favoriteKey in favorites.keys,
+                                onFavorite = { favoriteKey?.let(favorites::toggle) },
+                                canFavorite = favorites.loaded,
+                                onFilter = {
+                                    if (table != null) {
+                                        target =
+                                            TableStructure(
+                                                profile,
+                                                table.schema,
+                                                table.table,
+                                            )
+                                    }
+                                },
                                 dialect = profile.dialect,
                                 expanded = nodes.expanded(node.key),
                                 onToggle = {
@@ -991,6 +1102,10 @@ private fun DatabaseSchemaTree(
                                 },
                                 onPrepare = { command ->
                                     dispatch(DatabaseIntent.OpenSqlConsole(profile.id, command))
+                                },
+                                onDiagram = { schema, table ->
+                                    val root = TableStructure(profile, schema, table, diagramFirst = true)
+                                    dispatch(SqlIntent.Browse(listOf(root)))
                                 },
                                 onStructure = { schema, table ->
                                     dispatch(SqlIntent.Browse(listOf(TableStructure(profile, schema, table))))
@@ -1022,12 +1137,18 @@ private fun DatabaseSchemaTree(
 
 @Composable
 private fun SchemaTreeRow(
+    layout: DatabaseLayout,
+    favorite: Boolean,
+    canFavorite: Boolean,
+    onFavorite: () -> Unit,
+    onFilter: () -> Unit,
     node: SchemaTreeNode,
     dialect: DatabaseDialect,
     expanded: Boolean,
     onToggle: () -> Unit,
     onOpenConsole: (DatabaseSchema) -> Unit,
     onPrepare: (String) -> Unit,
+    onDiagram: (DatabaseSchema, DatabaseTable) -> Unit,
     onStructure: (DatabaseSchema, DatabaseTable) -> Unit,
     onOpenTab: (DatabaseSchema, DatabaseTable) -> Unit,
     onPreviewTable: (DatabaseSchema, DatabaseTable) -> Unit,
@@ -1044,7 +1165,7 @@ private fun SchemaTreeRow(
             var focused by remember { mutableStateOf(false) }
             val interactionSource = remember { MutableInteractionSource() }
             val isHovered by interactionSource.collectIsHoveredAsState()
-            showActions = isHovered || focused
+            showActions = layout.actions || isHovered || focused
             Modifier
                 .background(if (isHovered) colors.treeHoverBackground else Color.Transparent)
                 .hoverable(interactionSource)
@@ -1091,8 +1212,9 @@ private fun SchemaTreeRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .height(Dimensions.databaseSchemaRowHeight.dp)
-                .then(interaction)
+                .height(
+                    (Dimensions.databaseSchemaRowHeight + if (layout.roomy) Spacing.sm else 0).dp,
+                ).then(interaction)
                 .padding(start = (Spacing.sm + node.depth * Spacing.md).dp, end = Spacing.sm.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
@@ -1115,7 +1237,9 @@ private fun SchemaTreeRow(
                 }
 
                 is SchemaTreeNode.TableNode -> {
-                    if (node.table.type.contains("VIEW", ignoreCase = true)) {
+                    if (favorite) {
+                        Icons.Default.Star to colors.warning
+                    } else if (node.table.isView) {
                         Icons.AutoMirrored.Filled.ViewList to colors.info
                     } else {
                         Icons.Default.TableChart to colors.accent
@@ -1148,7 +1272,7 @@ private fun SchemaTreeRow(
                 }
 
                 is SchemaTreeNode.ColumnNode -> {
-                    node.label
+                    if (layout.types) node.label else node.column.name
                 }
             }
         Text(
@@ -1194,15 +1318,44 @@ private fun SchemaTreeRow(
             if (showActions || menuOpen) {
                 DatabaseActions("Actions for $name", { menuOpen = it }) {
                     add(IdeContextMenuItem("Open in result tab", { onOpenTab(node.schema, node.table) }))
+                    val star = if (favorite) "Remove from favorites" else "Add to favorites"
+                    add(IdeContextMenuItem(star, onFavorite, enabled = canFavorite))
                     if (dialect.isSql) {
+                        add(
+                            IdeContextMenuItem(
+                                "Filter at source…",
+                                onFilter,
+                                enabled = node.table.columns.isNotEmpty(),
+                            ),
+                        )
                         add(IdeContextMenuItem("Table structure…", { onStructure(node.schema, node.table) }))
+                        if (dialect.supportsDiagram) {
+                            add(IdeContextMenuItem("Schema diagram…", { onDiagram(node.schema, node.table) }))
+                        }
                         val inspect =
                             when {
-                                dialect == DatabaseDialect.STARROCKS -> "Show create statement"
+                                dialect == DatabaseDialect.SQLSERVER || dialect == DatabaseDialect.ORACLE ||
+                                    dialect == DatabaseDialect.CLICKHOUSE -> "Inspect columns"
+
+                                dialect != DatabaseDialect.POSTGRESQL -> "Show create statement"
+
                                 node.table.type.contains("VIEW", true) -> "View definition"
+
                                 else -> "Inspect columns"
                             }
                         add(IdeContextMenuItem(inspect, { onInspectDdl(node.schema, node.table) }))
+                    } else if (dialect == DatabaseDialect.MONGODB) {
+                        val collection = dialect.quoteIdentifier(name)
+                        add(
+                            IdeContextMenuItem("Prepare find", {
+                                onPrepare("""{"find": $collection, "filter": {}, "limit": 100}""")
+                            }),
+                        )
+                        add(
+                            IdeContextMenuItem("Prepare count", {
+                                onPrepare("""{"count": $collection, "query": {}}""")
+                            }),
+                        )
                     } else if (dialect == DatabaseDialect.REDIS) {
                         val key = dialect.quoteIdentifier(name)
                         add(IdeContextMenuItem("Prepare TYPE", { onPrepare("TYPE $key") }))
@@ -1258,30 +1411,46 @@ public fun DatabaseQueryResultsPanel(
         val run = pinned?.run ?: state.run
         val bindings = editorBindings()
         val manager = LocalKeymapManager.current
-        val memory = remember { GridMemory() }
+        val workspace = LocalDatabaseWorkspace.current ?: remember { DatabaseWorkspace() }
+        val memory = workspace.grid
+        val view = workspace.current(run?.id, state.views(run))
+        val grid = view == ResultView.RESULTS
         val liveIds = state.snapshots().map { it.run.id }.toSet() + state.run?.id
         LaunchedEffect(liveIds) { memory.retain(liveIds) }
-        var history by remember { mutableStateOf(false) }
-        if (history) SqlHistory(state, dispatch) { history = false }
+
+        fun switch(next: ResultView) {
+            workspace.show(run?.id, next)
+        }
         val canRun =
             state.panelProfile != null && !state.isBusy && state.transaction == null && state.query.isNotBlank()
         var showInput by remember(state.run?.id, state.transaction?.token) {
             mutableStateOf(state.run == null && state.transaction == null)
         }
-        val inputVisible by rememberUpdatedState(showInput && state.transaction == null)
+        val inputVisible by rememberUpdatedState(grid && showInput && state.transaction == null)
         val focus = remember { FocusRequester() }
         val fallback = if (shown?.columns.isNullOrEmpty()) Modifier.focusRequester(focus).focusGroup() else Modifier
-        LaunchedEffect(focusResults) {
-            if (focusResults) {
+        LaunchedEffect(focusResults, view) {
+            if (focusResults && !grid) {
+                switch(ResultView.RESULTS)
+            } else if (focusResults) {
                 focus.requestFocus()
                 onFocusHandled()
             }
         }
         Column(Modifier.fillMaxSize().then(fallback)) {
             if (state.run != null || state.pinned != null || state.failedBatch != null ||
-                (narrow && state.history.isNotEmpty())
+                !grid || (narrow && state.history.isNotEmpty())
             ) {
-                ResultTabs(state, dispatch, showInput, { showInput = !showInput }, { history = true })
+                ResultTabs(state, dispatch, grid && showInput, {
+                    showInput = !grid || !showInput
+                    switch(ResultView.RESULTS)
+                }, { switch(ResultView.HISTORY) }, view, ::switch)
+            }
+            if (!grid) {
+                androidx.compose.runtime.key(run?.id, view) {
+                    WorkspaceDetails(view, workspace, state, run, shown, dispatch) { switch(ResultView.RESULTS) }
+                }
+                return@Column
             }
             if (showInput && state.transaction == null) {
                 Row(
@@ -1301,7 +1470,7 @@ public fun DatabaseQueryResultsPanel(
                             itemToString = { profile ->
                                 val scope = state.panelSchema?.takeIf { profile?.id == state.panelProfileId }
                                 profile?.let {
-                                    "[${it.dialect.shortBadge}] ${it.name}" +
+                                    "[${it.dialect.shortBadge}] ${it.workspaceName}" +
                                         scope?.let { " · $it" }.orEmpty()
                                 }
                                     ?: "Choose connection"
@@ -1333,7 +1502,7 @@ public fun DatabaseQueryResultsPanel(
                     }
 
                     if (state.history.isNotEmpty() && !narrow && state.run == null) {
-                        IntelliJButton("History", { history = true })
+                        IntelliJButton("History", { switch(ResultView.HISTORY) })
                     } else if (!narrow || state.selectedProfile == null) {
                         Spacer(modifier = Modifier.weight(1f))
                     }
@@ -1601,7 +1770,18 @@ private sealed interface SchemaTreeNode {
     }
 }
 
-private fun filterSchemas(
+private fun List<DatabaseSchema>.associateWithTables() =
+    buildMap {
+        for (schema in this@associateWithTables) {
+            val key = SchemaTreeNode.schemaKey(schema)
+            for (table in schema.tables) {
+                val node = SchemaTreeNode.TableNode(schema, key, table)
+                put(node.key, node)
+            }
+        }
+    }
+
+internal fun filterSchemas(
     schemas: List<DatabaseSchema>,
     rawFilter: String,
 ): List<DatabaseSchema> {
@@ -1618,13 +1798,27 @@ private fun filterSchemas(
         } else {
             val matchingTables =
                 schema.tables.mapNotNull { table ->
-                    val tableMatches = table.name.contains(needle, ignoreCase = true)
+                    val name =
+                        if ('.' in
+                            needle
+                        ) {
+                            listOfNotNull(schema.catalog, schema.name, table.name).joinToString(".")
+                        } else {
+                            table.name
+                        }
+                    val tableMatches = name.contains(needle, ignoreCase = true)
                     if (tableMatches) {
                         table
                     } else {
                         val matchingColumns =
                             table.columns.filter { column ->
-                                columnMatches.getOrPut(column.name) { column.name.contains(needle, ignoreCase = true) }
+                                if ('.' in needle) {
+                                    "$name.${column.name}".contains(needle, true)
+                                } else {
+                                    columnMatches.getOrPut(
+                                        column.name,
+                                    ) { column.name.contains(needle, ignoreCase = true) }
+                                }
                             }
                         if (matchingColumns.isNotEmpty()) table.copy(columns = matchingColumns) else null
                     }
@@ -1639,6 +1833,7 @@ private class SchemaRows(
     schemas: List<DatabaseSchema>,
     private val toggles: Set<String>,
     private val searching: Boolean,
+    private val openSchemas: Boolean,
 ) {
     private class Header(
         val index: Int,
@@ -1664,7 +1859,12 @@ private class SchemaRows(
         size = index
     }
 
-    fun expanded(key: String): Boolean = (key in toggles) != searching
+    fun expanded(key: String): Boolean = (key in toggles) != (searching || (openSchemas && "/table:" !in key))
+
+    fun startsGroup(index: Int): Boolean {
+        val slot = headers.binarySearchBy(index) { it.index }
+        return headers[slot - 1].table?.isView != headers[slot].table?.isView
+    }
 
     operator fun get(index: Int): SchemaTreeNode {
         val slot = headers.binarySearchBy(index) { it.index }

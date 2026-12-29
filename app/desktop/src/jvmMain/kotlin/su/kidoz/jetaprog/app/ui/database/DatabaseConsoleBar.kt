@@ -76,10 +76,16 @@ public fun isSqlDocument(
 /** Maps a [DatabaseDialect] to the editor [LanguageId] used for syntax highlighting. */
 public fun languageIdForDialect(dialect: DatabaseDialect): LanguageId =
     when (dialect) {
-        DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE -> LanguageId.SQL
+        DatabaseDialect.SQLSERVER, DatabaseDialect.ORACLE, DatabaseDialect.CLICKHOUSE,
+        DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE,
+        -> LanguageId.SQL
+
         DatabaseDialect.POSTGRESQL -> LanguageId.POSTGRESQL
+
         DatabaseDialect.STARROCKS -> LanguageId.STARROCKS
+
         DatabaseDialect.MONGODB -> LanguageId.JSON
+
         DatabaseDialect.REDIS -> LanguageId.PLAIN_TEXT
     }
 
@@ -145,7 +151,7 @@ public fun DatabaseConsoleBar(
         val canRun =
             attachedProfile != null && hasStatement && !databaseState.isBusy && (owner == null || owner == documentUri)
         val running = databaseState.operation == DatabaseOperation.EXECUTING
-        val label = attachedProfile?.let { "[${it.dialect.shortBadge}] ${it.name}" }.orEmpty()
+        val label = attachedProfile?.let { "[${it.dialect.shortBadge}] ${it.workspaceName}" }.orEmpty()
         val measure = rememberTextMeasurer()
         val font = MaterialTheme.typography.bodyLarge
         val density = LocalDensity.current
@@ -168,7 +174,7 @@ public fun DatabaseConsoleBar(
         val hideLimit = tight || (available < Dimensions.databaseConsoleBarTightWidth.dp + pickerWidth && wideName)
         val showEndpoint = !compact && available >= Dimensions.databaseConsoleBarTightWidth.dp + pickerWidth
         var details by remember(attachedProfile) { mutableStateOf(false) }
-        val explain = attachedProfile?.dialect?.isSql != false
+        val explain = attachedProfile?.dialect?.supportsExplain != false
         if (details && attachedProfile != null) {
             IntelliJDialog(onDismissRequest = { details = false }) {
                 Column(Modifier.padding(Spacing.lg.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
@@ -204,7 +210,7 @@ public fun DatabaseConsoleBar(
                             onItemSelected = onSelectProfile,
                             enabled = owner == null || owner != documentUri,
                             accessibleLabel = "Connection · $target · ${attachedProfile.accessLabel()}",
-                            itemToString = { "[${it.dialect.shortBadge}] ${it.name}" },
+                            itemToString = { "[${it.dialect.shortBadge}] ${it.workspaceName}" },
                             modifier =
                                 if (showEndpoint) {
                                     Modifier.width(pickerWidth)
@@ -236,7 +242,7 @@ public fun DatabaseConsoleBar(
                             items = profiles,
                             onItemSelected = { it?.let(onSelectProfile) },
                             itemToString = { item ->
-                                item?.let { "[${it.dialect.shortBadge}] ${it.name}" } ?: "Choose connection"
+                                item?.let { "[${it.dialect.shortBadge}] ${it.workspaceName}" } ?: "Choose connection"
                             },
                             accessibleLabel = "Choose connection",
                         )
@@ -281,8 +287,8 @@ public fun DatabaseConsoleBar(
                     enabled = running || canRun,
                     icon =
                         when {
-                            running -> Icons.Default.Cancel;
-                            needsReview -> null;
+                            running -> Icons.Default.Cancel
+                            needsReview -> null
                             else -> Icons.Default.PlayArrow
                         },
                     modifier =
@@ -322,6 +328,9 @@ public fun DatabaseConsoleBar(
         }
     }
 }
+
+internal val DatabaseConnectionProfile.workspaceName: String
+    get() = if (production) "PROD · $name" else name
 
 internal fun DatabaseConnectionProfile.accessLabel(): String =
     when {

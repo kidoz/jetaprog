@@ -21,6 +21,21 @@ import kotlin.test.assertFalse
 
 internal class DatabaseExecutionServiceTest {
     @Test
+    fun abortRollsBackBeforeClosing() =
+        runBlocking {
+            val connection = mockk<Connection>(relaxed = true)
+            val service = JvmDatabaseExecutionService { _, _ -> connection }
+            val profile =
+                DatabaseConnectionProfile.create(DatabaseDialect.ORACLE).copy(username = "demo", readOnly = false)
+            service.begin(profile, DatabaseCredential.Empty, "test")
+            service.abort()
+            io.mockk.verifyOrder {
+                connection.rollback()
+                connection.close()
+            }
+        }
+
+    @Test
     fun `materializes bounded query results`() =
         runTest {
             val connection = mockk<Connection>()
@@ -69,6 +84,7 @@ internal class DatabaseExecutionServiceTest {
             every { connection.metaData } returns metadata
             every { connection.close() } just runs
             every { metadata.schemas } returns schemas
+            every { metadata.searchStringEscape } returns "\\"
             every { schemas.close() } just runs
             every { schemas.next() } returnsMany listOf(true, true, false)
             every { schemas.getString("TABLE_CATALOG") } returns "demo"

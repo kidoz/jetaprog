@@ -54,7 +54,7 @@ public interface DatabaseExecutionService : Disposable {
 }
 
 /** JDBC and native drivers with a single cancellable operation lane. */
-public class JvmDatabaseExecutionService internal constructor(
+public class JvmDatabaseExecutionService public constructor(
     private val connectionFactory: JdbcConnectionFactory,
 ) : DatabaseSessionService {
     /** Creates a service backed by the bundled drivers. */
@@ -104,6 +104,10 @@ public class JvmDatabaseExecutionService internal constructor(
                     error("Expected JDBC profile")
                 }
 
+                DatabaseDialect.ORACLE, DatabaseDialect.SQLSERVER, DatabaseDialect.CLICKHOUSE -> {
+                    connection.discoverColumns(profile, activeStatement)
+                }
+
                 DatabaseDialect.POSTGRESQL -> {
                     introspectPostgres(connection.metaData, profile, includeSystemSchemas)
                 }
@@ -146,7 +150,10 @@ public class JvmDatabaseExecutionService internal constructor(
         credential: DatabaseCredential,
         token: String,
     ) {
-        require(profile.dialect.isSql && profile.dialect != DatabaseDialect.STARROCKS && !profile.readOnly)
+        require(
+            profile.dialect.isSql && profile.dialect !in setOf(DatabaseDialect.STARROCKS, DatabaseDialect.CLICKHOUSE) &&
+                !profile.readOnly,
+        )
         require(profile.validationErrors().isEmpty())
         operationMutex.withLock {
             withContext(Dispatchers.IO) {
@@ -185,7 +192,13 @@ public class JvmDatabaseExecutionService internal constructor(
 
     override fun abort() {
         val session = manual.getAndSet(null) ?: return
-        session.connection.closeQuietly()
+        try {
+            session.connection.rollback()
+        } catch (_: SQLException) {
+            // Cancellation can already have closed the session.
+        } finally {
+            session.connection.closeQuietly()
+        }
     }
 
     override suspend fun executeCommand(
@@ -203,7 +216,13 @@ public class JvmDatabaseExecutionService internal constructor(
             "Choose a single SQL statement"
         }
         require(!command.singleUpdate || command.transaction != null)
-        val parameters = SqlParameters.parse(command.sql, profile.dialect)
+        val sql =
+            if (profile.dialect in setOf(DatabaseDialect.ORACLE, DatabaseDialect.CLICKHOUSE)) {
+                command.sql.trimEnd().removeSuffix(";")
+            } else {
+                command.sql
+            }
+        val parameters = SqlParameters.parse(sql, profile.dialect)
         require(parameters.names.toSet() == command.values.keys) { "Review SQL parameters" }
         if (command.transaction != null) {
             val text = SqlStatementExtractor.executableText(command.sql, profile.dialect)
@@ -220,7 +239,7 @@ public class JvmDatabaseExecutionService internal constructor(
                     statement.maxRows = rowLimit + 1
                     val hasResultSet =
                         if (prepared == null) {
-                            statement.execute(command.sql)
+                            statement.execute(sql)
                         } else {
                             prepared.bind(parameters, command.values, profile.dialect)
                             prepared.execute()
@@ -326,7 +345,10 @@ public class JvmDatabaseExecutionService internal constructor(
             runCatching { client.close() }.onFailure { /* Best effort cancellation. */ }
         }
         activeStatement.getAndSet(null)?.closeAfterCancel()
-        activeConnection.getAndSet(null)?.closeQuietly()
+        activeConnection.getAndSet(null)?.let { connection ->
+            // Some drivers commit on close. Cancel the transaction explicitly before releasing its connection.
+            if (manual.get()?.connection === connection) abort() else connection.closeQuietly()
+        }
     }
 
     private fun PreparedStatement.bind(
@@ -372,7 +394,9 @@ public class JvmDatabaseExecutionService internal constructor(
                     }
                 activeConnection.set(connection)
                 try {
-                    if (profile.readOnly && profile.dialect != DatabaseDialect.SQLITE) {
+                    if (profile.readOnly &&
+                        profile.dialect !in setOf(DatabaseDialect.SQLITE, DatabaseDialect.CLICKHOUSE)
+                    ) {
                         connection.isReadOnly = true
                     }
                     block(connection)
@@ -403,7 +427,7 @@ public class JvmDatabaseExecutionService internal constructor(
                 readTablesWithBatchedColumns(
                     metadata = metadata,
                     jdbcCatalog = schema.catalog,
-                    jdbcSchemaPattern = schema.name,
+                    jdbcSchemaPattern = metadata.literalPattern(schema.name),
                     tableTypes = POSTGRES_TABLE_TYPES,
                     remainingTableCount = remainingTableCount,
                 )
@@ -529,6 +553,12 @@ public class JvmDatabaseExecutionService internal constructor(
         }
     }
 
+    // JDBC treats underscores and percent signs as wildcards even in a schema selected by exact name.
+    private fun DatabaseMetaData.literalPattern(name: String): String {
+        val escape = searchStringEscape
+        return name.replace(escape, escape + escape).replace("_", escape + "_").replace("%", escape + "%")
+    }
+
     private suspend fun readTablesWithBatchedColumns(
         metadata: DatabaseMetaData,
         jdbcCatalog: String?,
@@ -597,6 +627,7 @@ public class JvmDatabaseExecutionService internal constructor(
             val columns = mutableListOf<DatabaseColumn>()
             metadata.getColumns(jdbcCatalog, jdbcSchemaPattern, tableName, "%").use { resultSet ->
                 while (resultSet.next() && columns.size < MAX_COLUMNS_PER_TABLE) {
+                    if (resultSet.getString("TABLE_NAME") != tableName) continue
                     columns +=
                         DatabaseColumn(
                             name = resultSet.getString("COLUMN_NAME") ?: continue,
@@ -705,8 +736,10 @@ public class JvmDatabaseExecutionService internal constructor(
     }
 }
 
-internal fun interface JdbcConnectionFactory {
-    fun open(
+/** Opens a dedicated connection owned and closed by the database execution service. */
+public fun interface JdbcConnectionFactory {
+    /** Use the supplied target and session credential for this operation. */
+    public fun open(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential,
     ): Connection
@@ -726,6 +759,39 @@ private class DriverManagerJdbcConnectionFactory(
                 when (profile.dialect) {
                     DatabaseDialect.MONGODB, DatabaseDialect.REDIS -> {
                         error("Expected JDBC profile")
+                    }
+
+                    DatabaseDialect.SQLSERVER -> {
+                        setProperty("databaseName", profile.database)
+                        setProperty("encrypt", "true")
+                        setProperty("trustServerCertificate", (profile.sslMode == DatabaseSslMode.REQUIRE).toString())
+                        setProperty("loginTimeout", profile.connectTimeoutSeconds.toString())
+                        timeoutSeconds?.let { setProperty("socketTimeout", (it * MILLIS_PER_SECOND).toString()) }
+                    }
+
+                    DatabaseDialect.ORACLE -> {
+                        setProperty(
+                            "oracle.net.CONNECT_TIMEOUT",
+                            (profile.connectTimeoutSeconds * MILLIS_PER_SECOND).toString(),
+                        )
+                        setProperty("oracle.net.ssl_server_dn_match", "true")
+                        timeoutSeconds?.let {
+                            setProperty(
+                                "oracle.jdbc.ReadTimeout",
+                                (it * MILLIS_PER_SECOND)
+                                    .toString(),
+                            )
+                        }
+                    }
+
+                    DatabaseDialect.CLICKHOUSE -> {
+                        setProperty(
+                            "connection_timeout",
+                            (profile.connectTimeoutSeconds * MILLIS_PER_SECOND)
+                                .toString(),
+                        )
+                        timeoutSeconds?.let { setProperty("socket_timeout", (it * MILLIS_PER_SECOND).toString()) }
+                        if (profile.readOnly) setProperty("default_query_settings", "readonly=1")
                     }
 
                     DatabaseDialect.POSTGRESQL -> {

@@ -134,6 +134,7 @@ public object SqlStatementExtractor {
     ) {
         var i = 0
         val len = sql.length
+        val backslashQuotes = dialect.mysqlSyntax || dialect == DatabaseDialect.CLICKHOUSE
 
         while (i < len) {
             val ch = sql[i]
@@ -143,8 +144,8 @@ public object SqlStatementExtractor {
                     i = skipToLineEnd(sql, i + 2)
                 }
 
-                // StarRocks / MySQL `#` line comment
-                dialect.mysqlSyntax && ch == '#' -> {
+                // MySQL-family and ClickHouse line comments
+                backslashQuotes && ch == '#' -> {
                     i = skipToLineEnd(sql, i + 1)
                 }
 
@@ -173,19 +174,39 @@ public object SqlStatementExtractor {
                     i = skipQuoted(sql, i + 2, quote = '\'', backslashEscapes = true)
                 }
 
+                dialect == DatabaseDialect.SQLSERVER && ch == '[' -> {
+                    i = skipQuoted(sql, i + 1, quote = ']', backslashEscapes = false)
+                }
+
                 // Single-quoted string
                 ch == '\'' -> {
-                    i = skipQuoted(sql, i + 1, quote = '\'', backslashEscapes = dialect.mysqlSyntax)
+                    i =
+                        skipQuoted(
+                            sql,
+                            i + 1,
+                            quote = '\'',
+                            backslashEscapes = backslashQuotes,
+                        )
                 }
 
                 // Double-quoted identifier (PG) or string (StarRocks)
                 ch == '"' -> {
-                    i = skipQuoted(sql, i + 1, quote = '"', backslashEscapes = dialect.mysqlSyntax)
+                    i =
+                        skipQuoted(
+                            sql,
+                            i + 1,
+                            quote = '"',
+                            backslashEscapes = backslashQuotes,
+                        )
                 }
 
-                // Backtick-quoted identifier (StarRocks)
-                dialect.mysqlSyntax && ch == '`' -> {
-                    i = skipQuoted(sql, i + 1, quote = '`', backslashEscapes = false)
+                dialect == DatabaseDialect.SQLITE && ch == '[' -> {
+                    val end = sql.indexOf(']', i + 1)
+                    i = if (end < 0) len else end + 1
+                }
+
+                (backslashQuotes || dialect == DatabaseDialect.SQLITE) && ch == '`' -> {
+                    i = skipQuoted(sql, i + 1, quote = '`', backslashEscapes = dialect == DatabaseDialect.CLICKHOUSE)
                 }
 
                 else -> {

@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.ui.database
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,6 +18,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.database.COLUMN_TYPES
 import su.kidoz.jetaprog.app.database.DatabaseIntent
@@ -24,6 +27,8 @@ import su.kidoz.jetaprog.app.database.DatabaseOperation
 import su.kidoz.jetaprog.app.database.DatabaseState
 import su.kidoz.jetaprog.app.database.SqlIntent
 import su.kidoz.jetaprog.app.database.TableStructure
+import su.kidoz.jetaprog.app.database.supportsDiagram
+import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
@@ -43,7 +48,11 @@ internal fun TableBrowser(
     val colors = LocalIntelliJColors.current
     val close = { dispatch(SqlIntent.Browse(emptyList())) }
     val space = Arrangement.spacedBy(Spacing.sm.dp)
-    IntelliJDialog(onDismissRequest = close, minWidth = Dimensions.databaseConnectionDialogMinWidth.dp) {
+    IntelliJDialog(
+        onDismissRequest = close,
+        minWidth = Dimensions.databaseConnectionDialogMinWidth.dp,
+        maxWidth = Dimensions.dialogSettingsWidth.dp,
+    ) {
         Column(Modifier.padding(Spacing.lg.dp), verticalArrangement = space) {
             if (target == null) {
                 Text("Choose a definition", color = colors.textPrimary)
@@ -54,6 +63,7 @@ internal fun TableBrowser(
                 }
             } else {
                 val pg = target.profile.dialect == DatabaseDialect.POSTGRESQL
+                val diagram = target.profile.dialect.supportsDiagram
                 val available = target.profile in state.profiles
                 val active = state.operation == DatabaseOperation.DESCRIBING
                 val title = "${target.profile.name} · ${target.target}"
@@ -63,20 +73,52 @@ internal fun TableBrowser(
                 ) {
                     Text("Cached metadata is stale", color = colors.warning)
                 }
-                var page by remember(target.target) { mutableStateOf("Columns") }
-                Row(horizontalArrangement = space) {
-                    IntelliJButton("Columns", { page = "Columns" }, enabled = page != "Columns")
-                    if (pg) {
-                        IntelliJButton("Indexes & keys", { page = "Indexes" }, enabled = page != "Indexes")
-                        IntelliJButton("Relationships", { page = "Relationships" }, enabled = page != "Relationships")
-                        if (target.table.type ==
-                            "TABLE"
-                        ) {
-                            IntelliJButton("Design DDL", { page = "DDL" }, enabled = page != "DDL")
+                var page by remember(target.profile.id, target.target, target.diagramFirst) {
+                    mutableStateOf(if (target.diagramFirst && diagram) "Diagram" else "Columns")
+                }
+                val pages =
+                    buildList {
+                        add("Columns")
+                        if (target.profile.dialect.isSql) add("Build query")
+                        if (diagram) {
+                            add("Dependencies")
+                            add("Diagram")
                         }
+                        if (pg) {
+                            add("Indexes & keys")
+                            add("Relationships")
+                            if (target.table.type == "TABLE") add("Design DDL")
+                        }
+                    }
+                FlowRow(horizontalArrangement = space, verticalArrangement = space) {
+                    for (label in pages) {
+                        IntelliJButton(
+                            label,
+                            { page = label },
+                            Modifier.semantics { selected = page == label },
+                            style = if (page == label) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY,
+                        )
                     }
                 }
                 when (page) {
+                    "Build query" -> {
+                        QueryBuilder(
+                            target,
+                            available && !state.isBusy && state.loads[target.profile.id]?.stale != true,
+                        ) {
+                            dispatch(DatabaseIntent.OpenSqlConsole(target.profile.id, it, target.schema.name))
+                            close()
+                        }
+                    }
+
+                    "Dependencies" -> {
+                        DependencyBrowser(state, target, dispatch)
+                    }
+
+                    "Diagram" -> {
+                        SchemaDiagram(state, target, dispatch)
+                    }
+
                     "Columns" -> {
                         Text(
                             "${target.table.type} · ${target.table.columns.size} loaded columns",
@@ -112,7 +154,7 @@ internal fun TableBrowser(
                         }
                     }
 
-                    "DDL" -> {
+                    "Design DDL" -> {
                         DdlEditor(target, available) { sql ->
                             dispatch(DatabaseIntent.OpenSqlConsole(target.profile.id, sql))
                             close()

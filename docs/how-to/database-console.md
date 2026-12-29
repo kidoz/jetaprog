@@ -1,7 +1,7 @@
 # Run database commands and compare results
 
 Open **Database** and choose PostgreSQL, StarRocks, MySQL, MariaDB, SQLite,
-MongoDB or Redis. For SQLite enter the absolute path to an existing local file.
+SQL Server, Oracle, ClickHouse, MongoDB or Redis. For SQLite enter the absolute path to an existing local file.
 SQLite starts read-only and uses the schema name `main`. MySQL and MariaDB
 use port 3306 by default and browse the database named in the profile.
 Enter the server and any required credentials. **Test connection** checks the draft before
@@ -15,7 +15,18 @@ clients](mcp.md#share-a-database-connection). Access starts disabled. Sharing
 is temporary. Choose a preset under **Permissions**, then check the
 allowed objects and individual permissions. **Limits** bounds the rows,
 result size and execution time. **Activity** filters the local audit log.
-Custom SELECT requests require a separate opt-in on SQL connections.
+Custom SELECT requests require a separate opt-in on supported SQL connections.
+
+SQL Server, Oracle and ClickHouse profiles start read-only. Use an account
+with matching database permissions. MCP accepts generated queries for all
+three. SQL Server and Oracle also support individually reviewed changes
+on writable profiles. ClickHouse stays read-only over MCP.
+
+| Engine | Connection settings |
+| --- | --- |
+| SQL Server | Enter the database and TCP port (default 1433). Use a schema name such as `dbo` to narrow browsing. |
+| Oracle | Use the service name (default `FREEPDB1`). Enter the listener port for TCPS with Verify Full. For a local TCP fixture, choose Disable and port 1521. Browsing defaults to the uppercased login. Enter exact schema names for other owners. |
+| ClickHouse | Choose the database and HTTPS port (default 8443). For a local HTTP fixture, choose Disable and port 8123. Only the configured database is listed. |
 
 For a remote database, choose **Verify Full** to check the server identity.
 With another TLS mode, the IDE asks before sending a nonempty password.
@@ -96,8 +107,8 @@ LRANGE "orders:queue" 0 9
 ## Choose a SQL target
 
 1. Select the connection and choose **Load** to fetch metadata. Use **Refresh**
-   for later loads. Under **Connection actions**, choose **Include system schemas**
-   to see system objects. To limit the load, edit the connection and enter
+   for later loads. On PostgreSQL and StarRocks, **Connection actions** →
+   **Include system schemas** reveals system objects. To limit the load, edit the connection and enter
    exact comma-separated names in **Schemas to load** or **Databases to load**.
    Leave the field empty to load all eligible names within the metadata limits.
 2. **Filter loaded objects** searches the cache. A partial load means a
@@ -114,6 +125,72 @@ PostgreSQL uses the configured default schema or the server search path.
 StarRocks uses a catalog and an optional database. For StarRocks use the
 frontend MySQL protocol port. A connection with a database set only browses
 that database.
+
+## Customize the workspace
+
+Choose **Connection actions** → **Workspace layout…**. Increase row spacing
+in the explorer and result grid or keep object actions visible without
+hovering. For SQL connections, you can also hide column types or start
+with tables and views grouped. Choose **Save layout** to remember these
+settings on this computer for the selected connection. To reset them,
+choose **Restore defaults**, then **Save layout**.
+
+JetaProg remembers your object filter and view separately for each connection
+while the project is open. To start future sessions with the current SQL
+explorer settings, check **Save the current object filter and view on this
+computer**. Check the preview before saving. Every **Save layout** with this
+option checked replaces the saved filter with the current text. It can contain
+object names and is stored in local preferences. Clear the option and save
+again to remove it.
+
+## Find a table or collection
+
+With focus in the object tree, use the **Find** binding from your keymap to
+focus the object filter. Escape clears a nonempty search.
+
+Search by name, `table.column` or `schema.table.column`. For StarRocks
+you can include the catalog. Search narrows the tree while **Table structure…**
+and **Filter at source…** keep the complete loaded column list.
+
+Focus or hover an object, open its actions and choose **Add to favorites**.
+Use **Object view** beside the search field to see favorites on this connection.
+On SQL targets you can also show only tables, only views or group them by
+type. **Show all** restores all types and keeps the search text. Favorites
+are local to this computer. Renaming an object changes its identity.
+
+MongoDB collection actions can prepare **find** and **count** commands.
+Redis key actions can prepare **TYPE** and **TTL**. Check the draft in the
+new console before running it.
+
+## Inspect a statement
+
+Place the caret on a table, alias or column in one SQL statement. Choose
+**Statement actions** → **Inspect SQL…**. The inspector uses loaded metadata
+and shows a sample of the table's column names and types. A question mark
+indicates a nullable field. Use **Definition** to see the full structure.
+
+Local checks flag a missing outer `WHERE` on an update or delete, a missing
+row limit on a query and common uses of `SELECT *`. They can miss complex
+SQL. Review the statement and target before running it. **Open formatted copy**
+opens a new console on the same connection and scope with outer clauses
+on separate lines. The original stays unchanged. Neither action runs SQL.
+
+For simple SELECTs, the inspector checks qualified fields against loaded
+columns and flags unqualified fields that occur in multiple joined tables.
+With a complete, current metadata snapshot the editor underlines these
+fields in a single active statement up to 64,000 characters long. Select
+the SQL warning count for details. Completion includes field types and
+nullability. For duplicate field names in a recognized join, choosing a
+suggestion inserts the table or alias qualifier.
+
+These are hints from cached metadata. Nested SELECTs, some quoted names,
+self-joins and unfamiliar SQL constructs may need manual review.
+
+For a simple single-table `SELECT *` or `SELECT alias.*`, choose **Expand \*
+to loaded columns** to preview an explicit list in column order. The option
+requires a complete, current load. Review the list before choosing **Open
+formatted copy**. Changing the projection does not correct any other errors
+in the statement.
 
 ## Check the range and run
 
@@ -141,6 +218,13 @@ the target before running writes. A review prompt catches common write
 keywords. For read-only work use a database account with the appropriate
 permissions. The profile's read-only option requests driver support.
 
+When editing a connection, enable **Production · review every console run**
+to require explicit review even for a normal read. Check the marked target,
+scope and transaction mode before continuing. A result keeps the production
+marker it had when it ran. The setting applies to console **Run**, including
+native commands. **Explain**, generated previews, metadata requests and
+MCP actions have separate paths. Use server permissions to enforce access.
+
 ## Navigate and design a table
 
 Use **Definition** in the SQL toolbar, or **Go to definition** under
@@ -160,6 +244,129 @@ create an index or add a unique constraint. Check the generated SQL, choose
 **Open DDL in console** and review the target before running. Refresh the
 explorer after a schema change.
 
+## Build a SELECT visually
+
+1. Open a table’s **Table structure…** menu item and select **Build query**.
+   The first loaded column is selected initially. Choose output fields in
+   the order you want them returned.
+2. For an optional **Inner join** or **Left join**, choose another loaded
+   table in the same schema and set the two matching columns. The base
+   table uses alias `a` and the joined table uses `b`. Check the join keys
+   before running. Changing the joined table resets field choices.
+3. Choose an optional filter and comparison, a sort field, direction and
+   row limit. For a comparison that needs a value, enter it at the console
+   prompt when running. The draft keeps the `:value` placeholder.
+4. Check the generated SQL and choose **Open query in console**. This opens
+   an editable statement on the connection. Review the target before Run.
+
+## Trace direct dependencies
+
+In **Table structure…** choose **Dependencies** → **Load dependencies**.
+**Uses** lists referenced objects. **Used by** lists dependents, including
+triggers. Filter by direction or search loaded entries. Choose **Open
+structure** to inspect a related table or view within the loaded scope.
+
+PostgreSQL and MySQL 8 support direct view references, foreign keys and
+triggers. MariaDB and SQLite cover foreign keys and triggers. The list
+includes up to 500 visible entries. Privileges, limits, indirect references
+and dynamic SQL can leave dependencies undiscovered. An empty list cannot
+establish that removing an object is safe.
+
+## Follow foreign keys
+
+Diagrams support PostgreSQL, MySQL, MariaDB and SQLite (main database).
+
+Choose **Schema diagram…** on a table or **Diagram** in its structure
+window. Finish any manual transaction, then choose **Load links**. This
+reads up to 500 declared foreign keys touching the schema. A partial diagram
+can omit relationships. Use **Refresh links** after a change.
+
+The left card shows the focused table and a sample of its fields. Arrows
+point from the referencing table to the referenced table. Select a related
+card to read the constraint definition. **Focus related** moves to another
+table in the same schema using the loaded graph. **Reset focus** takes you
+back. **Open structure** also works across schemas when both tables are
+loaded. Use **Previous** and **Next** for more than three links.
+
+## Compare schemas and preview a migration
+
+1. Load both SQL schemas. They can be on different connections. Open
+   **Connection actions** → **Compare schemas…**.
+2. Choose the desired **Reference** and the **Destination** to change.
+   Check the endpoint, schema and load time. **Swap** reverses the comparison
+   and clears your selections.
+3. Filter by table or column name and difference type. A dash means that
+   the object is absent from that snapshot. For matching tables the comparison
+   checks column type names and nullability. It does not compare defaults,
+   lengths, precision, indexes, constraints, column order or row data.
+4. Choose **Include** beside each supported addition, then **Preview
+   migration**. The preview includes selected changes even when you hide
+   them with a filter. Use **Back** to revise your choices.
+5. **Open migration in console** creates a draft bound to the destination.
+   Check the fully qualified names, effects on existing rows and locking
+   before running SQL. Refresh and compare again after any changes.
+
+Drafts require complete, current snapshots from the same engine and a
+writable destination outside system schemas. PostgreSQL, MySQL, MariaDB
+and SQLite support drafts. They cover adding nullable columns
+of supported plain types to existing tables. Other differences stay
+marked **Manual**. A renamed object can appear as two differences.
+Comparison and preview never apply a change.
+
+## Filter before loading rows
+
+Use a SQL table or view's **Filter at source…** action, or find the same
+option under **Grid actions** on its preview. For example, to see the newest
+orders in two regions, add two conditions on `region`, enter one value in
+each, choose **Match any · OR**, then sort by `created_at` descending.
+
+- Combine up to five conditions with one **AND** or **OR** setting. You
+  can also sort without adding conditions. **Contains** and **Starts with**
+  treat `%` and `_` literally. Case matching depends on the database.
+- An empty value means an empty string. Choose **IS NULL** to match NULL.
+- Check the connection, qualified table and SQL, then choose **Run preview**.
+  The database applies conditions and sort order before returning at most
+  100 rows or the lower configured row limit. Finish a manual transaction
+  first. Refresh stale metadata before using this action.
+- Reopen the current preview to adjust its conditions. History stores the
+  SQL placeholders. Supply values again when rerunning from history.
+
+The grid's ordinary search and header sorting work on rows already loaded.
+
+## Browse server pages
+
+For a PostgreSQL, MySQL, MariaDB or SQLite main table, open a read-only
+preview or run **Filter at source…**. Finish any manual transaction first.
+
+1. Choose **Browse server pages** below the toolbar on a full preview,
+   or use **Grid actions → Browse server pages**. This requests a fresh
+   first page. It checks for a usable primary key and preserves the source
+   conditions and sort. The database breaks ties using the remaining key
+   columns. Without a source sort it orders by the primary key.
+2. Use **Previous** or **Next** to request a different page. **First**
+   returns to the start. In a narrow panel use **Grid actions → First
+   server page**. **Reload server page** refreshes the current position.
+   The server page number and range refer to the rows fetched before local
+   filtering. A disabled **Next** on an idle last page means there were
+   no additional rows when that page loaded.
+3. Choose **Stop** to cancel a fetch. The last successful page stays visible
+   on cancellation or failure. Refresh metadata and start a new preview if
+   the key changes. Views, tables without a verified non-null primary key
+   and PostgreSQL inheritance parents do not support this navigation.
+
+Each request displays up to 100 rows or the lower configured limit. SQL
+requests one extra row to check whether another page exists. Each page
+uses a new read, so concurrent inserts, deletes or changes in sort order
+can shift rows between pages. Large offsets can take longer to load.
+
+**Filter loaded rows**, header sorting, copy and export apply to the
+current page. A new server page starts with its own local grid state.
+Use **Filter at source…** to change the database query across pages.
+**Pin** captures just the loaded page. Return to the numbered **Run**
+tab to continue browsing. A pinned server page cannot be used to
+synchronize rows. Page navigation leaves the SQL draft and session
+history intact.
+
 ## Organize a result grid
 
 Click a header to cycle through ascending, descending and original order.
@@ -171,7 +378,7 @@ narrow. **Save layout** remembers widths, order, visibility and the frozen
 field for a matching connection and result shape on this computer.
 **Reset** followed by **Save layout** restores the defaults.
 
-For more than 500 loaded rows, use **Previous** and **Next** to change
+For an ordinary result with more than 500 loaded rows, use **Previous** and **Next** to change
 pages. The row numbers continue across pages. Sorting and filtering work
 across the loaded result, and return you to the first page. **Copy CSV**
 and **Export visible data…** include matching rows from every loaded page.
@@ -182,17 +389,40 @@ Shift-click. **Copy selected cells** copies the displayed rectangle as
 tab-separated text. A range stays within one page. SQL NULL copies as the
 text `NULL`, which is indistinguishable from a literal string in this format.
 
+## Navigate the results panel
+
+Select a run or pin, then choose a view. With focus on a view tab, use
+Left and Right to switch or Home and End to jump to the first and last
+views. In a narrow panel open **Result actions** and choose a view.
+**Results** returns to the grid.
+
+| View | What it shows |
+| --- | --- |
+| Results | Loaded rows and any edits staged on the current grid |
+| Output | The selected run’s SQL or command, target, time, outcome and available warnings |
+| Plan | A searchable execution plan after a successful Explain |
+| History | Recent statements in this project session |
+| Changes | The active manual transaction, its owning console, local edits and activity awaiting commit |
+
+**Changes** follows the current transaction even when you select an older pin.
+Use **Review in grid** to return to its staged edits. Applying a change sends it
+to the manual transaction. Commit and rollback remain separate decisions.
+
 ## Compare runs
 
 - Choose **Pin** on a result, run another statement, then switch between
   the numbered **Pinned** and **Run** tabs. Each keeps its own filter,
-  selection and scroll position while the panel stays open. Up to four pins
+  selection, page, scroll position and selected view when you hide and reopen
+  the panel. This lasts while the project and snapshot remain open. Closing
+  the project clears these values and releases the pinned rows. Up to four pins
   share a 16 MiB estimated cell budget per project. **Unpin** releases the
   selected snapshot. In **Result actions**, use **Compare results…** to
   compare two snapshots side by side. The ≠ marker shows differences by
   original row and column position. Use a stable ORDER BY for comparable rows.
   Filters and unsubmitted edits are excluded.
-- **Filter loaded rows** searches the loaded result locally, including
+- With focus in the grid, use the current **Find** binding to focus
+  **Filter loaded rows**. Escape returns focus to the grid and keeps the
+  filter. This searches the loaded result locally, including
   `NULL`. **More available** means the result is incomplete. Copying CSV
   includes the filtered rows. Check the warning before copying shortened values.
 - Select a cell and choose **Record** to read the entire row by field.
@@ -204,7 +434,11 @@ text `NULL`, which is indistinguishable from a literal string in this format.
   for additional commands.
 - After **Explain**, open **Plan** or **Grid actions → Execution plan…**.
   PostgreSQL bars show relative estimated subtree costs. The displayed
-  duration measures the Explain request. Other engines show their plan lines.
+  duration measures the Explain request. Select a step to inspect its source.
+  Use the arrows to fold a branch. Search also finds hidden descendants.
+  Clear the search to restore the previous folds or choose **Expand all**.
+  SQLite uses its parent identifiers. MySQL and MariaDB display one step
+  per plan record with row estimates when available.
 - **History** searches up to 20 recent entries by SQL or connection name.
   A completed run of one second or more is marked **Slow**.
   Opening an entry creates a new console for review. Plans and grid edits
@@ -215,6 +449,77 @@ text `NULL`, which is indistinguishable from a literal string in this format.
   your text, selection and connection after a preview or another run.
   If that connection was removed, choose a new one before running. Drafts
   last for the current project session.
+
+## Compare execution plans
+
+Choose **Explain**, pin the plan, then explain the second statement.
+Open **Result actions** → **Compare plans…** and select a baseline and
+candidate. The comparison uses the captured plans without sending SQL.
+
+The table aligns operations by label, depth and order, up to 500 steps
+per plan. **Differences only** hides unchanged steps. Select a row to
+read both raw records. A changed access method can appear as a removal
+and an addition. Repeated labels can match ambiguously. A cost delta is
+the candidate estimate minus the baseline estimate for a matched step.
+Deltas appear only on the same connection and scope when both costs are
+available. Use query timings to check actual performance.
+
+## Find slow or frequent SQL statements
+
+Choose **Connection actions** → **Database tools…** → **Query profile**.
+Sort by total time, peak time or run count. The top bars compare total
+elapsed time. Choose a statement to inspect its mean, 95th percentile,
+peak and ten most recent samples. A plus sign marks a limited row count.
+These are driver timings. Use **Explain** to investigate the execution plan.
+
+The project keeps timings for its last 100 successful SQL runs in memory,
+excluding Explain and grid edits. The view shows only the selected connection.
+It groups trimmed SQL by target, schema, row limit and transaction mode.
+Different bound parameter values can contribute to the same group. Timing
+samples contain no statement text, parameter values or result cells. The
+first line comes from existing statement history when available. Opening
+the profile never runs SQL. **Clear timings** clears this connection’s
+samples and leaves history and results intact.
+
+## Inspect sessions, routines and triggers
+
+Open **Connection actions** → **Database tools…** on PostgreSQL, MySQL
+or MariaDB. SQLite supports **Triggers** in the main database. Finish any
+manual transaction or pending review before loading metadata.
+
+- In **Sessions**, choose **Load sessions** to see other visible connections to the
+  current database. Check state and elapsed seconds, then **Refresh sessions**
+  to take a new snapshot. This view omits SQL text and the monitor’s own
+  connection. It cannot terminate sessions.
+- For **Routines** or **Triggers**, first load objects in the explorer.
+  Choose a schema and load the list. Select a row to inspect its definition
+  or body. Visibility depends on the database account. A body alone may
+  lack information needed to recreate the object.
+
+Each snapshot shows up to 200 entries. Filtering searches the displayed
+columns of those entries locally. Loading metadata preserves the last SQL
+result, statement history and timings.
+
+On a writable PostgreSQL connection, preview a function or procedure
+rename or toggle an ordinary trigger between enabled and disabled.
+On MySQL and MariaDB, **Preview removal** prepares a drop statement for
+the selected routine or trigger. SQLite offers removal for triggers.
+Save the full definition and check dependencies before considering removal.
+**Open draft in console** opens editable SQL on the selected connection
+and schema. Nothing changes until you run it. Refresh after making changes.
+
+## Inspect table maintenance information
+
+Choose **Connection actions** → **Database tools…** → **Maintenance**,
+select a loaded schema and choose **Load tables**. PostgreSQL shows
+estimated live and dead rows and recorded analyze and vacuum times.
+MySQL and MariaDB show engine, estimated rows and storage statistics.
+SQLite shows column and index counts and the table definition.
+
+On a writable user schema, choose a table and **Preview ANALYZE**.
+**Open draft in console** prepares an engine-specific statement. Executing
+it updates optimizer statistics and can affect workloads and future plans.
+Check permissions and timing before running. Refresh the list afterwards.
 
 ## Stage a PostgreSQL table edit
 
@@ -256,6 +561,32 @@ confirm discarding all pending changes. Cancel to keep working. If a transaction
 statement fails, the manual session ends. Stopping an automatic write cannot
 guarantee reversal. If a connection fails during commit, verify the
 outcome on the server before retrying.
+
+## Synchronize selected rows from a pin
+
+1. Run and **Pin** a source query. Include the same column names and
+   PostgreSQL types as the destination, in any order. Keep the source
+   at or below 500 rows.
+2. Begin a manual transaction on the writable PostgreSQL destination.
+   Preview a regular table and stay on its current **Run** tab. Finish or
+   discard any other staged grid edits first.
+3. Choose **Result actions** → **Synchronize rows…**. Check both endpoints
+   and the original source statement. Pick the pinned source and a single
+   unique, non-null key. The comparison uses exact displayed values from
+   the original snapshots, independent of local sorting and filtering.
+4. Select individual updates or inserts and choose **Stage selected**.
+   A changed key can appear as an insert. Destination-only rows are left
+   alone. Review the grid changes before applying them. Commit or roll back
+   separately. **Undo edit** reverses the staging step before application.
+
+This workflow is for small tables. The destination must return fewer rows
+than the current preview limit (at most 100). A preview at its limit,
+truncation, warnings, shortened values, duplicate labels or ambiguous keys
+block staging. Supported driver type names are `int2`, `int4`, `int8`,
+`numeric`, `text`, `varchar`, `bpchar`, `bool`, `uuid` and `date`.
+Use a real unique key enforced by the database. A unique value in a
+snapshot does not guarantee database uniqueness. Check generated columns
+and constraints before applying inserts.
 
 ## Edit several cells
 
