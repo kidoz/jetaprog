@@ -5,9 +5,16 @@ import com.mongodb.MongoCredential
 import com.mongodb.ServerAddress
 import com.mongodb.client.MongoClients
 import com.mongodb.client.MongoIterable
+import com.mongodb.client.model.Collation
+import com.mongodb.client.model.DeleteOptions
+import com.mongodb.client.model.UpdateOptions
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import org.bson.BsonArray
 import org.bson.BsonDocument
+import org.bson.BsonObjectId
+import org.bson.BsonString
+import org.bson.types.ObjectId
 import java.util.concurrent.TimeUnit
 
 internal class MongoDatabaseClient(
@@ -28,6 +35,60 @@ internal class MongoDatabaseClient(
         database.listCollectionNames().iterator().use { cursor ->
             profile.objectTree(cursor.asSequence().take(limit).toList(), "COLLECTION")
         }
+
+    fun preview(
+        name: String,
+        operation: String,
+        id: String,
+        fields: String,
+        objectId: Boolean,
+    ): NativeChange {
+        require(!profile.readOnly && operation in setOf("insert", "update", "delete"))
+        val key = BsonDocument.parse("""{"_id":$id}""")
+        if (objectId) key["_id"] = BsonObjectId(ObjectId(key.getString("_id").value))
+        val identifier = key.getValue("_id")
+        require(identifier.isString || identifier.isInt32 || identifier.isInt64 || identifier.isObjectId)
+        val changes = BsonDocument.parse(fields)
+        require(changes.isEmpty() == (operation == "delete"))
+        require(changes.keys.none { it == "_id" || it.startsWith('$') || '.' in it })
+        val simple = Collation.builder().locale("simple").build()
+        val before =
+            database
+                .getCollection(name, BsonDocument::class.java)
+                .find(key)
+                .collation(simple)
+                .first()
+        require((operation == "insert") == (before == null))
+        if (before != null) {
+            require(before.toJson().length <= MAX_CELL_LENGTH)
+            val snapshot = BsonDocument("\$literal", before)
+            val equal = BsonArray(listOf(BsonString("\$\$ROOT"), snapshot))
+            key["\$expr"] = BsonDocument("\$eq", equal)
+        }
+        // Only retain immutable request data. Apply opens its own short-lived client.
+        return NativeChange(profile) { target ->
+            val collection = (target as MongoDatabaseClient).database.getCollection(name, BsonDocument::class.java)
+            when (operation) {
+                "insert" -> {
+                    changes.putAll(key)
+                    collection.insertOne(changes).wasAcknowledged()
+                }
+
+                "update" -> {
+                    collection
+                        .updateOne(
+                            key,
+                            BsonDocument("\$set", changes),
+                            UpdateOptions().collation(simple),
+                        ).matchedCount == 1L
+                }
+
+                else -> {
+                    collection.deleteOne(key, DeleteOptions().collation(simple)).deletedCount == 1L
+                }
+            }
+        }
+    }
 
     override fun execute(
         command: String,

@@ -12,7 +12,10 @@ to test, edit, delete or **Duplicate without password**.
 
 Use **MCP** on a selected connection to [share it with this project's MCP
 clients](mcp.md#share-a-database-connection). Access starts disabled. Sharing
-is temporary and each PostgreSQL change requires separate review.
+is temporary. Choose a preset under **Permissions**, then check the
+allowed objects and individual permissions. **Limits** bounds the rows,
+result size and execution time. **Activity** filters the local audit log.
+Custom SELECT requests require a separate opt-in on SQL connections.
 
 For a remote database, choose **Verify Full** to check the server identity.
 With another TLS mode, the IDE asks before sending a nonempty password.

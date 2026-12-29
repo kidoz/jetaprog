@@ -22,6 +22,7 @@ import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import su.kidoz.jetaprog.app.database.DatabaseAccess
 import su.kidoz.jetaprog.app.database.DatabaseIntent
+import su.kidoz.jetaprog.app.database.DatabaseScope
 import su.kidoz.jetaprog.app.database.DatabaseViewModel
 import su.kidoz.jetaprog.app.newProjectMcpServer
 import su.kidoz.jetaprog.database.DatabaseColumn
@@ -127,7 +128,7 @@ internal class McpDatabaseTest {
                 }
                 assertTrue(rpc("tools/list").getValue("tools").jsonArray.isEmpty())
                 share(DatabaseAccess.READ)
-                assertEquals(5, rpc("tools/list").getValue("tools").jsonArray.size)
+                assertEquals(11, rpc("tools/list").getValue("tools").jsonArray.size)
                 val payload = rpc("tools/call").getValue("structuredContent").jsonObject
                 assertEquals(
                     handle,
@@ -227,13 +228,64 @@ internal class McpDatabaseTest {
         }
 
     @Test
+    fun deadlineAndNamedTransferInterruptActiveWork() =
+        runBlocking {
+            val started = CompletableDeferred<Unit>()
+            val driver = mockk<DatabaseSessionService>(relaxed = true)
+            coEvery { driver.testConnection(any(), any()) } coAnswers { awaitCancellation() }
+            coEvery { driver.introspect(any(), any(), false) } coAnswers {
+                started.complete(Unit)
+                awaitCancellation()
+            }
+            val db =
+                McpDatabase(store, credentials) {
+                    assertEquals(1, it)
+                    driver
+                }
+            db.share(profile, DatabaseAccess.READ, DatabaseScope(timeoutSeconds = 1))
+
+            suspend fun invoke(
+                tool: String,
+                args: JsonObject,
+            ) = db.call(tool, args, false, { true }, { false })
+            val connections = assertIs<ToolResult.Success>(invoke("db_connections", JsonObject(emptyMap())))
+            val items = assertNotNull(connections.structuredContent)["connections"]!!.jsonArray
+            val handle = items.single().jsonObject.text("connection")
+            val params = buildJsonObject { put("connection", handle) }
+            val timed = assertIs<ToolResult.Error>(invoke("db_test", params))
+            assertTrue("timed out" in timed.toString())
+            val export =
+                """{"connection":"$handle","transferId":"t","schema":"public",""" +
+                    """"table":"orders","columns":["id"],"format":"csv"}"""
+            val active = async { invoke("db_export", Json.parseToJsonElement(export).jsonObject) }
+            kotlinx.coroutines.withTimeout(5000) { started.await() }
+
+            suspend fun transfer(action: String): String {
+                val result =
+                    invoke(
+                        "db_transfer",
+                        buildJsonObject {
+                            put("connection", handle)
+                            put("transferId", "t")
+                            put("action", action)
+                        },
+                    )
+                return assertIs<ToolResult.Success>(result).structuredContent!!.text("status")
+            }
+            assertEquals("running", transfer("status"))
+            assertEquals("cancelled", transfer("cancel"))
+            assertIs<ToolResult.Error>(active.await())
+            db.close()
+        }
+
+    @Test
     fun projectGrantsAndSettingsRestrictBothDiscoveryAndCalls() =
         runBlocking {
             assertTrue(server.tools.list().isEmpty())
             assertIs<ToolResult.Error>(call("db_connections"))
             share(DatabaseAccess.METADATA)
             assertEquals(
-                setOf("db_test", "db_describe", "db_connections"),
+                setOf("db_test", "db_describe", "db_connections", "db_schema", "db_compare", "db_audit"),
                 server.tools
                     .list()
                     .map { it.name }
@@ -328,9 +380,9 @@ internal class McpDatabaseTest {
             sql("CREATE SCHEMA $schema")
             try {
                 sql("CREATE TABLE $schema.orders (id int PRIMARY KEY, label text)")
-                share(DatabaseAccess.REVIEW)
+                share(DatabaseAccess.SQL_REVIEW)
                 assertEquals(
-                    mcpDatabaseTools,
+                    mcpDatabaseTools - "db_apply_migration",
                     server.tools
                         .list()
                         .map { it.name }

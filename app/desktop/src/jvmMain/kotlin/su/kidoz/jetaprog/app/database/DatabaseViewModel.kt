@@ -136,8 +136,10 @@ public data class QueryContext(
 public enum class DatabaseAccess(
     /** Whether clients can read data. */
     public val rows: Boolean,
-    /** Whether clients can request individually reviewed PostgreSQL changes. */
+    /** Whether clients can request individually reviewed changes. */
     public val writes: Boolean,
+    /** Whether clients can request reviewed SQL beyond generated queries. */
+    public val sql: Boolean = false,
 ) {
     /** Connection testing and metadata only. */
     METADATA(false, false),
@@ -147,6 +149,12 @@ public enum class DatabaseAccess(
 
     /** Read access and reviewed changes. */
     REVIEW(true, true),
+
+    /** Read data and request a reviewed SELECT. */
+    SQL_READ(true, false, true),
+
+    /** Request reviewed changes and reviewed SELECT queries. */
+    SQL_REVIEW(true, true, true),
 }
 
 /** Immutable state for the Database navigator and Query Results tool window. */
@@ -232,6 +240,10 @@ public data class DatabaseState(
     val pendingPasswordPrompt: PendingPasswordPrompt? = null,
     /** Temporary grants by saved profile ID. */
     val mcpAccess: Map<String, DatabaseAccess> = emptyMap(),
+    /** Project-specific object restrictions. */
+    val mcpScopes: Map<String, DatabaseScope> = emptyMap(),
+    /** Latest redacted activity snapshot for the inspected profile. */
+    val mcpActivity: Pair<DatabaseConnectionProfile, List<String>>? = null,
 ) : State {
     /** Connection for SQL in the results pane. An unresolved binding must stay unresolved. */
     public val panelProfile: DatabaseConnectionProfile?
@@ -286,12 +298,20 @@ public data class DatabaseState(
 
 /** User and lifecycle actions handled by [DatabaseViewModel]. */
 public sealed interface DatabaseIntent : Intent {
+    /** Refresh local activity without opening a connection or changing its grant. */
+    public data class InspectMcpActivity(
+        /** Saved target shown in the sharing dialog. */
+        val profile: DatabaseConnectionProfile,
+    ) : DatabaseIntent
+
     /** Change access to the exact profile reviewed by the user. */
     public data class ShareWithMcp(
         /** Saved target shown in the sharing dialog. */
         val profile: DatabaseConnectionProfile,
         /** Null revokes access. */
         val access: DatabaseAccess?,
+        /** Object restrictions and migration policy. */
+        val scope: DatabaseScope = DatabaseScope(),
     ) : DatabaseIntent
 
     /** Loads saved connection profiles. */
@@ -480,13 +500,14 @@ public class DatabaseViewModel(
     private val profileStore: DatabaseProfileStore,
     private val credentialStore: SessionDatabaseCredentialStore,
     private val executionService: DatabaseExecutionService,
+    private val auditDirectory: java.io.File? = null,
     private val confirmUnverified: suspend (DatabaseConnectionProfile) -> Boolean = { false },
 ) : MviViewModel<DatabaseIntent, DatabaseState, DatabaseEffect>(DatabaseState()) {
-    internal val mcpDatabase = McpDatabase(profileStore, credentialStore)
+    internal val mcpDatabase = McpDatabase(profileStore, credentialStore, auditDirectory)
 
     private fun revoke(profileId: String) {
         mcpDatabase.revoke(profileId)
-        updateState { copy(mcpAccess = mcpAccess - profileId) }
+        updateState { copy(mcpAccess = mcpAccess - profileId, mcpScopes = mcpScopes - profileId) }
     }
 
     private var operationJob: Job? = null
@@ -509,10 +530,15 @@ public class DatabaseViewModel(
         if (access == null) {
             revoke(profile.id)
         } else if (profile in currentState.profiles && profile.canShare() &&
-            (!access.writes || (!profile.readOnly && profile.dialect == DatabaseDialect.POSTGRESQL))
+            intent.scope.valid(profile, access)
         ) {
-            mcpDatabase.share(profile, access)
-            updateState { copy(mcpAccess = mcpAccess + (profile.id to access)) }
+            mcpDatabase.share(profile, access, intent.scope)
+            updateState {
+                copy(
+                    mcpAccess = mcpAccess + (profile.id to access),
+                    mcpScopes = mcpScopes + (profile.id to intent.scope),
+                )
+            }
         }
     }
 
@@ -547,6 +573,20 @@ public class DatabaseViewModel(
             return
         }
         when (intent) {
+            is DatabaseIntent.InspectMcpActivity -> {
+                if (intent.profile in currentState.profiles) {
+                    val entries =
+                        try {
+                            mcpDatabase.activity(intent.profile)
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            listOf("Activity log unavailable.")
+                        }
+                    updateState { copy(mcpActivity = intent.profile to entries) }
+                }
+            }
+
             is DatabaseIntent.ShareWithMcp -> {
                 share(intent)
             }

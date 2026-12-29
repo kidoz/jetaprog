@@ -29,6 +29,36 @@ internal class RedisDatabaseClient(
     override fun introspect(limit: Int): List<DatabaseSchema> =
         profile.objectTree(scan { client.scan(it, scanParams) }.distinct().take(limit).toList(), "KEY")
 
+    fun previewChange(
+        key: String,
+        field: String?,
+        value: String?,
+        expected: String?,
+    ): NativeChange {
+        require(!profile.readOnly && (value != null || (field == null && expected != null)))
+        val current =
+            if (field == null) {
+                client
+                    .getrange(key, 0, MAX_CELL_LENGTH.toLong())
+                    .takeUnless { it.isEmpty() && !client.exists(key) }
+            } else {
+                require(client.hstrlen(key, field) <= MAX_CELL_LENGTH)
+                client.hget(key, field)
+            }
+        require(current == expected)
+        val action =
+            when {
+                field != null -> "HSET"
+                value == null -> "DEL"
+                else -> "SET"
+            }
+        val arguments =
+            listOf(action, field.orEmpty(), value.orEmpty(), (expected != null).toString(), expected.orEmpty())
+        return NativeChange(profile) { target ->
+            (target as RedisDatabaseClient).client.eval(COMPARE_AND_WRITE, listOf(key), arguments) == 1L
+        }
+    }
+
     override fun execute(
         command: String,
         rowLimit: Int,
@@ -264,3 +294,21 @@ private fun DatabaseConnectionProfile.redisConfig(credential: DatabaseCredential
                 sslOptions(SslOptions.builder().sslVerifyMode(SslVerifyMode.FULL).build())
             }
         }.build()
+
+// The caller supplies only arguments. Redis checks and writes atomically, retaining any key expiry.
+private const val COMPARE_AND_WRITE = """
+local op, field, value, present, original = unpack(ARGV)
+local key = KEYS[1]
+local kind = redis.call('TYPE', key).ok
+local wanted = op == 'HSET' and 'hash' or 'string'
+if kind ~= 'none' and kind ~= wanted then return 0 end
+local actual
+if op == 'HSET' then actual = redis.call('HGET', key, field)
+else actual = redis.call('GET', key) end
+if present == 'true' and actual ~= original then return 0 end
+if present == 'false' and actual then return 0 end
+if op == 'DEL' then return redis.call('DEL', key) end
+if op == 'HSET' then redis.call('HSET', key, field, value)
+else redis.call('SET', key, value, 'KEEPTTL') end
+return 1
+"""

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextClearance
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.database.DatabaseAccess
 import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseOperation
+import su.kidoz.jetaprog.app.database.DatabaseScope
 import su.kidoz.jetaprog.app.database.DatabaseState
 import su.kidoz.jetaprog.app.database.PinnedResult
 import su.kidoz.jetaprog.app.database.QueryContext
@@ -67,6 +69,10 @@ internal class DatabasePanelsUiTest {
                         DatabaseToolWindow(
                             state.value,
                             {
+                                if (it is DatabaseIntent.InspectMcpActivity) {
+                                    val entries = listOf("db_read · success", "db_transaction · denied")
+                                    state.value = state.value.copy(mcpActivity = target to entries)
+                                }
                                 if (it is DatabaseIntent.ShareWithMcp) {
                                     changes.add(it)
                                     val grants = it.access?.let { access -> mapOf(target.id to access) }.orEmpty()
@@ -80,15 +86,37 @@ internal class DatabasePanelsUiTest {
                 }
                 onNodeWithText("MCP").assertIsDisplayed().performClick()
                 onNodeWithText("Read data").performClick()
+                onNodeWithText("Allow reviewed SELECT queries").performClick()
                 onNodeWithText("Allow changes after individual review").performClick()
+                onNodeWithText("Share with MCP").onParent().saveUiArtifacts("sharing-dialog-$dark")
                 onNodeWithText("Share").performClick()
                 onNodeWithTag("database").saveUiArtifacts("database-mcp-$dark")
                 onNodeWithText("MCP on").assertIsDisplayed().performClick()
+                onNodeWithContentDescription("Allowed database objects").performTextInput("sales.orders")
+                onNodeWithText("Administrator").performClick()
+                onNodeWithText("Limits").performClick()
+                val limit = onNodeWithContentDescription("Rows per request or metadata page (1–200)")
+                limit.performTextClearance()
+                limit.performTextInput("12")
+                onNodeWithText("Share with MCP").onParent().saveUiArtifacts("limits-dialog-$dark")
+                onNodeWithText("Activity").performClick()
+                onNodeWithContentDescription("Filter database activity").performTextInput("denied")
+                onNodeWithText("db_transaction · denied").assertIsDisplayed()
+                onNodeWithText("db_read · success").assertDoesNotExist()
+                onNodeWithText("Share with MCP").onParent().saveUiArtifacts("activity-dialog-$dark")
+                onNodeWithText("Update").performClick()
+                onNodeWithText("MCP on").performClick()
                 onNodeWithText("Revoke").performClick()
                 onNodeWithText("MCP").assertIsDisplayed()
                 assertEquals(
                     listOf(
-                        DatabaseIntent.ShareWithMcp(target, DatabaseAccess.REVIEW),
+                        DatabaseIntent.ShareWithMcp(target, DatabaseAccess.SQL_REVIEW),
+                        DatabaseIntent
+                            .ShareWithMcp(
+                                target,
+                                DatabaseAccess.REVIEW,
+                                DatabaseScope("sales.orders", true, maxRows = 12),
+                            ),
                         DatabaseIntent.ShareWithMcp(target, null),
                     ),
                     changes,

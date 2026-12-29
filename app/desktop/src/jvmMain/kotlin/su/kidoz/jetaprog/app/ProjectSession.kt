@@ -478,6 +478,7 @@ public class ProjectSession(
             profileStore = databaseProfileStore,
             credentialStore = databaseCredentialStore,
             executionService = databaseExecutionService,
+            auditDirectory = projectUserData(projectPath).resolve("database-audit"),
             confirmUnverified = { profile ->
                 launchConfirmation.confirm(
                     title = "Send a password without verified TLS?",

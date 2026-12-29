@@ -254,6 +254,47 @@ public class JvmDatabaseExecutionService internal constructor(
         }
     }
 
+    /** Capture one MongoDB document for an insert, update or delete by exact ID. */
+    public suspend fun previewDocument(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential,
+        collection: String,
+        operation: String,
+        id: String,
+        fields: String,
+        objectId: Boolean,
+    ): NativeChange {
+        require(profile.dialect == DatabaseDialect.MONGODB && !profile.readOnly)
+        return withNative(profile, credential) {
+            (it as MongoDatabaseClient).preview(collection, operation, id, fields, objectId)
+        }
+    }
+
+    /** Preview a string or hash field change. A missing [expected] means create only. */
+    public suspend fun previewRedis(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential,
+        key: String,
+        field: String?,
+        value: String?,
+        expected: String?,
+    ): NativeChange {
+        require(profile.dialect == DatabaseDialect.REDIS && !profile.readOnly)
+        return withNative(profile, credential) {
+            (it as RedisDatabaseClient).previewChange(key, field, value, expected)
+        }
+    }
+
+    /** Execute a preview once against the same target. False means the snapshot no longer matches. */
+    public suspend fun applyNative(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential,
+        change: NativeChange,
+    ): Boolean {
+        require(profile == change.profile && !profile.readOnly && change.consumed.compareAndSet(false, true))
+        return withNative(profile, credential, change.apply)
+    }
+
     private suspend fun <T> withNative(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential,

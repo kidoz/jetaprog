@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import su.kidoz.jetaprog.app.database.DatabaseAccess
 import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseOperation
+import su.kidoz.jetaprog.app.database.DatabaseScope
 import su.kidoz.jetaprog.app.database.DatabaseState
 import su.kidoz.jetaprog.app.database.PendingDatabaseAction
 import su.kidoz.jetaprog.app.database.SqlIntent
@@ -446,6 +447,8 @@ private fun ConnectionRow(
                                     DatabaseAccess.METADATA -> "MCP metadata"
                                     DatabaseAccess.READ -> "MCP read"
                                     DatabaseAccess.REVIEW -> "MCP review"
+                                    DatabaseAccess.SQL_READ -> "MCP SQL"
+                                    DatabaseAccess.SQL_REVIEW -> "MCP SQL + review"
                                 },
                             background = colors.infoMuted,
                             foreground = colors.info,
@@ -556,11 +559,37 @@ internal fun CompactTag(
 private fun DatabaseSharing(
     profile: DatabaseConnectionProfile,
     current: DatabaseAccess?,
+    initial: DatabaseScope,
+    activity: List<String>?,
+    refresh: () -> Unit,
     dismiss: () -> Unit,
-    apply: (DatabaseAccess?) -> Unit,
+    apply: (DatabaseAccess?, DatabaseScope) -> Unit,
 ) {
     var rows by remember { mutableStateOf(current?.rows == true) }
     var writes by remember { mutableStateOf(current?.writes == true) }
+    var sql by remember { mutableStateOf(current?.sql == true) }
+    var objects by remember { mutableStateOf(initial.objects) }
+    var ddl by remember { mutableStateOf(initial.migrations) }
+    var section by remember { mutableStateOf("Permissions") }
+    var rowLimit by remember { mutableStateOf(initial.maxRows.toString()) }
+    var sizeLimit by remember { mutableStateOf(initial.maxKiB.toString()) }
+    var deadline by remember { mutableStateOf(initial.timeoutSeconds.toString()) }
+    val scope =
+        DatabaseScope(
+            objects,
+            ddl && writes,
+            rowLimit.toIntOrNull() ?: 0,
+            sizeLimit.toIntOrNull() ?: 0,
+            deadline.toIntOrNull() ?: 0,
+        )
+    val access =
+        when {
+            sql && writes -> DatabaseAccess.SQL_REVIEW
+            sql -> DatabaseAccess.SQL_READ
+            writes -> DatabaseAccess.REVIEW
+            rows -> DatabaseAccess.READ
+            else -> DatabaseAccess.METADATA
+        }
     val colors = LocalIntelliJColors.current
     IntelliJDialog(dismiss, minWidth = Dimensions.dialogMinWidth.dp, maxWidth = Dimensions.dialogMinWidth.dp) {
         Column(
@@ -569,49 +598,165 @@ private fun DatabaseSharing(
         ) {
             Text("Share with MCP", color = colors.textPrimary)
             Text("${profile.name} · ${profile.targetSummary()}", color = colors.textPrimary)
-            Text(
-                "This project’s MCP clients can see the connection name, test the connection and inspect metadata " +
-                    "until you revoke access or close the project. Refresh the client’s tools after changes.",
-                color = colors.textSecondary,
-            )
-            if (!profile.canShare()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                for (page in listOf("Permissions", "Limits", "Activity")) {
+                    IntelliJButton(page, {
+                        section = page
+                        if (page == "Activity") refresh()
+                    }, style = if (section == page) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY)
+                }
+            }
+            if (section == "Activity") {
+                DatabaseActivity(activity, refresh)
+            } else if (section == "Limits") {
+                Text(
+                    "Limits apply to all MCP clients on this connection until sharing ends.",
+                    color = colors.textSecondary,
+                )
+                DatabaseLimit("Rows per request or metadata page (1–200)", rowLimit) { rowLimit = it }
+                DatabaseLimit("Result size in KiB (2–32)", sizeLimit) { sizeLimit = it }
+                DatabaseLimit("Execution timeout in seconds (1–30)", deadline) { deadline = it }
+            } else if (!profile.canShare()) {
                 Text("Use Verify Full for remote connections before sharing.", color = colors.warning)
             } else {
+                Text(
+                    "Project clients can test this connection and inspect metadata until revoked or closed. Activity is logged locally.",
+                    color = colors.textSecondary,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                    fun preset(
+                        change: Boolean,
+                        migrate: Boolean,
+                    ) {
+                        rows = true
+                        writes = change
+                        ddl = migrate
+                        sql = false
+                    }
+                    IntelliJButton("Read only", { preset(false, false) })
+                    if (!profile.readOnly) {
+                        IntelliJButton("Developer", { preset(true, false) })
+                        if (profile.dialect == DatabaseDialect.POSTGRESQL) {
+                            IntelliJButton("Administrator", { preset(true, true) })
+                        }
+                    }
+                }
+                Text("Allowed objects · blank allows all in scope", color = colors.textPrimary)
+                IntelliJTextField(
+                    value = objects,
+                    onValueChange = {
+                        objects = it
+                        if (it.isNotBlank()) sql = false
+                    },
+                    placeholder = if (profile.dialect.isSql) "sales.orders, reporting.*" else "Comma-separated names",
+                    inputModifier = Modifier.semantics { contentDescription = "Allowed database objects" },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 IntelliJCheckbox(
                     checked = rows,
                     onCheckedChange = {
                         rows = it
-                        if (!it) writes = false
+                        if (!it) {
+                            writes = false
+                            ddl = false
+                            sql = false
+                        }
                     },
                     label = if (profile.dialect == DatabaseDialect.REDIS) "Read keys and values" else "Read data",
                 )
-                if (profile.dialect == DatabaseDialect.POSTGRESQL && !profile.readOnly) {
+                if (profile.dialect.isSql) {
+                    IntelliJCheckbox(
+                        checked = sql,
+                        onCheckedChange = { sql = it },
+                        label = "Allow reviewed SELECT queries",
+                        enabled = rows && objects.isBlank(),
+                    )
+                    if (sql) {
+                        Text(
+                            "Custom SQL can access all schemas allowed by this account. Use a restricted role.",
+                            color = colors.warning,
+                        )
+                    }
+                }
+                if (!profile.readOnly) {
                     IntelliJCheckbox(
                         checked = writes,
-                        onCheckedChange = { writes = it },
+                        onCheckedChange = {
+                            writes = it
+                            if (!it) ddl = false
+                        },
                         label = "Allow changes after individual review",
                         enabled = rows,
                     )
+                    if (writes && profile.dialect == DatabaseDialect.POSTGRESQL) {
+                        IntelliJCheckbox(
+                            checked = ddl,
+                            onCheckedChange = { ddl = it },
+                            label = "Allow reviewed migration execution",
+                        )
+                    }
                 }
             }
+            if (!scope.valid(profile, access)) {
+                Text("Check allowed objects and operation limits.", color = colors.warning)
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp, Alignment.End)) {
-                if (current != null) IntelliJButton("Revoke", { apply(null) })
+                if (current != null) IntelliJButton("Revoke", { apply(null, DatabaseScope()) })
                 IntelliJButton("Cancel", dismiss)
                 IntelliJButton(
                     if (current == null) "Share" else "Update",
-                    {
-                        apply(
-                            when {
-                                writes -> DatabaseAccess.REVIEW
-                                rows -> DatabaseAccess.READ
-                                else -> DatabaseAccess.METADATA
-                            },
-                        )
-                    },
+                    { apply(access, scope) },
                     style = ButtonStyle.PRIMARY,
-                    enabled = profile.canShare(),
+                    enabled = profile.canShare() && scope.valid(profile, access),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun DatabaseLimit(
+    label: String,
+    value: String,
+    change: (String) -> Unit,
+) {
+    Text(label, color = LocalIntelliJColors.current.textPrimary)
+    IntelliJTextField(
+        value = value,
+        onValueChange = { if (it.length <= 3 && it.all(Char::isDigit)) change(it) },
+        inputModifier = Modifier.semantics { contentDescription = label },
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun DatabaseActivity(
+    entries: List<String>?,
+    refresh: () -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    var filter by remember { mutableStateOf("") }
+    val matches = entries.orEmpty().filter { it.contains(filter.trim(), ignoreCase = true) }
+    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+        IntelliJTextField(
+            value = filter,
+            onValueChange = { filter = it },
+            placeholder = "Filter by tool, outcome or time",
+            inputModifier = Modifier.semantics { contentDescription = "Filter database activity" },
+            modifier = Modifier.weight(1f),
+        )
+        IntelliJButton("Refresh log", refresh)
+    }
+    Text("Last 100 operations · UTC", color = colors.textSecondary)
+    if (matches.isEmpty()) {
+        Text(if (entries == null) "Loading activity…" else "No matching activity", color = colors.textSecondary)
+    }
+    LazyColumn(
+        Modifier.fillMaxWidth().heightIn(max = Dimensions.popupListMaxHeight.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+    ) {
+        items(matches) { line ->
+            SelectionContainer { Text(line, color = colors.textPrimary) }
         }
     }
 }
@@ -625,9 +770,17 @@ private fun ConnectionToolbar(
     val access = state.mcpAccess[profile?.id]
     var sharing by remember(profile, access) { mutableStateOf(false) }
     if (sharing && profile != null) {
-        DatabaseSharing(profile, access, { sharing = false }) {
+        val initial = state.mcpScopes[profile.id] ?: DatabaseScope()
+        DatabaseSharing(
+            profile,
+            access,
+            initial,
+            state.mcpActivity?.takeIf { it.first == profile }?.second,
+            { dispatch(DatabaseIntent.InspectMcpActivity(profile)) },
+            { sharing = false },
+        ) { level, scope ->
             sharing = false
-            dispatch(DatabaseIntent.ShareWithMcp(profile, it))
+            dispatch(DatabaseIntent.ShareWithMcp(profile, level, scope))
         }
     }
     FlowRow(

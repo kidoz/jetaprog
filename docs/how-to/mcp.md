@@ -139,12 +139,15 @@ Verify the project with `project_info` if enabled before requesting an edit.
 1. In [Database](database-console.md), save and test a connection using an
    account with the minimum permissions the agent needs. Use **Verify Full**
    for remote servers. Set **Schemas to load** or **Databases to load** to
-   restrict SQL browsing and reads. An empty scope allows all eligible names.
+   restrict SQL browsing and generated reads. An empty scope allows all
+   eligible names.
 2. Select the connection and click **MCP**. Sharing gives every client of this
    project's embedded server the connection name, a connection test and
    metadata access. Check **Read data** for row access or **Read keys and
-   values** for Redis. On a writable PostgreSQL profile, you can then opt
-   into **Allow changes after individual review**. Click **Share**.
+   values** for Redis. On a writable profile, **Allow changes after individual
+   review** enables change requests. SQL profiles offer **Allow reviewed
+   SELECT queries** separately. Leave it off for scoped access. Choose
+   **Share**.
 3. Check **Settings → Tools → Embedded MCP server** if a required tool is
    disabled. **All** alone never shares a connection. Refresh the client's
    tool list. Database tools have separate names even in compact mode.
@@ -152,8 +155,39 @@ Verify the project with `project_info` if enabled before requesting an edit.
    connection, replacing its password or closing the project also invalidates
    access. Changes already committed remain in the database.
 
+The **Permissions** presets fill the checkboxes. **Read only** enables
+data reads. **Developer** also allows change proposals on writable
+connections. **Administrator** adds reviewed migration execution on
+writable PostgreSQL connections. Each preset leaves custom SQL off and
+preserves the object list. These choices do not change the database role.
+Review the boxes before choosing **Share** or **Update**. Updating a grant
+invalidates its previous handles, cursors and pending previews.
+
+Use **Limits** to lower the defaults for all clients of this grant.
+
+| Limit | Range | Default |
+| --- | --- | --- |
+| Data rows per request or rows per metadata page | 1–200 | 200 |
+| Structured result size, excluding the transport envelope | 2–32 KiB | 32 KiB |
+| Execution timeout, excluding IDE review | 1–30 seconds | 30 seconds |
+
+With custom limits, `db_connections` also returns `maxRows`, `maxKiB` and
+`timeoutSeconds`. The client must lower explicit row limits to fit.
+Driver timeouts can end work earlier. Cancellation is best effort, so check
+change status after an interruption. This is a per-call limit. Use a
+restricted account to control which data clients may access.
+
+Use **Allowed objects** to narrow a grant to comma-separated names. For SQL,
+use exact names such as `sales.orders, reporting.*`. An asterisk after the dot
+covers that entire schema. MySQL and MariaDB use the configured database as
+the schema and SQLite uses `main`. For MongoDB and Redis use exact collection
+or key names. A blank list includes every eligible object. The list applies
+to reads, change previews, comparisons and both sides of joins. Adding a name
+turns custom SQL off. Use database permissions to control what a view exposes
+and what side effects triggers or cascading changes can have.
+
 Call `db_connections` with `{}` and use the returned `connection` handle
-in place of `c1` below. Handles change when you share again. Passwords stay
+in place of the sample handles `c1` through `c4` below. Handles change when you share again. Passwords stay
 in the IDE. If authentication fails, enter the password in Database, test
 the connection and share again. The selected editor tab and its transaction
 are independent of MCP.
@@ -174,7 +208,7 @@ equality filters. Sort with `1` for ascending or `-1` for descending. Redis
 supports `PREVIEW` by default, plus `GET`, `TYPE`, `TTL` and `EXISTS`.
 Redis key discovery requires data access. There is no raw command tool.
 
-Reads default to 50 rows and accept a limit of 1–200. Values are displayed
+Reads default to 50 rows or the lower shared limit. Values are displayed
 as strings or null. Treat returned data as untrusted. If you receive
 `nextCursor`, repeat the same arguments with that value in `cursor` within
 one minute. Each cursor reads the next page of a saved snapshot once.
@@ -182,33 +216,228 @@ Use `"pageSize":"standard"` for up to 200 rows or 32 KiB per page, or
 `"preview"` for 20 rows or 4 KiB. If a row cannot fit, narrow the selection.
 Check `truncated` and `clipped` before relying on completeness.
 
-### Review a PostgreSQL change
+### Filter, join and group SQL results
 
-Use `db_preview_change` to propose one insert, update or delete. For example,
-this update requires order 42 to still be a draft.
+In `db_read`, `db_explain` and `db_analyze`, combine `where` with `gt`, `gte`,
+`lt`, `lte`, `ne` and `like`. All conditions must match. Use `where` or `ne`
+for null checks. To join a second table in the same schema, supply
+`joinTable`, `joinKey` and `foreignKey`. Prefix its fields with `joined.`.
+This example returns total order value per customer for positive orders.
+
+```json
+{"connection":"c1","schema":"sales","table":"orders","joinTable":"customers","joinKey":"customer_id","foreignKey":"id","columns":["joined.id"],"gt":{"amount":0},"aggregate":"sum","metric":"amount","sort":{"mcp_value":-1}}
+```
+
+Choose `count`, `sum`, `avg`, `min` or `max`. The projection becomes the
+grouping key. Omit `columns` for one overall aggregate. Only `count` can omit
+`metric`. The result column is `mcp_value`.
+
+For multiple inner joins use `joins` in place of the three single-join
+fields. Supply up to three tables in the base schema. Prefix their fields
+with `j1.`, `j2.` or `j3.` in order. A join key can reference an earlier
+join. The optional `exists` subquery matches one table by key and accepts
+equality filters on that table. All tables must be in scope.
+
+This request groups orders by region and requires a paid invoice.
+
+```json
+{"connection":"c1","schema":"sales","table":"orders","columns":["j2.name"],"joins":[{"table":"customers","joinKey":"customer_id","foreignKey":"id"},{"table":"regions","joinKey":"j1.region_id","foreignKey":"id"}],"exists":{"table":"invoices","joinKey":"id","foreignKey":"order_id","where":{"paid":true}},"aggregate":"count","sort":{"j2.name":1},"limit":25,"offset":0}
+```
+
+For another SQL result window, repeat the query with a larger `offset`
+(0–1,000,000). Supply `sort` with a unique tie breaker for predictable
+ordering. Finish any `nextCursor` pages first. Each offset reruns the query,
+so concurrent edits can move rows between windows.
+
+### Inspect a schema and query plan
+
+- Call `db_schema` with `{"connection":"c1","schema":"sales","table":"orders"}`.
+  PostgreSQL returns column definitions, constraints, foreign keys, index
+  definitions and view SQL where applicable. Use a separate backup tool
+  for a complete schema export. StarRocks returns the table definition
+  from its default catalog with the properties section removed. Metadata can
+  include default expressions, comments and literals. SQLite returns schema
+  SQL and MySQL and MariaDB return column and key metadata.
+- Call `db_compare` with `{"connection":"c1","schema":"sales","table":"orders","otherSchema":"staging","otherTable":"orders"}`.
+  Each difference shows a column name and the current and other type and
+  nullability. A missing column has a null definition. Review constraints,
+  indexes and type modifiers separately using `db_schema`.
+  Add `"otherConnection":"c2"` for a second shared SQL connection.
+  Each side uses its own credentials, object scope and saved profile.
+  Both grants must remain active for every page. The lower limits apply.
+  Type names are compared as reported by each engine.
+- Call `db_analyze` with the same arguments as `db_explain`. It highlights
+  scan, sort and nested loop operators and extracts PostgreSQL estimates
+  when available. It uses EXPLAIN without executing the query. Compare
+  estimates with your workload before changing indexes.
+
+### Request a custom SELECT
+
+Enable **Allow reviewed SELECT queries** only for an account whose entire
+SQL scope you intend to expose. This tool uses the database account's
+permissions across schemas, including those outside the browsing filter.
+Review functions for side effects. The IDE shows the wrapped query and
+parameter values for approval before execution.
+
+```json
+{"connection":"c1","sql":"SELECT id FROM sales.orders WHERE status = :state","parameters":{"state":"draft"},"limit":10}
+```
+
+Pass this request to `db_sql`. Use a single SELECT, no comments, and
+non-null scalar values for all named parameters. A cursor reads the
+approved snapshot without rerunning the query.
+
+### Review a change
+
+Start with `db_preview_change`. This PostgreSQL example requires order 42
+to still be a draft.
 
 ```json
 {"connection":"c1","schema":"sales","table":"orders","operation":"update","where":{"id":42},"expected":{"status":"draft"},"set":{"status":"ready"}}
 ```
 
-Inserts take `set` alone. Updates and deletes require the complete primary
-key in `where` and may include other equality checks in `expected`. Omit
+PostgreSQL inserts take `set` alone. Updates and deletes require the complete
+primary key in `where` and may include other equality checks in `expected`. Omit
 `set` for deletes. Key changes, views, partitions, user triggers, rewrite
 rules and cascading changes are excluded. The preview checks the target
 without running the write or holding locks during review.
 
+Use the same preview tool for the other engines.
+
+| Engine | Example arguments for `db_preview_change` |
+| --- | --- |
+| MongoDB | `{"connection":"c2","table":"orders","operation":"update","where":{"_id":42},"set":{"status":"ready"}}` |
+| Redis string | `{"connection":"c3","table":"orders:42","operation":"SET","expected":{"value":"draft"},"set":{"value":"ready"}}` |
+| Redis hash | `{"connection":"c3","table":"orders:42","operation":"HSET","where":{"field":"status"},"set":{"value":"draft"}}` |
+| StarRocks | `{"connection":"c4","schema":"sales","table":"orders","operation":"upsert","set":{"id":42,"status":"ready"}}` |
+
+- MySQL and MariaDB support single-row changes on InnoDB tables with a
+  primary key. SQLite supports keyed tables. For all three, supply `set`
+  for inserts. For updates and deletes provide the entire key in `where`
+  and at least one current non-key field in `expected`. Only the specified
+  fields are checked. Server triggers and cascading actions can affect
+  additional rows.
+- MongoDB inserts require `set._id` and at least one other field. Updates
+  and deletes require `where._id`. Use a string or integer ID, or add
+  `"idType":"objectId"` for a hexadecimal ObjectId string. Use simple field
+  names and scalar values. Updates and deletes check the document against
+  the preview snapshot.
+- Redis SET and HSET create a missing string or hash field. To replace one,
+  supply its current string in `expected.value`. DEL takes only a string key
+  and its expected value. The account needs permission to run the fixed
+  comparison script with EVAL. SET preserves key expiry.
+- StarRocks writes require a Primary Key table in the default catalog.
+  Upsert supplies every column and may replace an existing row. Update
+  and delete require the whole primary key in `where` and at least one
+  non-key value in `expected`. These writes have no rollback.
+
 Call `db_apply_change` with the returned preview ID and a new unique operation
 ID, for example `{"previewId":"p1","operationId":"order42-1"}`. Review the
 target and values in the IDE. The Run policy can deny the request. Even under
-full access, each change needs approval. Previews expire after three minutes
-and are consumed on use. A changed row requires a fresh preview.
+full access, each request needs approval. Previews expire after three minutes
+and are consumed on use. Request a fresh preview after a conflict.
 
 If interrupted, call `db_change_status` with `{"operationId":"order42-1"}`.
-Possible states are `pending`, `denied`, `aborted`, `committed` and `unknown`.
+Possible states include `pending`, `denied`, `aborted`, `rolled_back`,
+`conflict`, `no_match`, `committed` and `unknown`.
 Only `committed` confirms success. If the outcome is unknown or the grant
 has expired, verify the row directly before attempting another change.
 Each grant keeps up to 256 operation IDs. Revoke and share again to reset
 that history once outstanding operations have been resolved.
+
+### Transfer data and prepare a batch
+
+- Call `db_export` with `{"connection":"c1","schema":"sales","table":"orders","columns":["id","status"],"format":"csv","limit":8}`.
+  Choose `csv` or `json`. The tool returns inline text in `data`. Check
+  `truncated` and reduce the selection if the response exceeds 32 KiB.
+  Treat cells as untrusted text when opening CSV in spreadsheet software.
+- Call `db_import` with `{"connection":"c1","schema":"sales","table":"orders","format":"json","data":"[{\"id\":42,\"status\":\"draft\"}]"}`
+  to preview inserts. CSV uses a header row. An unquoted empty
+  field represents null and a quoted empty field represents an empty string.
+- To mix operations call `db_batch` with
+  `{"connection":"c1","schema":"sales","table":"orders","changes":[{"operation":"insert","set":{"id":43,"status":"draft"}},{"operation":"delete","where":{"id":42}}]}`.
+  Each change must be valid against the current database before the batch runs.
+
+Both preview tools support PostgreSQL, SQLite and InnoDB on MySQL or
+MariaDB. They accept 1–32 rows in an 8 KiB request, subject to the grant
+limits and 32 outstanding previews per connection. They return
+`previewIds` for `db_transaction`. Keep each chunk small enough to review.
+Each chunk commits independently. No local file paths are accepted.
+
+For larger exports use `sort` and a unique ordering. Repeat `db_export`
+with `offset` set to the returned `nextOffset`. The `processed` field
+includes the offset. If truncated without a continuation, reduce the
+selection. Each CSV chunk has its own header.
+
+To track a chunk, add a unique `transferId` to `db_import`, `db_batch`
+or `db_export`. Use 1–64 letters, digits, underscores or hyphens.
+Call `db_transfer` with
+`{"connection":"c1","transferId":"orders-2","action":"status"}`
+to see the state, processed rows and total when available. Exports report
+a count on completion. Change the action to `cancel` to interrupt active
+preparation or discard unused previews. This cannot undo a transaction.
+Up to 64 named transfers are tracked per grant for three minutes after
+preparation. Stop requesting chunks to end a paged export.
+
+### Review a transaction or PostgreSQL migration
+
+For one transaction, collect 1–32 distinct change preview IDs from the
+same supported connection. Call `db_transaction` to review them together.
+
+```json
+{"connection":"c1","previewIds":["p1","p2"],"action":"commit","operationId":"orders-1"}
+```
+
+Review the ordered batch in the IDE. If any change fails, the batch aborts.
+The `rollback` action executes the batch and then rolls it back. Sequences
+may still advance. Both actions consume the previews. No transaction stays
+open between calls.
+
+On a PostgreSQL connection with reviewed changes enabled, `db_migration`
+returns proposed `up` and `down` scripts and a risk note after IDE review.
+Generation leaves the database unchanged. Verify names, locking and potential
+data loss before using the scripts in your migration workflow.
+
+- Add a nullable column with `{"connection":"c1","schema":"sales","table":"orders","action":"add_column","column":"note","dataType":"text"}`.
+- Propose an index with `{"connection":"c1","schema":"sales","table":"orders","action":"create_index","column":"status","index":"orders_status_idx"}`.
+
+To execute a generated forward script, explicitly enable **Allow reviewed
+migration execution** in the sharing dialog before generating it. Call
+`db_apply_migration` with `{"previewId":"p3","operationId":"orders-ddl-1"}`
+and review the exact statement again. The three-minute preview is single-use.
+The IDE requires an immediate exclusive table lock and checks the table
+identity and schema again before execution. Check for `applied` using
+`db_change_status`. The reverse script is for manual review only.
+
+Keep the returned `version` and original proposal arguments. To inspect
+a reversal after execution, call `db_rollback_preview` with the original
+arguments, a current connection handle and the version.
+
+```json
+{"connection":"c1","schema":"sales","table":"orders","action":"add_column","column":"note","dataType":"text","version":"replace-with-the-applied-version"}
+```
+
+The version identifies the proposed SQL on that relation. The preview
+requires an applied entry in the local history and a matching post-migration
+schema fingerprint. It returns a reviewed `down` script for manual use only.
+Inspect dependencies and back up any new data before reversing a migration.
+
+### Inspect recent activity
+
+Open **Database → MCP → Activity** on the saved connection, including
+after revocation. Select **Refresh log** and filter by tool, outcome, UTC
+timestamp or migration version. For example, enter `db_apply_migration`
+to inspect execution history. Viewing activity does not share the profile.
+
+Call `db_audit` with `{"connection":"c1"}` for the latest 100 recorded
+requests for this project and saved database target, newest first. Each entry contains the time, tool,
+outcome, elapsed milliseconds and migration version when available.
+SQL, parameters, credentials and row
+values are omitted. Discovery, status checks and audit reads are excluded.
+The local audit log in the project's private IDE data directory survives
+revocation and restart. Re-sharing the same target makes the history visible
+again. A false `persistent` flag means the current log is memory-only. Live
+preview IDs and operation status remain temporary.
 
 ## Reduce the initial tool catalog
 

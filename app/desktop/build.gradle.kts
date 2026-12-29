@@ -103,6 +103,7 @@ kotlin {
                 implementation(libs.coroutines.core)
                 implementation(libs.coroutines.swing)
                 implementation(libs.serialization.json)
+                implementation(libs.commons.csv)
                 implementation(libs.kotlin.logging)
                 implementation(libs.logback)
                 implementation(libs.pty4j)

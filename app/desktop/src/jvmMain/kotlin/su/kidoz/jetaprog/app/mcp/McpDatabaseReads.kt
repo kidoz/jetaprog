@@ -7,7 +7,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -32,6 +31,8 @@ internal suspend fun DatabaseRequest.query(
     compact: Boolean,
 ): ToolResult {
     if (name == "db_preview_change") return preview(args)
+    if (name == "db_import" || name == "db_batch") return batch(args)
+    if (name == "db_export") return exportSelection(args)
     val small = requireNotNull(args.previewPage(compact))
     val scope = name to JsonObject(args - "cursor")
     grant.pages.entries.removeIf { it.value.expires < System.nanoTime() }
@@ -52,12 +53,30 @@ internal suspend fun DatabaseRequest.query(
                 )
             }
 
+            name == "db_audit" -> {
+                val history = grant.audit.history()
+                val metadata =
+                    buildJsonObject {
+                        put("truncated", false)
+                        put("persistent", grant.audit.persistent)
+                    }
+                snapshot(scope, metadata, history.asSequence())
+            }
+
             name == "db_describe" -> {
                 describe(args, scope)
             }
 
             else -> {
-                val result = fetch(args, name == "db_explain")
+                val result =
+                    when (name) {
+                        "db_sql" -> sql(args)
+                        "db_schema" -> structure(args)
+                        "db_compare" -> compareTables(args)
+                        "db_read" -> fetch(args, false)
+                        "db_explain", "db_analyze" -> fetch(args, true)
+                        else -> error("Unsupported database request")
+                    }
                 val header =
                     buildJsonObject {
                         putJsonArray("columns") {
@@ -68,6 +87,7 @@ internal suspend fun DatabaseRequest.query(
                                 }
                             }
                         }
+                        if (name == "db_analyze") put("analysis", planAnalysis(result, args))
                         put("elapsedMillis", result.elapsedMillis)
                         put("truncated", result.truncated)
                         put("clipped", result.warnings.isNotEmpty())
@@ -79,7 +99,7 @@ internal suspend fun DatabaseRequest.query(
                 )
             }
         }
-    val budget = if (small) COMPACT_BYTES else PREVIEW_BYTES
+    val budget = if (small) minOf(COMPACT_BYTES, maxBytes) else maxBytes
     val batch = mutableListOf<JsonElement>()
     var remaining =
         budget -
@@ -87,7 +107,7 @@ internal suspend fun DatabaseRequest.query(
                 .toString()
                 .encodeToByteArray()
                 .size - 128
-    for (row in page.rows.take(if (small) COMPACT_ROWS else PAGE_ROWS)) {
+    for (row in page.rows.take(if (small) minOf(COMPACT_ROWS, maxRows) else maxRows)) {
         remaining -= row.toString().encodeToByteArray().size + 1
         if (remaining < 0) break
         batch += row
@@ -133,7 +153,8 @@ private suspend fun DatabaseRequest.describe(
 ): DatabasePage {
     val schemas = service.introspect(read, credential)
     val key =
-        if (grant.access.writes && "schema" in args && "table" in args &&
+        if (profile.dialect == DatabaseDialect.POSTGRESQL && grant.access.writes &&
+            "schema" in args && "table" in args && grant.accepts(args.text("schema"), args.text("table")) &&
             schemas.any {
                 it.name == args.text("schema") && it.tables.any { table -> table.name == args.text("table") }
             }
@@ -147,6 +168,7 @@ private suspend fun DatabaseRequest.describe(
             for (schema in schemas) {
                 if ("schema" in args && schema.name != args.text("schema")) continue
                 for (table in schema.tables) {
+                    if (!grant.accepts(schema.name, table.name)) continue
                     if ("table" in args && table.name != args.text("table")) continue
                     val base =
                         buildJsonObject {
@@ -186,6 +208,7 @@ internal class DatabaseTableRef(
     val dialect: DatabaseDialect,
     val name: String,
     val columns: Set<String>,
+    val definitions: Map<String, String>,
 ) {
     fun column(field: String): String {
         require(field.identifier() in columns)
@@ -195,7 +218,7 @@ internal class DatabaseTableRef(
 
 internal suspend fun DatabaseRequest.table(args: JsonObject): DatabaseTableRef {
     val schemaName = args.text("schema").identifier()
-    require(read.includedSchemas.isEmpty() || schemaName in read.includedSchemas)
+    require(grant.accepts(schemaName, args.text("table")))
     val schema =
         service
             .introspect(read.copy(includedSchemas = setOf(schemaName)), credential)
@@ -206,6 +229,7 @@ internal suspend fun DatabaseRequest.table(args: JsonObject): DatabaseTableRef {
         read.dialect,
         read.dialect.qualifyTableName(schema, table),
         table.columns.map { it.name }.toSet(),
+        table.columns.associate { it.name to (it.typeName + if (it.nullable) " NULL" else " NOT NULL") },
     )
 }
 
@@ -227,13 +251,14 @@ internal class DatabaseBindings(
         }
 }
 
-private suspend fun DatabaseRequest.fetch(
+internal suspend fun DatabaseRequest.fetch(
     args: JsonObject,
     explain: Boolean,
 ): DatabaseQueryResult {
-    val limit = args["limit"]?.jsonPrimitive?.int ?: 50
+    val limit = rowLimit(args)
     val name = args.text("table")
     val dialect = read.dialect
+    if (!dialect.isSql) require(args.keys.none { it in advancedFields })
     if (dialect == DatabaseDialect.REDIS) {
         require(args.keys.none { it in setOf("columns", "where", "sort", "schema") })
         val op = args["redis"]?.jsonPrimitive?.content ?: "PREVIEW"
@@ -241,10 +266,10 @@ private suspend fun DatabaseRequest.fetch(
         return service.execute(read, credential, command, limit)
     }
     require("redis" !in args)
-    val fields = args.getValue("columns").jsonArray.map { it.jsonPrimitive.content.identifier() }
-    val filter = args.fields("where")
-    val sort = args.fields("sort")
     if (dialect == DatabaseDialect.MONGODB) {
+        val fields = args.getValue("columns").jsonArray.map { it.jsonPrimitive.content.identifier() }
+        val filter = args.fields("where")
+        val sort = args.fields("sort")
         require("schema" !in args || args.text("schema") == read.database)
         (filter.keys + sort.keys).forEach { it.identifier() }
         val command =
@@ -259,24 +284,8 @@ private suspend fun DatabaseRequest.fetch(
             }
         return service.execute(read, credential, command.toString(), limit)
     }
-    val table = table(args)
-    val bindings = DatabaseBindings(table)
-    val sql =
-        buildString {
-            append("SELECT ").append(fields.joinToString(", ", transform = table::column))
-            append(" FROM ").append(table.name)
-            if (filter.isNotEmpty()) append(" WHERE ").append(bindings.predicate(filter))
-            if (sort.isNotEmpty()) {
-                append(" ORDER BY ")
-                append(
-                    sort.entries.joinToString(", ") { (field, order) ->
-                        table.column(field) + if (order.jsonPrimitive.int == 1) " ASC" else " DESC"
-                    },
-                )
-            }
-            append(" LIMIT ").append(if (explain) limit else limit + 1)
-        }
+    val select = generatedSelect(args, if (explain) limit else limit + 1)
     checkAccess()
-    val command = SqlCommand(if (explain) dialect.explainQuery(sql) else sql, bindings.values)
+    val command = if (explain) SqlCommand(dialect.explainQuery(select.sql), select.values) else select
     return service.executeCommand(read, credential, command, if (explain) PAGE_ROWS else limit)
 }

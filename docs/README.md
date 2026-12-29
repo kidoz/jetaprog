@@ -51,4 +51,5 @@ editing a small Kotlin file and checking the saved result.
 
 - **Reference** · [Background indexing, code search and navigation graphs](development/reference/code-indexing.md)
 - **Reference** · [Desktop font resources, code and licenses](development/reference/fonts.md)
+- **How-to** · [Verify the embedded database tools](development/how-to/verify-mcp-database.md)
 - **How-to** · [Verify a replacement editor font](development/how-to/verify-editor-fonts.md)

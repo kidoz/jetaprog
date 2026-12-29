@@ -5,23 +5,52 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import su.kidoz.jetaprog.database.DatabaseConnectionProfile
 import su.kidoz.jetaprog.database.DatabaseDialect
+import su.kidoz.jetaprog.database.JvmDatabaseExecutionService
+import su.kidoz.jetaprog.database.NativeChange
 import su.kidoz.jetaprog.database.SqlCommand
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 
-internal class DatabasePreview(
+internal sealed class DatabasePreview(
     val args: JsonObject,
-    val table: DatabaseTableRef,
-    val relation: String,
-    val version: List<String?>?,
 ) {
     private val expires = System.nanoTime() + 180_000_000_000L
 
     fun fresh(): Boolean = System.nanoTime() < expires
 
-    fun message(profile: DatabaseConnectionProfile): String =
-        "Commit one PostgreSQL row on ${profile.targetSummary()} as ${profile.username}?\n" +
-            "Target ${table.name}\n${JsonObject(args - "connection")}\nThis commits immediately."
+    fun message(profile: DatabaseConnectionProfile): String {
+        if (this is MigrationChange) {
+            return "Execute this migration on ${profile.targetSummary()} as ${profile.username}?\n" +
+                "${script.text("up")}\n${script.text("risk")}\nReversal for reference only\n${script.text("down")}"
+        }
+        val warning =
+            if (this is StarChange) {
+                "StarRocks changes cannot be rolled back. An upsert can replace an existing row."
+            } else {
+                "This commits immediately."
+            }
+        return "Apply one ${profile.dialect.displayName} change on ${profile.targetSummary()} " +
+            "as ${profile.username}?\n" +
+            "${JsonObject(args - "connection")}\n$warning"
+    }
 }
+
+internal class PostgresChange(
+    args: JsonObject,
+    val table: DatabaseTableRef,
+    val relation: String,
+    val version: List<String?>?,
+) : DatabasePreview(args)
+
+internal class DocumentChange(
+    args: JsonObject,
+    val mutation: NativeChange,
+) : DatabasePreview(args)
+
+internal class StarChange(
+    args: JsonObject,
+    val definition: String,
+    val command: SqlCommand,
+) : DatabasePreview(args)
 
 // Restrict changes to ordinary tables without rewrite rules, user triggers or cascading changes.
 private const val KEY_SQL = """
@@ -68,7 +97,9 @@ private suspend fun DatabaseRequest.relation(
     return key.relation
 }
 
-internal suspend fun DatabaseRequest.preview(args: JsonObject): ToolResult {
+internal suspend fun DatabaseRequest.postgresPreview(args: JsonObject): PostgresChange {
+    require(args.text("operation") in setOf("insert", "update", "delete"))
+    require("idType" !in args)
     require(profile.dialect == DatabaseDialect.POSTGRESQL && !profile.readOnly)
     val insert = args.text("operation") == "insert"
     require(("set" in args) == (args.text("operation") != "delete"))
@@ -94,11 +125,23 @@ internal suspend fun DatabaseRequest.preview(args: JsonObject): ToolResult {
                 require(it.first() == relation)
             }
         }
+    return PostgresChange(args, table, relation, version)
+}
+
+internal suspend fun DatabaseRequest.preview(args: JsonObject): ToolResult {
+    require(!profile.readOnly && grant.access.writes)
+    val change =
+        when (profile.dialect) {
+            DatabaseDialect.POSTGRESQL -> postgresPreview(args)
+            DatabaseDialect.STARROCKS -> starPreview(args)
+            DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE -> jdbcPreview(args)
+            DatabaseDialect.MONGODB, DatabaseDialect.REDIS -> nativePreview(args)
+        }
     checkAccess()
     grant.previews.entries.removeIf { !it.value.fresh() }
-    require(grant.previews.size < 16)
+    require(grant.previews.size < MAX_BATCH)
     val id = databaseId()
-    grant.previews[id] = DatabasePreview(args, table, relation, version)
+    grant.previews[id] = change
     return structured(
         buildJsonObject {
             put("previewId", id)
@@ -109,7 +152,7 @@ internal suspend fun DatabaseRequest.preview(args: JsonObject): ToolResult {
     )
 }
 
-private fun DatabasePreview.command(token: String): SqlCommand {
+private fun PostgresChange.command(token: String): SqlCommand {
     val bindings = DatabaseBindings(table)
     val set = args.fields("set")
     val sql =
@@ -139,20 +182,59 @@ private fun DatabasePreview.command(token: String): SqlCommand {
 internal suspend fun DatabaseRequest.applyChange(
     preview: DatabasePreview,
     committing: () -> Unit,
-) {
+): String =
+    when (preview) {
+        is PostgresChange -> {
+            transact(listOf(preview), true, committing)
+        }
+
+        is DocumentChange -> {
+            checkAccess()
+            committing()
+            val driver = service as JvmDatabaseExecutionService
+            if (driver.applyNative(profile, credential, preview.mutation)) "committed" else "conflict"
+        }
+
+        is JdbcChange -> {
+            transact(listOf(preview), true, committing)
+        }
+
+        is MigrationChange -> {
+            applyMigration(preview, committing)
+        }
+
+        is StarChange -> {
+            applyStar(preview, committing)
+        }
+    }
+
+internal suspend fun DatabaseRequest.transact(
+    changes: List<DatabasePreview>,
+    commit: Boolean,
+    committing: () -> Unit,
+): String {
     val token = databaseId()
     service.begin(profile, credential, token)
     try {
-        val lock = SqlCommand("LOCK TABLE ONLY ${preview.table.name} IN ROW EXCLUSIVE MODE", transaction = token)
-        service.executeCommand(profile, credential, lock, 1)
-        require(relation(preview.args, token) == preview.relation)
+        for (preview in changes) {
+            checkAccess()
+            if (preview is JdbcChange) {
+                executeJdbc(preview, token)
+                continue
+            }
+            require(preview is PostgresChange)
+            val lock = SqlCommand("LOCK TABLE ONLY ${preview.table.name} IN ROW EXCLUSIVE MODE", transaction = token)
+            service.executeCommand(profile, credential, lock, 1)
+            require(relation(preview.args, token) == preview.relation)
+            checkAccess()
+            require(preview.fresh())
+            val result = service.executeCommand(profile, credential, preview.command(token), 1)
+            require(result.affectedRows == 1L)
+        }
         checkAccess()
-        require(preview.fresh())
-        val result = service.executeCommand(profile, credential, preview.command(token), 1)
-        require(result.affectedRows == 1L)
-        checkAccess()
-        committing()
-        service.finish(token, commit = true)
+        if (commit) committing()
+        service.finish(token, commit)
+        return if (commit) "committed" else "rolled_back"
     } finally {
         service.abort()
     }

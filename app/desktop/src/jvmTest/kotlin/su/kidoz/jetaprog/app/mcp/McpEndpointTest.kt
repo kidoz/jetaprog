@@ -20,9 +20,11 @@ import su.kidoz.jetaprog.app.JetaProgApplication
 import su.kidoz.jetaprog.app.agent.projectUserData
 import su.kidoz.jetaprog.app.database.DatabaseAccess
 import su.kidoz.jetaprog.app.database.DatabaseIntent
+import su.kidoz.jetaprog.app.database.DatabaseScope
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
 import su.kidoz.jetaprog.database.DatabaseConnectionProfile
 import su.kidoz.jetaprog.database.DatabaseCredential
+import su.kidoz.jetaprog.database.JvmDatabaseExecutionService
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.mcp.server.protocol.MCP_PROTOCOL_VERSION
 import su.kidoz.jetaprog.settings.SettingsCategory
@@ -115,6 +117,7 @@ class McpEndpointTest {
                     },
                 )
                 verifyDatabaseSharing(app, ::call)
+                verifyReviewedWrite(app, ::call)
 
                 fun diagnostics(since: String) =
                     Json
@@ -221,6 +224,126 @@ class McpEndpointTest {
                 root.deleteRecursively()
             }
         }
+
+    private suspend fun verifyReviewedWrite(
+        app: JetaProgApplication,
+        call: (String, String) -> String,
+    ) = coroutineScope {
+        val port = System.getenv("JETAPROG_TEST_PG_PORT")?.toIntOrNull() ?: return@coroutineScope
+        val credentials = DatabaseCredential.fromPassword(checkNotNull(System.getenv("JETAPROG_TEST_PG_PASSWORD")))
+        val schema = "http_" + databaseId().replace("-", "")
+        val profile =
+            DatabaseConnectionProfile.create().copy(
+                host = "127.0.0.1",
+                database = "jetaprog_test",
+                username = "jetaprog_test",
+                port = port,
+                includedSchemas = setOf(schema),
+            )
+        val database = assertNotNull(app.session.value).databaseViewModel
+        val driver = JvmDatabaseExecutionService()
+
+        suspend fun sql(text: String) = driver.execute(profile, credentials, text)
+
+        fun invoke(
+            tool: String,
+            fields: String,
+        ) = Json
+            .parseToJsonElement(
+                call("tools/call", """{"name":"$tool","arguments":{$fields}}"""),
+            ).jsonObject
+            .getValue("result")
+            .jsonObject
+
+        fun data(
+            tool: String,
+            fields: String,
+        ) = invoke(tool, fields).getValue("structuredContent").jsonObject
+
+        fun handle() =
+            data("db_connections", "")
+                .getValue("connections")
+                .jsonArray
+                .single()
+                .jsonObject
+                .text("connection")
+        sql("CREATE SCHEMA $schema")
+        try {
+            sql("CREATE TABLE $schema.orders (id int PRIMARY KEY)")
+            sql("CREATE TABLE $schema.hidden (id int PRIMARY KEY)")
+            database.perform(DatabaseIntent.SaveProfile(profile, credentials))
+            val scope = DatabaseScope("$schema.orders")
+            database.perform(DatabaseIntent.ShareWithMcp(profile, DatabaseAccess.REVIEW, scope))
+            val connection = """"connection":"${handle()}""""
+            val table = """$connection,"schema":"$schema","table":"orders""""
+            assertFalse("hidden" in data("db_describe", connection).toString())
+            assertTrue(
+                "structuredContent" !in invoke("db_read", table.replace("orders", "hidden") + ""","columns":["id"]"""),
+            )
+            val change = """$table,"operation":"insert","set":{"id":42}"""
+            val id = data("db_preview_change", change).text("previewId")
+            val result =
+                async(Dispatchers.IO) {
+                    data("db_apply_change", """"previewId":"$id","operationId":"http-write"""")
+                }
+            val decision =
+                withTimeout(5000) {
+                    app.mcpApprovals.requests
+                        .filterNotNull()
+                        .first()
+                }
+            assertTrue("orders" in decision.message && "42" in decision.message)
+            decision.allow()
+            assertEquals("committed", result.await().text("status"))
+            val rows = data("db_read", """$table,"columns":["id"]""").getValue("rows").jsonArray
+            assertEquals(
+                "42",
+                rows
+                    .single()
+                    .jsonArray
+                    .single()
+                    .jsonPrimitive.content,
+            )
+            verifyExternalClients(app, schema)
+            database.perform(DatabaseIntent.InspectMcpActivity(profile))
+            assertTrue(
+                database.state.value.mcpActivity
+                    ?.second
+                    .orEmpty()
+                    .any { "committed" in it },
+            )
+            database.perform(DatabaseIntent.ShareWithMcp(profile, null))
+            assertFalse("db_read" in call("tools/list", "{}"))
+            database.perform(DatabaseIntent.ShareWithMcp(profile, DatabaseAccess.METADATA, scope))
+            val audit = data("db_audit", """"connection":"${handle()}"""")
+            assertEquals("true", audit["persistent"].toString())
+            assertTrue("committed" in audit.toString())
+            assertFalse("orders" in audit.toString() || "http-write" in audit.toString())
+        } finally {
+            database.perform(DatabaseIntent.DeleteProfile(profile.id))
+            sql("DROP SCHEMA $schema CASCADE")
+            driver.dispose()
+        }
+    }
+
+    private fun verifyExternalClients(
+        app: JetaProgApplication,
+        schema: String,
+    ) {
+        val python = System.getenv("JETAPROG_TEST_MCP_PYTHON") ?: return
+        val file = projectUserData(assertNotNull(app.session.value).projectPath).resolve("mcp.json")
+        val script =
+            checkNotNull(javaClass.getResourceAsStream("/mcp_database_clients.py"))
+                .bufferedReader()
+                .use { it.readText() }
+        val process = ProcessBuilder(python, "-c", script, file.absolutePath, schema).inheritIO().start()
+        try {
+            assertTrue(process.waitFor(90, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(0, process.exitValue())
+        } finally {
+            process.destroyForcibly()
+        }
+    }
 
     private suspend fun verifyDatabaseSharing(
         app: JetaProgApplication,

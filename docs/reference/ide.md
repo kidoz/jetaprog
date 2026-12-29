@@ -740,6 +740,10 @@ are willing to run.
   to load the private file when connecting.
 
 ### Database tools
+- [Project MCP sharing](../how-to/mcp.md#share-a-database-connection) with
+  scoped reads, limits, queries across related tables, cross-connection schema
+  comparison, reviewed transactions, CSV and JSON transfers, PostgreSQL
+  migration previews and filterable local audit history
 - PostgreSQL, StarRocks, MySQL, MariaDB and SQLite connection profiles, schema browsing, SQL execution,
   cancellation, and query results
 - [MongoDB and Redis](../how-to/database-console.md#browse-mongodb-and-redis)
