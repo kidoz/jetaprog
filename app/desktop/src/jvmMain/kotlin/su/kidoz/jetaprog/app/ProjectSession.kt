@@ -91,6 +91,7 @@ import su.kidoz.jetaprog.app.navigation.KotlinIndexNavigationService
 import su.kidoz.jetaprog.app.navigation.ProjectSearchIndex
 import su.kidoz.jetaprog.app.navigation.SessionIndex
 import su.kidoz.jetaprog.app.navigation.WorkspaceSymbolIndexService
+import su.kidoz.jetaprog.app.navigation.heapUnderPressure
 import su.kidoz.jetaprog.app.navigation.monitorIndexPressure
 import su.kidoz.jetaprog.app.notification.NotificationCenter
 import su.kidoz.jetaprog.app.notification.NotificationCenterBridge
@@ -517,7 +518,7 @@ public class ProjectSession(
     internal val kotlinIndex =
         SessionIndex(
             sessionScope,
-            scan = { kotlinSymbolIndex.indexDirectory(projectPath) },
+            scan = { kotlinSymbolIndex.indexDirectory(projectPath, publish = it) },
             clearIfIdle = { currentKotlinSymbolIndex?.clearIfIdle() == true },
             externalFiles = kotlinFilesPresent,
             recoverDirectory = { kotlinSymbolIndex.indexDirectory(projectPath, it) },
@@ -591,7 +592,7 @@ public class ProjectSession(
     internal val workspaceIndex =
         SessionIndex(
             sessionScope,
-            scan = { workspaceSymbolIndexService.indexWorkspace(projectPath) },
+            scan = { publish -> workspaceSymbolIndexService.indexWorkspace(projectPath, publish = publish) },
             clearIfIdle = ::clearWorkspaceIndexIfIdle,
             recoverDirectory = { workspaceSymbolIndexService.indexWorkspace(projectPath, it) },
             dirtyFiles = { dirtySources(workspaceSymbolIndexer::canIndex) },
@@ -600,7 +601,7 @@ public class ProjectSession(
                 if (indexableFile(path)) {
                     workspaceSymbolIndexService.indexFile(path)
                 } else {
-                    workspaceSymbolIndex.removeFile(path)
+                    workspaceSymbolIndexService.remove(path)
                 }
             },
         )
@@ -2172,6 +2173,19 @@ public class ProjectSession(
                 }
         }
         sessionScope.launch { observeAgentCheckEdits() }
+        if (java.lang.Boolean.getBoolean("jetaprog.index.idle")) {
+            sessionScope.launch {
+                editorViewModel.state.first { it.activeDocumentUri != null }
+                delay(3000)
+                val busy = {
+                    gradle.state.value.isRunning || heapUnderPressure(80) ||
+                        System.nanoTime() - lastEditNanos < 1_000_000_000L
+                }
+                while (busy()) delay(1000)
+                workspaceIndex.warm(busy)
+                if (projectPlugins.features.value.kotlin) kotlinIndex.warm(busy)
+            }
+        }
 
         // Keep the plugin editor surface aligned with tab switches initiated by the UI.
         sessionScope.launch {
@@ -2435,6 +2449,9 @@ public class ProjectSession(
         if (workspaceSymbolIndexer.canIndex(path)) workspaceIndex.changed(path)
     }
 
+    @Volatile
+    private var lastEditNanos = System.nanoTime()
+
     /** Unsaved editor changes also invalidate command results, before a disk event arrives. */
     private suspend fun observeAgentCheckEdits() {
         val versions = mutableMapOf<String, Int>()
@@ -2461,6 +2478,7 @@ public class ProjectSession(
             val previous = versions.put(path, state.documentVersion)
             val dirty = state.tabs.any { it.uri == state.activeDocumentUri && it.isDirty }
             if (dirty && previous != state.documentVersion) {
+                lastEditNanos = System.nanoTime()
                 if (path.startsWith("${projectPath.trimEnd('/')}/")) agentSessionViewModel.invalidateCheckEvidence()
                 if (worktreePath != null && path.startsWith("$worktreePath/")) worktree.invalidateCheckEvidence()
             }

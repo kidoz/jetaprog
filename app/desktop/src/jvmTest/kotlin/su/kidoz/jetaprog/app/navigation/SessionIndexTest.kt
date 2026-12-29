@@ -319,4 +319,81 @@ class SessionIndexTest {
             assertEquals(1, walks)
             assertEquals(listOf("Updated.kt"), updates)
         }
+
+    @Test
+    fun fileLookupCompletesWhileScanIsBlocked() =
+        runTest {
+            val scanning = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val updates = mutableListOf<String>()
+            val index =
+                SessionIndex(backgroundScope, {
+                    scanning.complete(Unit)
+                    finish.await()
+                }, { updates.add(it) }, { true })
+            val project = async { index.prepare(null) }
+            scanning.await()
+            val file = async { index.prepare("Open.py") }
+            runCurrent()
+            val ready = file.isCompleted
+            finish.complete(Unit)
+            project.await()
+            file.await()
+            assertTrue(ready)
+            assertEquals(listOf("Open.py"), updates)
+        }
+
+    @Test
+    fun lateResultsCannotRestoreDeletedFilesOrOverwriteLiveText() =
+        runTest {
+            val scanned = CompletableDeferred<Unit>()
+            val publishNow = CompletableDeferred<Unit>()
+            val data = mutableMapOf<String, String>()
+            val index =
+                SessionIndex(
+                    backgroundScope,
+                    scan = { publish ->
+                        scanned.complete(Unit)
+                        publishNow.await()
+                        for (file in listOf("a.py", "b.py", "old/c.py", "d.py")) {
+                            publish(file) { data[file] = "stale" }
+                        }
+                    },
+                    update = { data.remove(it) },
+                    clearIfIdle = { true },
+                    dirtyFiles = { mapOf("a.py" to "live") },
+                    indexLive = { path, text -> data[path] = text },
+                )
+            val search = async { index.prepare(null) }
+            scanned.await()
+            index.prepare("a.py")
+            index.changed("b.py")
+            index.subtree("old") { data.remove("old/c.py") }
+            publishNow.complete(Unit)
+            search.await()
+            assertEquals(mapOf("a.py" to "live", "d.py" to "stale"), data)
+        }
+
+    @Test
+    fun projectQueryPromotesAPausedWarmupWithoutAnotherWalk() =
+        runTest {
+            var count = 0
+            var busy = true
+            val index =
+                SessionIndex(backgroundScope, scan = { publish ->
+                    repeat(32) { i -> publish("$i.py") { count++ } }
+                }, update = {}, clearIfIdle = { true })
+            index.warm { busy }
+            assertFalse(index.started)
+            busy = false
+            val warm = async { index.warm { busy } }
+            runCurrent()
+            busy = true
+            advanceTimeBy(200)
+            assertFalse(warm.isCompleted)
+            val query = async { index.prepare(null) }
+            query.await()
+            warm.await()
+            assertEquals(32, count)
+        }
 }

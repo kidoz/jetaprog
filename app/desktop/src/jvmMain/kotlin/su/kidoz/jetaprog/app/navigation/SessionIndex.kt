@@ -3,11 +3,14 @@ package su.kidoz.jetaprog.app.navigation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.yield
 import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
@@ -15,10 +18,15 @@ import kotlin.time.Duration
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
+// Only speculative walks compete for this slot. A direct user request bypasses it.
+private val warmup = Mutex()
+
+internal typealias PublishFile = suspend (String, suspend () -> Unit) -> Unit
+
 /** The session owns each walk. Cancelling one search must not cancel another search's data. */
 internal class SessionIndex(
     private val scope: CoroutineScope,
-    private val scan: suspend () -> Unit,
+    private val scan: suspend (PublishFile) -> Unit,
     private val update: suspend (String) -> Unit,
     private val clearIfIdle: () -> Boolean,
     private val clock: TimeSource = TimeSource.Monotonic,
@@ -37,6 +45,24 @@ internal class SessionIndex(
 
     private val lock = Mutex()
     private var local = mutableSetOf<String>()
+    private val replacedDirectories = mutableSetOf<String>()
+
+    private fun protect(path: String) {
+        if (initial?.isCompleted == false) local.add(path)
+    }
+
+    /** Parse outside this lock. An edit, overlay or deletion wins even if disk I/O finished later. */
+    private suspend fun publish(
+        path: String,
+        commit: suspend () -> Unit,
+    ) {
+        currentCoroutineContext().ensureActive()
+        lock.withLock {
+            if (path in local || path in overlays) return
+            if (replacedDirectories.any { path.startsWith("$it/") || path.startsWith("$it\\") }) return
+            commit()
+        }
+    }
 
     private val prepared = MutableStateFlow(false)
     private var lastUse: TimeMark? = null
@@ -53,11 +79,29 @@ internal class SessionIndex(
 
     val started: Boolean get() = initial != null
 
-    suspend fun prepare(path: String?) {
+    @Volatile
+    private var speculative = false
+
+    suspend fun warm(busy: () -> Boolean) {
+        warmup.withLock {
+            if (started || busy()) return
+            prepare(null, busy)
+        }
+    }
+
+    suspend fun prepare(path: String?) = prepare(path, null)
+
+    private suspend fun prepare(
+        path: String?,
+        busy: (() -> Boolean)?,
+    ) {
         val walk =
             lock.withLock {
-                if (initial?.isCancelled == true) initial = null
-                if (path != null && !started) {
+                if (initial?.isCancelled == true) {
+                    initial = null
+                    replacedDirectories.clear()
+                }
+                if (path != null && initial?.isCompleted != true) {
                     if (path !in local) {
                         update(path)
                         local.add(path)
@@ -66,12 +110,21 @@ internal class SessionIndex(
                     lastUse = clock.markNow()
                     return
                 }
+                if (busy != null && started) return
+                speculative = busy != null
                 lastUse = clock.markNow()
                 initial ?: scope
                     .async {
+                        var batch = 0
+                        scan { file, commit ->
+                            if (++batch % 16 == 0) {
+                                while (speculative && busy?.invoke() == true) delay(100)
+                                if (speculative) delay(4) else yield()
+                            }
+                            publish(file, commit)
+                        }
                         lock.withLock {
-                            scan()
-                            overlays = emptyMap()
+                            replacedDirectories.clear()
                             local = mutableSetOf()
                             lastUse = clock.markNow()
                         }
@@ -85,6 +138,7 @@ internal class SessionIndex(
     private suspend fun syncOverlays() {
         // A failed retry may enqueue itself again. Visit each path at most once per lookup.
         for (path in unreadable.toList()) {
+            protect(path)
             unreadable.remove(path)
             overlays = overlays - path
             if (File(path).isDirectory) {
@@ -94,9 +148,15 @@ internal class SessionIndex(
             }
         }
         val current = dirtyFiles().filterKeys { started || it in local }
-        for (path in overlays.keys - current.keys) update(path)
+        for (path in overlays.keys - current.keys) {
+            protect(path)
+            update(path)
+        }
         for ((path, text) in current) {
-            if (overlays[path]?.get() !== text) indexLive(path, text)
+            if (overlays[path]?.get() !== text) {
+                protect(path)
+                indexLive(path, text)
+            }
         }
         overlays = current.mapValues { WeakReference(it.value) }
     }
@@ -106,7 +166,7 @@ internal class SessionIndex(
         lock.withLock {
             update(path)
             overlays = overlays - path
-            if (!started) local.add(path)
+            if (initial?.isCompleted != true) local.add(path)
             lastUse = clock.markNow()
         }
     }
@@ -120,6 +180,7 @@ internal class SessionIndex(
             fun below(file: String) = file.startsWith("$path/") || file.startsWith("$path\\")
             overlays = overlays.filterKeys { !below(it) }
             if (started) {
+                if (initial?.isCompleted == false) replacedDirectories.add(path)
                 reconcile()
             } else {
                 local.filter(::below).forEach { update(it) }
@@ -133,7 +194,10 @@ internal class SessionIndex(
             val cleared =
                 lock.withLock {
                     if (!resident && !started) return
-                    if (started && initial?.isCompleted == false) return@withLock false
+                    if (initial?.isCompleted == false) {
+                        speculative = false
+                        return@withLock false
+                    }
                     if (!started && (local.isNotEmpty() || externalFiles?.value != true)) {
                         overlays = emptyMap()
                         local.forEach { update(it) }
@@ -162,6 +226,7 @@ internal class SessionIndex(
     suspend fun changed(path: String) {
         lock.withLock {
             if (started || path in local) {
+                protect(path)
                 update(path)
                 overlays = overlays - path
             }

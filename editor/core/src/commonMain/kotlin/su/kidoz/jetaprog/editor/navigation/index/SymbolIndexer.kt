@@ -213,6 +213,9 @@ public class SymbolIndexer(
      * Get the underlying index.
      */
     public fun getIndex(): SymbolIndex = index
+
+    /** Extract without publishing so the host can discard obsolete scan results. */
+    public fun extractorFor(filePath: String): SymbolExtractor? = extractorRegistry.getForFile(filePath)
 }
 
 /**

@@ -43,7 +43,7 @@ internal suspend fun monitorIndexPressure(
         }
 }
 
-private fun heapUnderPressure(percent: Int): Boolean {
+internal fun heapUnderPressure(percent: Int): Boolean {
     val runtime = Runtime.getRuntime()
     return heapUnderPressure(runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory(), percent)
 }

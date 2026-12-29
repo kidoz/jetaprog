@@ -28,6 +28,11 @@ public class WorkspaceSymbolIndexService(
     private val fileSystem: FileSystem = JvmFileSystem(),
     private val onReadFailure: (String) -> Unit = {},
 ) {
+    internal fun remove(path: String) {
+        indexer.removeFile(path)
+    }
+
+    @Volatile
     private var workspaceRoot: String? = null
 
     /**
@@ -36,6 +41,7 @@ public class WorkspaceSymbolIndexService(
     public suspend fun indexWorkspace(
         rootPath: String,
         subtree: String = rootPath,
+        publish: suspend (String, suspend () -> Unit) -> Unit = { _, commit -> commit() },
     ): Unit =
         withContext(Dispatchers.IO) {
             val root = fileSystem.canonicalize(rootPath).getOrNull() ?: return@withContext
@@ -53,7 +59,7 @@ public class WorkspaceSymbolIndexService(
                 // Closing the project cancels the scope; stop the walk instead of finishing it.
                 ensureActive()
                 if (entry.size <= MAX_INDEXED_FILE_BYTES && indexer.canIndex(entry.path)) {
-                    indexSafely(entry.path)
+                    indexSafely(entry.path, publish = publish)
                 }
                 true
             }
@@ -71,18 +77,18 @@ public class WorkspaceSymbolIndexService(
             val canonical = fileSystem.canonicalize(path).getOrNull()
             val root = workspaceRoot
             if (canonical == null || (root != null && !isCanonicalPathInside(root, canonical))) {
-                indexer.removeFile(path)
+                remove(path)
                 return@withContext
             }
             if (!fileSystem.isFile(canonical)) {
-                indexer.removeFile(path)
+                remove(path)
                 return@withContext
             }
             val size = fileSystem.getInfo(canonical).getOrNull()?.size
             if (size == null || !indexer.canIndex(path) || size > MAX_INDEXED_FILE_BYTES ||
                 (root != null && isExcluded(root, canonical))
             ) {
-                indexer.removeFile(path)
+                remove(path)
                 return@withContext
             }
             indexSafely(path, liveText)
@@ -91,15 +97,20 @@ public class WorkspaceSymbolIndexService(
     private suspend fun indexSafely(
         path: String,
         liveText: String? = null,
+        publish: suspend (String, suspend () -> Unit) -> Unit = { _, commit -> commit() },
     ) {
         try {
             val content = liveText ?: fileSystem.readText(path).getOrThrow()
-            indexer.indexFile(path, content)
+            val extractor = indexer.extractorFor(path) ?: return
+            val symbols = extractor.extractSymbols(content, path)
+            publish(path) { indexer.getIndex().indexFile(path, symbols) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            onReadFailure(path)
-            indexer.removeFile(path)
+            publish(path) {
+                onReadFailure(path)
+                remove(path)
+            }
             logger.debug { "Could not index $path: ${error.message}" }
         }
     }

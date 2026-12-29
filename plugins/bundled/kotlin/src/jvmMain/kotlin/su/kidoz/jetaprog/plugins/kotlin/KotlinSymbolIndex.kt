@@ -58,6 +58,7 @@ public class KotlinSymbolIndex(
     /** Whether the index currently holds any files. */
     public val hasIndexedFiles: Boolean get() = filesPresent.value
 
+    @Volatile
     private var indexedRoot: String? = null
     private var symbolsByFile = mutableMapOf<String, List<KotlinSymbol>>()
     private var symbolsByName = mutableMapOf<String, MutableList<KotlinSymbol>>()
@@ -69,6 +70,7 @@ public class KotlinSymbolIndex(
     public suspend fun indexDirectory(
         directory: String,
         subtree: String = directory,
+        publish: suspend (String, suspend () -> Unit) -> Unit = { _, commit -> commit() },
     ): Unit =
         withContext(Dispatchers.IO) {
             val root = fileSystem.canonicalize(directory).getOrNull() ?: return@withContext
@@ -85,7 +87,7 @@ public class KotlinSymbolIndex(
                         !ScanExclusions.skipDirectory(directory, entry, EXCLUDED_DIRECTORIES)
                 },
             ) { entry ->
-                if (fileSystem.extension(entry.path) in KOTLIN_EXTENSIONS) indexFile(entry.path)
+                if (fileSystem.extension(entry.path) in KOTLIN_EXTENSIONS) loadFile(entry.path, null, publish)
                 true
             }
         }
@@ -96,35 +98,46 @@ public class KotlinSymbolIndex(
     public suspend fun indexFile(
         filePath: String,
         liveText: String? = null,
+    ): Unit = loadFile(filePath, liveText) { _, commit -> commit() }
+
+    private suspend fun loadFile(
+        filePath: String,
+        liveText: String?,
+        publish: suspend (String, suspend () -> Unit) -> Unit,
     ): Unit =
         accessing {
             withContext(Dispatchers.IO) {
                 if (fileSystem.extension(filePath) !in KOTLIN_EXTENSIONS) return@withContext
-                val canonical = fileSystem.canonicalize(filePath).getOrNull() ?: return@withContext removeFile(filePath)
+                val canonical =
+                    fileSystem.canonicalize(filePath).getOrNull()
+                        ?: return@withContext publish(filePath) { removeFile(filePath) }
                 val root = indexedRoot
                 if (root != null && !isCanonicalPathInside(root, canonical)) {
-                    removeFile(filePath)
-                    return@withContext
+                    return@withContext publish(filePath) { removeFile(filePath) }
                 }
-                if (!fileSystem.isFile(canonical)) return@withContext removeFile(filePath)
+                if (!fileSystem.isFile(canonical)) return@withContext publish(filePath) { removeFile(filePath) }
 
                 val content =
                     liveText ?: fileSystem.readText(canonical).getOrElse {
-                        onReadFailure(filePath)
-                        return@withContext removeFile(filePath)
+                        return@withContext publish(filePath) {
+                            onReadFailure(filePath)
+                            removeFile(filePath)
+                        }
                     }
                 val symbols = parseSymbols(content, filePath)
 
-                mutex.withLock {
-                    // Remove old symbols from this file
-                    removeLocked(filePath)
+                publish(filePath) {
+                    mutex.withLock {
+                        // Remove old symbols from this file
+                        removeLocked(filePath)
 
-                    // Add new symbols
-                    symbolsByFile[filePath] = symbols
-                    filesPresent.value = true
-                    symbols.forEach { symbol ->
-                        symbolsByName.getOrPut(symbol.name) { mutableListOf() }.add(symbol)
-                        symbolsByFqName[symbol.fqName] = symbol
+                        // Add new symbols
+                        symbolsByFile[filePath] = symbols
+                        filesPresent.value = true
+                        symbols.forEach { symbol ->
+                            symbolsByName.getOrPut(symbol.name) { mutableListOf() }.add(symbol)
+                            symbolsByFqName[symbol.fqName] = symbol
+                        }
                     }
                 }
             }

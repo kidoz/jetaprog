@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.editor.navigation.index
 
+import kotlinx.coroutines.ensureActive
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.SearchScope
 
@@ -34,7 +35,7 @@ public class InMemorySymbolIndex(
     }
 
     // Primary storage: file path -> list of symbols
-    private var fileToSymbols = mutableMapOf<String, MutableList<IndexedSymbol>>()
+    private var fileToSymbols = mutableMapOf<String, List<IndexedSymbol>>()
 
     // Secondary index: lowercase name -> list of symbols (for fast name lookup)
     private var nameIndex = mutableMapOf<String, MutableList<IndexedSymbol>>()
@@ -115,28 +116,34 @@ public class InMemorySymbolIndex(
             val results = mutableListOf<IndexedSymbolMatch>()
             val active = if (scope == SearchScope.FILE) activeFileProvider() else null
             val open = if (scope == SearchScope.OPEN_FILES) openFilesProvider() else null
-            synchronized(lock) {
-                // Even the last declaration can outrank the current page.
-                for ((path, symbols) in fileToSymbols) {
-                    if (scope == SearchScope.FILE && path != active) continue
-                    if (open != null && path !in open) continue
-                    for (i in symbols.indices) {
-                        val symbol = symbols[i]
-                        if (kinds != null && symbol.kind !in kinds) continue
-                        if (results.size == limit && !matcher.canReach(symbol, results.last().score)) continue
-                        val score = matcher.score(symbol.name, symbol.lowerName)
-                        if (score < 0) continue
-                        if (results.size == limit) {
-                            val last = results.last()
-                            if (score < last.score || (score == last.score && symbol.name >= last.symbol.name)) continue
-                        }
-                        val match = IndexedSymbolMatch(symbol, score, emptyList())
-                        // Insert after equal names to keep declaration order stable.
-                        var index = results.size
-                        while (index > 0 && match < results[index - 1]) index--
-                        results.add(index, match)
-                        if (results.size > limit) results.removeAt(limit)
+            // Each list is replaced wholesale. Score a stable snapshot without blocking file publication.
+            val snapshot =
+                synchronized(lock) {
+                    when (scope) {
+                        SearchScope.FILE -> listOfNotNull(fileToSymbols[active])
+                        SearchScope.OPEN_FILES -> fileToSymbols.filterKeys { it in open.orEmpty() }.values.toList()
+                        else -> fileToSymbols.values.toList()
                     }
+                }
+            val context = kotlinx.coroutines.currentCoroutineContext()
+            for (symbols in snapshot) {
+                context.ensureActive()
+                for (i in symbols.indices) {
+                    val symbol = symbols[i]
+                    if (kinds != null && symbol.kind !in kinds) continue
+                    if (results.size == limit && !matcher.canReach(symbol, results.last().score)) continue
+                    val score = matcher.score(symbol.name, symbol.lowerName)
+                    if (score < 0) continue
+                    if (results.size == limit) {
+                        val last = results.last()
+                        if (score < last.score || (score == last.score && symbol.name >= last.symbol.name)) continue
+                    }
+                    val match = IndexedSymbolMatch(symbol, score, emptyList())
+                    // Insert after equal names to keep declaration order stable.
+                    var index = results.size
+                    while (index > 0 && match < results[index - 1]) index--
+                    results.add(index, match)
+                    if (results.size > limit) results.removeAt(limit)
                 }
             }
             results.map { it.copy(matchRanges = checkNotNull(matcher.match(it.symbol.name)).ranges) }
@@ -190,7 +197,7 @@ public class InMemorySymbolIndex(
             if (symbols.isEmpty()) return
 
             // Add to primary storage
-            fileToSymbols[filePath] = symbols.toMutableList()
+            fileToSymbols[filePath] = symbols.toList()
 
             // Add to name index
             for (symbol in symbols) {
