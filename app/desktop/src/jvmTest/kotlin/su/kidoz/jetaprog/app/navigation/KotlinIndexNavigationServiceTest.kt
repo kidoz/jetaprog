@@ -94,6 +94,43 @@ class KotlinIndexNavigationServiceTest {
     }
 
     @Test
+    fun compilerResolvesOverridesAcrossSourceFiles() =
+        runTest {
+            val parent = projectDir.resolve("Parent.kt").apply { writeText("interface Parent { fun run() }") }
+            val child =
+                projectDir.resolve("Child.kt").apply { writeText("class Child : Parent { override fun run() {} }") }
+            val library =
+                File(
+                    Unit::class.java.protectionDomain.codeSource.location
+                        .toURI(),
+                ).absolutePath
+            val analyzer = KotlinSemanticAnalyzer(classpathProvider = { listOf(library) })
+            val files = JvmFileSystem()
+            val delegate =
+                DefaultNavigationService(lspClient = null, fileSystem = files, workspacePath = projectDir.path)
+            val nav = KotlinIndexNavigationService(delegate, symbolIndex, files, projectDir.path, analyzer)
+            try {
+                val childAt = TextPosition(0, child.readText().indexOf("run"))
+                val parentAt = TextPosition(0, parent.readText().indexOf("run"))
+                assertEquals(
+                    parent.canonicalPath,
+                    File(assertNotNull(nav.getSuperSymbol(child.path, childAt)).filePath).canonicalPath,
+                )
+                assertEquals(
+                    child.canonicalPath,
+                    File(nav.getImplementations(parent.path, parentAt).single().filePath).canonicalPath,
+                )
+                val childType = TextPosition(0, child.readText().indexOf("Child"))
+                assertEquals(
+                    parent.canonicalPath,
+                    File(assertNotNull(nav.getSuperSymbol(child.path, childType)).filePath).canonicalPath,
+                )
+            } finally {
+                analyzer.dispose()
+            }
+        }
+
+    @Test
     fun `searchClasses finds indexed Kotlin class`() =
         runTest {
             symbolIndex.indexDirectory(projectDir.absolutePath)

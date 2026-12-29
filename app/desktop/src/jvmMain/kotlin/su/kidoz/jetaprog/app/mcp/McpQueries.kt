@@ -150,6 +150,7 @@ internal fun navigationTool(
                         when {
                             hierarchy.chooseRoot -> "candidate"
                             calls -> direction
+                            child.isImplementation -> "implementation"
                             child.isSupertype -> "supertype"
                             else -> "subtype"
                         }

@@ -18,6 +18,25 @@ class KotlinSemanticAnalyzerTest {
 
     private val analyzer = KotlinSemanticAnalyzer(classpathProvider = { listOf(stdlibPath) })
 
+    @Test
+    fun compilerHierarchyDistinguishesOverloadsAndSubstitution() {
+        val text =
+            """
+            interface Source<T> { fun load(value: T): T }
+            class Store : Source<String> {
+                override fun load(value: String) = value
+                fun load(value: Int) = value
+            }
+            """.trimIndent()
+        val base = text.indexOf("load")
+        val child = text.indexOf("load", base + 1)
+        assertEquals(child, assertNotNull(analyzer.hierarchy(text, base)).children.single().startOffset)
+        assertEquals(base, assertNotNull(analyzer.hierarchy(text, child)).parents.single().startOffset)
+        assertTrue(assertNotNull(analyzer.hierarchy(text, text.lastIndexOf("load"))).parents.isEmpty())
+        val types = assertNotNull(analyzer.hierarchy(text, text.indexOf("Source")))
+        assertEquals(text.indexOf("Store"), types.children.single().startOffset)
+    }
+
     @AfterTest
     fun tearDown() {
         analyzer.dispose()

@@ -15,18 +15,25 @@ import org.jetbrains.kotlin.analysis.api.session.analyze
 import org.jetbrains.kotlin.analysis.api.signatures.KaCallableSignature
 import org.jetbrains.kotlin.analysis.api.signatures.KaFunctionSignature
 import org.jetbrains.kotlin.analysis.api.signatures.KaVariableSignature
+import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaNamedClassSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaNamedFunctionSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.directlyOverriddenSymbols
+import org.jetbrains.kotlin.analysis.api.symbols.symbol
 import org.jetbrains.kotlin.analysis.api.types.KaClassType
 import org.jetbrains.kotlin.analysis.api.types.KaFlexibleType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.KaTypeParameterType
 import org.jetbrains.kotlin.analysis.api.types.isMarkedNullable
+import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtProperty
 import su.kidoz.jetaprog.common.Disposable
 import java.io.File
 
@@ -53,6 +60,14 @@ public data class KotlinCrossFileDefinition(
     val startOffset: Int,
     /** Exclusive end offset of the declaration's name within its file. */
     val endOffset: Int,
+)
+
+/** Direct source relationships resolved in the same compiler session as the queried declaration. */
+public data class KotlinHierarchy(
+    val root: KotlinCrossFileDefinition,
+    val parents: List<KotlinCrossFileDefinition>,
+    val children: List<KotlinCrossFileDefinition>,
+    val isType: Boolean,
 )
 
 /** A resolved reference to a symbol, by file and character offsets. */
@@ -272,6 +287,64 @@ public class KotlinSemanticAnalyzer(
                 }
                 results
             } ?: emptyList()
+        }
+
+    /** Only report declarations in the analyzed sources. Leave binary navigation to the provider. */
+    public fun hierarchy(
+        text: String,
+        offset: Int,
+        contextFiles: List<String> = emptyList(),
+        filePath: String? = null,
+    ): KotlinHierarchy? =
+        synchronized(lock) {
+            withAnalysis(text, contextFiles, filePath, includeBuffer = true) { file, context ->
+                val root = targetDeclarationAt(file, offset) as? KtNamedDeclaration ?: return@withAnalysis null
+                val sources = listOf(file) + context
+
+                fun location(declaration: KtNamedDeclaration): KotlinCrossFileDefinition? {
+                    if (declaration.containingFile !in sources) return null
+                    val range = declaration.nameIdentifier?.textRange ?: return null
+                    return KotlinCrossFileDefinition(
+                        declaration.containingFile.pathRelativeTo(file),
+                        range.startOffset,
+                        range.endOffset,
+                    )
+                }
+
+                fun parents(declaration: KtNamedDeclaration): List<KtNamedDeclaration> =
+                    when (val symbol = declaration.symbol) {
+                        is KaClassSymbol -> {
+                            symbol.superTypes.mapNotNull {
+                                (it as? KaClassType)?.symbol?.psi as? KtNamedDeclaration
+                            }
+                        }
+
+                        is KaCallableSymbol -> {
+                            symbol.directlyOverriddenSymbols
+                                .mapNotNull { it.psi as? KtNamedDeclaration }
+                                .toList()
+                        }
+
+                        else -> {
+                            emptyList()
+                        }
+                    }
+                val isType = root is KtClassOrObject
+                if (!isType && root !is KtNamedFunction && root !is KtProperty) return@withAnalysis null
+                val target = location(root) ?: return@withAnalysis null
+                val children =
+                    sources.flatMap { source ->
+                        PsiTreeUtil.findChildrenOfType(source, KtNamedDeclaration::class.java).mapNotNull { candidate ->
+                            if (candidate == root) return@mapNotNull null
+                            if (isType && candidate !is KtClassOrObject) return@mapNotNull null
+                            if (!isType && (candidate.name != root.name || candidate.javaClass != root.javaClass)) {
+                                return@mapNotNull null
+                            }
+                            if (root in parents(candidate)) location(candidate) else null
+                        }
+                    }
+                KotlinHierarchy(target, parents(root).mapNotNull(::location).distinct(), children.distinct(), isType)
+            }
         }
 
     /**

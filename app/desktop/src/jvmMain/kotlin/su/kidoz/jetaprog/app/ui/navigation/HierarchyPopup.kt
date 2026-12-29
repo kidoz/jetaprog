@@ -202,7 +202,14 @@ private fun HierarchyNode.relation(mode: HierarchyMode): String =
     when (mode) {
         HierarchyMode.CALLERS -> "Caller"
         HierarchyMode.CALLEES -> "Callee"
-        HierarchyMode.TYPES -> if (isSupertype) "Supertype" else "Subtype"
+        HierarchyMode.TYPES -> {
+            when {
+                isImplementation -> "Implementation"
+                target.kind.name in setOf("METHOD", "FUNCTION", "PROPERTY") -> if (isSupertype) "Super" else "Override"
+                isSupertype -> "Supertype"
+                else -> "Subtype"
+            }
+        }
     }
 
 private fun HierarchyMode.emptyMessage(): String =

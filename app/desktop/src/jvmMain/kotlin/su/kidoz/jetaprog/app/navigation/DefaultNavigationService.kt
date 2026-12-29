@@ -650,7 +650,21 @@ public class DefaultNavigationService(
     override suspend fun getTypeHierarchy(
         filePath: String,
         position: TextPosition,
-    ): HierarchyNode? = typeHierarchy(filePath, position, includeSubtypes = true)
+    ): HierarchyNode? {
+        typeHierarchy(filePath, position, includeSubtypes = true)?.let { return it }
+        // Some providers expose implementations without a type hierarchy (traits and interfaces in particular).
+        val extension = filePath.substringAfterLast('.').lowercase()
+        if (extension !in setOf("go", "rs", "java", "cs", "cpp", "cxx", "cc", "h", "hpp", "c")) return null
+        val implementations = getImplementations(filePath, position)
+        if (implementations.isEmpty()) return null
+        val root = getDefinitions(filePath, position).singleOrNull() ?: return null
+        val nodes =
+            implementations
+                .distinctBy { it.filePath to it.position }
+                .filterNot { it.filePath == root.filePath && it.position == root.position }
+                .map { HierarchyNode(it, canExpand = true, isImplementation = true) }
+        return if (nodes.isEmpty()) null else HierarchyNode(root, nodes, canExpand = true)
+    }
 
     private suspend fun typeHierarchy(
         filePath: String,

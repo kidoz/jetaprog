@@ -11,6 +11,7 @@ import su.kidoz.jetaprog.lsp.protocol.LspCallHierarchyIncomingCall
 import su.kidoz.jetaprog.lsp.protocol.LspCallHierarchyItem
 import su.kidoz.jetaprog.lsp.protocol.LspCallHierarchyOutgoingCall
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentSymbol
+import su.kidoz.jetaprog.lsp.protocol.LspLocation
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
 import su.kidoz.jetaprog.lsp.protocol.LspRange
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolKind
@@ -51,6 +52,19 @@ class SuperDeclarationsTest {
             }
         }
     }
+
+    @Test
+    fun implementationOnlyProviderKeepsTheRelationAndRemovesSelfAndDuplicates() =
+        runTest {
+            val declaration = LspLocation("file://$file", range(1))
+            val concrete = LspLocation("file:///w/concrete.go", range(8))
+            coEvery { server.prepareTypeHierarchy(any()) } returns emptyList()
+            coEvery { server.definition(any()) } returns listOf(declaration)
+            coEvery { server.implementation(any()) } returns listOf(declaration, concrete, concrete)
+            val node = checkNotNull(service.getTypeHierarchy(file, TextPosition(1, 0))).children.single()
+            assertTrue(node.isImplementation)
+            assertEquals(8, node.target.position.line)
+        }
 
     @Test
     fun classJumpsToDirectParentWithoutRequestingSubtypes() =

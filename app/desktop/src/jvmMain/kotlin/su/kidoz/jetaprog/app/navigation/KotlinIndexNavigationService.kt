@@ -32,6 +32,7 @@ import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbol
 import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
 import su.kidoz.jetaprog.plugins.kotlin.SymbolKind
 import su.kidoz.jetaprog.plugins.kotlin.Visibility
+import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinCrossFileDefinition
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinReference
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzer
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzerProvider
@@ -175,17 +176,31 @@ public class KotlinIndexNavigationService internal constructor(
     override suspend fun getImplementations(
         filePath: String,
         position: TextPosition,
-    ): List<NavigationTarget> = delegate.getImplementations(filePath, position)
+    ): List<NavigationTarget> =
+        delegate.getImplementations(filePath, position).ifEmpty {
+            kotlinHierarchy(filePath, position)
+                ?.children
+                .orEmpty()
+                .filterNot { it.isSupertype }
+                .map { it.target }
+        }
 
     override suspend fun getSuperSymbol(
         filePath: String,
         position: TextPosition,
-    ): NavigationTarget? = delegate.getSuperSymbol(filePath, position)
+    ): NavigationTarget? = getSuperSymbols(filePath, position).singleOrNull()
 
     override suspend fun getSuperSymbols(
         filePath: String,
         position: TextPosition,
-    ): List<NavigationTarget> = delegate.getSuperSymbols(filePath, position)
+    ): List<NavigationTarget> =
+        delegate.getSuperSymbols(filePath, position).ifEmpty {
+            kotlinHierarchy(filePath, position)
+                ?.children
+                .orEmpty()
+                .filter { it.isSupertype }
+                .map { it.target }
+        }
 
     override suspend fun getQuickInfo(
         filePath: String,
@@ -258,6 +273,8 @@ public class KotlinIndexNavigationService internal constructor(
             symbol = symbol,
             groups = groups,
             totalCount = groups.sumOf { it.usages.size },
+            approximate = resolved == null,
+            truncated = resolved == null && textMatches.sumOf { it.matches.size } >= MAX_USAGE_RESULTS,
         )
     }
 
@@ -479,7 +496,73 @@ public class KotlinIndexNavigationService internal constructor(
     override suspend fun getTypeHierarchy(
         filePath: String,
         position: TextPosition,
-    ): HierarchyNode? = delegate.getTypeHierarchy(filePath, position)
+    ): HierarchyNode? = delegate.getTypeHierarchy(filePath, position) ?: kotlinHierarchy(filePath, position)
+
+    private suspend fun kotlinHierarchy(
+        filePath: String,
+        position: TextPosition,
+    ): HierarchyNode? {
+        if (!isKotlinFile(filePath)) return null
+        val analyzer = semanticAnalyzer?.forFile(filePath) ?: return null
+        val source = contentOf(filePath) ?: return null
+        val name = identifierAt(source, position) ?: return null
+        val query = TextSearchQuery(query = name, caseSensitive = true, wholeWord = true)
+        // A parent need not mention its child. Retain the small source set while collecting name hits.
+        // On larger projects, also consider files named after types referenced by the active source.
+        val small = mutableSetOf<String>()
+        val mentioned = mutableSetOf<String>()
+        val identifiers = Regex("[\\p{L}_][\\p{L}\\p{N}_]*").findAll(source).map { it.value }.toSet()
+
+        fun include(path: String): Boolean {
+            if (!isKotlinFile(path)) return false
+            if (path != filePath) {
+                if (small.size <= MAX_SEMANTIC_CONTEXT_FILES) small.add(path)
+                if (mentioned.size < MAX_SEMANTIC_CONTEXT_FILES && File(path).nameWithoutExtension in identifiers) {
+                    mentioned.add(path)
+                }
+            }
+            return true
+        }
+        val hits = textSearcher.search(workspacePath, query, MAX_USAGE_RESULTS, ::include, liveContent)
+        if (hits.sumOf { it.matches.size } >= MAX_USAGE_RESULTS) return null
+        val required = hits.map { it.filePath }.distinct() - filePath
+        if (required.size > MAX_SEMANTIC_CONTEXT_FILES) return null
+        val candidates = if (small.size <= MAX_SEMANTIC_CONTEXT_FILES) small else mentioned
+        val context =
+            (required + candidates).distinct().take(MAX_SEMANTIC_CONTEXT_FILES).filter {
+                it in required || fileSystem.getInfo(it).getOrNull()?.size in 1L..1_000_000L
+            }
+        val texts = mutableMapOf(filePath to source)
+        for (path in context) {
+            val text = fileSystem.readText(path).getOrNull() ?: return null
+            if (liveContent(path)?.let { it != text } == true) return null
+            texts[path] = text
+        }
+        val result =
+            withContext(Dispatchers.Default) {
+                analyzer.hierarchy(source, position.toOffset(source), context, filePath)
+            } ?: return null
+
+        fun target(location: KotlinCrossFileDefinition): NavigationTarget? {
+            val path = location.filePath ?: filePath
+            val text = texts[path] ?: return null
+            if (location.endOffset > text.length) return null
+            val label = text.substring(location.startOffset, location.endOffset)
+            val kind = if (result.isType) NavigationSymbolKind.CLASS else NavigationSymbolKind.METHOD
+            return NavigationTarget(
+                label,
+                label,
+                kind,
+                path,
+                offsetToPosition(text, location.startOffset),
+                languageId = KOTLIN_LANGUAGE_ID,
+            )
+        }
+        val root = target(result.root) ?: return null
+        val supers = result.parents.mapNotNull(::target).map { HierarchyNode(it, canExpand = true, isSupertype = true) }
+        val children = result.children.mapNotNull(::target).map { HierarchyNode(it, canExpand = true) }
+        return HierarchyNode(root, supers + children, canExpand = supers.isNotEmpty() || children.isNotEmpty())
+    }
 
     override suspend fun getRecentFiles(limit: Int): List<NavigationHistoryEntry> = delegate.getRecentFiles(limit)
 

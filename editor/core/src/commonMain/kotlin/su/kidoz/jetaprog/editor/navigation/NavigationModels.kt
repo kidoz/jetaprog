@@ -275,6 +275,8 @@ public data class HierarchyNode(
     val canExpand: Boolean = false,
     /** True for the parent side of a type hierarchy. */
     val isSupertype: Boolean = false,
+    /** The provider reported an implementation, without claiming direct inheritance. */
+    val isImplementation: Boolean = false,
     /** Occurrences in the caller, including repeated calls to the same target. */
     val callSites: List<TextRange> = emptyList(),
     /** Local syntax can only establish possible relationships. */
