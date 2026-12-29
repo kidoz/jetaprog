@@ -926,8 +926,11 @@ The optional Python integration tests use absolute executable paths in
   Update-policy controls are disabled; bundled plugins can be enabled or disabled.
 - Symbol-aware rename is available for Kotlin. Extract/move/inline refactorings
   are unavailable. [Hierarchy and super navigation](../how-to/change-keymap.md#navigate-from-the-editor)
-  use language providers where available. Local Python, JavaScript and TypeScript
-  results are syntax matches. Dynamic calls and indirect relationships may be missing.
+  use language providers where available. Kotlin analysis can resolve types
+  and overrides using up to 24 additional source files. Local Python,
+  JavaScript and TypeScript results are syntax matches. Dynamic calls and
+  indirect relationships may be missing. **Impact** explores up to six levels
+  and can return a partial graph.
 - Non-JVM debuggers and external language servers require separate installations.
   Availability of a plugin does not guarantee identical capabilities across languages.
 - You can open projects in separate application windows. Remote development is unavailable.

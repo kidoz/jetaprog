@@ -360,11 +360,23 @@ All five actions are available from **Navigate** and can be rebound in **Setting
   Enter to open the source and Esc to close the popup.
 
 If **Choose a symbol** appears, select the starting declaration and press
-Enter. A call count groups multiple call sites between the same two symbols.
+Enter. A call count groups sites between the same two symbols. Select the
+row and choose **Sites** to open a particular call in the caller's file
+when the provider supplies positions. Use **Back** to return to the list.
 
-Python, JavaScript and TypeScript can show **syntax matches** for simple
-calls and direct inheritance when the server has no answer. The results can
-miss indirect calls and dynamic relationships. Other languages need a server
-that supplies the relevant hierarchy. Looking up a parent method through a
-server also uses document symbols. The built-in Kotlin index alone does not
-provide these results.
+Choose **Impact** to follow several levels in the current direction. Each
+row shows the depth and the two ends of a relationship. Use **Languages**,
+**Relations** or **Evidence** to narrow the results when multiple values
+are available. **Partial graph** means the IDE reached a limit or could
+not expand a branch. Choose **Explore** on a result to continue from it.
+
+In Python, JavaScript and TypeScript files, choose **Modules** to see
+project files that depend on the current file. Choose **Show imports** to
+reverse direction. Local **syntax matches** can miss dynamic calls,
+package aliases and indirect relationships.
+
+Kotlin analysis can find parents, subtypes and overrides in a limited set
+of project files. Call hierarchy in Kotlin requires a provider. Other
+languages depend on the configured provider's capabilities. An
+**Implementation** result can identify a matching interface implementation
+without establishing a direct inheritance relationship.

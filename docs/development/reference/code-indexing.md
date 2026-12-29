@@ -1,89 +1,152 @@
 # Background indexing, code search and navigation graphs
 
-A file lookup can now finish while a workspace scan is still running.
-Python, JavaScript and TypeScript also have a local syntax index for use when
-semantic providers have no answer. The first complete scan costs more CPU.
-Keep idle scans opt-in until editor responsiveness has been measured across
-more projects.
+A file lookup can finish while the workspace scan is still running. On the
+TypeScript source and test corpus, a cold scan now takes **14.60 s**, down
+from **30.74 s**. It uses more CPU time and peak memory. Keep automatic idle
+scans opt-in pending measurements on smaller machines.
 
 ## Desktop behavior
 
-- [SessionIndex] shares one initial walk per index. The walk reads and parses
-  files outside the session lock, then publishes each file under the lock.
-  A file requested separately, a replacement directory, a deletion or a live
-  overlay takes precedence over a late result. One additional read of an
-  active file is possible. Fuzzy symbol scoring uses snapshots of per-file lists.
+### Scheduling and caching
+
+- [SessionIndex] shares one initial walk per index. [WorkspaceSymbolIndexService]
+  prepares batches of 16 scripts outside the session lock and publishes them
+  in order. A requested file, replacement directory, deletion or live overlay
+  takes precedence over a late result. One additional read of an active file
+  is possible. Fuzzy symbol scoring uses snapshots of per-file lists.
+- A requested walk normally uses up to half the available processors, capped
+  at four parallel script workers across the process. High system load or
+  60% heap use reduces the batch to two workers. During typing, Gradle work,
+  75% heap use or on fewer than four processors the scan uses one worker.
+  These checks happen between batches. The status bar reports progress and
+  cache hits every 128 scripts when space and server activity permit.
 - Set the desktop JVM property `-Djetaprog.index.idle=true` to try background
   indexing. By default project scans start on demand. After a tab opens, the
-  idle job waits three seconds and tries the workspace index followed by the
-  Kotlin index where enabled. One speculative walk runs across all sessions.
-  It pauses between batches for recent typing (one second), Gradle work or
-  80% heap pressure. It waits 4 ms per 16 publications. A project query
-  promotes that walk. These checks do not interrupt a parse in progress.
+  idle job waits three seconds and prioritizes up to 12 open files, active
+  file first. It warms workspace symbols and then Kotlin where enabled.
+  One speculative walk runs across all sessions, with a single worker and a
+  4 ms delay per 16 publications. It pauses for recent typing (one second),
+  Gradle work or 80% heap pressure. A project query promotes that walk.
 - [ScriptSyntax] uses the [JVM Tree-sitter binding] for Python, JavaScript,
-  TypeScript, JSX and TSX. It reads UTF-16 offsets, records declarations,
-  imports, uses and direct bases, then closes the parser and tree. Set
-  `-Djetaprog.index.treeSitter=false` to disable this path. Without the parser,
-  web files retain their previous extractor and Python relies on providers.
+  TypeScript, JSX and TSX. [ScriptParsers] keeps at most eight idle parsers
+  and trees for up to four recently edited buffers of at most 131,072 UTF-16
+  code units each. A subsequent edit updates the changed span in the old
+  tree, reparses and collects fresh facts from the resulting tree. Set
+  `-Djetaprog.index.treeSitter=false` to disable this path. Without it, web
+  files retain their previous extractor and Python relies on providers.
   Highlighting is unchanged.
-- [ScriptIndex] caches **saved** syntax in `syntax-v1.zip` in the IDE's
-  per-project user data. Reads still check file contents. A SHA-256 key
-  covers path and content. Increment the archive version when changing
-  grammar or extraction semantics. Reject bad sizes, checksums and mismatched
-  declaration paths. Records over 512 KiB are skipped. The archive has a
-  16 MiB budget. A full walk enables delayed atomic writes after 1.5 seconds,
-  with a 30-second delay for subsequent writes. Closing can cancel a write.
-  [Manual refresh] discards this cache and refreshes resident indexes.
-- [ScriptGraph] resolves local names, named imports, aliases and simple module
-  receivers. Definition and file-scoped usage queries can load explicit
-  project dependencies without scanning the whole workspace. In the duplicate
-  `run` example below the IDE picks `b.js` and finds three project locations,
-  two of them in `main.js`. Project queries rebind against a snapshot. Replacing
-  a module invalidates that snapshot even if file length stays the same.
-- Semantic providers take priority. The fallback shows usage candidates
-  (up to 500), grouped call sites, direct parents and subtypes, and same-name
-  instance methods on related owners. It recognizes simple TypeScript
-  `implements`, `extends` and Python `super()`. It cannot establish runtime
-  dispatch, full Python import order, structural subtyping, package exports,
-  arbitrary aliases or overload compatibility. An unresolved binding can
-  yield no result. Use a configured language server for those cases.
-- [DefaultNavigationService] keeps multiple prepared roots and call-site
-  ranges. The desktop chooser retains the provider item for a requested hop.
-  MCP returns a count for known call sites. Provider results remain
-  language-specific. A local syntax edge is an approximation.
+- [ScriptIndex] caches **saved** declarations, occurrences, import and
+  re-export records, base types and receiver information in `syntax-v2.zip`
+  in per-project user data. Reads verify a SHA-256 key for path and content,
+  record size, checksum and declaration paths. Bump the archive version when
+  grammar or extraction semantics change. The archive budgets 16 MiB for
+  compressed data, 64 MiB uncompressed and 512 KiB per record. Large projects
+  can reopen with partial coverage. A full walk enables delayed atomic writes
+  after 1.5 seconds, then 30 seconds for subsequent writes. Closing can
+  cancel a write. [Manual refresh] discards this cache and refreshes resident
+  indexes.
+
+### What the graph can resolve
+
+Semantic providers take priority. [ScriptGraph] builds reverse lookups and
+cross-file links on demand from the current snapshot. Replacing a module
+invalidates that snapshot even if file length stays the same. Only per-file
+syntax facts survive a restart. Definition and file-scoped usage queries can
+load explicit project dependencies without scanning the whole workspace.
+
+| Source | Relationships and limits |
+| --- | --- |
+| Python | Local names, relative imports, aliases, named re-exports, simple annotated parameters, constructors, direct bases and simple `super()` calls. Decorators can replace a function, and runtime imports and multiple inheritance can change the target. |
+| JavaScript and TypeScript | Named imports and re-exports, namespace and destructured CommonJS imports, simple typed receivers, `extends` and `implements`. [ScriptPaths] accepts exact or single-wildcard `paths` with one in-project destination in a root `tsconfig.json` or `jsconfig.json`. Inherited configs, package exports and nested workspaces need a provider. |
+| Shared script fallback | Up to 500 usages, grouped call sites, project imports and dependents, and same-name instance methods on related owners, including inherited methods through an intermediate class. Simple factories returning a single constructor can supply a receiver type. Dynamic dispatch, overload compatibility and structural subtyping remain uncertain. |
+| Kotlin | [KotlinIndexNavigationService] can use compiler analysis for direct type and override relationships with up to 24 additional saved sources. It prioritizes name hits and adds small-project sources or files named after identifiers in the active file. Excessive matches or conflicting unsaved siblings can prevent analysis. Calls still require a provider. |
+| Go, Rust, Java, C# and C/C++ | [DefaultNavigationService] prefers a provider type hierarchy. If unavailable, it can pair one definition with distinct implementation locations, excluding the definition itself. The UI and MCP label these as implementations. |
+
+The [navigation controls] preserve multiple prepared roots and call-site
+ranges. **Sites** opens the caller even when exploring outgoing calls.
+[Impact] follows calls, type relationships or module dependencies breadth
+first. It retains both paths through a diamond and avoids repeatedly
+expanding a cycle. Type traversal keeps the original direction on each
+branch. Limits are six levels, 32 expansion requests, 200 edges and a
+cooperative four-second timeout. **Partial graph** flags an interrupted or
+unresolved traversal. Even a completed traversal depends on provider coverage.
+MCP queries continue to return a single level and counts for known call sites.
 
 ## Measurements after the change
 
-The benchmark used the machine and corpus layout described in the baseline
-below. In a separate JVM, run the same ten-function fixture in each file,
-first with JavaScript exports, then with Python functions returning an integer.
-Create an empty memory index per trial. Request one file as the walk starts.
-Check ten symbols in that file and 20,000 overall. Rename that file's ten
-functions on disk, notify the session and verify all ten updated names.
-For a cached scan, retain the archive from a completed walk. For an idle
-scan, call `warm` with no simulated user activity. Times exclude the startup
-delay and deferred cache write.
+### Project scans
 
-| Language and cache | File during requested scan | Full requested scan | File during idle scan | Full idle scan |
-| --- | ---: | ---: | ---: | ---: |
-| JavaScript, empty | 1.11 ms | 1,699 ms | 1.00 ms | 2,315 ms |
-| JavaScript, cached | 0.39 ms | 73 ms | 0.41 ms | 717 ms |
-| Python, empty | 0.84 ms | 1,313 ms | 0.78 ms | 1,939 ms |
-| Python, cached | 0.25 ms | 76 ms | 0.25 ms | 713 ms |
+These are single service runs on an Apple M4 Max with JDK 25 and a 3 GiB
+heap. The real corpus used `src/` and `tests/` excluding baselines from
+[TypeScript v5.8.3](https://github.com/microsoft/TypeScript/tree/v5.8.3).
+All three scans indexed **19,682 files and 138,760 declarations**. The mixed
+fixture contained 100,000 small Python, JavaScript and TypeScript files in
+1,000 directories, each with a comment and one function. Source complexity
+differs substantially between the two corpora.
 
-These are medians of three trials per cell, two for uncached idle scans.
-The first requested trial per language and cache state was a warmup. That
-first uncached file took **202 ms for JavaScript and 88 ms for Python**,
-including first use of the native grammars. The desktop test suite ran
-concurrently. Both archives occupied about 1.14 MB each. The single-file
-rewrite and update medians ranged from 1.16 to 1.63 ms.
+| Corpus and cache | Wall time | Process CPU | Peak RSS | Archive | File preparation p50 / p95 / p99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TypeScript, empty at `d6fc2744` | 30.74 s | 32.14 s | 627 MiB | 5.52 MB | 0.200 / 0.329 / 0.507 ms |
+| TypeScript, empty now | 14.60 s | 37.94 s | 774 MiB | 15.03 MB | 0.243 / 0.367 / 1.573 ms |
+| TypeScript, reopened now | 5.75 s | 13.77 s | 867 MiB | 15.03 MB | 0.252 / 0.378 / 0.867 ms |
+| Mixed, empty now | 5.88 s | 23.14 s | 614 MiB | 15.55 MB | 0.212 / 0.296 / 2.193 ms |
 
-Compared with the baseline's 50.82 ms wait, warmed-up file lookups avoid
-most of the wait. The old JavaScript extractor finished an entire walk in
-about 51 ms. Parsing the larger set of facts from scratch took about 1.7 s.
-Idle pacing spreads that cost over more time. It does little to reduce total
-CPU time on a first scan. These service timings do not establish typing
-latency, memory ceilings for the in-memory graph or battery impact.
+Time a requested workspace walk and sample `prepare(path)` every 50 ms for
+up to 500 TypeScript files of 100 to 2,500 bytes. Sample counts in table
+order were 500, 265, 105 and 106. Wall and CPU time exclude the deferred
+write. Peak process RSS includes it. The new cold TypeScript run overlapped
+other checks. The observed 52.5% drop in wall time came with 18% more CPU
+time and a higher p99. Repeat on the target hardware before setting budgets.
+
+### Small project and idle pacing
+
+Use a 1 GiB heap and a warm filesystem. Generate 2,000 files of ten functions
+each as described in the baseline below. Create a fresh memory index per
+trial. Check ten symbols from one file during the scan and 20,000 overall.
+Rename that file's functions on disk, notify the session and verify all ten
+updated names. For a cached scan, retain the archive from a completed walk.
+For idle scans, call `warm` with no simulated user activity. Times exclude
+the initial delay and deferred cache write.
+
+| Language and cache | Requested scan at `d6fc2744` | Requested scan now | File during requested scan | Idle scan now | File during idle scan |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| JavaScript, empty | 1,699 ms | 563 ms | 0.89 ms | 1,932 ms | 0.77 ms |
+| JavaScript, cached | 73 ms | 53 ms | 0.32 ms | 816 ms | 0.86 ms |
+| Python, empty | 1,313 ms | 442 ms | 0.67 ms | 1,657 ms | 0.60 ms |
+| Python, cached | 76 ms | 50 ms | 0.20 ms | 811 ms | 0.45 ms |
+
+Medians use three trials per cell, two for uncached idle scans. The first
+requested trial per language and cache state was a warmup. The first uncached
+file took 217 ms for JavaScript and 81 ms for Python, including native grammar
+startup. Archives were about 1.14 MB each. Cached idle scans took longer
+than the prior 717 ms and 713 ms respectively.
+
+### Editor and navigation checks
+
+A headless Compose test typed into a 250-line editor. After 24 warmup edits,
+each phase measured 100 single-character inputs through `waitForIdle` while
+the TypeScript scan ran separately. Median / p95 / p99 in milliseconds were
+4.06 / 7.35 / 10.75 before scanning, 5.54 / 8.16 / 10.06 during the requested
+scan, 5.03 / 6.26 / 11.99 with the foreground-busy flag set and
+4.48 / 5.51 / 5.96 after cancellation. This short run cannot establish
+physical keystroke-to-paint latency, low-memory performance or battery use.
+
+Of 39 scripted definition probes, the TypeScript server and Pyright gave
+38 unique project answers. An untyped JavaScript receiver had no answer.
+The local fallback initially agreed on 31 and abstained on seven. After
+fixes, file, line and column matched for 12 JavaScript, 13 TypeScript and
+13 Python probes. These cases informed the fixes. They measure agreement
+on the development fixtures only.
+
+A separate fixture queried references for five declarations per language,
+including imports, two calls through an alias, a function passed as a value,
+a shadowed parameter and an unrelated same-name export. Including declarations,
+the local results matched all 22 JavaScript and 22 TypeScript locations.
+They included all 18 Python locations plus four for the alias in
+`from main import price as cost`. Pyright reported those four separately
+when queried at `cost` and resolved its definition to `price`. The fallback
+groups the alias with its source. These probes cannot establish recall on
+larger projects or identify every runtime call target.
 
 ### Regression checks
 
@@ -91,22 +154,29 @@ Run the focused checks from the repository root with JDK 25.
 
 ```sh
 ./gradlew :app:desktop:jvmTest --tests '*SessionIndexTest' --tests '*ScriptIndexTest' \
-  --tests '*SessionFeaturesTest' --tests '*SuperDeclarationsTest'
+  --tests '*SessionFeaturesTest' --tests '*SuperDeclarationsTest' \
+  --tests '*KotlinIndexNavigationServiceTest' --tests '*HierarchyNavigationTest'
+./gradlew :plugins:bundled:kotlin:jvmTest --tests '*KotlinSemanticAnalyzerTest'
 ./gradlew :app:desktop:uiTest --tests '*HierarchyNavigationUiTest'
 ```
 
-The first group covers blocking scans, late publications, cached syntax,
-binding and provider ranges. The second exercises keyboard and mouse
-selection and captures the call counts shown in the popup. With the
+The JVM checks cover blocking scans, late publications, cache integrity,
+binding, provider ranges and Kotlin overrides. The UI tests cover keyboard
+and mouse selection, call sites and impact exploration. With the
 corresponding servers installed, `:app:desktop:frontendServerTest`,
 `:app:desktop:pluginServerTest` and `:app:desktop:mcpSemanticTest` also
-exercise TypeScript, Pyright and clangd.
+exercise TypeScript, Pyright and clangd. A separate live gopls check
+verified an interface implementation and call site. Java, C# and Rust
+provider behavior still needs live verification.
 
 A separate local stress run changed 42 files across seven extensions over
 120 rounds, including deletes, discards and four rescans. After each round
 the test compared resident declarations with a fresh parse and checked
 incoming and outgoing call counts. No mismatches occurred. A marker from an
 unsaved editor buffer was absent from every decompressed cache entry.
+Ten branch switches in a 128-file fixture also passed, alternating full
+rescans and directory move notifications. Checks covered stale paths,
+replacement symbols and dependents.
 
 ## Baseline at `d63a97f4`
 
@@ -345,11 +415,11 @@ JetaProg's accuracy.
    typing, cancellation, save, discard, rename and branch checkout. Force a late
    result after deletion. Require zero stale overwrites and no full-walk wait
    for a file-only request.
-2. Add Python and JavaScript syntax extraction behind a switch. Check exact
-   declaration ranges against hand-labelled fixtures with and without servers.
+2. Run Python and JavaScript fixtures with syntax extraction enabled and
+   disabled. Check exact declaration ranges with and without servers.
    Compare incremental results with a clean rebuild after every edit sequence.
-3. Preserve provider call sites, then add direct type and member edges.
-   Measure definition top-one accuracy, reference and edge precision and recall
+3. Check provider call sites, direct type edges and member overrides.
+   Measure first-result accuracy for definitions, reference and edge precision and recall
    by language and relation. Count unresolved queries and partial coverage
    separately so abstaining cannot inflate apparent quality.
 4. Compare lazy, idle and persistent variants on the same small, large and mixed
@@ -391,3 +461,8 @@ JetaProg's accuracy.
 [ScriptIndex]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptIndex.kt
 [ScriptGraph]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptGraph.kt
 [JVM Tree-sitter binding]: https://github.com/bonede/tree-sitter-ng
+[WorkspaceSymbolIndexService]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/WorkspaceSymbolIndexService.kt
+[ScriptParsers]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptParsers.kt
+[ScriptPaths]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptPaths.kt
+[KotlinIndexNavigationService]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/KotlinIndexNavigationService.kt
+[Impact]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/ui/navigation/HierarchyImpact.kt

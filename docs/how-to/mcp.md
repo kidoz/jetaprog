@@ -477,7 +477,7 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Follow a symbol | Pass `path`, one-based `line` and one-based UTF-16 `column` to `go_to_definition`, `find_references` or `find_implementations`. These use IDE navigation without moving the caret. |
 | Find a declaration | Pass a name or camel-case pattern as `query` to `search_symbol`. Use a returned [symbol location](#explore-and-rename-symbols) for navigation. |
 | Explore calls | Call `call_hierarchy` at the same coordinates. Set `direction` to `incoming` (the default) for callers or `outgoing` for callees. |
-| Explore types | Call `type_hierarchy` at a type name. Rows distinguish the root, direct supertypes and direct subtypes. |
+| Explore types | Call `type_hierarchy` at a type name. Rows distinguish the root, direct supertypes, direct subtypes and provider-reported implementations. |
 | Rename a symbol | Preview `rename_symbol` with a `newName`, then use the returned `previewId` to request approval. |
 | Track a build | Call `run_gradle_task` with a task path and an optional [operation ID](#recover-an-interrupted-gradle-start). Follow `nextCall` when present. Results include up to 20 diagnostics and 20 test failures when available. |
 | Check Java compatibility | Follow the [Java preview workflow](../reference/ide.md#java-compatibility-fixes-over-mcp). Validation and fix previews return structured objects alongside text. |
@@ -714,7 +714,10 @@ Hierarchy queries return one level at a time. Repeat the query at a returned
 location to expand it. Navigation responses include a text preview and
 structured `locations` for complete rows, with project-relative paths and
 one-based coordinates. Hierarchy rows also include a `relation` such as
-`incoming` or `supertype`. A `candidate` row identifies a possible starting
+`incoming` or `supertype`. When the provider has no type hierarchy, an
+`implementation` row can identify an implementation in Go, Rust, Java, C#
+or C/C++. It does not imply a direct subtype or method override.
+A `candidate` row identifies a possible starting
 symbol. Query its location to explore it. The optional `callSites` field
 counts known call sites. Reference and hierarchy rows marked `approximate`
 come from a local fallback. Only project files are shown. For semantic
