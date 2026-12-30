@@ -1102,8 +1102,9 @@ local.
    Check the host and folder. Enter the remote executable name or its absolute
    path, such as `/opt/bin/codex-acp`. Choose **Connect**.
 3. Enter a message and choose **Send**. The panel streams the reply and shows
-   tool activity. Review any permission request before choosing **Allow once**
-   or **Deny**. **Stop** requests cancellation of the current turn.
+   tool activity. When you see **Waiting for approval**, check the host, folder
+   and command before choosing **Allow once** or **Deny**. **Stop** cancels
+   the pending request and asks the remote agent to end the turn.
 4. Switch to **Local agent** or another tool without closing the connection.
    Return to **SSH agent** to continue, or choose **Disconnect** to end the
    connection and cancel pending retries.

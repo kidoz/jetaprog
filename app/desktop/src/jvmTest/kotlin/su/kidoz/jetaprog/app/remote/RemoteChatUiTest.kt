@@ -79,6 +79,7 @@ class RemoteChatUiTest {
     fun approvalInCompactAndFullWidthPanels() {
         for (dark in listOf(true, false)) {
             runDesktopComposeUiTest(if (dark) 405 else 760, 640) {
+                val intents = mutableListOf<ChatIntent>()
                 val state =
                     RemoteChatState(
                         status = ChatStatus.BUSY,
@@ -92,12 +93,17 @@ class RemoteChatUiTest {
                     )
                 setContent {
                     JetaProgTheme(darkTheme = dark) {
-                        RemoteChatPanel(SshEndpoint("dev@studio", "/srv/shop"), state) {}
+                        RemoteChatPanel(SshEndpoint("dev@studio", "/srv/shop"), state) { intents += it }
                     }
                 }
                 onNodeWithText("Allow once").assertIsDisplayed()
                 onNodeWithText("Deny").assertIsDisplayed()
+                onNodeWithText("Waiting for approval").assertIsDisplayed()
+                onNodeWithText(ChatStatus.BUSY.label).assertDoesNotExist()
+                onNodeWithText("/srv/shop").assertIsDisplayed()
                 onRoot().saveUiArtifacts("remote-chat-$dark")
+                onNodeWithText("Stop").assertIsDisplayed().performClick()
+                assertEquals(listOf<ChatIntent>(ChatIntent.Stop), intents)
             }
         }
     }

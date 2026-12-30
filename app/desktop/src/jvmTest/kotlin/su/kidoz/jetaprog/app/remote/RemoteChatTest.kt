@@ -166,6 +166,12 @@ class RemoteChatTest {
                         val expected = if (allow) "Reply once" else "Reply denied"
                         model.await { it.status == ChatStatus.READY && it.lines.lastOrNull()?.text == expected }
                     }
+                    model.send("permission")
+                    val stopped = checkNotNull(model.await { it.approval != null }.approval)
+                    model.dispatch(ChatIntent.Stop)
+                    model.dispatch(ChatIntent.Decide(stopped, true))
+                    val settled = model.await { it.status == ChatStatus.READY && it.approval == null }
+                    assertEquals(1, settled.lines.count { it.text == "Reply once" })
                     model.send("wait")
                     model.await { it.lines.lastOrNull()?.text == "Waiting" }
                     model.dispatch(ChatIntent.Stop)

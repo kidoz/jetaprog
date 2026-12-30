@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.remote
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -25,6 +26,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.ui.agent.AgentMarkdown
@@ -79,8 +84,22 @@ internal fun RemoteChatPanel(
     state: RemoteChatState,
     dispatch: (ChatIntent) -> Unit,
 ) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val detailHeight = minOf(Dimensions.agentIntroMinHeight.dp, maxHeight / 4)
+        RemoteChatContent(target, state, detailHeight, dispatch)
+    }
+}
+
+@Composable
+private fun RemoteChatContent(
+    target: SshEndpoint,
+    state: RemoteChatState,
+    detailHeight: Dp,
+    dispatch: (ChatIntent) -> Unit,
+) {
     val colors = LocalIntelliJColors.current
     val space = Arrangement.spacedBy(Spacing.sm.dp)
+    val approval = state.approval?.takeIf { state.status == ChatStatus.BUSY }
     val offline = state.status == ChatStatus.OFFLINE
     val ready = state.status == ChatStatus.READY
     val active = ready || state.status == ChatStatus.BUSY || state.status == ChatStatus.STOPPING
@@ -88,14 +107,28 @@ internal fun RemoteChatPanel(
         Modifier.fillMaxSize().background(colors.toolWindowBackground).padding(Spacing.md.dp),
         verticalArrangement = space,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = space) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 target.host,
-                Modifier.weight(1f),
+                Modifier.padding(end = Spacing.sm.dp),
                 color = colors.textPrimary,
                 style = MaterialTheme.typography.titleMedium,
             )
-            Text(state.status.label, color = if (active) colors.success else colors.textSecondary)
+            Text(
+                if (approval != null) "Waiting for approval" else state.status.label,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color =
+                    when {
+                        approval != null -> colors.warning
+                        ready -> colors.success
+                        active -> colors.accent
+                        else -> colors.textSecondary
+                    },
+            )
         }
         Text(target.folder, color = colors.textSecondary)
         val queued = state.task?.phase == TaskPhase.QUEUED
@@ -170,11 +203,15 @@ internal fun RemoteChatPanel(
                 }
             }
         }
-        val approval = state.approval
         if (approval != null) {
             HorizontalDivider(color = colors.border)
-            Text("Review on ${target.host}", color = colors.warning)
-            Column(Modifier.heightIn(max = Dimensions.agentIntroMinHeight.dp).verticalScroll(rememberScrollState())) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = space) {
+                Text("Review on ${target.host}", Modifier.weight(1f), color = colors.warning)
+                IntelliJButton("Stop", { dispatch(ChatIntent.Stop) })
+            }
+            Column(
+                Modifier.heightIn(max = detailHeight).verticalScroll(rememberScrollState()),
+            ) {
                 Text(approval.title, color = colors.textPrimary)
                 if (approval.input.isNotBlank()) {
                     SelectionContainer {
