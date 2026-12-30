@@ -610,11 +610,11 @@ public class ProjectSession(
     }
 
     private val navigationLinks =
-        NavigationLinks(sessionScope, { projectUserData(projectPath).resolve("navigation-v1.bin") }, ::pauseIndexWrite)
+        NavigationLinks(sessionScope, { projectUserData(projectPath).resolve("navigation-v2.bin") }, ::pauseIndexWrite)
     private val scripts =
         ScriptIndex(
             sessionScope,
-            ScriptCache { projectUserData(projectPath).resolve("syntax-v3.zip") },
+            ScriptCache { projectUserData(projectPath).resolve("syntax-v4.zip") },
             navigationLinks,
             ::pauseIndexWrite,
         )

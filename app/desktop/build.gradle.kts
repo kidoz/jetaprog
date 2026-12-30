@@ -193,6 +193,7 @@ tasks.named<Test>("jvmTest") {
         "**/PluginStartupBenchmark*",
         "**/MixedProjectBenchmark*",
         "**/ProjectIdleBenchmark*",
+        "**/ScriptIndexBenchmark*",
         "**/PluginServerLiveTest*",
         "**/FrontendServerLiveTest*",
         "**/RustServerLiveTest*",
@@ -219,6 +220,7 @@ val externalChecks =
         "pluginBenchmark" to "PluginStartupBenchmark",
         "mixedPluginBenchmark" to "MixedProjectBenchmark",
         "projectIdleBenchmark" to "ProjectIdleBenchmark",
+        "scriptIndexBenchmark" to "ScriptIndexBenchmark",
         "pluginServerTest" to "PluginServerLiveTest",
         "frontendServerTest" to "FrontendServerLiveTest",
         "rustServerTest" to "RustServerLiveTest",
@@ -243,6 +245,7 @@ externalChecks.forEach { (task, suite) ->
                 "mcpClientsTest" -> "Checks MCP discovery with isolated Codex, Claude Code and optional Grok clients."
                 "pluginBenchmark" -> "Measures C# project opening and idle resource use."
                 "mixedPluginBenchmark" -> "Measures mixed project startup and checks plugin isolation."
+                "scriptIndexBenchmark" -> "Measures Python and JavaScript indexing under JVM resource limits."
                 "projectIdleBenchmark" -> "Measures idle heap, CPU and session release across project types."
                 "dotNetServerTest" -> "Exercises passive solution discovery, .NET CLI commands and Roslyn on demand."
                 "dotPrologTest" -> "Builds and runs a temporary DotProlog project on demand."
@@ -263,6 +266,10 @@ externalChecks.forEach { (task, suite) ->
         javaLauncher.set(desktopTests.javaLauncher)
         useJUnitPlatform()
         filter { includeTestsMatching("*$suite") }
+        if (task == "scriptIndexBenchmark") {
+            maxHeapSize = "256m"
+            jvmArgs("-XX:ActiveProcessorCount=2")
+        }
         maxParallelForks = 1
         outputs.upToDateWhen { false }
         testLogging.showStandardStreams = true

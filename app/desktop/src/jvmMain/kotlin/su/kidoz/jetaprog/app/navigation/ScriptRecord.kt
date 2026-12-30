@@ -86,7 +86,7 @@ private fun DataOutputStream.writeRecord(file: ScriptFile) {
         writeUTF(use.kind.name)
         writeOptional(use.receiver)
         writeInt(use.localTarget)
-        writeBoolean(use.calledReceiver)
+        writeByte(use.form.ordinal)
     }
     writeInt(file.constructedResults.size)
     for ((offset, type) in file.constructedResults) {
@@ -130,6 +130,7 @@ private fun DataOutputStream.writeDeclaration(declaration: ScriptDeclaration) {
         writeUTF(name)
         writeUTF(type)
     }
+    writeBoolean(declaration.fromCall)
 }
 
 /** Input is one size- and CRC-checked ZIP entry. Bound collection lengths before allocating. */
@@ -177,7 +178,7 @@ internal class ScriptRecordReader(
                     UsageKind.valueOf(readUTF()),
                     optional(),
                     readInt(),
-                    readBoolean(),
+                    requireNotNull(ReceiverForm.entries.getOrNull(readUnsignedByte())),
                 )
             }
         val results = mapping<Int, String>(6) { put(readInt(), name()) }
@@ -213,6 +214,7 @@ internal class ScriptRecordReader(
             readBoolean(),
             readBoolean(),
             mapping<String, String>(4) { put(name(), name()) },
+            readBoolean(),
         )
     }
 }

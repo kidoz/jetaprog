@@ -202,6 +202,35 @@ class NavigationLinksTest {
         }
 
     @Test
+    fun savedLiteralCallTracksTheIntermediateFactoryAfterReopen() =
+        runTest {
+            val links = NavigationLinks(backgroundScope, { archive })
+            val index = ScriptIndex(backgroundScope, cache, links)
+            val client = "import { make } from './bridge'\nconst item = make()\nitem['work']()"
+            val factory = "import { Base, More } from './library'\nexport function make() { return new Base() }"
+            val types = "export class Base { work(){} }\nexport class More { work(){} }"
+            index.add(library, types)
+            index.add(barrel, factory)
+            index.add(source, client)
+
+            fun target() = index.snapshot(root.path).definition(source, TextPosition(2, 6))?.line
+
+            links.prepare()
+            assertEquals(0, target())
+            links.flush()
+            links.clear()
+            links.prepare()
+            assertEquals(0, target())
+            assertEquals(1, links.hits)
+            index.add(barrel, factory.replace("new Base", "new More"), live = true)
+            assertEquals(1, target())
+            index.add(barrel, factory)
+            assertEquals(0, target())
+            index.add(barrel, factory.replace("new Base", "new More"))
+            assertEquals(1, target())
+        }
+
+    @Test
     fun newPythonStubShadowsTheImplementationAfterAQuery() =
         runTest {
             val links = NavigationLinks(backgroundScope, { archive })

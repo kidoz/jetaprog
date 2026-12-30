@@ -2,8 +2,8 @@
 
 Project scans start on demand by default. A file lookup can finish while
 the workspace scan is still running. On a workstation the cached TypeScript
-scan took **2.85 seconds** for 19,682 files. Under a two-processor JVM limit
-with a 256 MiB heap it took **3.41 seconds**. Background indexing remains
+scan took **2.95 seconds** for 19,682 files. Under a two-processor JVM limit
+with a 256 MiB heap it took **3.28 seconds**. Background indexing remains
 opt-in. Physical low-power hardware, battery cost and end-to-end rendering
 remain untested.
 
@@ -48,7 +48,7 @@ remain untested.
   files retain their previous extractor and Python relies on providers.
   Highlighting is unchanged.
 - [ScriptIndex] caches **saved** declarations, occurrences, import and
-  re-export records, base types and receiver information in `syntax-v3.zip`
+  re-export records, base types and receiver information in `syntax-v4.zip`
   in per-project user data. Reads verify a SHA-256 key for path and content,
   record size, checksum and declaration paths. Bump the archive version when
   grammar or extraction semantics change. The archive budgets 16 MiB for
@@ -79,7 +79,7 @@ can redirect a binding, and adding a second JavaScript or TypeScript match
 can make one ambiguous. Directory changes refresh affected imports. A
 change to the root alias configuration rebuilds those tables on demand.
 
-[NavigationLinks] saves successful lookups in `navigation-v1.bin` under
+[NavigationLinks] saves successful lookups in `navigation-v2.bin` under
 per-project user data. It retains up to 4,096 recent queries within a 4 MiB
 archive, with at most 96 inputs and 500 targets per query. Writes start
 after 1.5 seconds and replace the file atomically. A failed checksum causes
@@ -105,6 +105,31 @@ version when resolution rules or the interpretation of saved facts change.
 | Kotlin | [KotlinIndexNavigationService] can use compiler analysis for direct type and override relationships with up to 24 additional saved sources. It prioritizes name hits and adds small-project sources or files named after identifiers in the active file. Excessive matches or conflicting unsaved siblings can prevent analysis. Calls still require a provider. |
 | Go, Rust, Java, C# and C/C++ | [DefaultNavigationService] prefers a provider type hierarchy. If unavailable, it can pair one definition with distinct implementation locations, excluding the definition itself. The UI and MCP label these as implementations. |
 
+### Literal member names and factory results
+
+The fallback recognizes [Python `getattr`](https://docs.python.org/3/library/functions.html#getattr)
+with two arguments and a simple receiver, and
+[JavaScript bracket access](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Property_accessors#bracket_notation)
+with a literal string key. The same bracket rule applies to TypeScript.
+The range points inside the quotes. For example, `item["load"]()` adds a
+call site and `const callback = item["load"]` adds a read. Computed keys,
+escaped names and a third argument to `getattr` receive no inferred link.
+
+[ScriptResolver] follows `item = make()` to a single constructor returned
+by a synchronous function. This includes simple JavaScript arrow functions.
+It resolves the factory where the variable was declared. For local queries
+it checks missing files along the same route through imports, re-exports
+and base classes as a workspace query. A change to an intermediate factory
+can invalidate a saved link even when both endpoint files are unchanged.
+
+The fallback skips detected shadows of `getattr` and direct replacements
+such as `item.load = replacement` in the same or an enclosing scope. A
+JavaScript reassignment can suppress inference for that variable name
+throughout the file. This can omit valid calls. Writes through aliases,
+descriptors and runtime patches can still change the target.
+
+### Exploring the graph
+
 The [navigation controls] preserve multiple prepared roots and call-site
 ranges. **Sites** opens the caller even when exploring outgoing calls.
 [Impact] follows calls, type relationships or module dependencies breadth
@@ -117,10 +142,81 @@ MCP queries continue to return a single level and counts for known call sites.
 
 ## Measurements after the change
 
+### Script navigation checks
+
+Run these commands from the repository root with JDK 25.
+
+```sh
+./gradlew :app:desktop:jvmTest --tests '*DynamicScriptTest' --tests '*NavigationLinksTest'
+./gradlew :app:desktop:scriptIndexBenchmark
+```
+
+[DynamicScriptTest] checks source positions and call and usage counts after
+a syntax record round trip. In a separate comparison, create four files
+per language. Define `Base.load`, inherit it in `Child`, return a new
+`Child` from `make`, then assign `item = make()` in the client. Query one
+ordinary call, one literal lookup followed by a call and one literal read.
+With providers inactive, the navigation service loaded just those four
+files for the definition and file-scoped usages. The project query found
+four locations including the declaration, with two call sites. Reopening
+reused all three definition links in each language.
+TypeScript 6.0.3 via typescript-language-server 6.1.0
+agreed on all locations for JavaScript and TypeScript. Pyright 1.1.414
+returned the declaration and ordinary call. It returned no definition
+for either string. Running the Python fixture confirmed that the bound
+method from `getattr` referred to `Base.load`. This small comparison
+covers one pattern. Provider results retain priority in the IDE.
+
+[ScriptIndexBenchmark] runs separately from the default tests. Its JVM uses
+a 256 MiB heap and two reported processors. It generates 1,000 Python and
+1,000 JavaScript files, verifies 8,000 declarations and checks the archive
+entry count. Each run times a requested scan with an empty archive path,
+then three scans with fresh indexes in the same process. It also checks
+2,000 direct and 2,000 literal lookups per pass. The query times include
+symbol retrieval and assertions. Scan times exclude queries and delayed
+writes. The `SCRIPT_INDEX` output includes battery status and process CPU
+time. Run the same command on AC and battery when comparing devices.
+
+The comparison used an M4 Max on AC, two baseline processes at `49431af9`
+and three with the new resolver. The baseline fixture checked only direct
+lookups. Both versions scanned the same source text.
+
+| Measurement | Previous median | Updated median |
+| --- | ---: | ---: |
+| Empty scan | 1.33 s | 1.25 s |
+| Empty scan CPU | 1,368 ms | 1,460 ms |
+| Cached scan | 66.9 ms | 66.0 ms |
+| Cached scan CPU | 137 ms | 136 ms |
+| Archive size | 1.04 MB | 1.07 MB |
+| 2,000 direct lookups after cached scan | 4.45 ms | 3.96 ms |
+| 2,000 literal lookups after cached scan | Unavailable | 3.62 ms |
+
+Updated cached scans ranged from 64.6 to 77.3 ms. Baseline scans ranged
+from 60.5 to 73.3 ms. The times overlap and cold CPU use rose by 6.7%.
+These runs do not establish a speedup or measure power consumption.
+
+With the version 4 archive, the TypeScript corpus described below returned
+19,682 files and 138,760 declarations on all seven walks. An empty 3 GiB
+run took 15.32 s and wrote 19,669 entries in 13.10 MB. Six fresh processes
+alternated heap sizes using that archive. The 3 GiB cached walks
+took 2.95–3.02 s, median 2.95 s. The two-processor 256 MiB walks took
+3.27–3.30 s, median 3.28 s. Desktop tests ran concurrently. One of the
+three larger runs exceeded the three-second goal, as did all smaller runs.
+
+A separate 256 MiB run injected the busy and battery states directly into
+[SessionIndex]. On simulated battery the idle scan stayed unstarted.
+After switching to AC, simulated typing paused it at 416 files. With no
+input during a three-second sample the process used 0.38% of one core.
+Then 250 foreground file requests spaced 3 ms apart took 0.210 / 0.379 /
+0.467 ms at p50 / p95 / p99 while the background count stayed fixed.
+After typing stopped, the walk resumed and then paused on simulated battery.
+A project request completed that same walk with all 138,760 declarations.
+This checks scheduling independently of the 30-second system power probe.
+
 ### Scheduling and link reuse
 
-On the TypeScript corpus and 3 GiB setup described below, one cold walk
-took 14.06 s. Three fresh processes with the resulting 13.20 MB syntax
+With the previous version 3 archive on the TypeScript corpus and 3 GiB
+setup described below, one cold walk took 14.06 s. Three fresh processes with the resulting 13.20 MB syntax
 archive finished in 2.88, 2.85 and 2.85 s. All four walks returned the same
 19,682 files and 138,760 declarations. Timing covers workspace preparation,
 excluding delayed saves, graph queries, UI startup and language servers.
@@ -342,7 +438,8 @@ Run the focused checks from the repository root with JDK 25.
 
 ```sh
 ./gradlew :app:desktop:jvmTest --tests '*SessionIndexTest' --tests '*ScriptIndexTest' \
-  --tests '*SessionFeaturesTest' --tests '*SuperDeclarationsTest' --tests '*NavigationLinksTest' \
+  --tests '*SessionFeaturesTest' --tests '*SuperDeclarationsTest' \
+  --tests '*NavigationLinksTest' --tests '*DynamicScriptTest' \
   --tests '*KotlinIndexNavigationServiceTest' --tests '*HierarchyNavigationTest'
 ./gradlew :core:platform:jvmTest --tests '*SystemPowerTest'
 ./gradlew :plugins:bundled:kotlin:jvmTest --tests '*KotlinSemanticAnalyzerTest'
@@ -661,3 +758,6 @@ JetaProg's accuracy.
 [ScriptPostings]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptPostings.kt
 [ScriptModules]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptModules.kt
 [KotlinLinks]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/KotlinLinks.kt
+[ScriptResolver]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptResolver.kt
+[DynamicScriptTest]: ../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/navigation/DynamicScriptTest.kt
+[ScriptIndexBenchmark]: ../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/navigation/ScriptIndexBenchmark.kt

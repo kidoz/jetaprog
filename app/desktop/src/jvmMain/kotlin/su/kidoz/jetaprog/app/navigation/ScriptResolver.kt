@@ -65,17 +65,44 @@ internal class ScriptResolver(
         return matches.singleOrNull()
     }
 
-    private fun receiverType(
+    /** Resolve an initializer in its declaration scope, even when the caller shadows the constructor. */
+    private fun receiverDeclaration(
         file: ScriptFile,
         scope: Int,
         name: String,
-    ): String? {
+    ): ScriptDeclaration? {
         var owner = scope
         while (true) {
             val locals = file.byName[owner to name].orEmpty()
-            if (locals.isNotEmpty()) return locals.singleOrNull()?.receiverTypes?.get(name)
+            if (locals.isNotEmpty()) return locals.singleOrNull()
             val enclosing = file.byOffset[owner] ?: return null
-            if (name in enclosing.parameters) return enclosing.receiverTypes[name]
+            if (name in enclosing.parameters) return enclosing
+            owner = enclosing.owner
+        }
+    }
+
+    private fun resultOfCall(
+        callee: IndexedSymbol,
+        constructor: Boolean,
+    ): IndexedSymbol? {
+        if (callee.kind == NavigationSymbolKind.CLASS) {
+            return callee.takeIf { constructor || it.languageId == "python" }
+        }
+        if (constructor) return null
+        val name = access(callee.filePath)?.constructedResults?.get(callee.offset) ?: return null
+        return resolve(callee.filePath, callee.offset, name)?.takeIf { it.kind == NavigationSymbolKind.CLASS }
+    }
+
+    private fun builtinGetattr(
+        file: ScriptFile,
+        scope: Int,
+    ): Boolean {
+        if (file.imports.any { it.local == "getattr" }) return false
+        var owner = scope
+        while (true) {
+            if (file.byName.containsKey(owner to "getattr")) return false
+            val enclosing = file.byOffset[owner] ?: return true
+            if ("getattr" in enclosing.parameters) return false
             owner = enclosing.owner
         }
     }
@@ -98,43 +125,11 @@ internal class ScriptResolver(
     ): List<String> {
         val file = access(path) ?: return emptyList()
         val use = file.useAt(position) ?: return emptyList()
-        val names = mutableSetOf(use.receiver ?: use.name)
-        if (use.receiver in setOf("super", "this", "self", "cls")) {
-            val method = file.byOffset[use.owner]
-            file.byOffset[method?.owner]?.bases?.let { names.addAll(it) }
-        }
-        use.receiver?.let { receiverType(file, use.owner, it) }?.let { names.add(it) }
-        if (use.calledReceiver && use.receiver != null) {
-            val factory = resolve(path, use.owner, use.receiver)
-            if (factory?.filePath == path) file.constructedResults[factory.offset]?.let { names.add(it) }
-        }
-        val missing = mutableSetOf<String>()
-        val seen = mutableSetOf<Pair<String, ScriptImport>>()
-
-        fun collect(
-            source: String,
-            edge: ScriptImport,
-        ) {
-            if (seen.size >= 64 || !seen.add(source to edge)) return
-            val symbol = if (edge.original == "*") use.name else edge.original
-            for (candidate in candidates(source, edge)) {
-                val target = access(candidate)
-                if (target == null) {
-                    missing.add(candidate)
-                } else {
-                    val python = candidate.substringAfterLast('.').lowercase() in pythonSyntax.extensions
-                    for (forward in target.imports.filter { (it.reexport || python) && it.local == symbol }) {
-                        collect(candidate, forward)
-                    }
-                }
-            }
-        }
-        for (binding in file.imports) {
-            if (binding.local in names || (use.kind == UsageKind.IMPORT && binding.original in names)) {
-                collect(path, binding)
-            }
-        }
-        return missing.toList()
+        // Replay the binding walk so local queries follow the same re-exports, factories and
+        // inherited members as project queries. The caller loads missing candidates in rounds.
+        val consulted = mutableSetOf<String>()
+        ScriptResolver(root, files, scriptPaths, consulted).bind(path, use)
+        return consulted.filterNot { it in files }
     }
 
     fun candidates(
@@ -219,26 +214,20 @@ internal class ScriptResolver(
             return imported(path, binding)
         }
         val receiver = use.receiver ?: return resolve(path, use.owner, use.name)
-        if (use.calledReceiver) {
+        val file = access(path) ?: return null
+        if (use.form == ReceiverForm.GETATTR && !builtinGetattr(file, use.owner)) return null
+        if (use.form == ReceiverForm.NEW || use.form == ReceiverForm.CALL) {
             val callee = resolve(path, use.owner, receiver) ?: return null
-            val instance =
-                if (callee.kind == NavigationSymbolKind.CLASS) {
-                    callee
-                } else {
-                    val constructor = access(callee.filePath)?.constructedResults?.get(callee.offset) ?: return null
-                    resolve(callee.filePath, callee.offset, constructor)?.takeIf {
-                        it.kind == NavigationSymbolKind.CLASS
-                    }
-                        ?: return null
-                }
+            val instance = resultOfCall(callee, use.form == ReceiverForm.NEW) ?: return null
             return inherited(listOf(instance), use.name)
         }
         if (receiver !in setOf("self", "cls", "this", "super")) {
-            val file = access(path) ?: return null
-            val inferred = receiverType(file, use.owner, receiver)
+            val declaration = receiverDeclaration(file, use.owner, receiver)
+            val inferred = declaration?.receiverTypes?.get(receiver)
             if (inferred != null) {
-                val type = resolve(path, use.owner, inferred)?.takeIf { it.kind in types } ?: return null
-                return inherited(listOf(type), use.name)
+                val target = resolve(path, declaration.owner, inferred) ?: return null
+                val type = if (declaration.fromCall) resultOfCall(target, false) else target.takeIf { it.kind in types }
+                return inherited(listOf(type ?: return null), use.name)
             }
             val module = file.imports.singleOrNull { it.local == receiver && it.original == "*" } ?: return null
             var owner = use.owner
