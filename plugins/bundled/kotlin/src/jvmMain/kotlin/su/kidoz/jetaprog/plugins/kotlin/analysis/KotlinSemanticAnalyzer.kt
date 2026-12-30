@@ -151,8 +151,9 @@ public class KotlinSemanticAnalyzer(
         contextFiles: List<String> = emptyList(),
     ): List<KotlinSemanticDiagnostic> =
         synchronized(lock) {
-            withAnalysis(text, contextFiles, filePath) { file, _ ->
-                file.diagnostics().map { it.toSemanticDiagnostic(file.textLength) }.toList()
+            val source = KotlinSource(text)
+            withAnalysis(source.text, contextFiles, filePath) { file, _ ->
+                file.diagnostics().map { it.toSemanticDiagnostic(source) }.toList()
             }.orEmpty()
         }
 
@@ -456,7 +457,7 @@ public class KotlinSemanticAnalyzer(
         return name + arguments + if (isMarkedNullable) "?" else ""
     }
 
-    private fun KaDiagnosticWithPsi<*>.toSemanticDiagnostic(textLength: Int): KotlinSemanticDiagnostic {
+    private fun KaDiagnosticWithPsi<*>.toSemanticDiagnostic(source: KotlinSource): KotlinSemanticDiagnostic {
         val mappedSeverity =
             when (severity) {
                 KaSeverity.ERROR -> KotlinDiagnosticSeverity.ERROR
@@ -464,11 +465,12 @@ public class KotlinSemanticAnalyzer(
                 KaSeverity.INFO -> KotlinDiagnosticSeverity.INFO
             }
         val range = textRanges.firstOrNull() ?: psi.textRange
-        val start = range.startOffset.coerceIn(0, textLength)
+        val start = range.startOffset.coerceIn(0, source.text.length)
+        val end = range.endOffset.coerceIn(start + 1, maxOf(start + 1, source.text.length))
         return KotlinSemanticDiagnostic(
             message = defaultMessage,
-            startOffset = start,
-            endOffset = range.endOffset.coerceIn(start + 1, maxOf(start + 1, textLength)),
+            startOffset = source.originalOffset(start),
+            endOffset = source.originalOffset(end),
             severity = mappedSeverity,
             factoryName = factoryName,
         )

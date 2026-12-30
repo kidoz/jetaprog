@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.plugins.kotlin.lint
 
+import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSource
+
 /** An import whose name is never mentioned in the rest of the file. */
 public data class UnusedImport(
     /** Fully qualified name being imported. */
@@ -26,7 +28,8 @@ public data class UnusedImport(
 public object KotlinUnusedImports {
     /** Returns the unused imports of [content], in file order. */
     public fun find(content: String): List<UnusedImport> {
-        val lines = content.lines()
+        val source = KotlinSource(content)
+        val lines = source.text.lines()
         val importLines = lines.withIndex().filter { (_, line) -> line.trimStart().startsWith("import ") }
         if (importLines.isEmpty()) return emptyList()
 
@@ -47,9 +50,9 @@ public object KotlinUnusedImports {
             UnusedImport(
                 fqName = statement.substringBefore(" as ").trim(),
                 line = index,
-                startOffset = start,
+                startOffset = source.originalOffset(start),
                 // Consume the newline so removing the import does not leave a gap.
-                endOffset = (start + rawLine.length + 1).coerceAtMost(content.length),
+                endOffset = source.originalOffset((start + rawLine.length + 1).coerceAtMost(source.text.length)),
             )
         }
     }

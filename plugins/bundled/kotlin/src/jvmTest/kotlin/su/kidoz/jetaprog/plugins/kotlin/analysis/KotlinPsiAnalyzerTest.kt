@@ -28,6 +28,18 @@ class KotlinPsiAnalyzerTest {
     }
 
     @Test
+    fun windowsAndMixedLineEndingsKeepSyntaxErrorsOnTheOriginalToken() {
+        val lf = "package demo\n\nimport kotlin.String\nimport kotlin.Int\n\n"
+        for (prefix in listOf(lf, lf.replace("\n", "\r\n"), lf.replace("\n\n", "\r\n\r"))) {
+            assertEquals(emptyList(), analyzer.syntaxErrors(prefix + "val number: Int = 1"))
+            val error = analyzer.syntaxErrors(prefix + "badToken\r\n").single()
+            assertEquals(prefix.length, error.startOffset)
+            assertEquals(prefix.length + "badToken".length, error.endOffset)
+        }
+        assertEquals(emptyList(), analyzer.syntaxErrors("val n = 1\r\nprintln(n)\r\n", script = true))
+    }
+
+    @Test
     fun gradleStatementsAreValidOnlyInScriptMode() {
         val script = "plugins { java }\ndependencies { implementation(libs.example) }"
         assertTrue(analyzer.syntaxErrors(script).isNotEmpty())

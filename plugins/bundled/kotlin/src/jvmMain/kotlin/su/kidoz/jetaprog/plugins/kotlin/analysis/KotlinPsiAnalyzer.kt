@@ -8,7 +8,6 @@ import org.jetbrains.kotlin.platform.jvm.JvmPlatforms
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtConstantExpression
 import org.jetbrains.kotlin.psi.KtExpression
-import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
@@ -78,13 +77,14 @@ public class KotlinPsiAnalyzer : Disposable {
         script: Boolean = false,
     ): List<KotlinSyntaxError> =
         synchronized(lock) {
-            val file = if (script) psiFactory.createFile("analysis.kts", text) else parse(text)
+            val source = KotlinSource(text)
+            val file = psiFactory.createFile(if (script) "analysis.kts" else "analysis.kt", source.text)
             PsiTreeUtil.collectElementsOfType(file, PsiErrorElement::class.java).map { error ->
                 val range = error.textRange
                 KotlinSyntaxError(
                     message = error.errorDescription,
-                    startOffset = range.startOffset,
-                    endOffset = range.endOffset.coerceAtLeast(range.startOffset + 1),
+                    startOffset = source.originalOffset(range.startOffset),
+                    endOffset = source.originalOffset(range.endOffset.coerceAtLeast(range.startOffset + 1)),
                 )
             }
         }
@@ -94,7 +94,7 @@ public class KotlinPsiAnalyzer : Disposable {
      */
     public fun declarations(text: String): List<KotlinDeclaration> =
         synchronized(lock) {
-            val file = parse(text)
+            val file = psiFactory.createFile("analysis.kt", KotlinSource(text).text)
             PsiTreeUtil
                 .collectElementsOfType(file, KtNamedDeclaration::class.java)
                 .mapNotNull { declaration ->
@@ -107,8 +107,6 @@ public class KotlinPsiAnalyzer : Disposable {
                     )
                 }.distinctBy { it.name to it.kind }
         }
-
-    private fun parse(text: String): KtFile = psiFactory.createFile("analysis.kt", text)
 
     private fun KtNamedDeclaration.declaredTypeName(): String? =
         when (this) {

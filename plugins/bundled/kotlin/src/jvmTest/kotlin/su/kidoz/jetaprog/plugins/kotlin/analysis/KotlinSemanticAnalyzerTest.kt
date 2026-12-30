@@ -62,6 +62,16 @@ class KotlinSemanticAnalyzerTest {
     }
 
     @Test
+    fun semanticDiagnosticsUseOriginalOffsetsEvenWhenNormalizedSourceIsReused() {
+        val lf = "package demo\n\nfun test() {\n    println(missing)\n}\n"
+        for (source in listOf(lf, lf.replace("\n", "\r\n"), lf.replace("\n\n", "\r\n\n"))) {
+            val error = analyzer.diagnostics(source).single { it.severity == KotlinDiagnosticSeverity.ERROR }
+            assertEquals("UNRESOLVED_REFERENCE", error.factoryName)
+            assertEquals("missing", source.substring(error.startOffset, error.endOffset))
+        }
+    }
+
+    @Test
     fun unresolvedReferenceIsReported() {
         val source =
             """
