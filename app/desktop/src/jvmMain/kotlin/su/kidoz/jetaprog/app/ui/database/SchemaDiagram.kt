@@ -4,12 +4,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -18,13 +20,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseState
@@ -37,6 +42,7 @@ import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.database.DatabaseQueryResult
+import kotlin.math.roundToInt
 
 internal data class RelationNode(
     val schema: String,
@@ -113,6 +119,24 @@ internal fun ColumnScope.SchemaDiagram(
     var page by remember(root, local) { mutableStateOf(0) }
     val group = local.drop(page * PAGE_SIZE).take(PAGE_SIZE)
     var selected by remember(group, root) { mutableStateOf(0) }
+    val positions = remember(group, root) { mutableStateMapOf<Int, Offset>() }
+
+    fun Modifier.movable(index: Int): Modifier =
+        offset {
+            val delta = positions[index] ?: Offset.Zero
+            IntOffset(delta.x.roundToInt(), delta.y.roundToInt())
+        }.pointerInput(group, root) {
+            val margin = Spacing.lg.dp.toPx()
+            val reach = Dimensions.databasePortFieldWidth.dp.toPx() / 3
+            detectDragGestures { event, drag ->
+                event.consume()
+                val next = (positions[index] ?: Offset.Zero) + drag
+                val left = if (index < 0) -margin else -reach
+                val right = if (index < 0) reach else margin
+                positions[index] = Offset(next.x.coerceIn(left, right), next.y.coerceIn(-margin, margin))
+            }
+        }
+
     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = space) {
         Row(horizontalArrangement = space, verticalAlignment = Alignment.CenterVertically) {
             IntelliJDropdown(
@@ -123,6 +147,7 @@ internal fun ColumnScope.SchemaDiagram(
                 itemToString = { it.label },
                 accessibleLabel = "Focus table",
             )
+            IntelliJButton("Reset layout", { positions.clear() }, enabled = positions.isNotEmpty())
             IntelliJButton("Reset focus", { root = start }, enabled = root != start)
             if (local.size > PAGE_SIZE) {
                 IntelliJButton("Previous", { page-- }, enabled = page > 0)
@@ -135,10 +160,15 @@ internal fun ColumnScope.SchemaDiagram(
             return@Column
         }
         val focused = current.tables.first { it.name == root.name }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Spacing.lg.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(
                 Modifier
                     .weight(1f)
+                    .padding(vertical = Spacing.lg.dp)
+                    .movable(-1)
                     .background(colors.surfaceContainer)
                     .border(Spacing.xxs.dp, colors.accent)
                     .padding(Spacing.sm.dp),
@@ -155,7 +185,7 @@ internal fun ColumnScope.SchemaDiagram(
                 }
                 if (focused.columns.size > 4) Text("+ ${focused.columns.size - 4} more", color = colors.textMuted)
             }
-            val height = Dimensions.databaseConnectionRowHeight + Spacing.lg
+            val height = Dimensions.databaseConnectionRowHeight + Spacing.lg * 3
             Canvas(Modifier.width(Dimensions.databasePortFieldWidth.dp).height((height * group.size).dp)) {
                 val stroke = Dimensions.gitLogGraphLineWidth.dp.toPx()
                 val arrow = Spacing.sm.dp.toPx()
@@ -164,11 +194,12 @@ internal fun ColumnScope.SchemaDiagram(
                     val y = size.height * (index + 0.5f) / group.size
                     val tint = if (index == selected) colors.accent else colors.textMuted
                     val out = edge.from == root
-                    val left = Offset(0f, center.y)
-                    val right = Offset(size.width, y)
-                    val elbow = Offset(center.x, y)
-                    drawLine(tint, left, center, stroke)
-                    drawLine(tint, center, elbow, stroke)
+                    val left = Offset(0f, center.y) + (positions[-1] ?: Offset.Zero)
+                    val right = Offset(size.width, y) + (positions[index] ?: Offset.Zero)
+                    val elbow = Offset(center.x, right.y)
+                    val split = Offset(center.x, left.y)
+                    drawLine(tint, left, split, stroke)
+                    drawLine(tint, split, elbow, stroke)
                     drawLine(tint, elbow, right, stroke)
                     val tip = if (out) right else elbow
                     val dx = if (out) -arrow else arrow
@@ -182,7 +213,8 @@ internal fun ColumnScope.SchemaDiagram(
                         Modifier
                             .fillMaxWidth()
                             .height(height.dp)
-                            .padding(vertical = Spacing.xxs.dp)
+                            .padding(vertical = Spacing.lg.dp)
+                            .movable(i)
                             .background(if (i == selected) colors.treeSelectionBackground else colors.surfaceElevated)
                             .clickable { selected = i }
                             .padding(horizontal = Spacing.sm.dp),

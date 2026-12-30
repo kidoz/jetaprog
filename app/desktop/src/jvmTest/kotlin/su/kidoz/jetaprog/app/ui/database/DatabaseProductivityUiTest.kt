@@ -2,8 +2,10 @@ package su.kidoz.jetaprog.app.ui.database
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -11,6 +13,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.database.DatabaseIntent
@@ -147,6 +151,11 @@ internal class DatabaseProductivityUiTest {
                 }
             }
             onNodeWithText("Model · ", substring = true).onParent().saveUiArtifacts("database-diagram")
+            onNodeWithText("orders_account_fk").performTouchInput {
+                swipe(center, center + Offset(-40f, 20f))
+            }
+            onNodeWithText("Reset layout").assertIsEnabled().performClick()
+            onNodeWithText("Reset layout").assertIsNotEnabled()
             onNodeWithText("event_order_fk").performClick()
             onNodeWithText("Outside loaded scope").assertIsDisplayed()
             onNodeWithText("Open structure").assertIsNotEnabled()

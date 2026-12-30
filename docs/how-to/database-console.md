@@ -561,7 +561,9 @@ can omit relationships. Use **Refresh links** after a change.
 
 The left card shows the focused table and a sample of its fields. Arrows
 point from the referencing table to the referenced table. Select a related
-card to read the constraint definition. **Focus related** moves to another
+card to read the constraint definition. Drag cards to adjust the spacing
+within their lanes. **Reset layout** restores the starting positions.
+Changing focus or page also resets the positions. **Focus related** moves to another
 table in the same schema using the loaded graph. **Reset focus** takes you
 back. **Open structure** also works across schemas when both tables are
 loaded. Use **Previous** and **Next** for more than three links.
