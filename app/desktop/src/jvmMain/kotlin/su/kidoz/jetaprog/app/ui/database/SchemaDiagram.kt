@@ -4,8 +4,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -13,7 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -26,22 +28,38 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseState
 import su.kidoz.jetaprog.app.database.SqlIntent
 import su.kidoz.jetaprog.app.database.TableStructure
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
+import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.database.DatabaseQueryResult
+import su.kidoz.jetaprog.database.DatabaseTable
 import kotlin.math.roundToInt
 
 internal data class RelationNode(
@@ -121,22 +139,6 @@ internal fun ColumnScope.SchemaDiagram(
     var selected by remember(group, root) { mutableStateOf(0) }
     val positions = remember(group, root) { mutableStateMapOf<Int, Offset>() }
 
-    fun Modifier.movable(index: Int): Modifier =
-        offset {
-            val delta = positions[index] ?: Offset.Zero
-            IntOffset(delta.x.roundToInt(), delta.y.roundToInt())
-        }.pointerInput(group, root) {
-            val margin = Spacing.lg.dp.toPx()
-            val reach = Dimensions.databasePortFieldWidth.dp.toPx() / 3
-            detectDragGestures { event, drag ->
-                event.consume()
-                val next = (positions[index] ?: Offset.Zero) + drag
-                val left = if (index < 0) -margin else -reach
-                val right = if (index < 0) reach else margin
-                positions[index] = Offset(next.x.coerceIn(left, right), next.y.coerceIn(-margin, margin))
-            }
-        }
-
     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = space) {
         Row(horizontalArrangement = space, verticalAlignment = Alignment.CenterVertically) {
             IntelliJDropdown(
@@ -160,77 +162,7 @@ internal fun ColumnScope.SchemaDiagram(
             return@Column
         }
         val focused = current.tables.first { it.name == root.name }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = Spacing.lg.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                Modifier
-                    .weight(1f)
-                    .padding(vertical = Spacing.lg.dp)
-                    .movable(-1)
-                    .background(colors.surfaceContainer)
-                    .border(Spacing.xxs.dp, colors.accent)
-                    .padding(Spacing.sm.dp),
-                verticalArrangement = space,
-            ) {
-                Text(root.label, color = colors.textPrimary, fontFamily = JetaProgFonts.codeFont)
-                for (field in focused.columns.take(4)) {
-                    Text(
-                        "${field.name}  ${field.typeName}",
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (focused.columns.size > 4) Text("+ ${focused.columns.size - 4} more", color = colors.textMuted)
-            }
-            val height = Dimensions.databaseConnectionRowHeight + Spacing.lg * 3
-            Canvas(Modifier.width(Dimensions.databasePortFieldWidth.dp).height((height * group.size).dp)) {
-                val stroke = Dimensions.gitLogGraphLineWidth.dp.toPx()
-                val arrow = Spacing.sm.dp.toPx()
-                group.indices.sortedBy { it == selected }.forEach { index ->
-                    val edge = group[index]
-                    val y = size.height * (index + 0.5f) / group.size
-                    val tint = if (index == selected) colors.accent else colors.textMuted
-                    val out = edge.from == root
-                    val left = Offset(0f, center.y) + (positions[-1] ?: Offset.Zero)
-                    val right = Offset(size.width, y) + (positions[index] ?: Offset.Zero)
-                    val elbow = Offset(center.x, right.y)
-                    val split = Offset(center.x, left.y)
-                    drawLine(tint, left, split, stroke)
-                    drawLine(tint, split, elbow, stroke)
-                    drawLine(tint, elbow, right, stroke)
-                    val tip = if (out) right else elbow
-                    val dx = if (out) -arrow else arrow
-                    drawLine(tint, tip, tip + Offset(dx, arrow / 2), stroke)
-                    drawLine(tint, tip, tip + Offset(dx, -arrow / 2), stroke)
-                }
-            }
-            Column(Modifier.weight(1f)) {
-                group.forEachIndexed { i, edge ->
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(height.dp)
-                            .padding(vertical = Spacing.lg.dp)
-                            .movable(i)
-                            .background(if (i == selected) colors.treeSelectionBackground else colors.surfaceElevated)
-                            .clickable { selected = i }
-                            .padding(horizontal = Spacing.sm.dp),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(
-                            edge.other(root).label,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(edge.name, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-        }
+        DiagramCanvas(root, focused, group, selected, positions) { selected = it }
         val edge = group[selected]
         val other = edge.other(root)
         Text("${edge.from.label} → ${edge.to.label} · ${edge.name}", color = colors.textPrimary)
@@ -249,4 +181,186 @@ internal fun ColumnScope.SchemaDiagram(
             if (related == null) Text("Outside loaded scope", color = colors.textMuted)
         }
     }
+}
+
+private const val FOCUS_NODE = -1
+private const val PAN = -2
+
+@Composable
+private fun DiagramCanvas(
+    root: RelationNode,
+    table: DatabaseTable,
+    group: List<ForeignLink>,
+    selected: Int,
+    positions: MutableMap<Int, Offset>,
+    select: (Int) -> Unit,
+) {
+    val colors = LocalIntelliJColors.current
+    val density = LocalDensity.current
+    val scale = density.fontScale.coerceAtLeast(1f)
+    val margin = Spacing.md.dp
+    val row = Dimensions.databaseResultRowHeight.dp * scale
+    val fields = table.columns.take(4)
+    val rootHeight = row * (1 + fields.size + if (table.columns.size > fields.size) 1 else 0) + margin
+    val relatedHeight = row * 2 + margin
+    val pitch = relatedHeight + margin
+    val total = maxOf(rootHeight, pitch * group.size - margin, row * 7) + margin * 2
+    val step = with(density) { Spacing.md.dp.toPx() }
+
+    fun move(
+        index: Int,
+        by: Offset,
+    ) {
+        positions[index] = (positions[index] ?: Offset.Zero) + by
+    }
+
+    fun Modifier.movable(index: Int): Modifier =
+        pointerInput(index, group, root) {
+            detectDragGestures { event, drag ->
+                event.consume()
+                move(index, drag)
+            }
+        }.onPreviewKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val delta =
+                when (event.key) {
+                    Key.DirectionLeft -> Offset(-step, 0f)
+                    Key.DirectionRight -> Offset(step, 0f)
+                    Key.DirectionUp -> Offset(0f, -step)
+                    Key.DirectionDown -> Offset(0f, step)
+                    else -> return@onPreviewKeyEvent false
+                }
+            move(index, delta)
+            true
+        }
+
+    Text(
+        "Drag a table to move it or the background to pan. Arrow keys move the focused item.",
+        color = colors.textSecondary,
+    )
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .height(total)
+            .clipToBounds()
+            .background(colors.surface),
+    ) {
+        val width =
+            minOf(
+                Dimensions.databaseResultCellMaxWidth.dp,
+                (maxWidth - Dimensions.databasePortFieldWidth.dp) / 2,
+            )
+        val pan = positions[PAN] ?: Offset.Zero
+
+        fun bounds(index: Int): Rect =
+            with(density) {
+                val main = index == FOCUS_NODE
+                val h = if (main) rootHeight else relatedHeight
+                val x = if (main) margin else maxWidth - margin - width
+                val y = if (main) (total - h) / 2 else (total - pitch * group.size + margin) / 2 + pitch * index
+                Rect(Offset(x.toPx(), y.toPx()) + pan + (positions[index] ?: Offset.Zero), Size(width.toPx(), h.toPx()))
+            }
+
+        fun Modifier.card(index: Int): Modifier =
+            offset {
+                val rect = bounds(index)
+                IntOffset(rect.left.roundToInt(), rect.top.roundToInt())
+            }.size(width, if (index == FOCUS_NODE) rootHeight else relatedHeight)
+                .movable(index)
+
+        Canvas(
+            Modifier
+                .matchParentSize()
+                .semantics { contentDescription = "Pan diagram" }
+                .movable(PAN)
+                .focusOutline()
+                .focusable(),
+        ) {
+            group.indices.sortedBy { it == selected }.forEach { index ->
+                val fromRoot = group[index].from == root
+                val primary = bounds(FOCUS_NODE)
+                val related = bounds(index)
+                drawRelationship(
+                    if (fromRoot) primary else related,
+                    if (fromRoot) related else primary,
+                    if (index == selected) colors.accent else colors.textMuted,
+                    fromRoot,
+                    (index + 1f) / (group.size + 1f) - 0.5f,
+                )
+            }
+        }
+        Column(
+            Modifier
+                .card(FOCUS_NODE)
+                .focusOutline()
+                .focusable()
+                .background(colors.surfaceContainer)
+                .border(Spacing.xxs.dp, colors.accent)
+                .padding(horizontal = Spacing.sm.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp, Alignment.CenterVertically),
+        ) {
+            Text(
+                root.label,
+                color = colors.textPrimary,
+                fontFamily = JetaProgFonts.codeFont,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            for (field in fields) {
+                Text(
+                    "${field.name}  ${field.typeName}",
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (table.columns.size >
+                fields.size
+            ) {
+                Text("+ ${table.columns.size - fields.size} more", color = colors.textMuted)
+            }
+        }
+        group.forEachIndexed { index, edge ->
+            Column(
+                Modifier
+                    .card(index)
+                    .focusOutline()
+                    .zIndex(if (index == selected) 1f else 0f)
+                    .background(if (index == selected) colors.treeSelectionBackground else colors.surfaceElevated)
+                    .clickable { select(index) }
+                    .padding(horizontal = Spacing.sm.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(edge.other(root).label, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(edge.name, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawRelationship(
+    from: Rect,
+    to: Rect,
+    tint: Color,
+    fromRoot: Boolean,
+    port: Float,
+) {
+    val stroke = Dimensions.gitLogGraphLineWidth.dp.toPx()
+    val arrow = Spacing.sm.dp.toPx()
+    val horizontal = from.right <= to.left || to.right <= from.left
+    val sign = if (horizontal) to.center.x - from.center.x else to.center.y - from.center.y
+    val direction = (if (horizontal) Offset(1f, 0f) else Offset(0f, 1f)) * (if (sign < 0f) -1f else 1f)
+    val primary = if (fromRoot) from else to
+    val shift = if (horizontal) Offset(0f, primary.height * port) else Offset(primary.width * port, 0f)
+    val source = if (fromRoot) from.center + shift else from.center
+    val destination = if (fromRoot) to.center else to.center + shift
+    val start = source + direction * ((if (horizontal) from.width else from.height) / 2)
+    val end = destination - direction * ((if (horizontal) to.width else to.height) / 2)
+    val bend = if (horizontal) Offset((end.x - start.x) / 2, 0f) else Offset(0f, (end.y - start.y) / 2)
+    drawLine(tint, start, start + bend, stroke)
+    drawLine(tint, start + bend, end - bend, stroke)
+    drawLine(tint, end - bend, end, stroke)
+    val wing = Offset(direction.y, direction.x) * (arrow / 2)
+    drawLine(tint, end, end - direction * arrow + wing, stroke)
+    drawLine(tint, end, end - direction * arrow - wing, stroke)
 }

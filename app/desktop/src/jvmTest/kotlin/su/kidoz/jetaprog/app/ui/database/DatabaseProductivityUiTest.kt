@@ -1,8 +1,10 @@
 package su.kidoz.jetaprog.app.ui.database
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -12,8 +14,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -145,17 +150,32 @@ internal class DatabaseProductivityUiTest {
                 )
             val target = TableStructure(source, model, orders, diagramFirst = true, diagram = metadata)
             val actions = mutableListOf<DatabaseIntent>()
+            val dark = mutableStateOf(true)
             setContent {
-                JetaProgTheme(darkTheme = true) {
+                JetaProgTheme(darkTheme = dark.value) {
                     TableBrowser(state.copy(browser = listOf(target)), { actions.add(it) })
                 }
             }
             onNodeWithText("Model · ", substring = true).onParent().saveUiArtifacts("database-diagram")
-            onNodeWithText("orders_account_fk").performTouchInput {
-                swipe(center, center + Offset(-40f, 20f))
-            }
+            val card = onNodeWithText("orders_account_fk")
+
+            fun left() = card.fetchSemanticsNode().boundsInRoot.left
+            val start = left()
+            card.performTouchInput { swipe(center, center + Offset(-112f, 0f)) }
+            assertTrue(left() < start - 60f)
             onNodeWithText("Reset layout").assertIsEnabled().performClick()
+            assertEquals(start, left())
             onNodeWithText("Reset layout").assertIsNotEnabled()
+            card.requestFocus().performKeyInput { pressKey(Key.DirectionLeft) }
+            val moved = left()
+            assertTrue(moved < start)
+            val canvas = onNodeWithContentDescription("Pan diagram")
+            canvas.requestFocus().performKeyInput { pressKey(Key.DirectionLeft) }
+            assertTrue(left() < moved)
+            dark.value = false
+            onNodeWithText("Model · ", substring = true).onParent().saveUiArtifacts("database-diagram-light")
+            onNodeWithText("Reset layout").performClick()
+            assertEquals(start, left())
             onNodeWithText("event_order_fk").performClick()
             onNodeWithText("Outside loaded scope").assertIsDisplayed()
             onNodeWithText("Open structure").assertIsNotEnabled()
