@@ -144,6 +144,7 @@ import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
 import su.kidoz.jetaprog.app.ui.agent.GitHubPullDialog
 import su.kidoz.jetaprog.app.ui.agent.NewWorktreeDialog
+import su.kidoz.jetaprog.app.ui.agent.ParallelAgentsDialog
 import su.kidoz.jetaprog.app.ui.agent.ProjectTemplates
 import su.kidoz.jetaprog.app.ui.agent.ReviewTaskComparison
 import su.kidoz.jetaprog.app.ui.agent.WorkspaceAutomationDialog
@@ -1055,6 +1056,9 @@ private fun MainScreenContent(
             remoteProject = copies.saved().find { copies.directory(it).path == session.projectPath }
         }
     }
+    var showingParallel by remember(session) { mutableStateOf(false) }
+    val parallelBatch by session.parallelAgents.batch.collectAsState()
+    var comparePath by remember(session) { mutableStateOf<String?>(null) }
     var pullPath by remember(session) { mutableStateOf<String?>(null) }
     val github by session.github.states.collectAsState()
     var automationRuns by remember(session) { mutableStateOf<Boolean?>(null) }
@@ -2102,6 +2106,8 @@ private fun MainScreenContent(
                             },
                             onPullRequest = { pullPath = it },
                             onCompareTasks = { comparePath = it },
+                            onParallelAgents = { showingParallel = true },
+                            parallelActive = parallelBatch?.busy == true,
                             onCreateWorktree = { creatingWorktree = true },
                             onQuickCreate = {
                                 session.agentSessionHost.main.dispatch(AgentIntent.OpenWorktree)
@@ -3829,6 +3835,18 @@ private fun MainScreenContent(
                     showingUsage = false
                     onSelectedActivityItemChange(ActivityBarItem.AGENT)
                 },
+            )
+        }
+        if (showingParallel) {
+            ParallelAgentsDialog(
+                session.parallelAgents,
+                session.agentSessionHost,
+                github,
+                onOpen = { path, target ->
+                    session.agentSessionHost.openActivity(path, target) { pullPath = it }
+                    showingParallel = false
+                },
+                onDismiss = { showingParallel = false },
             )
         }
         comparePath?.let { path ->

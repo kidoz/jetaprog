@@ -230,6 +230,13 @@ private fun AgentQueuePreview() {
 @Suppress("UnusedPrivateMember")
 @Preview
 @Composable
+private fun AgentParallelPreview() {
+    JetaProgTheme { ParallelAgentsSpecimen() }
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
 private fun AgentRecordedReviewPreview() {
     JetaProgTheme { ReviewWorkspaceSpecimen() }
 }

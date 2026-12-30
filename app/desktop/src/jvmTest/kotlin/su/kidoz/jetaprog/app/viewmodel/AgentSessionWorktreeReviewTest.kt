@@ -26,11 +26,14 @@ import su.kidoz.jetaprog.acp.protocol.AcpTransport
 import su.kidoz.jetaprog.app.agent.AgentBringOutcome
 import su.kidoz.jetaprog.app.agent.AgentBroughtChange
 import su.kidoz.jetaprog.app.agent.AgentCheckout
+import su.kidoz.jetaprog.app.agent.AgentCheckoutState
 import su.kidoz.jetaprog.app.agent.AgentHistoryStore
+import su.kidoz.jetaprog.app.agent.AgentLaunch
 import su.kidoz.jetaprog.app.agent.AgentWorkspaceReviewSource
 import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.AgentWorktreeLauncher
 import su.kidoz.jetaprog.app.agent.WorkspaceChange
+import su.kidoz.jetaprog.app.agent.WorktreePlan
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.BRING_BUSY_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.BRING_DIRTY_NOTICE
@@ -48,10 +51,13 @@ import su.kidoz.jetaprog.app.ui.agent.WORKTREE_UNAVAILABLE_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.reviewFiles
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
+import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -928,6 +934,362 @@ class AgentSessionWorktreeReviewTest {
             release.complete(Unit)
             closing.join()
             assertTrue(AgentHistoryStore(fileSystem, "/proj").list().single().interrupted)
+        }
+
+    private val alternatives =
+        listOf("/first", "/second", "/third").map {
+            WorktreePlan("/proj", AgentWorktree(it, "jetaprog$it"), mapOf("HEAD" to "base"), emptyList())
+        }
+
+    @Test
+    fun parallelPromptsOverlapWithoutSelectingTabsAndStoppingOneLeavesItsSiblingRunning() =
+        runTest {
+            val peers = alternatives.associate { it.tree.path to ReviewTransport(holdFrom = 1) }
+            val host =
+                AgentSessionHost(model()) { tree ->
+                    model(peers.getValue(tree.path), AgentCheckout.WORKTREE, projectPath = tree.path)
+                }
+            host.restore()
+            val manager =
+                ParallelAgents(this, host, { true }, { Result.success(alternatives) }) { plan, _, name ->
+                    Result.success(plan.tree.copy(taskName = name))
+                }
+            val preview = manager.preview().getOrThrow()
+            val options = listOf("minimal", "simplify").map { Alternative(preview.agents.single(), it) }
+            assertTrue(host.worktrees.value.isEmpty())
+            assertNull(manager.start(preview, "HEAD", "/review", options))
+            assertTrue(manager.start(preview, "HEAD", "/review", options) != null)
+            runCurrent()
+            assertEquals(host.main, host.active.value)
+            assertTrue(
+                host.main.state.value.turns
+                    .isEmpty(),
+            )
+            assertEquals(listOf("/review\n\nApproach: minimal"), peers.getValue("/first").prompts)
+            assertEquals(listOf("/review\n\nApproach: simplify"), peers.getValue("/second").prompts)
+            assertTrue(host.worktrees.value.all { it.session.state.value.isStreaming })
+            manager.stop("/first")
+            runCurrent()
+            peers.getValue("/first").allow()
+            runCurrent()
+            val running = checkNotNull(manager.batch.value)
+            assertEquals(listOf(RunPhase.STOPPED, RunPhase.ACTIVE), running.slots.map { it.phase })
+            manager.reset()
+            assertTrue(manager.batch.value?.busy == true)
+            peers.getValue("/second").allow()
+            runCurrent()
+            manager.prefer("/second")
+            assertEquals("/second", manager.batch.value?.preferred)
+            manager.prefer("/second")
+            assertNull(manager.batch.value?.preferred)
+            host.sessionAt("/second")?.dispatch(AgentIntent.Send("follow up"))
+            runCurrent()
+            manager.prefer("/second")
+            assertNull(manager.batch.value?.preferred)
+            manager.stopAll()
+            assertTrue(
+                host
+                    .sessionAt("/second")
+                    ?.state
+                    ?.value
+                    ?.isStreaming == true,
+            )
+            peers.getValue("/second").allow()
+            runCurrent()
+            manager.reset()
+            assertNull(manager.batch.value)
+            assertEquals(2, host.worktrees.value.size)
+            host.dispose()
+        }
+
+    @Test
+    fun parallelFailureIsLocalAndTrustAndQueuedCancellationAreCheckedBeforeDispatch() =
+        runTest {
+            var trusted = false
+            val peer = ReviewTransport()
+            val host =
+                AgentSessionHost(model()) { tree ->
+                    model(peer, AgentCheckout.WORKTREE, projectPath = tree.path)
+                }
+            host.restore()
+            val manager =
+                ParallelAgents(this, host, { trusted }, { Result.success(alternatives) }) { plan, _, _ ->
+                    if (plan.tree.path == "/first") {
+                        Result.failure(IllegalStateException("Base moved"))
+                    } else {
+                        Result.success(plan.tree)
+                    }
+                }
+            assertTrue(manager.preview().isFailure)
+            trusted = true
+            val preview = manager.preview().getOrThrow()
+            val options = listOf("a", "b", "c").map { Alternative(preview.agents.single(), it) }
+            assertTrue(manager.start(preview, "HEAD", "task", options.take(1)) != null)
+            trusted = false
+            assertTrue(manager.start(preview, "HEAD", "task", options) != null)
+            trusted = true
+            assertNull(manager.start(preview, "HEAD", "task", options))
+            manager.stop("/third")
+            runCurrent()
+            assertEquals(listOf("task\n\nApproach: b"), peer.prompts)
+            assertEquals(
+                listOf(RunPhase.FAILED, RunPhase.DONE, RunPhase.STOPPED),
+                manager.batch.value
+                    ?.slots
+                    ?.map { it.phase },
+            )
+            assertEquals(
+                "Base moved",
+                manager.batch.value
+                    ?.slots
+                    ?.first()
+                    ?.problem,
+            )
+            host.dispose()
+        }
+
+    @Test
+    fun parallelSelectionUsesTheRequestedProviderAndRechecksCancellationAfterHandshake() =
+        runTest {
+            val handshake = CompletableDeferred<Unit>()
+            val launches = mutableMapOf<String, List<String>>()
+            val peers = alternatives.associate { it.tree.path to ReviewTransport(sessionReady = handshake) }
+            val installed =
+                listOf(AgentLaunch("claude", "Claude", listOf("one")), AgentLaunch("codex", "Codex", listOf("two")))
+
+            fun session(
+                path: String,
+                checkout: AgentCheckout,
+            ): AgentSessionViewModel =
+                AgentSessionViewModel(
+                    projectPath = path,
+                    checkout = checkout,
+                    fileSystem = fileSystem,
+                    discoverAgents = { installed },
+                    transportFactory = { config ->
+                        assertEquals(path, config.workingDirectory)
+                        launches[path] = config.command
+                        peers.getValue(path)
+                    },
+                ).also { viewModels += it }
+
+            val host =
+                AgentSessionHost(session("/proj", AgentCheckout.MAIN)) { session(it.path, AgentCheckout.WORKTREE) }
+            host.restore()
+            val manager =
+                ParallelAgents(this, host, { true }, { Result.success(alternatives) }) { plan, _, _ ->
+                    Result.success(plan.tree)
+                }
+            val preview = manager.preview().getOrThrow()
+            val one = Alternative(preview.agents.single { it.id == "claude" }, "first")
+            val two = Alternative(preview.agents.single { it.id == "codex" }, "second")
+            assertTrue(launches.isEmpty())
+            assertNull(manager.start(preview, "HEAD", "task", listOf(two, one, two)))
+            runCurrent()
+            val expected = mapOf("/first" to listOf("two"), "/second" to listOf("one"), "/third" to listOf("two"))
+            assertEquals(expected, launches)
+            manager.stop("/first")
+            handshake.complete(Unit)
+            runCurrent()
+            assertTrue(peers.getValue("/first").prompts.isEmpty())
+            assertEquals(1, peers.getValue("/second").prompts.size)
+            assertEquals(1, peers.getValue("/third").prompts.size)
+            assertEquals(
+                "claude",
+                host.main.state.value.agent
+                    ?.id,
+            )
+            assertFalse(checkNotNull(manager.batch.value).busy)
+            host.dispose()
+        }
+
+    @Test
+    fun parallelGroupRebindsOnlyOriginalSessionsAndNeverReplaysTheTask() =
+        runTest {
+            val store = ParallelWorkspaceStore(fileSystem, "/proj")
+            val original =
+                AgentSessionHost(model()) { tree ->
+                    model(checkout = AgentCheckout.WORKTREE, projectPath = tree.path)
+                }
+            original.restore()
+            val manager =
+                ParallelAgents(this, original, { true }, { Result.success(alternatives) }, store) { plan, _, name ->
+                    Result.success(plan.tree.copy(taskName = name))
+                }
+            val preview = manager.preview().getOrThrow()
+            val options = listOf("small", "fast").map { Alternative(preview.agents.single(), it) }
+            assertNull(manager.start(preview, "HEAD", "fix", options))
+            runCurrent()
+            manager.prefer("/first")
+            val saved = checkNotNull(manager.batch.value)
+            val tabs = AgentCheckoutState(worktrees = original.worktrees.value.map { it.tree })
+            manager.shutdown()
+            original.shutdown()
+            val onDisk = checkNotNull(store.load())
+            assertEquals("/first", onDisk.preferred)
+            assertTrue(onDisk.slots.all { it.identity == null && it.generation == null })
+            val peer = ReviewTransport()
+            val reopened =
+                AgentSessionHost(model(), loadCheckouts = { Result.success(tabs) }) { tree ->
+                    model(peer, AgentCheckout.WORKTREE, projectPath = tree.path)
+                }
+            reopened.restore()
+            val restored =
+                ParallelAgents(this, reopened, { true }, { error("No discovery") }, store) { _, _, _ ->
+                    error("No creation")
+                }
+            restored.restore()
+            runCurrent()
+            val group = checkNotNull(restored.batch.value)
+            assertEquals(saved.preferred, group.preferred)
+            assertTrue(group.slots.first().matches(checkNotNull(reopened.sessionAt("/first"))))
+            assertTrue(peer.prompts.isEmpty())
+            assertEquals(reopened.main, reopened.active.value)
+            val interrupted = onDisk.copy(slots = onDisk.slots.map { it.copy(phase = RunPhase.ACTIVE) })
+            assertTrue(interrupted.reconnect(reopened).slots.all { it.phase == RunPhase.STOPPED })
+            val replaced = onDisk.copy(slots = onDisk.slots.map { it.copy(userId = "other") })
+            assertNull(replaced.reconnect(reopened).preferred)
+            restored.reset()
+            restored.shutdown()
+            assertNull(store.load())
+            reopened.dispose()
+        }
+
+    @Test
+    fun retryReplacesOneSlotAndNeverReusesAWorktreeOrDriftedCommit() =
+        runTest {
+            val peers = alternatives.associate { it.tree.path to ReviewTransport() }
+            val host =
+                AgentSessionHost(model()) { tree ->
+                    model(peers.getValue(tree.path), AgentCheckout.WORKTREE, projectPath = tree.path)
+                }
+            host.restore()
+            val manager =
+                ParallelAgents(this, host, { true }, { Result.success(alternatives) }) { plan, _, name ->
+                    Result.success(plan.tree.copy(taskName = name))
+                }
+            val preview = manager.preview().getOrThrow()
+            val option = Alternative(preview.agents.single(), "original")
+            assertNull(manager.start(preview, "HEAD", "task", listOf(option, option)))
+            runCurrent()
+            manager.prefer("/second")
+            val fresh = preview.copy(plans = listOf(alternatives.last()))
+            val moved = fresh.copy(plans = listOf(alternatives.last().copy(bases = mapOf("HEAD" to "moved"))))
+            assertTrue(manager.retry("/first", preview, option) != null)
+            assertTrue(manager.retry("/first", moved, option) != null)
+            assertNull(manager.retry("/first", fresh, option.copy(approach = "try again")))
+            assertTrue(manager.retry("/first", fresh, option) != null)
+            runCurrent()
+            val result = checkNotNull(manager.batch.value)
+            assertEquals("/second", result.preferred)
+            assertEquals(listOf(2, 1), result.slots.map { it.attempt })
+            assertEquals(listOf("/third", "/second"), result.slots.map { it.tree.path })
+            assertEquals(listOf("task\n\nApproach: try again"), peers.getValue("/third").prompts)
+            assertTrue(peers.values.all { it.prompts.size == 1 })
+            assertEquals(3, host.worktrees.value.size)
+            host.dispose()
+        }
+
+    @Test
+    fun preferredCopyRequiresFreshEvidenceAndCanBeRevertedInMain() =
+        runTest {
+            val relative = "src/Reader.kt"
+            val source = "/first/$relative"
+            val target = "/proj/$relative"
+            files[source] = "new"
+            files[target] = "old"
+            var dirty = false
+            var racing = false
+            coEvery { fileSystem.writeReviewedText(any(), any(), any(), any()) } answers {
+                val path = firstArg<String>()
+                if (racing) files[path] = "editor"
+                val valid = arg<() -> Boolean>(3)
+                val allowed = files[path] == arg<String?>(2) && valid()
+                if (allowed) files[path] = secondArg()
+                Result.success(allowed)
+            }
+            val main = model(editorDirty = { dirty })
+            val host =
+                AgentSessionHost(main) { tree ->
+                    val peer = ReviewTransport { it.diff("${tree.path}/$relative") }
+                    model(peer, AgentCheckout.WORKTREE, projectPath = tree.path)
+                }
+            host.restore()
+            val manager =
+                ParallelAgents(this, host, { true }, { Result.success(alternatives) }) { plan, _, _ ->
+                    Result.success(plan.tree)
+                }
+            val preview = manager.preview().getOrThrow()
+            val option = Alternative(preview.agents.single(), "fix")
+            assertNull(manager.start(preview, "HEAD", "task", listOf(option, option)))
+            runCurrent()
+            assertFailsWith<IllegalStateException> { manager.previewCopy("/first", relative) }
+            manager.prefer("/first")
+            val plan = manager.previewCopy("/first", relative)
+            assertEquals("old", plan.before)
+            assertEquals("new", plan.after)
+            assertFailsWith<IllegalStateException> { manager.previewCopy("/first", "../other") }
+            dirty = true
+            assertFailsWith<IllegalStateException> { manager.integrate(plan) }
+            dirty = false
+            files[source] = "later"
+            assertFailsWith<IllegalStateException> { manager.integrate(plan) }
+            files.remove(source)
+            assertFailsWith<IllegalStateException> { manager.integrate(plan) }
+            files[source] = "new"
+            manager.prefer("/second")
+            assertFailsWith<IllegalStateException> { manager.integrate(plan) }
+            assertEquals("old", files[target])
+            manager.prefer("/first")
+            racing = true
+            assertFailsWith<IllegalStateException> { manager.integrate(plan) }
+            assertEquals("editor", files[target])
+            racing = false
+            assertFailsWith<IllegalStateException> { manager.integrate(plan) }
+            manager.integrate(manager.previewCopy("/first", relative))
+            runCurrent()
+            assertEquals("new", files[target])
+            assertTrue(main.state.value.reviewVisible)
+            assertFailsWith<IllegalStateException> { manager.previewCopy("/first", relative) }
+            main.dispatch(AgentIntent.DismissReviewFile(target))
+            runCurrent()
+            assertEquals("editor", files[target])
+            assertEquals("new", files[source])
+            host.dispose()
+        }
+
+    @Test
+    fun guidedCopyOnDiskCreatesExclusivelyAndRefusesChangedTextOrRevokedAccess() =
+        runTest {
+            val root = createTempDirectory("parallel-copy").toFile().canonicalFile
+            val disk = JvmFileSystem()
+            val main = AgentSessionViewModel(root.path, disk).also { viewModels += it }
+            try {
+                main.awaitInitialization()
+                val output = root.resolve("src/Reader.kt")
+                val plan = MainCopy("/test", "src/Reader.kt", null, "created", 0, null)
+                assertFailsWith<IllegalStateException> { main.applyReviewedCopy(plan) { false } }
+                assertFalse(output.exists())
+                output.parentFile.mkdirs()
+                output.writeText("intervening edit")
+                assertFailsWith<IllegalStateException> { main.applyReviewedCopy(plan) { true } }
+                assertEquals("intervening edit", output.readText())
+                output.delete()
+                main.applyReviewedCopy(plan) { true }
+                assertEquals("created", output.readText())
+                assertTrue(main.state.value.reviewVisible)
+                val other = root.resolve("existing.kt").apply { writeText("original") }
+                val replace = plan.copy(relative = "existing.kt", before = "original", after = "replacement")
+                assertFailsWith<IllegalStateException> { main.applyReviewedCopy(replace) { false } }
+                assertEquals("original", other.readText())
+                main.applyReviewedCopy(replace) { true }
+                assertEquals("replacement", other.readText())
+                assertFailsWith<IllegalStateException> { main.copyText(".git/config") }
+                assertFailsWith<IllegalStateException> { main.copyText(".jetaprog/agent-parallel.json") }
+                main.shutdown()
+            } finally {
+                root.deleteRecursively()
+            }
         }
 
     private fun model(

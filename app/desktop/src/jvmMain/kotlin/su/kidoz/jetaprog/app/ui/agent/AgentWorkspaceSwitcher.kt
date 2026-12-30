@@ -230,6 +230,10 @@ public data class AgentWorkspaceSwitcherActions(
     val onPullRequest: ((String) -> Unit)? = null,
     /** Inspect two open sessions without switching or modifying either checkout. */
     val onCompareTasks: ((String) -> Unit)? = null,
+    /** Set up or monitor the current group of worktree agents. */
+    val onParallelAgents: (() -> Unit)? = null,
+    /** Highlight the monitor while a task is running. */
+    val parallelActive: Boolean = false,
 )
 
 /**

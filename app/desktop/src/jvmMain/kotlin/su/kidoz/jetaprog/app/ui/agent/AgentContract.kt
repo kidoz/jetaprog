@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.ui.agent
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.TextRange
+import kotlinx.serialization.Serializable
 import su.kidoz.jetaprog.app.agent.AgentConversationView
 import su.kidoz.jetaprog.app.agent.AgentGoal
 import su.kidoz.jetaprog.app.agent.AgentNavigationState
@@ -130,6 +131,7 @@ public data class ModeOption(
  * @property name Label shown on the agent chip.
  */
 @Immutable
+@Serializable
 public data class AgentOption(
     val id: String,
     val name: String,

@@ -347,6 +347,8 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
             )
         }
 
+        GallerySection("Agent · Parallel agents") { ParallelAgentsSpecimen() }
+
         GallerySection("Agent · Review workspace") { ReviewWorkspaceSpecimen() }
 
         GallerySection("Agent · Workspace review") {

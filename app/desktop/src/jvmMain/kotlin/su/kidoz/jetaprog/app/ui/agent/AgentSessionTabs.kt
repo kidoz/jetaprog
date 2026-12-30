@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.ForkRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,6 +56,7 @@ import su.kidoz.jetaprog.app.ui.components.CloseButton
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.PopupChromeMenu
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
+import su.kidoz.jetaprog.app.ui.components.ToolWindowTooltip
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -169,6 +171,9 @@ private fun sessionTabMenuItems(
     val severalOpen = switcher.sessions.size > 1
     val hints = actions.sessionShortcuts
     return listOfNotNull(
+        actions.onParallelAgents?.let { open ->
+            IdeContextMenuItem("Parallel agents…", onClick = open, enabled = switcher.isGitRepository)
+        },
         actions.onQuickCreate?.let { create ->
             IdeContextMenuItem("Quick worktree from HEAD", onClick = create, enabled = switcher.isGitRepository)
         },
@@ -329,8 +334,10 @@ internal fun AgentSessionTabs(
 
     Column(modifier) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val parallel = actions.onParallelAgents?.takeIf { switcher.isGitRepository }
             val trailing =
                 SESSION_TAB_TRAILING_WIDTH +
+                    (if (parallel != null) KEPT_WORKTREES_BUTTON_WIDTH else 0.dp) +
                     if (listsKept) {
                         KEPT_WORKTREES_BUTTON_WIDTH
                     } else {
@@ -455,6 +462,16 @@ internal fun AgentSessionTabs(
                                 }
                             }
                         }
+                    }
+                }
+                if (parallel != null) {
+                    ToolWindowTooltip("Parallel agents") {
+                        IconActionButton(
+                            icon = Icons.Default.ViewColumn,
+                            label = "Parallel agents",
+                            onClick = parallel,
+                            tint = if (actions.parallelActive) colors.accent else colors.textSecondary,
+                        )
                     }
                 }
                 IconActionButton(

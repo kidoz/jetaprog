@@ -5,6 +5,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
+import su.kidoz.jetaprog.platform.process.JvmProcessExecutor
 import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.platform.process.ProcessResult
@@ -30,6 +31,42 @@ class GitAgentWorktreeLauncherTest {
     fun cleanup() {
         directory.deleteRecursively()
     }
+
+    @Test
+    fun parallelPreviewPinsBothCheckoutsAndRejectsADriftedHead() =
+        runTest {
+            val root = File(directory, "project").apply { mkdirs() }
+            val executor = JvmProcessExecutor()
+
+            suspend fun git(
+                path: String,
+                vararg args: String,
+            ): String {
+                val command = listOf("git", "-c", "user.name=Test", "-c", "user.email=test@example.org") + args
+                val result = executor.execute(command, workingDirectory = path, timeoutMillis = 10_000).getOrThrow()
+                check(result.isSuccess) { result.stderr }
+                return result.stdout.trim()
+            }
+            git(root.path, "init")
+            git(root.path, "commit", "--no-gpg-sign", "--allow-empty", "-m", "base")
+            val launcher = GitAgentWorktreeLauncher(executor, fileSystem)
+            val plans = launcher.prepareAlternatives(root.path).getOrThrow()
+            assertEquals(3, plans.map { it.tree.path }.distinct().size)
+            assertTrue(plans.none { File(it.tree.path).exists() })
+            val commit = git(root.path, "rev-parse", "HEAD")
+            for (plan in plans.take(2)) {
+                val tree = launcher.createNamed(root.path, plan, "HEAD", "Alternative").getOrThrow()
+                assertEquals(commit, git(tree.path, "rev-parse", "HEAD"))
+                assertEquals(tree.branch, git(tree.path, "branch", "--show-current"))
+                val scratch = File(tree.path, "local.txt")
+                assertFalse(scratch.exists())
+                scratch.writeText(tree.path)
+            }
+            assertFalse(File(root, "local.txt").exists())
+            git(root.path, "commit", "--no-gpg-sign", "--allow-empty", "-m", "moved")
+            assertTrue(launcher.createNamed(root.path, plans.last(), "HEAD", "Third").isFailure)
+            assertFalse(File(plans.last().tree.path).exists())
+        }
 
     @Test
     fun onlyLocalIssueNumbersReachGitHubAndPullRequestsAreRejected() =

@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -431,6 +432,8 @@ public class AgentSessionViewModel(
     /** Invalidates completions belonging to an abandoned turn. */
     @Volatile
     private var turnGeneration = 0
+    internal val parallelIdentity = Any()
+
     internal val workflowGeneration: Int get() = turnGeneration
     internal val workflow = MutableStateFlow<WorkflowBinding?>(null)
 
@@ -590,6 +593,42 @@ public class AgentSessionViewModel(
             }
         }
     }
+
+    /** Start one literal task in a new linked checkout. Never interpret a task as a local slash command. */
+    internal fun startAlternative(
+        request: ParallelRequest,
+        finished: (String?) -> Unit,
+    ): Job =
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var failure: String? = null
+            try {
+                awaitInitialization()
+                val sent = handleSend(request.prompt, emptyList(), clearComposer = false, parallel = request)
+                failure = state.value.error ?: if (sent) null else "Task did not start. Check the session."
+            } catch (cancelled: CancellationException) {
+                failure = "Session closed."
+                throw cancelled
+            } catch (error: Exception) {
+                failure = error.message ?: "Agent unavailable."
+            } finally {
+                finished(failure)
+            }
+        }
+
+    /** A delayed stop must never disarm the next turn or a replacement conversation. */
+    internal fun stopAlternative(generation: Int) {
+        scope.launch {
+            if (generation == turnGeneration && state.value.isStreaming) requestStop()
+        }
+    }
+
+    private fun canStartAlternative(request: ParallelRequest): Boolean =
+        with(state.value) {
+            checkout == AgentCheckout.WORKTREE && request.valid() && activeRecordId == null &&
+                turns.isEmpty() && queuedPrompts.isEmpty() && composerInput.isEmpty() &&
+                composerAttachments.isEmpty() && composerImages.isEmpty() && !isStreaming &&
+                !fullAccess && restoration == null
+        }
 
     /** Reuses a validated linked checkout for later `/worktree` commands. */
     internal fun rememberLinkedWorktree(tree: AgentWorktree) {
@@ -1838,6 +1877,7 @@ public class AgentSessionViewModel(
         queued: QueuedFollowUp? = null,
         expectedQueueVersion: Long = 0,
         images: List<ComposerImageAttachment> = emptyList(),
+        parallel: ParallelRequest? = null,
     ): Boolean {
         val text = prompt.trim()
         if (text.isEmpty() && images.isEmpty()) return false
@@ -1853,6 +1893,7 @@ public class AgentSessionViewModel(
                 includeJavaLevels = javaLevels != null,
                 queuedId = queued?.id,
                 expectedQueueVersion = expectedQueueVersion,
+                parallel = parallel,
             )
                 ?: return false
         val binding = workflow.value
@@ -2019,12 +2060,22 @@ public class AgentSessionViewModel(
         includeJavaLevels: Boolean = false,
         queuedId: String? = null,
         expectedQueueVersion: Long = 0,
+        parallel: ParallelRequest? = null,
     ): TurnClaim? {
         // Connection setup can still own the mutex after CONNECTED is published.
         // Keep the prompt queued until setup finishes; cancellation intents remain dispatchable.
         sendMutex.lock()
         try {
             if (_state.value.isStreaming || !canDeliverQueued(queuedId, expectedQueueVersion)) return null
+            if (parallel != null) {
+                val launch =
+                    catalog().installed.singleOrNull { it.id == parallel.agentId }
+                        ?: error("Selected agent is no longer installed.")
+                check(client == null && canStartAlternative(parallel)) { "Checkout changed before launch." }
+                activeLaunch = launch
+                agentChoice.launch = launch
+                _state.update { it.copy(agent = AgentOption(launch.id, launch.label)) }
+            }
             if (!ensureConnected()) return null
             val acpClient = client ?: return null
             val draftOwner = recordId
@@ -2033,6 +2084,7 @@ public class AgentSessionViewModel(
             if (!canDeliverQueued(queuedId, expectedQueueVersion)) return null
             if (!captureWorkspaceBaseline() || !canDeliverQueued(queuedId, expectedQueueVersion)) return null
             if (_state.value.changingConfigId != null) return null
+            if (parallel != null && !canStartAlternative(parallel)) return null
             val generation = ++turnGeneration
             if (clearComposer) mentionGeneration++
             val userId = nextId("usr")
@@ -2080,6 +2132,7 @@ public class AgentSessionViewModel(
                     mentionFiles = if (clearComposer) emptyList() else it.mentionFiles,
                 )
             }
+            parallel?.claimed?.invoke(generation, recordId, userId)
             if (clearComposer) rememberDraft(draftOwner)
             if (draftOwner == null) {
                 // Text typed during connection setup belongs to this newly claimed conversation.
@@ -2781,6 +2834,33 @@ public class AgentSessionViewModel(
         }
     }
 
+    /** Only plain text under the checkout can enter the guided copy flow. */
+    internal fun copyPath(relative: String): String {
+        check(isSafeRelative(relative) && ':' !in relative)
+        check(relative.split('/').none { it.lowercase() in setOf(".git", ".jetaprog") })
+        val target = pathGuard.resolve(relative)
+        val direct = File(File(projectPath).canonicalFile, relative).absolutePath
+        check(direct == target) { "Linked paths are unavailable." }
+        check(!isEditorDirty(target)) { BRING_DIRTY_NOTICE }
+        return target
+    }
+
+    internal suspend fun copyText(relative: String): String? {
+        check(!state.value.isStreaming) { BRING_BUSY_NOTICE }
+        val path = copyPath(relative)
+        if (checkout == AgentCheckout.MAIN) {
+            check(
+                allDiffs().none {
+                    it.decision == DiffDecision.PROPOSED && resolvedPath(it.absolutePath) == path
+                },
+            ) { BRING_PENDING_NOTICE }
+        }
+        if (!fileSystem.exists(path)) return null
+        val text = fileSystem.readText(path).getOrThrow()
+        check('\u0000' !in text && '\uFFFD' !in text) { "Only UTF-8 text files can be copied." }
+        return text
+    }
+
     /**
      * Writes [changes] into this checkout and opens the review on the files that changed.
      *
@@ -2788,7 +2868,11 @@ public class AgentSessionViewModel(
      * this review, stays as it is. Accept keeps a copied file. Dismiss restores the text
      * this checkout had before the copy.
      */
-    internal suspend fun importBroughtChanges(changes: List<AgentBroughtChange>): AgentBringOutcome {
+    internal suspend fun importBroughtChanges(
+        changes: List<AgentBroughtChange>,
+        reviewed: MainCopy? = null,
+        valid: () -> Boolean = { true },
+    ): AgentBringOutcome {
         if (_state.value.isStreaming) {
             return AgentBringOutcome(refusal = BRING_MAIN_BUSY_NOTICE)
         }
@@ -2832,7 +2916,21 @@ public class AgentSessionViewModel(
             val unchanged = if (change.exists) existed && current == incoming else !existed
             if (unchanged) continue
             val result =
-                if (change.exists) {
+                if (reviewed != null) {
+                    val turns = state.value.turns
+                    check(
+                        current == reviewed.before && incoming == reviewed.after &&
+                            change.relativePath == reviewed.relative,
+                    ) {
+                        STALE_COPY
+                    }
+                    val copied =
+                        fileSystem.writeReviewedText(path, reviewed.after, reviewed.before) {
+                            valid() && !state.value.isStreaming && turns === state.value.turns &&
+                                copyPath(change.relativePath) == path
+                        }
+                    copied.mapCatching { check(it) { STALE_COPY } }
+                } else if (change.exists) {
                     fileSystem.writeText(path, incoming.orEmpty())
                 } else {
                     fileSystem.delete(path)

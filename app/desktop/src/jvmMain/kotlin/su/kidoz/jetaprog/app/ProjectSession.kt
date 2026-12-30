@@ -168,6 +168,8 @@ import su.kidoz.jetaprog.app.viewmodel.GitViewModel
 import su.kidoz.jetaprog.app.viewmodel.GradleViewModel
 import su.kidoz.jetaprog.app.viewmodel.IdeMcpEndpoint
 import su.kidoz.jetaprog.app.viewmodel.MercurialViewModel
+import su.kidoz.jetaprog.app.viewmodel.ParallelAgents
+import su.kidoz.jetaprog.app.viewmodel.ParallelWorkspaceStore
 import su.kidoz.jetaprog.app.viewmodel.RepositorySetupViewModel
 import su.kidoz.jetaprog.app.viewmodel.TerminalViewModel
 import su.kidoz.jetaprog.app.viewmodel.TextSearchViewModel
@@ -1553,6 +1555,16 @@ public class ProjectSession(
             listWorktrees = { worktreeLauncher.list(projectPath).getOrDefault(emptyList()) },
         ).also { agentHostSlot = it }
 
+    internal val parallelAgents =
+        ParallelAgents(
+            scope = sessionScope,
+            host = agentSessionHost,
+            trusted = { workspaceTrust.trusted },
+            prepare = { worktreeLauncher.prepareAlternatives(projectPath) },
+            store = ParallelWorkspaceStore(fileSystem, projectPath),
+            create = { plan, ref, name -> worktreeLauncher.createNamed(projectPath, plan, ref, name) },
+        )
+
     /** Tells the user which agent sessions hold something new while the Agent window is not showing them. */
     public val agentAttention: AgentAttentionTracker =
         AgentAttentionTracker(
@@ -2058,6 +2070,7 @@ public class ProjectSession(
         if (entry != null) dotNet.initialize(entry)
         report(ProjectOpeningStage.RESTORING_SESSIONS)
         agentSessionHost.restore()
+        parallelAgents.restore()
         report(ProjectOpeningStage.LOADING_PLUGINS)
         withContext(Dispatchers.Default) { initializeProjectServices() }
         report(ProjectOpeningStage.RESTORING_WORKSPACE)
@@ -2861,6 +2874,7 @@ public class ProjectSession(
         if (libraryDelegate.isInitialized()) {
             library.dispose()
         }
+        parallelAgents.shutdown()
         github.shutdown()
         automation.shutdown()
         portForwards.shutdown()

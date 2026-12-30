@@ -60,6 +60,14 @@ public class GitAgentWorktreeLauncher(
             WorktreePlan(root, tree, bases, includedFiles(root).getOrThrow())
         }
 
+    /** Allocate distinct destinations from one preview. createNamed revalidates the ref before each add. */
+    internal suspend fun prepareAlternatives(projectPath: String): Result<List<WorktreePlan>> =
+        prepare(projectPath).mapCatching { first ->
+            val plans = listOf(first) + List(2) { first.copy(tree = destination(first.root).getOrThrow()) }
+            check(plans.distinctBy { it.tree.path }.size == plans.size) { "Duplicate worktree destination. Refresh." }
+            plans
+        }
+
     internal suspend fun lookupIssue(
         plan: WorktreePlan,
         input: String,

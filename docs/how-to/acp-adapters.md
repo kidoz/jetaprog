@@ -145,6 +145,74 @@ After a failed setup, reapply the template to enable automatic checks again.
 JetaProg retains 20 recent summaries. The last 16,000 characters of each
 log are available only while the project stays open.
 
+### Compare parallel approaches
+
+In a trusted Git project, choose **Parallel agents** in the Agent tab strip
+or right-click a session tab and choose **Parallel agents…**.
+
+1. Enter one shared task. Choose HEAD or a local branch and check the commit.
+   Uncommitted changes in Main stay there. Review any ignored files listed
+   under the base selector. Each worktree receives its own copy of those files.
+2. Choose an installed agent for A and B. You can use the same agent twice.
+   Edit the approach for each one, or choose **Add third agent** for C.
+3. Choose **Run 2 agents** or **Run 3 agents**. Each agent receives the task
+   and its approach. Each may consume provider quota. Worktrees separate
+   files but do not restrict access to the rest of the machine.
+
+JetaProg creates the worktrees one at a time and lets their prompts run
+concurrently. It checks the starting commit and included file list before
+each checkout. A failure in one row leaves the others running. Close the
+monitor to keep working and reopen **Parallel agents** to return.
+
+- **View request** takes you to the conversation that needs input or approval.
+  Inspect the request there before deciding. **Stop A** interrupts only A.
+  **Stop all** also skips queued launches. An already created checkout stays
+  available for inspection.
+- **Compare A + B** shows recorded edits by relative path, including files
+  recorded by only one agent. Missing evidence does not establish a deletion.
+  Use **Review** in a checkout to inspect its changes and check test results.
+- **Prefer A** marks a finished approach. Select **Preferred A** to clear it.
+  This choice never applies files or merges a branch.
+
+#### Reopen or retry a task
+
+The monitor remembers the latest group in the trusted project's
+`.jetaprog/agent-parallel.json`. This local file includes the shared prompt,
+approaches, worktree paths, attempt details and preference. Treat it as
+private project data. Reopening restores matching worktree conversations
+without sending prompts. Interrupted runs appear stopped. A closed checkout
+or changed conversation cannot silently replace the original result.
+
+Choose **Retry B…** on an idle row to adjust its agent or approach. Check
+the task, commit, new destination and any ignored files before choosing
+**Run B again**. Only B receives another prompt. Its old worktree remains
+available separately. If the starting ref has moved, use **New run** to
+choose a new base. **New run** clears the finished group and preference
+while keeping its worktree tabs.
+
+#### Compare usage
+
+Each row shows elapsed agent time after completion, current context tokens
+and the provider's cumulative session cost when reported. Context use is
+a snapshot of the context window. The header totals the current attempts
+only, separately for each reported unit. Missing reports stay unknown.
+Previous attempts may also have incurred charges.
+
+#### Bring a preferred file to Main
+
+1. Choose **Prefer A**, then **Bring to Main…** on that row.
+2. Select a recorded text file. Inspect the disk preview with Main on the
+   left and the preferred worktree on the right. Check every difference,
+   including any local changes in Main.
+3. Choose **Create in Main** or **Replace in Main** for that file. In Main
+   review, keep the change or revert it to the previous contents. Repeat
+   for other files you want to bring over.
+
+Save unsaved editors and resolve pending Main reviews first. If either copy
+changes after preview, use **Refresh** and inspect the new difference.
+Missing source files never trigger deletion. The guided copy handles one
+file at a time and leaves Git branches and commits alone.
+
 ### Start a separate Git worktree
 
 Select **New worktree session** in the Agent tab strip. Give the task an optional
