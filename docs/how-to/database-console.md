@@ -111,6 +111,11 @@ LRANGE "orders:queue" 0 9
 
 ## Choose a SQL target
 
+The filled connection row is the selected target. The outline shows
+keyboard focus. Moving focus leaves the selection unchanged. With a row
+focused, press Enter to select it or Tab to reach its edit button. Editing
+is unavailable during database operations and manual transactions.
+
 1. Select the connection and choose **Load** to fetch metadata. Use **Refresh**
    for later loads. On PostgreSQL and StarRocks, **Connection actions** →
    **Include system schemas** reveals system objects. To limit the load, edit the connection and enter
@@ -482,9 +487,18 @@ history intact.
 
 ## Organize a result grid
 
-Click a header to cycle through ascending, descending and original order.
-The grid sorts loaded rows locally, compares common numeric types by value
-and puts nulls last. Drag a header edge to resize. In **Grid actions**,
+With focus in the grid, press Tab to reach the column headers. Click a
+header or press Enter on it to cycle through ascending, descending and
+original order. Focus stays on the header. Shift+Tab from the first header
+returns to the grid.
+
+The arrow and **Local** mark the sorted column. This sorts only loaded rows,
+compares common numeric types by value and puts nulls last. To order a
+table before fetching a page, use **Filter at source…**. The focused grid
+reports SQL NULL, the text “NULL” and an empty string separately to
+assistive technology.
+
+Drag a header edge to resize. In **Grid actions**,
 choose **Columns…** to move, hide or freeze one field on the left. The
 grid releases the frozen position temporarily when the window is too
 narrow. **Save layout** remembers widths, order, visibility and the frozen

@@ -28,6 +28,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -76,7 +78,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -163,7 +167,7 @@ public fun DatabaseToolWindow(
     val connectionsHeight =
         customHeight ?: minOf(
             Dimensions.databaseConnectionListHeight.dp,
-            (state.profiles.size.coerceAtLeast(1) * Dimensions.databaseConnectionRowHeight).dp,
+            connectionRowHeight() * state.profiles.size.coerceAtLeast(1),
         )
     val canEdit = !state.isBusy && state.transaction == null
     val edit = { profile: DatabaseConnectionProfile ->
@@ -261,12 +265,8 @@ public fun DatabaseToolWindow(
                     state = state,
                     height = connectionsHeight,
                     dispatch = dispatch,
-                    onEdit = { profile ->
-                        if (state.transaction == null) {
-                            dispatch(DatabaseIntent.ClearDialogTestState)
-                            dialogRequest = ConnectionDialogRequest(profile, isNew = false)
-                        }
-                    },
+                    canEdit = canEdit,
+                    onEdit = edit,
                 )
                 HorizontalDragHandle(
                     onDelta = { delta ->
@@ -368,9 +368,14 @@ public fun DatabaseToolWindow(
 }
 
 @Composable
+private fun connectionRowHeight(): Dp =
+    Dimensions.databaseConnectionRowHeight.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+
+@Composable
 private fun ConnectionList(
     state: DatabaseState,
     height: Dp,
+    canEdit: Boolean,
     dispatch: (DatabaseIntent) -> Unit,
     onEdit: (DatabaseConnectionProfile) -> Unit,
 ) {
@@ -386,11 +391,12 @@ private fun ConnectionList(
         else -> {
             val listState = rememberLazyListState()
             Box(modifier = Modifier.fillMaxWidth().height(height)) {
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize().selectableGroup()) {
                     items(state.profiles, key = { it.id }) { profile ->
                         ConnectionRow(
                             profile = profile,
                             selected = profile.id == state.selectedProfileId,
+                            canEdit = canEdit,
                             tested = profile.id in state.connectionInfoByProfileId,
                             access = state.mcpAccess[profile.id],
                             hasSessionPassword = state.hasSessionCredential(profile.id),
@@ -412,6 +418,7 @@ private fun ConnectionList(
 private fun ConnectionRow(
     profile: DatabaseConnectionProfile,
     selected: Boolean,
+    canEdit: Boolean,
     tested: Boolean,
     access: DatabaseAccess?,
     hasSessionPassword: Boolean,
@@ -419,6 +426,7 @@ private fun ConnectionRow(
     onEdit: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    var focused by remember { mutableStateOf(false) }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val colors = LocalIntelliJColors.current
 
@@ -433,10 +441,13 @@ private fun ConnectionRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .height(Dimensions.databaseConnectionRowHeight.dp)
+                .height(connectionRowHeight())
                 .background(background)
                 .hoverable(interactionSource)
-                .clickable(onClick = onSelect),
+                .onFocusChanged { focused = it.hasFocus }
+                .focusOutline(colors.textLink)
+                .semantics { stateDescription = "${profile.dialect.displayName}, ${profile.accessLabel()}" }
+                .selectable(selected, role = Role.RadioButton, onClick = onSelect),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -491,7 +502,7 @@ private fun ConnectionRow(
                         Icon(
                             imageVector = Icons.Default.Key,
                             contentDescription = "Session password cached",
-                            tint = colors.textMuted,
+                            tint = if (selected) colors.treeForeground else colors.textSecondary,
                             modifier = Modifier.size(Dimensions.iconXs.dp),
                         )
                     }
@@ -508,15 +519,16 @@ private fun ConnectionRow(
                 }
                 Text(
                     text = profile.targetSummary(),
-                    color = colors.textMuted,
+                    color = if (selected) colors.treeForeground else colors.textSecondary,
                     fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (isHovered) {
+            if (isHovered || focused) {
                 ToolWindowButton(
                     icon = Icons.Default.Edit,
+                    enabled = canEdit,
                     onClick = onEdit,
                     contentDescription = "Edit ${profile.name}",
                 )

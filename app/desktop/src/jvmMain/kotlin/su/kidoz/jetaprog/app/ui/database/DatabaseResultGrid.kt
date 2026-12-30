@@ -37,10 +37,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -60,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -75,7 +79,13 @@ import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CollectionInfo
+import androidx.compose.ui.semantics.CollectionItemInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.collectionInfo
+import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -219,7 +229,13 @@ internal fun QueryResultGrid(
     fun setLayout(next: GridLayout) {
         memory.layouts = memory.layouts + (id to next)
         if (layout.copy(widths = next.widths) != next) {
-            memory.reset(id)
+            if (layout.order == next.order && layout.hidden == next.hidden && layout.frozen == next.frozen) {
+                // Keep the focused header and horizontal position when cycling a local sort.
+                memory.pages = memory.pages - id
+                memory.position(id).second.requestScrollToItem(0)
+            } else {
+                memory.reset(id)
+            }
             selections = selections - id
         }
     }
@@ -700,7 +716,9 @@ internal fun QueryResultGrid(
             val roomy = state.layouts[context?.profileId]?.roomy == true
             val rowHeight = Dimensions.databaseResultRowHeight + if (roomy) Spacing.sm else 0
             key(id, position) {
-                CompositionLocalProvider(LocalGridRowHeight provides rowHeight.dp) {
+                CompositionLocalProvider(
+                    LocalGridRowHeight provides rowHeight.dp * LocalDensity.current.fontScale.coerceAtLeast(1f),
+                ) {
                     ResultViewport(
                         layout = layout,
                         change = ::setLayout,
@@ -840,6 +858,7 @@ private fun ResultViewport(
     val (horizontal, list) = position
     val manager = LocalKeymapManager.current
     val bindings = editorBindings()
+    var gridFocused by remember { mutableStateOf(false) }
     var shiftClick by remember { mutableStateOf(false) }
     val canEdit =
         editable && selection != null && !selection.multiple &&
@@ -895,22 +914,26 @@ private fun ResultViewport(
                 Modifier
                     .fillMaxSize()
                     .focusRequester(focus)
+                    .onFocusChanged { gridFocused = it.isFocused }
                     .focusOutline()
                     .semantics {
                         contentDescription = "Query results"
+                        collectionInfo = CollectionInfo(result.rows.size, result.columns.size)
                         selection?.let {
                             stateDescription =
                                 if (it.multiple) {
                                     it.summary
                                 } else {
                                     "Row ${pageStart + it.rowIndex + 1}, ${it.columnLabel}, " +
-                                        "${it.columnType}, ${it.value?.cellPreview() ?: "NULL"}"
+                                        "${it.columnType}, ${it.value.accessibleValue()}"
                                 }
                         }
                     }.onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) {
                         shiftClick = it.keyboardModifiers.isShiftPressed
                     }.onPreviewKeyEvent { event ->
-                        if (input != null || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        if (!gridFocused || input != null || event.type != KeyEventType.KeyDown) {
+                            return@onPreviewKeyEvent false
+                        }
                         val action = manager?.findAction(event) ?: bindings.findAction(event)
                         if (action == EditorActions.FIND) {
                             find()
@@ -989,19 +1012,12 @@ private fun ResultViewport(
             ResultRow(columns, visible, horizontal, "#", true, colors.surfaceContainer, frozen) { index ->
                 val column = result.columns[index]
                 val field = projection.fields[index]
-                val arrow =
-                    if (layout.sort != field) {
-                        ""
-                    } else if (layout.descending) {
-                        " ↓"
-                    } else {
-                        " ↑"
-                    }
-                Box(Modifier.width(widths[index]).height(Dimensions.databaseResultHeaderHeight.dp)) {
+                Box(Modifier.width(widths[index]).height(gridHeaderHeight())) {
                     HeaderResultCell(
-                        column.label + arrow,
+                        column.label,
                         column.typeName,
                         widths[index],
+                        if (layout.sort == field) layout.descending else null,
                     ) { change(layout.cycle(field)) }
                     VerticalDragHandle(
                         { delta -> change(layout.resize(field, widths[index].value + delta.value)) },
@@ -1036,6 +1052,8 @@ private fun ResultViewport(
                             InlineGridCell(widths[index], selection, input, finish)
                         } else {
                             DataResultCell(
+                                rowIndex = rowIndex,
+                                columnIndex = index,
                                 value = row.getOrNull(index),
                                 width = widths[index],
                                 changed = projection.fields[index] in changed.orEmpty(),
@@ -1063,7 +1081,7 @@ private fun ResultViewport(
                     .align(
                         Alignment.CenterEnd,
                     ).fillMaxHeight()
-                    .padding(top = Dimensions.databaseResultHeaderHeight.dp),
+                    .padding(top = gridHeaderHeight()),
         )
         HorizontalScrollbar(
             adapter = rememberScrollbarAdapter(horizontal),
@@ -1102,6 +1120,10 @@ private fun ResultRow(
 }
 
 @Composable
+private fun gridHeaderHeight(): Dp =
+    Dimensions.databaseResultHeaderHeight.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+
+@Composable
 private fun RowNumberCell(
     text: String,
     header: Boolean,
@@ -1113,7 +1135,7 @@ private fun RowNumberCell(
                 .width(Dimensions.databaseResultRowNumberWidth.dp)
                 .height(
                     if (header) {
-                        Dimensions.databaseResultHeaderHeight.dp
+                        gridHeaderHeight()
                     } else {
                         LocalGridRowHeight.current
                     },
@@ -1123,7 +1145,7 @@ private fun RowNumberCell(
     ) {
         Text(
             text = text,
-            color = colors.textMuted,
+            color = colors.textSecondary,
             fontSize = 10.sp,
             fontFamily = JetaProgFonts.codeFont,
             textAlign = TextAlign.End,
@@ -1137,32 +1159,64 @@ private fun HeaderResultCell(
     label: String,
     typeName: String,
     width: Dp,
+    descending: Boolean?,
     sort: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
+    val direction =
+        when (descending) {
+            null -> "Unsorted"
+            false -> "Ascending"
+            true -> "Descending"
+        }
+    val action =
+        when (descending) {
+            null -> "Sort loaded rows ascending"
+            false -> "Sort loaded rows descending"
+            true -> "Restore original order"
+        }
     Column(
         modifier =
             Modifier
                 .width(width)
-                .height(Dimensions.databaseResultHeaderHeight.dp)
-                .clickable(onClickLabel = "Sort by $label", onClick = sort)
+                .height(gridHeaderHeight())
+                .background(if (descending == null) Color.Transparent else colors.treeSelectionBackground)
+                .focusOutline(colors.textLink)
+                .semantics {
+                    heading()
+                    stateDescription = "$direction, loaded rows only"
+                }.clickable(role = Role.Button, onClickLabel = action, onClick = sort)
                 .border(Dimensions.editorGuideWidth.dp, colors.borderSubtle)
                 .padding(horizontal = Spacing.sm.dp),
         verticalArrangement = Arrangement.Center,
     ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
+        ) {
+            Text(
+                text = label,
+                modifier = Modifier.weight(1f, fill = false),
+                color = colors.textPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = JetaProgFonts.codeFont,
+                lineHeight = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (descending != null) {
+                Icon(
+                    if (descending) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
+                    contentDescription = null,
+                    tint = colors.treeForeground,
+                    modifier = Modifier.size(Dimensions.iconSm.dp),
+                )
+            }
+        }
         Text(
-            text = label,
-            color = colors.textPrimary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            fontFamily = JetaProgFonts.codeFont,
-            lineHeight = 14.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = typeName,
-            color = colors.textMuted,
+            text = if (descending == null) typeName else "Local · $typeName",
+            color = if (descending == null) colors.textSecondary else colors.treeForeground,
             fontSize = 10.sp,
             fontFamily = JetaProgFonts.codeFont,
             lineHeight = 14.sp,
@@ -1174,6 +1228,8 @@ private fun HeaderResultCell(
 
 @Composable
 private fun DataResultCell(
+    rowIndex: Int,
+    columnIndex: Int,
     value: String?,
     width: Dp,
     changed: Boolean,
@@ -1201,11 +1257,14 @@ private fun DataResultCell(
                 .background(background)
                 .border(
                     Dimensions.editorGuideWidth.dp,
-                    if (active) colors.accent else colors.borderSubtle,
+                    if (active) colors.textLink else colors.borderSubtle,
                 ).hoverable(interactionSource)
                 .focusProperties { canFocus = false }
-                .semantics { this.selected = selected }
-                .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+                .semantics {
+                    this.selected = selected
+                    collectionItemInfo = CollectionItemInfo(rowIndex, 1, columnIndex, 1)
+                    if (value.isNullOrEmpty() || value == "NULL") stateDescription = value.accessibleValue()
+                }.clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
                 .padding(horizontal = Spacing.sm.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -1219,7 +1278,7 @@ private fun DataResultCell(
             ) {
                 Text(
                     text = "NULL",
-                    color = colors.textMuted,
+                    color = colors.textSecondary,
                     fontSize = 10.sp,
                     fontStyle = FontStyle.Italic,
                     fontFamily = JetaProgFonts.codeFont,
@@ -1342,6 +1401,14 @@ private fun String.previewLength(): Int {
     for (i in 0 until bound) if (this[i] == '\n' || this[i] == '\r') return i
     return bound
 }
+
+private fun String?.accessibleValue(): String =
+    when (this) {
+        null -> "SQL NULL"
+        "" -> "Empty string"
+        "NULL" -> "Text NULL"
+        else -> cellPreview()
+    }
 
 private fun String.cellPreview(): String {
     val end =

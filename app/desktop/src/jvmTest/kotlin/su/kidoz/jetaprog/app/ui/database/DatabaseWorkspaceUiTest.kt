@@ -9,10 +9,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -279,7 +281,7 @@ internal class DatabaseWorkspaceUiTest {
                 }
             }
             onNodeWithText("id").performClick()
-            onNodeWithText("id ↑").assertIsDisplayed()
+            onNodeWithText("id").assertIsDisplayed().assert(hasStateDescription("Ascending, loaded rows only"))
             assertTrue(onNodeWithText("East").getBoundsInRoot().top < onNodeWithText("West").getBoundsInRoot().top)
             onNodeWithText("East").performClick()
             onNodeWithText("Edit…").performClick()
