@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.quickfix
 
+import su.kidoz.jetaprog.common.text.TextLineIndex
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.quickfix.AutoImportProvider
 import su.kidoz.jetaprog.editor.quickfix.QuickFix
@@ -63,8 +64,8 @@ public class KotlinQuickFixService(
         content: String,
         identifier: String,
     ): List<QuickFix> {
-        val lines = content.lines()
-        return importCandidates(filePath, content, identifier).map { fqName ->
+        val lines = content.removePrefix("\uFEFF").lines()
+        return importCandidates(filePath, lines, identifier).map { fqName ->
             QuickFix(
                 title = "Import $fqName",
                 edits = listOf(importEdit(content, lines, fqName)),
@@ -82,8 +83,9 @@ public class KotlinQuickFixService(
         simpleName: String,
     ): TextReplacement? {
         if (!isKotlinFile(filePath)) return null
-        val fqName = importCandidates(filePath, content, simpleName).singleOrNull() ?: return null
-        return importEdit(content, content.lines(), fqName)
+        val lines = content.removePrefix("\uFEFF").lines()
+        val fqName = importCandidates(filePath, lines, simpleName).singleOrNull() ?: return null
+        return importEdit(content, lines, fqName)
     }
 
     /**
@@ -92,10 +94,9 @@ public class KotlinQuickFixService(
      */
     private suspend fun importCandidates(
         filePath: String,
-        content: String,
+        lines: List<String>,
         identifier: String,
     ): List<String> {
-        val lines = content.lines()
         val currentPackage = packageOf(lines)
         val existingImports = importsIn(lines)
 
@@ -121,24 +122,34 @@ public class KotlinQuickFixService(
         fqName: String,
     ): TextReplacement {
         val statement = "import $fqName"
-        val separator = if ("\r\n" in content) "\r\n" else "\n"
+        val firstBreak = content.indexOfAny(charArrayOf('\r', '\n'))
+        val separator =
+            when {
+                firstBreak < 0 -> "\n"
+                content.startsWith("\r\n", firstBreak) -> "\r\n"
+                else -> content[firstBreak].toString()
+            }
+        val firstOffset = if (content.startsWith('\uFEFF')) 1 else 0
+        val index = TextLineIndex(content)
         val importLines = lines.withIndex().filter { (_, line) -> line.trimStart().startsWith("import ") }
 
         if (importLines.isNotEmpty()) {
             val successor = importLines.firstOrNull { (_, line) -> line.trim() > statement }
             val anchorLine = successor?.index ?: (importLines.last().index + 1)
-            val offset = offsetOfLineStart(content, anchorLine)
-            return TextReplacement(offset, offset, "$statement$separator")
+            val offset = index.lineStart(anchorLine).coerceAtLeast(firstOffset)
+            val prefix = if (anchorLine > lines.lastIndex) separator else ""
+            return TextReplacement(offset, offset, "$prefix$statement$separator")
         }
 
         val packageLine = lines.indexOfFirst { it.trimStart().startsWith("package ") }
         if (packageLine >= 0) {
             // Insert after the package declaration, separated by a blank line.
-            val offset = offsetOfLineStart(content, packageLine + 1)
-            return TextReplacement(offset, offset, "$separator$statement$separator")
+            val offset = index.lineStart(packageLine + 1)
+            val prefix = if (packageLine == lines.lastIndex) separator + separator else separator
+            return TextReplacement(offset, offset, "$prefix$statement$separator")
         }
 
-        return TextReplacement(0, 0, "$statement$separator$separator")
+        return TextReplacement(firstOffset, firstOffset, "$statement$separator$separator")
     }
 
     private fun isImported(
@@ -162,34 +173,6 @@ public class KotlinQuickFixService(
         lines
             .filter { it.trimStart().startsWith("import ") }
             .map { it.trim().removePrefix("import ").trim() }
-
-    /** Character offset where [line] begins; the end of content when past the last line. */
-    private fun offsetOfLineStart(
-        content: String,
-        line: Int,
-    ): Int {
-        var offset = 0
-        var currentLine = 0
-        while (currentLine < line && offset < content.length) {
-            when (content[offset]) {
-                '\r' -> {
-                    offset++
-                    if (offset < content.length && content[offset] == '\n') offset++
-                    currentLine++
-                }
-
-                '\n' -> {
-                    offset++
-                    currentLine++
-                }
-
-                else -> {
-                    offset++
-                }
-            }
-        }
-        return if (currentLine < line) content.length else offset
-    }
 
     private fun isKotlinFile(filePath: String): Boolean = filePath.endsWith(".kt") || filePath.endsWith(".kts")
 

@@ -124,7 +124,8 @@ internal class KotlinLinks(
                     revisions[file] = navigationDigest(text.encodeToByteArray())
                     lengths[file] = text.length
                 }
-                Inputs(environment, revisions, lengths)
+                // Earlier records can contain partial references and PSI offsets for CRLF or BOM-prefixed files.
+                Inputs("v2:$environment", revisions, lengths)
             } catch (_: IOException) {
                 null
             }

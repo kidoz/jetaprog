@@ -67,6 +67,20 @@ class KotlinRenameServiceTest {
     ): File = File(projectDir, name).apply { writeText(content) }
 
     @Test
+    fun renameIncludesMultilineCallsInTheBufferAndBomPrefixedSibling() =
+        runTest {
+            val origin = write("Origin.kt", "package demo\r\nfun helper() = 1\r\nfun f() =\r\n   helper()")
+            val sibling = write("Sibling.kt", "\uFEFFpackage demo\r\n\r\nfun g() =\r\n    helper()")
+            val content = origin.readText()
+            val other = sibling.readText()
+            val ready = assertIs<RenamePreparation.Ready>(service.prepare(origin.path, TextPosition(1, 4), content))
+            assertEquals(3, ready.plan.occurrenceCount)
+            assertIs<RenameOutcome.Applied>(service.apply(ready.plan, "renamed"))
+            assertEquals(content.replace("helper", "renamed"), origin.readText())
+            assertEquals(other.replace("helper", "renamed"), sibling.readText())
+        }
+
+    @Test
     fun `renames a declaration and its uses across files`() =
         runTest {
             val userFile =

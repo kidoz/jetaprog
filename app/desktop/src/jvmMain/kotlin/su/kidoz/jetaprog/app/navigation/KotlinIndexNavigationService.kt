@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.navigation
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.common.text.TextLineIndex
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.editor.navigation.BreadcrumbItem
@@ -324,7 +325,7 @@ public class KotlinIndexNavigationService internal constructor(
         }
         val analyzer = semanticAnalyzer?.forFile(filePath) ?: return null
 
-        val offset = position.toOffset(content)
+        val offset = TextLineIndex(content).offsetAt(position)
         val references =
             withContext(Dispatchers.Default) {
                 val analyze = {
@@ -343,13 +344,14 @@ public class KotlinIndexNavigationService internal constructor(
                         fileSystem.readText(path).getOrNull() ?: return@mapNotNull null
                     }
                 val lines = fileContent.lines()
+                val index = TextLineIndex(fileContent)
                 UsageGroup(
                     filePath = path,
                     fileName = File(path).name,
                     usages =
                         refs
                             .map { reference ->
-                                toUsageInfo(identifier, path, fileContent, lines, reference)
+                                toUsageInfo(identifier, path, index, lines, reference)
                             }.sortedBy { it.lineNumber },
                 )
             }.sortedBy { it.filePath }
@@ -358,12 +360,12 @@ public class KotlinIndexNavigationService internal constructor(
     private fun toUsageInfo(
         identifier: String,
         path: String,
-        content: String,
+        index: TextLineIndex,
         lines: List<String>,
         reference: KotlinReference,
     ): UsageInfo {
-        val start = offsetToPosition(content, reference.startOffset)
-        val end = offsetToPosition(content, reference.endOffset)
+        val start = index.positionAt(reference.startOffset)
+        val end = index.positionAt(reference.endOffset)
         // Reference ranges are single-line; guard anyway so a multi-line range
         // highlights from its start rather than producing an inverted range.
         val endColumn = if (end.line == start.line) end.column - 1 else start.column
@@ -537,7 +539,7 @@ public class KotlinIndexNavigationService internal constructor(
         }
         val result =
             withContext(Dispatchers.Default) {
-                val offset = position.toOffset(source)
+                val offset = TextLineIndex(source).offsetAt(position)
                 val analyze = { analyzer.hierarchy(source, offset, context, filePath) }
                 if (links == null) analyze() else links.hierarchy(filePath, source, offset, context, analyze)
             } ?: return null
@@ -553,7 +555,7 @@ public class KotlinIndexNavigationService internal constructor(
                 label,
                 kind,
                 path,
-                offsetToPosition(text, location.startOffset),
+                TextLineIndex(text).positionAt(location.startOffset),
                 languageId = KOTLIN_LANGUAGE_ID,
             )
         }
@@ -629,44 +631,6 @@ public class KotlinIndexNavigationService internal constructor(
     }
 
     private fun Char.isIdentifierChar(): Boolean = isLetterOrDigit() || this == '_'
-
-    private fun TextPosition.toOffset(text: String): Int {
-        var offset = 0
-        var currentLine = 0
-        while (currentLine < line && offset < text.length) {
-            when (text[offset]) {
-                '\r' -> {
-                    offset++
-                    if (offset < text.length && text[offset] == '\n') offset++
-                    currentLine++
-                }
-
-                '\n' -> {
-                    offset++
-                    currentLine++
-                }
-
-                else -> {
-                    offset++
-                }
-            }
-        }
-        if (currentLine < line) return text.length
-        var lineEnd = offset
-        while (lineEnd < text.length && text[lineEnd] != '\r' && text[lineEnd] != '\n') lineEnd++
-        return (offset + column).coerceIn(offset, lineEnd)
-    }
-
-    private fun offsetToPosition(
-        text: String,
-        offset: Int,
-    ): TextPosition {
-        val safe = offset.coerceIn(0, text.length)
-        val prefix = text.substring(0, safe)
-        val line = prefix.count { it == '\n' }
-        val column = safe - (prefix.lastIndexOf('\n') + 1)
-        return TextPosition(line, column)
-    }
 
     private fun KotlinSymbol.toStructureItem(
         depth: Int,

@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.refactoring
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.common.text.TextLineIndex
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
 import su.kidoz.jetaprog.editor.search.TextSearchQuery
@@ -147,7 +148,7 @@ public class KotlinRenameService internal constructor(
             return RenamePreparation.Unavailable("Could not check every Kotlin source file for rename.")
         }
 
-        val offset = position.toOffset(content)
+        val offset = TextLineIndex(content).offsetAt(position)
         val references =
             withContext(Dispatchers.Default) {
                 runCatching {
@@ -286,33 +287,6 @@ public class KotlinRenameService internal constructor(
     }
 
     private fun Char.isIdentifierChar(): Boolean = isLetterOrDigit() || this == '_'
-
-    private fun TextPosition.toOffset(text: String): Int {
-        var offset = 0
-        var currentLine = 0
-        while (currentLine < line && offset < text.length) {
-            when (text[offset]) {
-                '\r' -> {
-                    offset++
-                    if (offset < text.length && text[offset] == '\n') offset++
-                    currentLine++
-                }
-
-                '\n' -> {
-                    offset++
-                    currentLine++
-                }
-
-                else -> {
-                    offset++
-                }
-            }
-        }
-        if (currentLine < line) return text.length
-        var lineEnd = offset
-        while (lineEnd < text.length && text[lineEnd] != '\r' && text[lineEnd] != '\n') lineEnd++
-        return (offset + column).coerceIn(offset, lineEnd)
-    }
 
     private companion object {
         /** Cap on files analyzed together, mirroring semantic find-usages. */

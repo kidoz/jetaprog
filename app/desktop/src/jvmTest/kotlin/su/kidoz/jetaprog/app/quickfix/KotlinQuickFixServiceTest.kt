@@ -91,6 +91,37 @@ class KotlinQuickFixServiceTest {
         }
 
     @Test
+    fun importInsertionSeparatesUnterminatedImportsAndKeepsTheOriginalLineEnding() =
+        runTest {
+            indexWidget()
+            val path = File(projectDir, "Main.kt").path
+            for (separator in listOf("\n", "\r\n", "\r")) {
+                val prefix = "package app$separator$separator" + "import a.A"
+                val statement = "import sample.ui.Widget$separator"
+                for (tail in listOf("", separator, separator + separator + "val w = Widget()")) {
+                    val content = prefix + tail
+                    val edit = assertNotNull(service.importEditFor(path, content, "Widget"))
+                    assertEquals(
+                        prefix + separator + statement + tail.removePrefix(separator),
+                        applyReplacements(content, listOf(edit)),
+                    )
+                }
+            }
+        }
+
+    @Test
+    fun importInsertionKeepsTheBomBeforeThePackage() =
+        runTest {
+            indexWidget()
+            val content = "\uFEFFpackage app\r\n\r\nval w = Widget()"
+            val edit = assertNotNull(service.importEditFor(File(projectDir, "Main.kt").path, content, "Widget"))
+            assertEquals(
+                "\uFEFFpackage app\r\n\r\nimport sample.ui.Widget\r\n\r\nval w = Widget()",
+                applyReplacements(content, listOf(edit)),
+            )
+        }
+
+    @Test
     fun `offers nothing when the type is already imported`() =
         runTest {
             indexWidget()
