@@ -1,15 +1,19 @@
 package su.kidoz.jetaprog.app.database
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import su.kidoz.jetaprog.app.mcp.canShare
 import su.kidoz.jetaprog.database.DatabaseConnectionProfile
+import su.kidoz.jetaprog.database.DatabaseCredential
+import su.kidoz.jetaprog.database.DatabaseKeychain
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.util.UUID
 
 /** Local project preference. A fresh grant is required for every project session. */
 @Serializable
@@ -20,9 +24,12 @@ public data class DatabaseStartup(
     val scope: DatabaseScope,
     /** Keep sharing paused until a session password is present. */
     val needsPassword: Boolean,
+    /** Random reference for this project and target. Contains no password. */
+    val keychainId: String? = null,
 ) {
     internal fun allowed(profile: DatabaseConnectionProfile): Boolean =
-        profile.canShare() && !profile.production && !access.sql && !scope.migrations &&
+        (keychainId == null || (needsPassword && keychainId.length == 36)) &&
+            profile.canShare() && !profile.production && !access.sql && !scope.migrations &&
             scope.objects.isNotBlank() && scope.valid(profile, access)
 }
 
@@ -37,7 +44,11 @@ internal class DatabaseSharingStore(
     private val directory: File,
 ) {
     private val storage = JvmFileSystem(privateStorage = true)
-    private val json = Json { encodeDefaults = true }
+    private val json =
+        Json {
+            encodeDefaults = true
+            explicitNulls = false
+        }
 
     private fun digest(value: String): String =
         MessageDigest.getInstance("SHA-256").digest(value.encodeToByteArray()).toHexString()
@@ -64,6 +75,42 @@ internal class DatabaseSharingStore(
                         put(profile.id, saved.startup)
                     }
                 }
+            }
+        }
+
+    private fun account(
+        profile: DatabaseConnectionProfile,
+        key: String,
+    ): String = digest("${directory.absolutePath}/${target(profile)}/$key")
+
+    suspend fun password(
+        profile: DatabaseConnectionProfile,
+        key: String,
+    ): DatabaseCredential? = withContext(Dispatchers.IO) { DatabaseKeychain.read(account(profile, key)) }
+
+    suspend fun removePassword(
+        profile: DatabaseConnectionProfile,
+        key: String,
+    ): Boolean = withContext(Dispatchers.IO) { DatabaseKeychain.remove(account(profile, key)) }
+
+    /** Publish the new reference only after Keychain confirms the write. */
+    suspend fun remember(
+        profile: DatabaseConnectionProfile,
+        startup: DatabaseStartup,
+        credential: DatabaseCredential,
+    ): DatabaseStartup? =
+        withContext(NonCancellable + Dispatchers.IO) {
+            if (!startup.allowed(profile) || !startup.needsPassword) return@withContext null
+            val key = UUID.randomUUID().toString()
+            val account = account(profile, key)
+            if (!DatabaseKeychain.add(account, credential)) return@withContext null
+            val saved = startup.copy(keychainId = key)
+            var published = false
+            try {
+                published = save(profile, saved)
+                saved.takeIf { published }
+            } finally {
+                if (!published) DatabaseKeychain.remove(account)
             }
         }
 

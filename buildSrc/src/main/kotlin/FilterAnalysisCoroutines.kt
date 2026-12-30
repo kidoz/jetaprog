@@ -11,9 +11,9 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
-/** Removes the IntelliJ coroutine fork embedded in Kotlin's standalone Analysis API. */
+/** Removes the bundled JNA and IntelliJ coroutine fork from Kotlin's standalone Analysis API. */
 public abstract class FilterAnalysisCoroutines : TransformAction<TransformParameters.None> {
-    /** Original dependency, including its name so the launcher keeps its JNA classpath order. */
+    /** Original dependency. Preserve its name for packaging and incremental builds. */
     @get:InputArtifact
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
     public abstract val inputArtifact: Provider<FileSystemLocation>
@@ -34,7 +34,8 @@ public abstract class FilterAnalysisCoroutines : TransformAction<TransformParame
                 for (entry in source.entries()) {
                     val name = entry.name
                     if (name.startsWith("kotlinx/coroutines/") || name.startsWith("_COROUTINE/")) continue
-                    if (name in forkResources) continue
+                    // core:platform supplies JNA. The embedded Memory class predates Closeable.
+                    if (name.startsWith("com/sun/jna/") || name in forkResources) continue
                     target.putNextEntry(ZipEntry(name).apply { time = 0L })
                     source.getInputStream(entry).use { it.copyTo(target) }
                     target.closeEntry()

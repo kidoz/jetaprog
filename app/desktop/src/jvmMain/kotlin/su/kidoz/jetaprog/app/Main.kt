@@ -58,6 +58,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.database.rememberDatabasePassword
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.KeymapManager
 import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
@@ -99,6 +100,11 @@ public fun main(args: Array<String>) {
         runMcpBridge(args.getOrNull(1) ?: ".")
         return
     }
+    if (args.firstOrNull() == "--remember-mcp-password") {
+        rememberDatabasePassword(args)
+        return
+    }
+    val project = startupProject(args)
     application {
         val windows = remember { ProjectWindows() }
         DesktopWindows(windows, onLastClose = ::exitApplication)

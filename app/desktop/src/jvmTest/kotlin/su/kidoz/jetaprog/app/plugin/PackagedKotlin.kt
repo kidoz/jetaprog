@@ -49,9 +49,11 @@ private fun checkRuntimeProviders() {
         }
     }
     check(providers.getValue("kotlinx/coroutines/BuildersKt.class").startsWith("kotlinx-coroutines-core-jvm-"))
-    // Renaming the filtered JAR can put its embedded JNA ahead of the application's JNA.
+    // A second JNA provider makes native calls depend on launcher classpath order.
     for (name in listOf("com.sun.jna.Native", "com.sun.jna.platform.win32.Kernel32")) {
-        val type = Class.forName(name, false, ClassLoader.getSystemClassLoader())
+        val loader = ClassLoader.getSystemClassLoader()
+        check(loader.getResources(name.replace('.', '/') + ".class").toList().size == 1) { "Duplicate $name" }
+        val type = Class.forName(name, false, loader)
         val provider =
             File(
                 type.protectionDomain.codeSource.location

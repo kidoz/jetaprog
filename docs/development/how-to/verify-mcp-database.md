@@ -49,6 +49,14 @@ The CLIs run with temporary configuration directories and no model prompt.
 Keep the test server configuration private. It contains a session token.
 Omitting the variable leaves the external checks out of the endpoint test.
 
+## Verify macOS Keychain
+
+On a Mac with an unlocked test Keychain, set `JETAPROG_TEST_KEYCHAIN=1`
+for the commands below. The native round trip and project lifecycle checks
+create and delete temporary generic passwords. Leave the variable unset
+on other platforms. Check `keychain-dialog.png` in the UI artifacts for
+the opt-in control and disabled **Resume** button before password entry.
+
 ## Run the checks
 
 Use `--rerun` for the two JVM test tasks so cached results do not hide

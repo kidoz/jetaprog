@@ -42,6 +42,7 @@ internal class DatabaseGrant(
     val access: DatabaseAccess,
     val scope: DatabaseScope,
     directory: File?,
+    val restoredPassword: DatabaseCredential? = null,
 ) {
     val handle = databaseId()
     val transactional =
@@ -127,12 +128,18 @@ internal class McpDatabase(
         profile: DatabaseConnectionProfile,
         access: DatabaseAccess?,
         scope: DatabaseScope = DatabaseScope(),
+        restoredPassword: DatabaseCredential? = null,
     ) {
         revoke(profile.id)
         if (closed || access == null || !profile.canShare()) return
         if (!scope.valid(profile, access)) return
-        grants[profile.id] = DatabaseGrant(profile, credentials.generation(profile.id), access, scope, auditDirectory)
+        grants[profile.id] =
+            DatabaseGrant(profile, credentials.generation(profile.id), access, scope, auditDirectory, restoredPassword)
     }
+
+    // A restored password belongs only to the project grant, never to the window's other projects.
+    fun restoredPassword(profile: DatabaseConnectionProfile): DatabaseCredential? =
+        grants[profile.id]?.takeIf { it.profile == profile && current(it) }?.restoredPassword
 
     @Synchronized
     fun revoke(id: String) {
@@ -288,7 +295,7 @@ internal class McpDatabase(
                     DatabaseRequest(
                         target,
                         service,
-                        credentials.get(target.profile.id) ?: DatabaseCredential.Empty,
+                        target.restoredPassword ?: credentials.get(target.profile.id) ?: DatabaseCredential.Empty,
                     ) { targets.all { valid(it) } && enabled() }
                 val request = requestFor(grant)
                 request.other = secondary?.let(::requestFor)

@@ -168,6 +168,83 @@ internal class McpDatabaseStartupTest {
         }
 
     @Test
+    fun keychainFollowsOnlyTheReviewedProjectAndRevocationDeletesItsItem() =
+        runBlocking<Unit> {
+            if (System.getenv("JETAPROG_TEST_KEYCHAIN") != "1") return@runBlocking
+            val root = Files.createTempDirectory("keychain").toFile()
+            val directory = root.resolve("private")
+            val store = JvmDatabaseProfileStore(root.resolve("profiles.json"))
+            val sharing = DatabaseSharingStore(directory)
+            val secret = "local-keychain-fixture"
+            val password = DatabaseCredential.fromPassword(secret)
+            val intent = DatabaseIntent.ShareWithMcp(profile, DatabaseAccess.REVIEW, scope, true, password, true)
+
+            suspend fun session(
+                folder: java.io.File = directory,
+                check: suspend DatabaseViewModel.() -> Unit,
+            ) {
+                val cache = SessionDatabaseCredentialStore()
+                val vm = DatabaseViewModel(store, cache, JvmDatabaseExecutionService(), sharingDirectory = folder)
+                try {
+                    vm.restoreSharing()
+                    vm.check()
+                    assertEquals(null, cache.get(profile.id))
+                } finally {
+                    vm.dispose()
+                }
+            }
+
+            try {
+                store.save(listOf(profile)).getOrThrow()
+                session {
+                    val result = perform(intent)
+                    assertEquals(profile, result.profiles.single())
+                    assertNotNull(result.mcpStartup[profile.id]?.keychainId, "Keychain enrollment")
+                    assertEquals(DatabaseAccess.REVIEW, result.mcpAccess[profile.id])
+                    assertTrue(mcpDatabase.visible("db_apply_change"))
+                }
+                val key = assertNotNull(sharing.load(listOf(profile))[profile.id]?.keychainId)
+                assertFalse(
+                    directory
+                        .listFiles()!!
+                        .single()
+                        .readText()
+                        .contains(secret),
+                )
+                assertTrue(sharing.load(listOf(profile.copy(host = "localhost2"))).isEmpty())
+                val other = root.resolve("other")
+                directory.copyRecursively(other)
+                session(other) { assertFalse(mcpDatabase.visible("db_connections")) }
+                session {
+                    assertTrue(mcpDatabase.visible("db_apply_change"))
+                    assertFalse(mcpDatabase.visible("db_sql"))
+                    assertEquals(scope, state.value.mcpScopes[profile.id])
+                    perform(DatabaseIntent.ShareWithMcp(profile, null))
+                    assertFalse(mcpDatabase.visible("db_connections"))
+                }
+                assertEquals(null, sharing.password(profile, key))
+                session {
+                    assertTrue(state.value.mcpStartup.isEmpty())
+                    perform(intent)
+                }
+                val second = assertNotNull(sharing.load(listOf(profile))[profile.id]?.keychainId)
+                assertNotEquals(key, second)
+                assertTrue(sharing.removePassword(profile, second))
+                session {
+                    assertFalse(mcpDatabase.visible("db_connections"))
+                    assertTrue(
+                        state.value.mcpStartup
+                            .getValue(profile.id)
+                            .needsPassword,
+                    )
+                }
+            } finally {
+                sharing.load(listOf(profile))[profile.id]?.keychainId?.let { sharing.removePassword(profile, it) }
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
     fun changedTargetsAndInvalidSettingsCannotRestoreAccess() =
         runBlocking<Unit> {
             val directory = Files.createTempDirectory("startup").toFile()

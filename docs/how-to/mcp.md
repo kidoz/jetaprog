@@ -206,7 +206,8 @@ execution and blank object lists are session-only.
 
 JetaProg stores this preference in private user data for the canonical project
 path. It records a fingerprint of the saved profile, the access level, allowed
-objects, limits and whether a password is needed. A checkout cannot grant
+objects, limits, whether a password is needed and an optional Keychain reference.
+A checkout cannot grant
 itself access through its settings. Opening the project restores eligible
 grants without connecting to a database. The Database panel and startup
 notification show whether sharing is active or paused.
@@ -215,8 +216,8 @@ notification show whether sharing is active or paused.
   `db_connections` for a fresh handle, then call `db_test` before reading.
   Cursors, previews and approvals from a closed session do not carry over.
 - **MCP paused** means the preference exists without a live grant. After
-  quitting the IDE, enter the session password in **MCP paused** and choose
-  **Resume**. Test again with `db_test`. To correct a password, replace it
+  quitting the IDE, enter the password in **MCP paused** and choose
+  **Resume** if no saved password is available. Test again with `db_test`. To correct a password, replace it
   in Database and share the connection again.
 - **Revoke** clears the saved preference and stops access immediately.
   To keep sharing only until close, clear the checkbox and click **Update**.
@@ -227,6 +228,37 @@ The embedded server and the normal stdio bridge handle project reopening.
 Use the same project root for the IDE and client. After a disconnect, refresh
 the tool list and request a new handle. Check the audit history and database
 state before retrying an interrupted write.
+
+#### Save the MCP password in macOS Keychain
+
+Passwords stay in memory by default. To opt in for a connection that has
+a session password, enable **Share when this project opens**, then select
+**Save password in macOS Keychain** and click **Share**, **Resume** or
+**Update**. The same scope and review policy apply on every open. This
+option is available only for connections eligible for automatic sharing.
+
+JetaProg stores a generic password under `su.kidoz.jetaprog.mcp.database`.
+The lookup uses the project, profile fingerprint and a random identifier.
+A restored password is available only to that project's MCP grant. The
+database console may still ask for its own session password. If the item
+is missing or macOS denies access, sharing stays paused. If the database
+password has changed, revoke sharing and save the new password before
+sharing again.
+
+Clear **Save password in macOS Keychain** and click **Update** to keep
+the permission and remove the saved password. **Revoke** removes both.
+If macOS blocks removal, use Keychain Access to remove the obsolete item.
+
+For a previously reviewed, password-protected preference without a Keychain
+item, you can also enroll it from Terminal. Close that project's window
+first. Use the exact name of a unique saved profile. The command prompts
+for the password or reads one line from redirected standard input. It
+cannot create a grant or expand its permissions. Reopen the project and
+run `db_test` to verify the login.
+
+```sh
+/Applications/JetaProg.app/Contents/MacOS/JetaProg --remember-mcp-password "$PWD" "Development"
+```
 
 ### Use the shared schema and prompts
 

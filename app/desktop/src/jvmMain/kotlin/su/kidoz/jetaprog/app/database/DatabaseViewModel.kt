@@ -356,8 +356,10 @@ public sealed interface DatabaseIntent : Intent {
         val scope: DatabaseScope = DatabaseScope(),
         /** Restore a scoped grant on subsequent opens of this project. */
         val onOpen: Boolean = false,
-        /** Session-only password when resuming a paused preference. */
+        /** Password when resuming a paused preference. */
         val password: DatabaseCredential? = null,
+        /** Opt in to storing this grant's password in the local macOS Keychain. */
+        val rememberPassword: Boolean = false,
     ) : DatabaseIntent
 
     /** Loads saved connection profiles. */
@@ -584,7 +586,11 @@ public class DatabaseViewModel(
             if (!currentState.profilesLoaded) loadProfiles()
             for (profile in currentState.profiles) {
                 val startup = currentState.mcpStartup[profile.id] ?: continue
-                if (startup.needsPassword == (credentialStore.get(profile.id)?.hasPassword == true)) {
+                val key = startup.keychainId
+                if (key != null) {
+                    val restored = sharing.password(profile, key) ?: continue
+                    activate(profile, startup.access, startup.scope, restored)
+                } else if (startup.needsPassword == (credentialStore.get(profile.id)?.hasPassword == true)) {
                     activate(profile, startup.access, startup.scope)
                 }
             }
@@ -595,13 +601,22 @@ public class DatabaseViewModel(
         profile: DatabaseConnectionProfile,
         access: DatabaseAccess,
         scope: DatabaseScope,
+        restored: DatabaseCredential? = null,
     ) {
-        mcpDatabase.share(profile, access, scope)
+        mcpDatabase.share(profile, access, scope, restored)
         updateState {
             copy(
                 mcpAccess = mcpAccess + (profile.id to access),
                 mcpScopes = mcpScopes + (profile.id to scope),
             )
+        }
+    }
+
+    private suspend fun removePassword(id: String) {
+        val key = currentState.mcpStartup[id]?.keychainId ?: return
+        val profile = currentState.profiles.singleOrNull { it.id == id } ?: return
+        if (sharing?.removePassword(profile, key) == false) {
+            emitEffect(DatabaseEffect.ShowMessage("Could not remove the old password. Check Keychain Access."))
         }
     }
 
@@ -611,6 +626,7 @@ public class DatabaseViewModel(
             emitEffect(DatabaseEffect.ShowMessage("Access stopped for this session. Could not clear sharing on open."))
             return false
         }
+        removePassword(id)
         updateState { copy(mcpStartup = mcpStartup - id) }
         return true
     }
@@ -627,20 +643,38 @@ public class DatabaseViewModel(
         ) {
             return
         }
-        val password = intent.password ?: credentialStore.get(profile.id)
+        val restored = mcpDatabase.restoredPassword(profile)
+        val enrolled = currentState.mcpStartup[profile.id]?.keychainId != null
+        val password = intent.password ?: restored ?: credentialStore.get(profile.id)?.takeUnless { enrolled }
         if (currentState.mcpStartup[profile.id]?.needsPassword == true && password?.hasPassword != true) return
         if (intent.onOpen) {
             val startup = DatabaseStartup(access, intent.scope, password?.hasPassword == true)
             if (!startup.allowed(profile)) return
-            if (sharing?.save(profile, startup) != true) {
-                emitEffect(DatabaseEffect.ShowMessage("Could not save project sharing. Permissions unchanged."))
+            val saved =
+                if (intent.rememberPassword) {
+                    sharing?.remember(profile, startup, password ?: return)
+                } else {
+                    startup.takeIf { sharing?.save(profile, startup) == true }
+                }
+            if (saved == null) {
+                val reason = if (intent.rememberPassword) "Check macOS Keychain." else "Permissions unchanged."
+                emitEffect(DatabaseEffect.ShowMessage("Could not save project sharing. $reason"))
                 return
             }
-            updateState { copy(mcpStartup = mcpStartup + (profile.id to startup)) }
+            removePassword(profile.id)
+            updateState { copy(mcpStartup = mcpStartup + (profile.id to saved)) }
         } else if (!forgetSharing(profile.id)) {
             return
         }
-        intent.password?.let {
+        val projectPassword =
+            if (intent.onOpen &&
+                intent.rememberPassword
+            ) {
+                password
+            } else {
+                restored?.takeIf { intent.password == null }
+            }
+        intent.password?.takeIf { projectPassword == null }?.let {
             revoke(profile.id)
             credentialStore.put(profile.id, it)
             updateState {
@@ -650,7 +684,7 @@ public class DatabaseViewModel(
                 )
             }
         }
-        activate(profile, access, intent.scope)
+        activate(profile, access, intent.scope, projectPassword)
     }
 
     override suspend fun handleIntent(intent: DatabaseIntent) {

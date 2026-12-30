@@ -126,6 +126,7 @@ import su.kidoz.jetaprog.database.DatabaseColumn
 import su.kidoz.jetaprog.database.DatabaseConnectionProfile
 import su.kidoz.jetaprog.database.DatabaseCredential
 import su.kidoz.jetaprog.database.DatabaseDialect
+import su.kidoz.jetaprog.database.DatabaseKeychain
 import su.kidoz.jetaprog.database.DatabaseQueryResult
 import su.kidoz.jetaprog.database.DatabaseSchema
 import su.kidoz.jetaprog.database.DatabaseTable
@@ -594,7 +595,10 @@ internal fun DatabaseSharing(
     val initial = state.mcpScopes[profile.id] ?: startup?.scope ?: DatabaseScope()
     val activity = state.mcpActivity?.takeIf { it.first == profile }?.second
     val refresh = { dispatch(DatabaseIntent.InspectMcpActivity(profile)) }
-    val locked = startup?.needsPassword == true && !state.hasSessionCredential(profile.id)
+    val locked =
+        active == null && startup?.needsPassword == true &&
+            (startup.keychainId != null || !state.hasSessionCredential(profile.id))
+    var rememberPassword by remember { mutableStateOf(startup?.keychainId != null) }
     var password by remember { mutableStateOf("") }
     var onOpen by remember { mutableStateOf(startup != null) }
     var rows by remember { mutableStateOf(current?.rows == true) }
@@ -624,9 +628,23 @@ internal fun DatabaseSharing(
         }
     val canRestore = DatabaseStartup(access, scope, locked).allowed(profile)
 
+    val canRemember =
+        DatabaseKeychain.supported && onOpen && canRestore &&
+            (startup?.needsPassword == true || state.hasSessionCredential(profile.id))
+
     fun apply(level: DatabaseAccess?) {
         val credential = if (locked && level != null) DatabaseCredential.fromPassword(password) else null
-        dispatch(DatabaseIntent.ShareWithMcp(profile, level, scope, level != null && onOpen && canRestore, credential))
+        val restore = level != null && onOpen && canRestore
+        dispatch(
+            DatabaseIntent.ShareWithMcp(
+                profile,
+                level,
+                scope,
+                restore,
+                credential,
+                rememberPassword = restore && canRemember && rememberPassword,
+            ),
+        )
         dismiss()
     }
     val colors = LocalIntelliJColors.current
@@ -743,13 +761,38 @@ internal fun DatabaseSharing(
                     onCheckedChange = { onOpen = it },
                     label = "Share when this project opens",
                 )
+                if (canRemember) {
+                    IntelliJCheckbox(
+                        checked = rememberPassword,
+                        onCheckedChange = { rememberPassword = it },
+                        label = "Save password in macOS Keychain",
+                    )
+                }
                 Text(
                     when {
-                        profile.production -> "Production connections are shared for this session only."
-                        sql || ddl -> "Custom SQL and migration execution are available for this session only."
-                        objects.isBlank() -> "Specify allowed objects to enable sharing on open."
-                        onOpen -> "All project clients regain access. Passwords stay in memory until you quit."
-                        else -> "Closing the project ends sharing. Revoke also clears saved permissions."
+                        profile.production -> {
+                            "Production connections are shared for this session only."
+                        }
+
+                        sql || ddl -> {
+                            "Custom SQL and migration execution are available for this session only."
+                        }
+
+                        objects.isBlank() -> {
+                            "Specify allowed objects to enable sharing on open."
+                        }
+
+                        canRemember && rememberPassword -> {
+                            "Project clients regain access. Revoke deletes the password."
+                        }
+
+                        onOpen -> {
+                            "All project clients regain access. Passwords stay in memory until you quit."
+                        }
+
+                        else -> {
+                            "Closing the project ends sharing. Revoke also clears saved permissions."
+                        }
                     },
                     color = colors.textSecondary,
                 )

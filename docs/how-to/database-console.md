@@ -7,7 +7,7 @@ use port 3306 by default and browse the database named in the profile.
 Enter the server and any required credentials. **Test connection** checks the draft before
 you save it. Changing a field clears feedback for the previous settings.
 **Last test passed** records a successful check. Ordinary queries open a fresh
-connection. Passwords stay in memory for the session. Use **Connection actions**
+connection. Console passwords stay in memory for the session. Use **Connection actions**
 to test, edit, delete or **Duplicate without password**.
 
 Use **MCP** on a selected connection to [share it with this project's MCP
@@ -19,7 +19,8 @@ Custom SELECT requests require a separate opt-in on supported SQL connections.
 For a non-production profile with an explicit object list, use **Share when
 this project opens** to [restore permissions](mcp.md#restore-sharing-when-a-project-opens).
 Use **MCP paused** to resume with a session password or **Revoke** to remove
-the saved preference.
+the saved preference. On macOS, you can also [save a password in Keychain](mcp.md#save-the-mcp-password-in-macos-keychain)
+for the project's MCP grant. This option is off by default.
 
 SQL Server, Oracle and ClickHouse profiles start read-only. Use an account
 with matching database permissions. MCP accepts generated queries for all

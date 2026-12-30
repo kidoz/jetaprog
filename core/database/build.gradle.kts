@@ -12,6 +12,7 @@ kotlin {
                 implementation(libs.serialization.json)
                 implementation(libs.mongodb.driver)
                 implementation(libs.jedis)
+                implementation(libs.bundles.jna)
                 runtimeOnly(libs.postgresql)
                 runtimeOnly(libs.mssql.jdbc)
                 runtimeOnly(libs.oracle.jdbc)
