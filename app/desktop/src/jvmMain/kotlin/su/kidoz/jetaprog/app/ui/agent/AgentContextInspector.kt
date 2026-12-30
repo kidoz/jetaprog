@@ -52,6 +52,7 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.app.viewmodel.transcriptContext
 
 /** Inspects the current draft; queued messages retain the context captured when queued. */
 @Composable
@@ -111,6 +112,8 @@ internal fun AgentContextInspectorContent(
                     ContextText("Checkout", heading = true)
                     ContextText(state.workspacePath.ifBlank { "Workspace unavailable" })
                     ContextText("This is the current draft. Already queued messages keep their captured attachments.")
+                    HorizontalDivider(color = LocalIntelliJColors.current.divider)
+                    ContextBudget(state)
                     HorizontalDivider(color = LocalIntelliJColors.current.divider)
                     val totalAttachments = state.composerAttachments.size + state.composerImages.size
                     ContextText("Attachments ($totalAttachments)", heading = true)
@@ -296,6 +299,33 @@ private fun InstructionDetails(preview: ProjectInstructionPreview) {
 }
 
 @Composable
+private fun ContextBudget(state: AgentUiState) {
+    val usage = state.telemetry
+    ContextText("Conversation usage", heading = true)
+    val size = usage.contextSize
+    val used = usage.contextUsed
+    if (size != null && used != null && size > 0) {
+        ContextUsageMeter(used, size, usage.cost, Modifier.fillMaxWidth())
+        ContextText("Last provider report · excludes the unsent draft")
+    } else {
+        ContextText("The provider has not reported a context limit and usage yet.")
+    }
+    val selections = state.composerAttachments.sumOf { it.excerpt?.length ?: 0 }
+    val paths = state.composerAttachments.count { it.excerpt == null }
+    val instructions =
+        state.instructionPreview.text
+            .orEmpty()
+            .length
+    ContextText(
+        "Draft characters · ${state.composerInput.trim().length} prompt · $selections selections · $instructions instructions",
+    )
+    if (paths > 0) {
+        val references = if (paths == 1) "1 path reference" else "$paths path references"
+        ContextText("$references · file contents excluded")
+    }
+}
+
+@Composable
 private fun OutgoingTextPreview(state: AgentUiState) {
     val prompt = state.composerInput.trim()
     val localCommand =
@@ -316,7 +346,8 @@ private fun OutgoingTextPreview(state: AgentUiState) {
             val outgoing =
                 promptWithInstructions(
                     state.instructionPreview.text,
-                    promptWithContext(prompt, state.composerAttachments, state.javaContextPreview),
+                    state.transcriptContext(state.agent?.id.orEmpty()) +
+                        promptWithContext(prompt, state.composerAttachments, state.javaContextPreview),
                 )
             ExpandableContextText(outgoing, "outgoing text")
         }

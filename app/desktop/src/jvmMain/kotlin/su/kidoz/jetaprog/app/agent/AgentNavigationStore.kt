@@ -89,6 +89,17 @@ public data class AgentTaskNavigation(
     val reviewPath: String? = null,
 )
 
+/** Project layout saved independently of individual task drafts. */
+@Serializable
+public data class AgentLayoutPreferences(
+    val pinned: Boolean?,
+    val tasks: Float,
+    val inspector: Float,
+    val page: String,
+    val filter: String,
+    val inbox: Boolean,
+)
+
 /** Navigation state belonging only to one checkout. */
 @Serializable
 public data class AgentNavigationState(
@@ -98,6 +109,8 @@ public data class AgentNavigationState(
     val newChatDraft: AgentDraft = AgentDraft(),
     /** Selected conversation in this checkout; null explicitly selects a new chat. */
     val selectedRecordId: String? = null,
+    /** Main checkout only. Search text stays transient. */
+    val layout: AgentLayoutPreferences? = null,
 )
 
 /** Stores navigation separately so transcript snapshots cannot overwrite organization or drafts. */

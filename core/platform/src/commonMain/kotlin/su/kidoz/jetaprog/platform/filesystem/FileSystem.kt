@@ -127,6 +127,13 @@ public interface FileSystem {
         canCommit: () -> Boolean = { true },
     ): Result<Boolean> = Result.failure(UnsupportedOperationException("Conditional writes unavailable"))
 
+    /** Delete only when the file still contains [expected] and [canCommit] allows the change. */
+    public suspend fun deleteReviewedText(
+        path: String,
+        expected: String,
+        canCommit: () -> Boolean,
+    ): Result<Boolean> = Result.failure(UnsupportedOperationException("Conditional deletes unavailable"))
+
     /**
      * Deletes a file or empty directory.
      * @param path The path to delete

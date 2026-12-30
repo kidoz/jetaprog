@@ -192,6 +192,8 @@ public data class AgentSessionShortcutHints(
     val pullRequest: String? = null,
     /** Effective shortcut for the project inbox. */
     val inbox: String? = null,
+    /** Resolved binding for unified agent search. */
+    val palette: String? = null,
 )
 
 /**

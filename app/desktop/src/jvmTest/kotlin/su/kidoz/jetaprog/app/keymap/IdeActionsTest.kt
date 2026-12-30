@@ -98,6 +98,12 @@ class IdeActionsTest {
             val manager = KeymapManager(mac)
             val actions = IdeActions(manager)
 
+            fun paletteKey() = actions.tap(Key.P, isCtrlPressed = !mac, isMetaPressed = mac, isAltPressed = true)
+            assertEquals(AgentActions.PALETTE, paletteKey())
+            manager.setShortcut(AgentActions.PALETTE, KeyboardShortcut(Key.F8, alt = true, shift = true))
+            assertNull(paletteKey())
+            assertEquals(AgentActions.PALETTE, actions.tap(Key.F8, isShiftPressed = true, isAltPressed = true))
+
             fun inboxKey() = actions.tap(Key.I, isCtrlPressed = !mac, isMetaPressed = mac, isAltPressed = true)
             assertEquals(AgentActions.INBOX, inboxKey())
             assertNull(actions.tap(Key.I))

@@ -196,6 +196,7 @@ public fun AgentPerspective(
     AgentSurfaceContent(
         state = state,
         dispatch = viewModel::dispatch,
+        fileSearch = viewModel::paletteFiles,
         showRail = true,
         modifier = modifier,
         checkoutLabel = checkoutLabel,
@@ -238,6 +239,7 @@ public fun AgentToolWindow(
     AgentSurfaceContent(
         state = state,
         dispatch = viewModel::dispatch,
+        fileSearch = viewModel::paletteFiles,
         showRail = false,
         modifier = modifier,
         checkoutLabel = checkoutLabel,
@@ -289,8 +291,10 @@ internal fun AgentSurfaceContent(
     workspaceSwitcher: AgentWorkspaceSwitcherState? = null,
     workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
     taskSidebar: AgentTaskSidebarState? = null,
+    fileSearch: suspend (String) -> List<MentionMatch> = { emptyList() },
 ) {
     val promptFocus = remember { FocusRequester() }
+    var target by remember(state.workspacePath, state.activeRecordId) { mutableStateOf<TimelineEntry?>(null) }
     val checks =
         remember(state.turns, state.workspaceRevision, state.isStreaming, state.hasUnsavedEdits) {
             agentChecks(state.turns, state.workspaceRevision, state.isStreaming, state.hasUnsavedEdits)
@@ -346,6 +350,10 @@ internal fun AgentSurfaceContent(
     val switcher = workspaceSwitcher
     val switcherActions = workspaceSwitcherActions
     val listsSessions = switcher != null && switcherActions != null
+    var branch by remember(state.workspacePath, state.activeRecordId, state.isStreaming) {
+        mutableStateOf<Turn?>(null)
+    }
+    val requestBranch: (Turn) -> Unit = { branch = it }
     AgentTaskLayout(
         modifier,
         showRail,
@@ -353,6 +361,22 @@ internal fun AgentSurfaceContent(
         switcher,
         switcherActions,
         onDismissSearch = { returnToPrompt = true },
+        overlays = {
+            if (taskSidebar?.palette == true && switcher != null) {
+                androidx.compose.runtime.key(state.workspacePath, state.activeRecordId) {
+                    AgentPalette(state, switcher, switcherActions, taskSidebar, dispatch, fileSearch)
+                }
+            }
+            state.checkpointPreview?.let { preview ->
+                androidx.compose.runtime.key(preview) { CheckpointDialog(state.workspacePath, preview, dispatch) }
+            }
+            branch?.let { turn ->
+                BranchDialog(turn, { branch = null }) {
+                    branch = null
+                    dispatch(AgentIntent.BranchFrom(turn.id, state.activeRecordId))
+                }
+            }
+        },
     ) { sidebarVisible, showTasks ->
         // Preserve actual evidence in short splits. The empty drawer can wait until there is room.
         val showEmpty = maxHeight >= Dimensions.agentBusyMinHeight.dp && attention.execution != AgentExecution.IDLE
@@ -365,7 +389,29 @@ internal fun AgentSurfaceContent(
             mutableStateOf(false)
         }
         val panelVisible = if (floating) compactPanel else state.taskPanelVisible
+        val jumpTo: (TimelineEntry) -> Unit = {
+            compactPanel = false
+            target = it
+        }
+        LaunchedEffect(taskSidebar?.showTimeline, reviewing) {
+            if (taskSidebar?.showTimeline == true) {
+                if (reviewing) {
+                    dispatch(AgentIntent.HideReview)
+                } else {
+                    taskSidebar.page = InspectorPage.TIMELINE
+                    if (floating) {
+                        compactPanel = true
+                    } else if (!panelVisible) {
+                        dispatch(AgentIntent.ToggleTaskPanel)
+                    }
+                    taskSidebar.showTimeline = false
+                }
+            }
+        }
         val workspaceActions: @Composable () -> Unit = {
+            if (taskSidebar != null && switcher != null) {
+                PaletteButton(switcherActions?.sessionShortcuts?.palette) { taskSidebar.palette = true }
+            }
             if (showTasks != null) ShowTasksButton(showTasks)
             if (!showRail && !reviewing && taskSidebar != null) {
                 ToolWindowTooltip("Inspect session") {
@@ -542,7 +588,14 @@ internal fun AgentSurfaceContent(
                                     EmptyState(state, dispatch, promptFocus, compact = short)
                                 }
                             } else {
-                                Conversation(state, dispatch, onAnnotateLine = requestAnnotation)
+                                Conversation(
+                                    state,
+                                    dispatch,
+                                    target,
+                                    { target = null },
+                                    requestBranch,
+                                    requestAnnotation,
+                                )
                             }
                         }
                     }
@@ -556,7 +609,7 @@ internal fun AgentSurfaceContent(
                     )
                     Column(Modifier.width(Dimensions.popupCompletionWidth.dp).fillMaxHeight()) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            Conversation(state, dispatch, onAnnotateLine = requestAnnotation)
+                            Conversation(state, dispatch, target, { target = null }, requestBranch, requestAnnotation)
                         }
                         AgentComposer(
                             state,
@@ -575,6 +628,9 @@ internal fun AgentSurfaceContent(
                         switcher = workspaceSwitcher.takeUnless { sidebarVisible },
                         actions = workspaceSwitcherActions,
                         confirmAccess = { confirmFullAccess = true },
+                        layout = taskSidebar,
+                        jump = jumpTo,
+                        availableWidth = this@AgentTaskLayout.maxWidth,
                     )
                 }
             }
@@ -669,7 +725,7 @@ internal fun AgentSurfaceContent(
                 ) {
                     AgentInspector(state, checks, dispatch, null, switcherActions, {
                         confirmFullAccess = true
-                    }, close)
+                    }, close, taskSidebar, jumpTo)
                 }
             }
         }
@@ -1195,6 +1251,9 @@ private fun SessionPickerChip(
 private fun Conversation(
     state: AgentUiState,
     dispatch: (AgentIntent) -> Unit,
+    target: TimelineEntry?,
+    consumed: () -> Unit,
+    onBranch: (Turn) -> Unit,
     onAnnotateLine: (path: String, line: Int) -> Unit = { _, _ -> },
 ) {
     val handler = LocalUriHandler.current
@@ -1207,7 +1266,9 @@ private fun Conversation(
             }
         }
     CompositionLocalProvider(LocalUriHandler provides links) {
-        RestoredConversationContent(state) { ConversationList(state, dispatch, onAnnotateLine) }
+        RestoredConversationContent(state) {
+            ConversationList(state, dispatch, target, consumed, onBranch, onAnnotateLine)
+        }
     }
 }
 
@@ -1215,6 +1276,9 @@ private fun Conversation(
 private fun ConversationList(
     state: AgentUiState,
     dispatch: (AgentIntent) -> Unit,
+    target: TimelineEntry?,
+    consumed: () -> Unit,
+    onBranch: (Turn) -> Unit,
     onAnnotateLine: (path: String, line: Int) -> Unit,
 ) {
     val saved = state.taskNavigation.tasks[state.activeRecordId]?.view ?: AgentConversationView()
@@ -1228,6 +1292,25 @@ private fun ConversationList(
     var reading by remember { mutableStateOf(false) }
     var followOutput by remember(listState) { mutableStateOf(saved.followOutput) }
     var autoScrolling by remember(listState) { mutableStateOf(false) }
+    var highlighted by remember(listState) { mutableStateOf<TimelineEntry?>(null) }
+    LaunchedEffect(listState, target) {
+        if (target != null) {
+            val index = turns.indexOfFirst { it.id == target.turn }
+            if (index >= 0) {
+                followOutput = false
+                androidx.compose.runtime.withFrameNanos { }
+                listState.scrollToItem(index)
+                highlighted = target
+            }
+            consumed()
+        }
+    }
+    LaunchedEffect(highlighted) {
+        if (highlighted != null) {
+            kotlinx.coroutines.delay(2400)
+            highlighted = null
+        }
+    }
     LaunchedEffect(listState) {
         snapshotFlow {
             val measured = listState.layoutInfo.totalItemsCount > 0
@@ -1325,7 +1408,7 @@ private fun ConversationList(
             contentPadding = PaddingValues(vertical = Spacing.md.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) Spacing.sm.dp else Spacing.lg.dp),
         ) {
-            items(state.turns, key = { it.id }) { turn ->
+            items(state.turns, key = { it.id }, contentType = { it is Turn.User }) { turn ->
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     Column(
                         modifier =
@@ -1335,8 +1418,21 @@ private fun ConversationList(
                                 .padding(horizontal = if (compact) Spacing.sm.dp else Spacing.xl.dp),
                     ) {
                         when (turn) {
-                            is Turn.User -> UserTurnView(turn, state.isStreaming, dispatch)
-                            is Turn.Agent -> AgentTurnView(turn, dispatch, onAnnotateLine, compact)
+                            is Turn.User -> {
+                                UserTurnView(turn, state.isStreaming, onBranch, dispatch)
+                            }
+
+                            is Turn.Agent -> {
+                                AgentTurnView(
+                                    turn,
+                                    dispatch,
+                                    onAnnotateLine,
+                                    compact,
+                                    highlighted?.takeIf { it.turn == turn.id },
+                                    onBranch,
+                                    state.isStreaming,
+                                )
+                            }
                         }
                     }
                 }
@@ -1401,6 +1497,7 @@ private fun ReadingFooter(
 private fun UserTurnView(
     turn: Turn.User,
     streaming: Boolean,
+    onBranch: (Turn) -> Unit,
     dispatch: (AgentIntent) -> Unit,
 ) {
     // Right-aligned bubble: the user's words read as a distinct, compact unit
@@ -1416,6 +1513,7 @@ private fun UserTurnView(
         ) {
             Text("You", color = LocalIntelliJColors.current.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             Text(turn.timeLabel, color = LocalIntelliJColors.current.textMuted, fontSize = 11.sp)
+            if (!streaming) TaskLink("Branch") { onBranch(turn) }
             if (turn.canRestore && !streaming) {
                 Text(
                     text = "Restore",
@@ -1577,6 +1675,9 @@ private fun AgentTurnView(
     dispatch: (AgentIntent) -> Unit,
     onAnnotateLine: (path: String, line: Int) -> Unit,
     compact: Boolean,
+    target: TimelineEntry?,
+    onBranch: (Turn) -> Unit,
+    streaming: Boolean,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.md.dp)) {
         Row(
@@ -1591,6 +1692,9 @@ private fun AgentTurnView(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(turn.timeLabel, color = LocalIntelliJColors.current.textMuted, fontSize = 11.sp)
+            if (!streaming && turn.blocks.any { it is Block.Text && !it.thought }) {
+                TaskLink("Branch") { onBranch(turn) }
+            }
         }
         Column(
             modifier = if (compact) Modifier else Modifier.padding(start = Spacing.xxl.dp),
@@ -1598,8 +1702,15 @@ private fun AgentTurnView(
         ) {
             remember(turn.blocks) { groupToolBlocks(turn.blocks) }.forEach { run ->
                 when (run) {
-                    is BlockRun.Single -> BlockView(run.block, dispatch, onAnnotateLine)
-                    is BlockRun.Tools -> ToolGroupView(run.group, dispatch, compact)
+                    is BlockRun.Single -> {
+                        TimelineTarget(target?.takeIf { it.block == run.block.id }) {
+                            BlockView(run.block, dispatch, onAnnotateLine)
+                        }
+                    }
+
+                    is BlockRun.Tools -> {
+                        ToolGroupView(run.group, dispatch, compact, target)
+                    }
                 }
             }
         }
@@ -1611,10 +1722,14 @@ private fun ToolGroupView(
     group: ToolGroup,
     dispatch: (AgentIntent) -> Unit,
     compact: Boolean,
+    target: TimelineEntry?,
 ) {
     val failures = group.failures
     var expanded by remember(group.tools.first().id, group.tools.last().id, group.tools.size, failures) {
         mutableStateOf(group.openByDefault)
+    }
+    LaunchedEffect(target) {
+        if (target != null && group.tools.any { it.id == target.block }) expanded = true
     }
     Column(
         modifier =
@@ -1645,13 +1760,15 @@ private fun ToolGroupView(
             Box(Modifier.fillMaxWidth().height(1.dp).background(LocalIntelliJColors.current.divider))
             Column(modifier = Modifier.padding(vertical = Spacing.xs.dp)) {
                 group.tools.forEach { tool ->
-                    ToolLedgerRow(
-                        tool = tool,
-                        compact = compact,
-                        onToggle = { dispatch(AgentIntent.ToggleToolCall(tool.id)) },
-                        onOpenLocation = { path, line -> dispatch(AgentIntent.OpenFileLocation(path, line)) },
-                        onKillTerminal = { terminalId -> dispatch(AgentIntent.KillTerminal(terminalId)) },
-                    )
+                    TimelineTarget(target?.takeIf { it.block == tool.id }) {
+                        ToolLedgerRow(
+                            tool = tool,
+                            compact = compact,
+                            onToggle = { dispatch(AgentIntent.ToggleToolCall(tool.id)) },
+                            onOpenLocation = { path, line -> dispatch(AgentIntent.OpenFileLocation(path, line)) },
+                            onKillTerminal = { terminalId -> dispatch(AgentIntent.KillTerminal(terminalId)) },
+                        )
+                    }
                 }
                 if (group.tools.any { it.kind == "execute" && it.displayStatus == ToolStatus.FAILED }) {
                     Text(
@@ -2226,7 +2343,15 @@ private fun AgentComposer(
             Modifier
         }
     val inset = if (compactHeight) Spacing.xs.dp else Spacing.sm.dp
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth().then(limit).padding(inset)) {
+    var dropping by remember(state.workspacePath, state.activeRecordId) { mutableStateOf(false) }
+    BoxWithConstraints(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .then(limit)
+                .agentFileDrop(state, dispatch) { dropping = it }
+                .padding(inset),
+    ) {
         val wideComposer = maxWidth >= HEADER_COMPACT_BREAKPOINT.dp
         val separateAccessRow = maxWidth < Dimensions.toolWindowMaxWidth.dp
         val disableAccess = { dispatch(AgentIntent.SetFullAccess(false)) }
@@ -2239,7 +2364,7 @@ private fun AgentComposer(
                     .background(colors.surface)
                     .border(
                         Dimensions.dividerThickness.dp,
-                        if (focused) colors.inputBorderFocused else colors.border,
+                        if (focused || dropping) colors.inputBorderFocused else colors.border,
                         containerShape,
                     ).padding(inset),
             verticalArrangement = Arrangement.spacedBy(if (compactHeight) Spacing.xs.dp else Spacing.sm.dp),

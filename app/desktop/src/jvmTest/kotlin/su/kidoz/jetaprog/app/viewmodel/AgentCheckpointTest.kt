@@ -40,6 +40,7 @@ import kotlin.test.assertTrue
 /** A scripted ACP peer whose prompt stays open until [release]. */
 private class CheckpointTransport : AcpTransport {
     val inbound = Channel<String>(Channel.UNLIMITED)
+    val prompts = mutableListOf<String>()
     var release = CompletableDeferred<Unit>()
     override val incoming: Flow<String> = inbound.receiveAsFlow()
 
@@ -55,6 +56,7 @@ private class CheckpointTransport : AcpTransport {
             }
 
             "session/prompt" -> {
+                prompts += line
                 release.await()
                 reply(request, """{"stopReason":"end_turn"}""")
             }
@@ -103,6 +105,18 @@ class AgentCheckpointTest {
         coEvery { fileSystem.writeText(any(), any(), any()) } answers {
             files[firstArg()] = secondArg()
             Result.success(Unit)
+        }
+        coEvery { fileSystem.writeReviewedText(any(), any(), any(), any()) } answers {
+            val path = firstArg<String>()
+            val matches = files[path] == arg<String?>(2) && arg<() -> Boolean>(3)()
+            if (matches) files[path] = secondArg()
+            Result.success(matches)
+        }
+        coEvery { fileSystem.deleteReviewedText(any(), any(), any()) } answers {
+            val path = firstArg<String>()
+            val matches = files[path] == secondArg<String>() && arg<() -> Boolean>(2)()
+            if (matches) files.remove(path)
+            Result.success(matches)
         }
         coEvery { fileSystem.delete(any()) } answers {
             files.remove(firstArg<String>())
@@ -154,6 +168,8 @@ class AgentCheckpointTest {
             assertTrue(viewModel.state.value.isStreaming)
             viewModel.dispatch(AgentIntent.RestoreCheckpoint(user.id))
             runCurrent()
+            viewModel.applyPreview()
+            runCurrent()
             assertEquals("Wait until the agent finishes before restoring files.", viewModel.state.value.error)
             assertEquals("new", files["/proj/src/Reader.kt"])
 
@@ -161,6 +177,8 @@ class AgentCheckpointTest {
             runCurrent()
             reloaded.clear()
             viewModel.dispatch(AgentIntent.RestoreCheckpoint(user.id))
+            runCurrent()
+            viewModel.applyPreview()
             runCurrent()
 
             assertEquals("old", files["/proj/src/Reader.kt"])
@@ -208,6 +226,8 @@ class AgentCheckpointTest {
                 viewModel.state.value.turns
                     .first() as Turn.User
             viewModel.dispatch(AgentIntent.RestoreCheckpoint(user.id))
+            runCurrent()
+            viewModel.applyPreview()
             runCurrent()
 
             assertEquals("typed by hand", files["/proj/src/Reader.kt"])
@@ -257,6 +277,8 @@ class AgentCheckpointTest {
                     .first() as Turn.User
             assertEquals("Next", user.text)
             viewModel.dispatch(AgentIntent.RestoreCheckpoint(user.id))
+            runCurrent()
+            viewModel.applyPreview()
             runCurrent()
             assertEquals("new", files["/proj/src/Reader.kt"])
             assertFalse(files.containsKey("/proj/src/Other.kt"))
@@ -311,6 +333,8 @@ class AgentCheckpointTest {
             assertEquals(originalId, user.id)
             assertTrue(user.canRestore)
             resumed.dispatch(AgentIntent.RestoreCheckpoint(user.id))
+            runCurrent()
+            resumed.applyPreview()
             runCurrent()
 
             assertEquals("old", files["/proj/src/Reader.kt"])
@@ -369,6 +393,116 @@ class AgentCheckpointTest {
             assertEquals(listOf(reader), reloaded)
         }
 
+    @Test
+    fun restoreChecksEverySelectedPathBeforeWritingAndConsumesThePreviewOnce() =
+        runTest {
+            val agent = CheckpointTransport()
+            val vm = viewModel(agent)
+            val a = "/proj/a.kt"
+            val b = "/proj/b.kt"
+            files[a] = "original"
+            vm.dispatch(AgentIntent.EnsureConnected)
+            runCurrent()
+            vm.dispatch(AgentIntent.SetPermission(PermissionKind.EDIT, PermissionPolicy.AUTO))
+            vm.dispatch(AgentIntent.Send("Edit files"))
+            runCurrent()
+            vm.writeTextFile(WriteTextFileRequest("s1", a, "updated"))
+            vm.writeTextFile(WriteTextFileRequest("s1", b, "added"))
+            agent.release.complete(Unit)
+            runCurrent()
+            val user =
+                vm.state.value.turns
+                    .first()
+            vm.dispatch(AgentIntent.RestoreCheckpoint(user.id))
+            runCurrent()
+            val preview = checkNotNull(vm.state.value.checkpointPreview)
+            assertEquals("updated", files[a])
+            assertEquals("added", files[b])
+            files[b] = "edited elsewhere"
+            vm.dispatch(AgentIntent.ApplyCheckpoint(preview, setOf(a, b)))
+            runCurrent()
+            assertEquals("updated", files[a])
+            assertEquals("edited elsewhere", files[b])
+            files[b] = "added"
+            vm.dispatch(AgentIntent.RestoreCheckpoint(user.id))
+            runCurrent()
+            val current = checkNotNull(vm.state.value.checkpointPreview)
+            vm.dispatch(AgentIntent.ApplyCheckpoint(preview, setOf(a)))
+            runCurrent()
+            assertEquals("updated", files[a])
+            vm.dispatch(AgentIntent.ApplyCheckpoint(current, setOf(b)))
+            runCurrent()
+            assertEquals("updated", files[a])
+            assertEquals(null, files[b])
+            assertEquals(null, vm.state.value.checkpointPreview)
+        }
+
+    @Test
+    fun branchStartsLocallyPreservesSourceAndSendsOnlyTheSelectedPrefix() =
+        runTest {
+            val agent = CheckpointTransport()
+            val vm = viewModel(agent)
+            vm.dispatch(AgentIntent.EnsureConnected)
+            runCurrent()
+            vm.dispatch(AgentIntent.Send("First request"))
+            runCurrent()
+            agent.release.complete(Unit)
+            runCurrent()
+            vm.dispatch(AgentIntent.Send("Later request"))
+            runCurrent()
+            vm.dispatch(AgentIntent.SetComposerInput("Source draft"))
+            runCurrent()
+            val original = vm.state.value
+            val source = checkNotNull(original.activeRecordId)
+            val first = original.turns.first().id
+            vm.dispatch(AgentIntent.BranchFrom(first, source))
+            runCurrent()
+            val branch = vm.state.value
+            assertTrue(branch.activeRecordId != source)
+            assertEquals(
+                "Source draft",
+                branch.taskNavigation.tasks[source]
+                    ?.draft
+                    ?.text,
+            )
+            assertEquals("", branch.composerInput)
+            assertEquals("First request", (branch.turns.single() as Turn.User).text)
+            assertEquals(2, agent.prompts.size)
+            vm.dispatch(AgentIntent.Send("Different approach"))
+            runCurrent()
+            assertEquals(branch.activeRecordId, vm.state.value.activeRecordId)
+            assertTrue("First request" in agent.prompts.last())
+            assertTrue("Later request" !in agent.prompts.last())
+            vm.dispatch(AgentIntent.RestoreSession(source))
+            runCurrent()
+            assertEquals("Source draft", vm.state.value.composerInput)
+            assertEquals(
+                2,
+                vm.state.value.turns
+                    .filterIsInstance<Turn.User>()
+                    .size,
+            )
+        }
+
+    @Test
+    fun droppedReferencesStayLocalAndPreserveDraftAndSelection() =
+        runTest {
+            val vm = viewModel(CheckpointTransport())
+            files["/proj/note.txt"] = "file"
+            coEvery { fileSystem.isDirectory(any()) } returns false
+            vm.dispatch(AgentIntent.SetComposerInput("draft @untouched", 2, 4))
+            runCurrent()
+            val paths = listOf("/proj/note.txt", "/proj/../outside", "/proj/note.txt", "/proj/missing")
+            vm.dispatch(AgentIntent.AttachPaths(paths, null))
+            runCurrent()
+            val current = vm.state.value
+            assertEquals("draft @untouched", current.composerInput)
+            assertEquals(2, current.composerSelection.start)
+            assertEquals("note.txt", current.composerAttachments.single().path)
+            assertTrue(current.agentNotice != null)
+            assertTrue(current.turns.isEmpty())
+        }
+
     private fun viewModel(agent: CheckpointTransport): AgentSessionViewModel =
         AgentSessionViewModel(
             projectPath = "/proj",
@@ -378,4 +512,13 @@ class AgentCheckpointTest {
             isEditorDirty = { dirty(it) },
             onWorkspaceFilesChanged = { reloaded += it },
         ).also { viewModels += it }
+
+    private fun AgentSessionViewModel.applyPreview() {
+        val preview = state.value.checkpointPreview ?: return
+        val paths =
+            preview.plan.restore
+                .map { it.first }
+                .toSet()
+        dispatch(AgentIntent.ApplyCheckpoint(preview, paths))
+    }
 }

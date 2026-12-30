@@ -44,6 +44,8 @@ public sealed interface SessionRestoration {
         val includeTranscript: Boolean = false,
         /** Agent eligible to receive this transcript, or null if unavailable. */
         val agentId: String? = null,
+        /** Continue in this independent local record on first send. */
+        val branch: Boolean = false,
     ) : SessionRestoration
 }
 
@@ -753,6 +755,8 @@ public data class AgentSwitchPrompt(
  */
 @Immutable
 public data class AgentUiState(
+    /** Local, read-only snapshot awaiting an explicit file selection. */
+    val checkpointPreview: CheckpointPreview? = null,
     val workspaceRevision: Long = 0,
     val workspacePath: String = "",
     val hasUnsavedEdits: Boolean = false,
@@ -1276,7 +1280,7 @@ public sealed interface AgentIntent {
     ) : AgentIntent
 
     /**
-     * Roll project files back to their state at the user message [turnId].
+     * Preview rolling files back to the user message [turnId].
      *
      * The transcript stays. Files edited by hand after the agent wrote them, files
      * whose contents cannot be read, and files a command changed are left in place.
@@ -1284,6 +1288,27 @@ public sealed interface AgentIntent {
      */
     public data class RestoreCheckpoint(
         val turnId: String,
+    ) : AgentIntent
+
+    /** Restore only files selected from this exact preview. */
+    public data class ApplyCheckpoint(
+        val preview: CheckpointPreview,
+        val paths: Set<String>,
+    ) : AgentIntent
+
+    /** Discard a pending restore without writing. */
+    public data object CancelCheckpoint : AgentIntent
+
+    /** Start a separate conversation through this visible message. */
+    public data class BranchFrom(
+        val turnId: String,
+        val recordId: String?,
+    ) : AgentIntent
+
+    /** Append local path references without rewriting the draft. */
+    public data class AttachPaths(
+        val paths: List<String>,
+        val recordId: String?,
     ) : AgentIntent
 
     /** Keep all pending file changes in this session. */

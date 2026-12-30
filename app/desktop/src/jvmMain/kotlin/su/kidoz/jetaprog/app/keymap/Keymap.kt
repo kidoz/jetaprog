@@ -298,6 +298,9 @@ public object AgentActions {
     /** Finds any open agent session by task, branch or path. */
     public const val FIND_SESSION: String = "agent.findSession"
 
+    /** Search agent tasks, actions, providers and files. */
+    public const val PALETTE: String = "agent.palette"
+
     /** Focus the prioritized inbox in the current project. */
     public const val INBOX: String = "agent.inbox"
 
@@ -425,6 +428,7 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         ToolWindowActions.TERMINAL to "Terminal Tool Window",
         AgentActions.NEXT_SESSION to "Next Agent Session",
         AgentActions.PREVIOUS_SESSION to "Previous Agent Session",
+        AgentActions.PALETTE to "Agent Command Palette",
         AgentActions.INBOX to "Agent Inbox",
         AgentActions.ACTIVITY to "Agent Activity Center",
         AgentActions.USAGE to "Agent Usage and Cost",
@@ -508,6 +512,7 @@ public object DefaultKeymap {
             // Agent sessions: the chords IDEs use to cycle tabs
             AgentActions.NEXT_SESSION to KeyboardShortcut(Key.Tab, ctrl = true),
             AgentActions.PREVIOUS_SESSION to KeyboardShortcut(Key.Tab, ctrl = true, shift = true),
+            AgentActions.PALETTE to KeyboardShortcut(Key.P, ctrl = true, alt = true),
             AgentActions.INBOX to KeyboardShortcut(Key.I, ctrl = true, alt = true),
             AgentActions.ACTIVITY to KeyboardShortcut(Key.A, ctrl = true, alt = true),
             AgentActions.USAGE to KeyboardShortcut(Key.U, ctrl = true, alt = true),
@@ -644,6 +649,7 @@ public class IdeActions(
                 ToolWindowActions.TERMINAL,
                 AgentActions.NEXT_SESSION,
                 AgentActions.PREVIOUS_SESSION,
+                AgentActions.PALETTE,
                 AgentActions.INBOX,
                 AgentActions.ACTIVITY,
                 AgentActions.USAGE,

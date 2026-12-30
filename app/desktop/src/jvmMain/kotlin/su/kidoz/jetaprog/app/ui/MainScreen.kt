@@ -155,6 +155,8 @@ import su.kidoz.jetaprog.app.ui.agent.appendPullEvidence
 import su.kidoz.jetaprog.app.ui.agent.checkoutSummary
 import su.kidoz.jetaprog.app.ui.agent.dockAgentToToolWindow
 import su.kidoz.jetaprog.app.ui.agent.openActivity
+import su.kidoz.jetaprog.app.ui.agent.preferences
+import su.kidoz.jetaprog.app.ui.agent.restoreLayout
 import su.kidoz.jetaprog.app.ui.agent.withActivity
 import su.kidoz.jetaprog.app.ui.agent.worktreeCloseNotice
 import su.kidoz.jetaprog.app.ui.command.CommandPaletteHost
@@ -1079,6 +1081,15 @@ private fun MainScreenContent(
                 session.agentSessionHost.openActivity(path, target) { pullPath = it }
             }
         }
+    LaunchedEffect(session, taskSidebar) {
+        val owner = session.agentSessionHost.main
+        taskSidebar.restoreLayout(owner.savedLayout())
+        snapshotFlow { taskSidebar.preferences() }.collect { owner.rememberLayout(it) }
+    }
+    val openAgentPalette: () -> Unit = {
+        onSelectedActivityItemChange(ActivityBarItem.AGENT)
+        taskSidebar.palette = true
+    }
     val openAgentInbox: () -> Unit = {
         onSelectedActivityItemChange(ActivityBarItem.AGENT)
         taskSidebar.requestInbox()
@@ -1719,6 +1730,10 @@ private fun MainScreenContent(
                 showingUsage = true
             }
 
+            AgentActions.PALETTE -> {
+                openAgentPalette()
+            }
+
             AgentActions.INBOX -> {
                 openAgentInbox()
             }
@@ -1908,6 +1923,7 @@ private fun MainScreenContent(
                 onSettings = openSettings,
                 onCycleAgentSession = cycleAgentSession,
                 onLayouts = { layoutDialog = true },
+                onAgentPalette = openAgentPalette,
                 onAgentInbox = openAgentInbox,
                 onAgentActivity = { showingActivity = true },
                 onAgentUsage = { showingUsage = true },
@@ -2177,6 +2193,7 @@ private fun MainScreenContent(
                             onCycleSession = cycleAgentSession,
                             sessionShortcuts =
                                 AgentSessionShortcutHints(
+                                    palette = shortcutLabel(AgentActions.PALETTE),
                                     inbox = shortcutLabel(AgentActions.INBOX),
                                     activity = shortcutLabel(AgentActions.ACTIVITY),
                                     pullRequest = shortcutLabel(AgentActions.PULL_REQUEST),
@@ -4388,6 +4405,7 @@ private fun IntelliJMenuBar(
     onSettings: () -> Unit,
     onCycleAgentSession: (Boolean) -> Unit,
     onLayouts: () -> Unit,
+    onAgentPalette: () -> Unit,
     onAgentInbox: () -> Unit,
     onAgentActivity: () -> Unit,
     onAgentUsage: () -> Unit,
@@ -4524,6 +4542,11 @@ private fun IntelliJMenuBar(
                         "Workspace Layouts…",
                         keymapShortcut(ToolWindowActions.LAYOUTS),
                         onClick = onLayouts,
+                    ),
+                    MenuEntry(
+                        "Agent Command Palette",
+                        keymapShortcut(AgentActions.PALETTE),
+                        onClick = onAgentPalette,
                     ),
                     MenuEntry(
                         "Agent Inbox",

@@ -108,6 +108,7 @@ import su.kidoz.jetaprog.app.agent.AgentHistoryStore
 import su.kidoz.jetaprog.app.agent.AgentJavaApproval
 import su.kidoz.jetaprog.app.agent.AgentJavaReview
 import su.kidoz.jetaprog.app.agent.AgentLaunch
+import su.kidoz.jetaprog.app.agent.AgentLayoutPreferences
 import su.kidoz.jetaprog.app.agent.AgentMessageCheckpoints
 import su.kidoz.jetaprog.app.agent.AgentNavigationStore
 import su.kidoz.jetaprog.app.agent.AgentPendingReview
@@ -178,6 +179,7 @@ import su.kidoz.jetaprog.app.ui.agent.BRING_MAIN_BUSY_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.BRING_PENDING_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.BRING_UNAVAILABLE_NOTICE
 import su.kidoz.jetaprog.app.ui.agent.Block
+import su.kidoz.jetaprog.app.ui.agent.CheckpointPreview
 import su.kidoz.jetaprog.app.ui.agent.ComposerAttachment
 import su.kidoz.jetaprog.app.ui.agent.ComposerImageAttachment
 import su.kidoz.jetaprog.app.ui.agent.DiffDecision
@@ -665,6 +667,8 @@ public class AgentSessionViewModel(
 
     private fun AgentIntent.isReviewDecision(): Boolean =
         this is AgentIntent.ApplyJavaFix || this is AgentIntent.RestoreCheckpoint ||
+            this is AgentIntent.ApplyCheckpoint || this is AgentIntent.BranchFrom ||
+            this is AgentIntent.AttachPaths || this == AgentIntent.CancelCheckpoint ||
             this is AgentIntent.RecheckRevert || this is AgentIntent.DecideReviewedFiles ||
             this is AgentIntent.AcceptReviewFile || this is AgentIntent.DismissReviewFile ||
             this is AgentIntent.KeepReviewHunk || this is AgentIntent.RevertReviewHunk ||
@@ -999,7 +1003,23 @@ public class AgentSessionViewModel(
             }
 
             is AgentIntent.RestoreCheckpoint -> {
-                restoreCheckpoint(intent.turnId)
+                previewCheckpoint(intent.turnId)
+            }
+
+            AgentIntent.CancelCheckpoint -> {
+                _state.update { it.copy(checkpointPreview = null) }
+            }
+
+            is AgentIntent.ApplyCheckpoint -> {
+                applyCheckpoint(intent)
+            }
+
+            is AgentIntent.AttachPaths -> {
+                attachPaths(intent)
+            }
+
+            is AgentIntent.BranchFrom -> {
+                branchFrom(intent)
             }
 
             AgentIntent.AcceptAll -> {
@@ -1768,7 +1788,10 @@ public class AgentSessionViewModel(
             mcpConnections?.sessionReady()
             sessionId = session.sessionId
             conversationSessionId = session.sessionId
-            if (_state.value.restoration is SessionRestoration.TranscriptOnly) {
+            val saved = _state.value.restoration as? SessionRestoration.TranscriptOnly
+            if (saved?.branch == true && saved.includeTranscript && saved.agentId == activeLaunch.id) {
+                _state.update { it.copy(restoration = null) }
+            } else if (saved != null) {
                 // A fresh agent context must have its own transcript and saved record.
                 recordId = null
                 clearFileMemory()
@@ -2113,6 +2136,7 @@ public class AgentSessionViewModel(
             _state.update {
                 it.copy(
                     activeRecordId = recordId,
+                    checkpointPreview = null,
                     reviewRevisions = it.captureFeedback(text),
                     turns =
                         it.turns +
@@ -3281,6 +3305,44 @@ public class AgentSessionViewModel(
         if (textChanged) searchMentions(query)
     }
 
+    internal suspend fun paletteFiles(query: String): List<MentionMatch> {
+        if (query.isBlank()) return emptyList()
+        val local = mentionResults { browseMentions(query, fileSystem, pathGuard) }.orEmpty()
+        val indexed = mentionResults { mentionSearch(query) }.orEmpty()
+        return (local + indexed)
+            .asSequence()
+            .filter { !it.path.endsWith('/') && resolvedPath(it.path) != null }
+            .distinctBy { relativeCheckoutPath(projectPath, it.path) ?: it.path }
+            .take(MENTION_RESULT_LIMIT)
+            .toList()
+    }
+
+    private suspend fun attachPaths(intent: AgentIntent.AttachPaths) {
+        if (intent.recordId != _state.value.activeRecordId) return
+        val accepted =
+            intent.paths.distinct().take(MENTION_RESULT_LIMIT).mapNotNull { raw ->
+                val path = resolvedPath(raw) ?: return@mapNotNull null
+                val relative =
+                    relativeCheckoutPath(projectPath, path)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                if (!fileSystem.exists(path)) return@mapNotNull null
+                val suffix = if (fileSystem.isDirectory(path)) "/" else ""
+                ComposerAttachment(label = fileName(path) + suffix, path = relative + suffix)
+            }
+        _state.update { state ->
+            val attachments = accepted.fold(state.composerAttachments, ::addAttachment)
+            state.copy(
+                composerAttachments = attachments,
+                agentNotice =
+                    if (accepted.size < intent.paths.distinct().size) {
+                        "Some paths were unavailable, outside this checkout or over the attachment limit."
+                    } else {
+                        null
+                    },
+            )
+        }
+        rememberDraft()
+    }
+
     private fun searchMentions(query: String?) {
         mentionSearchJob?.cancel()
         val generation = ++mentionGeneration
@@ -3570,6 +3632,17 @@ public class AgentSessionViewModel(
         scheduleNavigationSave()
     }
 
+    internal suspend fun savedLayout(): AgentLayoutPreferences? {
+        navigationLoaded.await()
+        return _state.value.taskNavigation.layout
+    }
+
+    internal fun rememberLayout(layout: AgentLayoutPreferences) {
+        if (_state.value.taskNavigation.layout == layout) return
+        _state.update { it.copy(taskNavigation = it.taskNavigation.copy(layout = layout)) }
+        scheduleNavigationSave()
+    }
+
     private fun scheduleNavigationSave() {
         navigationSaveJob?.cancel()
         navigationSaveJob =
@@ -3649,26 +3722,78 @@ public class AgentSessionViewModel(
     }
 
     /** Captures only live conversations; viewing saved history must not rewrite it. */
+    private fun visibleMessages(turns: List<Turn>): List<AgentHistoryMessage> =
+        turns
+            .flatMap { turn ->
+                when (turn) {
+                    is Turn.User -> {
+                        listOf(AgentHistoryMessage(AgentHistoryRole.USER, turn.text, id = turn.id))
+                    }
+
+                    is Turn.Agent -> {
+                        turn.blocks
+                            .filterIsInstance<Block.Text>()
+                            .filter { !it.thought }
+                            .map { AgentHistoryMessage(AgentHistoryRole.AGENT, it.text) }
+                    }
+                }
+            }.filter { it.text.isNotBlank() }
+
+    private suspend fun branchFrom(intent: AgentIntent.BranchFrom) {
+        val state = _state.value
+        val index = state.turns.indexOfFirst { it.id == intent.turnId }
+        if (index < 0 || state.activeRecordId != intent.recordId || state.isStreaming) return
+        if (state.queuedPrompts.isNotEmpty() || state.composerImages.isNotEmpty()) {
+            _state.update { it.copy(agentNotice = "Resolve queued messages and draft images before branching.") }
+            return
+        }
+        val prefix = state.turns.take(index + 1)
+        val messages = visibleMessages(prefix)
+        if (messages.none { it.role == AgentHistoryRole.USER }) return
+        val branch =
+            AgentSessionRecord(
+                title = "Branch · " + (sessionTitle(prefix, TITLE_MAX_CHARS) ?: "Conversation"),
+                projectPath = projectPath,
+                savedAtEpochMillis = System.currentTimeMillis(),
+                agentId = activeLaunch.id,
+                messages = messages.map { it.copy(id = null) },
+                branch = true,
+            )
+        val original = conversationRecord()
+        val saved =
+            historyMutex.withLock {
+                (original == null || historyStore.save(original)) && historyStore.save(branch)
+            }
+        if (!saved) {
+            _state.update { it.copy(agentNotice = "Could not save the branch. Your current chat is unchanged.") }
+            return
+        }
+        rememberDraft()
+        saveNavigation()
+        invalidateTurn()
+        clearFileMemory()
+        sessionId = null
+        clearSessionSurface()
+        resetGoalLoop()
+        restoreTranscript(branch, branchContext())
+        _state.update { it.copy(sessionHistory = listOf(branch) + it.sessionHistory, switchPrompt = null) }
+        rememberDraft()
+        saveNavigation()
+    }
+
+    private fun branchContext(): SessionRestoration.TranscriptOnly =
+        SessionRestoration.TranscriptOnly(
+            "Local branch. Your next message starts a fresh session with the selected history.",
+            includeTranscript = true,
+            agentId = activeLaunch.id,
+            branch = true,
+        )
+
     private fun conversationRecord(): AgentSessionRecord? {
         textBatcher.flush()
         val restoration = _state.value.restoration
         if (restoration != null && restoration != SessionRestoration.Resumed) return null
-        val messages =
-            _state.value.turns
-                .flatMap { turn ->
-                    when (turn) {
-                        is Turn.User -> {
-                            listOf(AgentHistoryMessage(AgentHistoryRole.USER, turn.text, id = turn.id))
-                        }
-
-                        is Turn.Agent -> {
-                            turn.blocks
-                                .filterIsInstance<Block.Text>()
-                                .filter { !it.thought }
-                                .map { AgentHistoryMessage(AgentHistoryRole.AGENT, it.text) }
-                        }
-                    }
-                }.filter { it.text.isNotBlank() }
+        val messages = visibleMessages(_state.value.turns)
         if (messages.none { it.role == AgentHistoryRole.USER }) return null
 
         val id = recordId ?: UUID.randomUUID().toString().also { recordId = it }
@@ -4053,7 +4178,9 @@ public class AgentSessionViewModel(
             transcriptOnly(agentUnavailableNotice(agentLabel(record.agentId)), agentId = null)
             return
         }
-        if (record.agentSessionId == null) {
+        if (record.branch && record.agentSessionId == null && record.agentId == activeLaunch.id) {
+            _state.update { it.copy(restoration = branchContext()) }
+        } else if (record.agentSessionId == null) {
             transcriptOnly("This saved conversation has no agent session to resume.")
         } else if (ensureConnected()) {
             client?.let { restoreAgentSession(it, record) }
@@ -4747,6 +4874,7 @@ public class AgentSessionViewModel(
 
     /** Review decisions also persist for transcript-only sessions, without rewriting their messages. */
     private suspend fun persistReviewDecision() {
+        _state.update { it.copy(checkpointPreview = null) }
         if (_state.value.restoration == null || _state.value.restoration == SessionRestoration.Resumed) {
             persistConversation()
             return
@@ -4836,37 +4964,74 @@ public class AgentSessionViewModel(
     /**
      * Restores files to the checkpoint on [turnId] and leaves every message in place.
      */
-    private suspend fun restoreCheckpoint(turnId: String) {
+    private suspend fun previewCheckpoint(turnId: String) {
         if (_state.value.isStreaming) {
             _state.update { it.withLiveError("Wait until the agent finishes before restoring files.") }
             return
         }
         val paths = checkpoints.candidatePaths(turnId) ?: return
         val current = mutableMapOf<String, FileSnapshot?>()
-        paths.forEach { path -> current[path] = currentSnapshot(path) }
+        paths.forEach { path ->
+            if (safeCheckpointPath(path)) current[path] = currentSnapshot(path)
+        }
         val plan = checkpoints.plan(turnId, current, isEditorDirty) ?: return
+        val preview = CheckpointPreview(turnId, recordId, plan, current)
+        _state.update { it.copy(checkpointPreview = preview) }
+    }
+
+    private fun safeCheckpointPath(path: String): Boolean =
+        resolvedPath(path) == path &&
+            java.io.File(path).toPath().none {
+                it.toString().equals(".git", true) || it.toString().equals(".jetaprog", true)
+            }
+
+    private suspend fun applyCheckpoint(intent: AgentIntent.ApplyCheckpoint) {
+        val preview = intent.preview
+        if (_state.value.checkpointPreview !== preview || recordId != preview.recordId) return
+        val turnId = preview.turnId
+        val plan = preview.plan
+        val selected = plan.restore.filter { it.first in intent.paths }
+        _state.update { it.copy(checkpointPreview = null) }
+        if (_state.value.isStreaming || selected.size != intent.paths.size ||
+            selected.any { (path, _) ->
+                !safeCheckpointPath(path) || isEditorDirty(path) || currentSnapshot(path) != preview.current[path]
+            }
+        ) {
+            _state.update { it.withLiveError("Files changed. Preview the checkpoint again before restoring.") }
+            return
+        }
         val restored = mutableListOf<String>()
         val restoredPaths = mutableListOf<String>()
         val skipped = plan.skipped.map { (path, reason) -> fileName(path) to reason }.toMutableList()
-        plan.restore.forEach { (path, snapshot) ->
+        selected.forEach { (path, snapshot) ->
+            val expected = preview.current[path]?.content
+            val allowed = { safeCheckpointPath(path) && !isEditorDirty(path) && !_state.value.isStreaming }
             val result =
-                if (snapshot.existed) {
-                    fileSystem.writeText(path, snapshot.content.orEmpty())
-                } else {
-                    fileSystem.delete(path)
+                when {
+                    snapshot.existed -> {
+                        fileSystem
+                            .writeReviewedText(path, snapshot.content.orEmpty(), expected, allowed)
+                    }
+
+                    expected != null -> {
+                        fileSystem.deleteReviewedText(path, expected, allowed)
+                    }
+
+                    else -> {
+                        Result.success(true)
+                    }
                 }
-            result
-                .onSuccess {
-                    invalidateCheckEvidence()
-                    checkpoints.noteDisk(path, snapshot)
-                    fileReview.drop(path)
-                    _state.update { it.copy(reviewRevisions = it.reviewRevisions - path) }
-                    publishReviewCounts()
-                    restored += fileName(path)
-                    restoredPaths += path
-                }.onFailure {
-                    skipped += fileName(path) to CheckpointSkip.FAILED
-                }
+            if (result.getOrNull() == true) {
+                invalidateCheckEvidence()
+                checkpoints.noteDisk(path, snapshot)
+                fileReview.drop(path)
+                _state.update { it.copy(reviewRevisions = it.reviewRevisions - path) }
+                publishReviewCounts()
+                restored += fileName(path)
+                restoredPaths += path
+            } else {
+                skipped += fileName(path) to if (result.isFailure) CheckpointSkip.FAILED else CheckpointSkip.CHANGED
+            }
         }
         markDiffsRestored(turnId, restoredPaths.toSet())
         val notice = checkpointNotice(restored, skipped, plan.commandsRan).ifBlank { null }
@@ -4958,6 +5123,7 @@ public class AgentSessionViewModel(
         javaReview.refresh(emptyMap())
         _state.update {
             it.copy(
+                checkpointPreview = null,
                 reviewCounts = emptyMap(),
                 reviewConflicts = emptyMap(),
                 reviewContents = emptyMap(),

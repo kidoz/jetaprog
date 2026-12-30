@@ -216,7 +216,7 @@ public class JvmFileSystem(
     }
 
     /** Delete only an unchanged, regular UTF-8 file under the same lock used for reviewed writes. */
-    public suspend fun deleteReviewedText(
+    public override suspend fun deleteReviewedText(
         path: String,
         expected: String,
         canCommit: () -> Boolean,

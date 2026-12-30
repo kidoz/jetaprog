@@ -64,6 +64,7 @@ class AgentNavigationStoreTest {
                             ),
                     ),
                     draft,
+                    layout = AgentLayoutPreferences(true, 308f, 340f, "TIMELINE", "FAILED", false),
                 )
             store.save(navigation)
             assertEquals(navigation, AgentNavigationStore(JvmFileSystem(), project.absolutePath).load())

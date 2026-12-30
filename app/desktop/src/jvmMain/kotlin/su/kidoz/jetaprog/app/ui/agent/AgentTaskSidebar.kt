@@ -6,7 +6,6 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
@@ -75,6 +74,11 @@ import su.kidoz.jetaprog.app.viewmodel.AgentKeptWorktree
 public class AgentTaskSidebarState internal constructor(
     internal val open: (String, ActivityTarget) -> Unit,
 ) {
+    internal var palette by mutableStateOf(false)
+    internal var showTimeline by mutableStateOf(false)
+    internal var page by mutableStateOf(InspectorPage.SESSION)
+    internal var taskWidth by mutableStateOf(Dimensions.projectPanelWidth.toFloat())
+    internal var inspectorWidth by mutableStateOf(Dimensions.toolWindowDefaultWidth.toFloat())
     internal var pinned: Boolean? by mutableStateOf(null)
     internal var query: String by mutableStateOf("")
     internal var filter: ActivityFilter by mutableStateOf(ActivityFilter.ALL)
@@ -116,14 +120,18 @@ internal fun AgentTaskLayout(
     switcher: AgentWorkspaceSwitcherState?,
     actions: AgentWorkspaceSwitcherActions?,
     onDismissSearch: () -> Unit,
+    overlays: @Composable () -> Unit = {},
     content: @Composable BoxWithConstraintsScope.(Boolean, (() -> Unit)?) -> Unit,
 ) {
     if (state == null || switcher == null || actions == null) {
-        BoxWithConstraints(modifier.fillMaxSize()) { content(false, null) }
+        BoxWithConstraints(modifier.fillMaxSize()) {
+            content(false, null)
+            overlays()
+        }
         return
     }
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val sidebarWidth = (Dimensions.projectPanelWidth + Dimensions.dividerThickness).dp
+        val sidebarWidth = (Dimensions.projectPanelWidth + Dimensions.splitterHandleHitArea).dp
         val wide =
             perspective && maxWidth - sidebarWidth >= Dimensions.agentInspectorBreakpoint.dp &&
                 maxHeight >= Dimensions.agentApprovalMinHeight.dp
@@ -143,16 +151,17 @@ internal fun AgentTaskLayout(
             }
         Row(Modifier.fillMaxSize()) {
             if (pinned) {
-                AgentTaskSidebar(state, switcher, actions, Modifier.width(Dimensions.projectPanelWidth.dp), false) {
+                AgentTaskSidebar(
+                    state,
+                    switcher,
+                    actions,
+                    Modifier.width(state.paneWidth(this@BoxWithConstraints.maxWidth, false)),
+                    false,
+                ) {
                     state.inspectingUnseen = null
                     state.pinned = false
                 }
-                Box(
-                    Modifier
-                        .fillMaxHeight()
-                        .width(Dimensions.dividerThickness.dp)
-                        .background(LocalIntelliJColors.current.divider),
-                )
+                AgentPaneHandle(state, this@BoxWithConstraints.maxWidth, inspector = false)
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) { content(pinned, show) }
         }
@@ -172,6 +181,7 @@ internal fun AgentTaskLayout(
                 }
             }
         }
+        overlays()
     }
 }
 

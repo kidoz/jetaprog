@@ -118,6 +118,8 @@ public data class AgentSessionRecord(
     val reviewRevisions: Map<String, AgentReviewBookmark> = emptyMap(),
     /** Most recent provider usage report. Older or unsupported conversations have none. */
     val usage: AgentUsageReport? = null,
+    /** Local branch awaiting its first independent agent session. */
+    val branch: Boolean = false,
 )
 
 /**

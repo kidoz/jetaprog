@@ -49,13 +49,14 @@ import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
-private enum class InspectorPage(
+internal enum class InspectorPage(
     val label: String,
 ) {
     SESSION("Session"),
     FILES("Files"),
     CHECKS("Checks"),
     USAGE("Usage"),
+    TIMELINE("Timeline"),
 }
 
 /** Inspect the active session without changing its conversation, review scope or prompt. */
@@ -68,10 +69,19 @@ internal fun AgentInspector(
     actions: AgentWorkspaceSwitcherActions? = null,
     confirmAccess: () -> Unit = {},
     close: (() -> Unit)? = null,
+    layout: AgentTaskSidebarState? = null,
+    jump: (TimelineEntry) -> Unit = {},
+    availableWidth: androidx.compose.ui.unit.Dp = Dimensions.agentInspectorBreakpoint.dp,
 ) {
     val colors = LocalIntelliJColors.current
     val floating = close != null
-    val size = if (floating) Modifier.fillMaxSize() else Modifier.width(Dimensions.toolWindowDefaultWidth.dp)
+    val width =
+        if (!floating && layout != null) {
+            AgentPaneHandle(layout, availableWidth, inspector = true)
+        } else {
+            Dimensions.toolWindowDefaultWidth.dp
+        }
+    val size = if (floating) Modifier.fillMaxSize() else Modifier.width(width)
     val send: (AgentIntent) -> Unit = {
         if (it is AgentIntent.ReviewPath || it is AgentIntent.RevealChecks || it == AgentIntent.ShowContext) {
             close?.invoke()
@@ -81,16 +91,20 @@ internal fun AgentInspector(
     Row(size.fillMaxHeight().background(colors.surface).semantics { contentDescription = "Agent inspector" }) {
         if (!floating) VerticalDivider(thickness = Dimensions.dividerThickness.dp, color = colors.divider)
         Column(Modifier.weight(1f)) {
-            var page by remember { mutableStateOf(InspectorPage.SESSION) }
+            var localPage by remember { mutableStateOf(InspectorPage.SESSION) }
+            val page = layout?.page ?: localPage
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp),
+                Modifier.fillMaxWidth().padding(horizontal = Spacing.xs.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
                     Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                    horizontalArrangement = Arrangement.Start,
                 ) {
-                    InspectorTabs(page, checks.size) { page = it }
+                    InspectorTabs(page, checks.size) {
+                        localPage = it
+                        layout?.page = it
+                    }
                 }
                 if (close != null) {
                     val focus = remember { FocusRequester() }
@@ -115,6 +129,10 @@ internal fun AgentInspector(
                             },
                             showDivider = false,
                         )
+                    }
+
+                    InspectorPage.TIMELINE -> {
+                        AgentTimeline(state, jump, send)
                     }
 
                     InspectorPage.FILES -> {

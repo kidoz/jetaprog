@@ -94,6 +94,7 @@ import su.kidoz.jetaprog.app.keymap.ProjectTreeActions
 import su.kidoz.jetaprog.app.project.FileActionResult
 import su.kidoz.jetaprog.app.project.ProjectFileActions
 import su.kidoz.jetaprog.app.project.projectGitignoreMatcher
+import su.kidoz.jetaprog.app.ui.agent.projectFileDrag
 import su.kidoz.jetaprog.app.ui.components.FileIcon
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
@@ -975,13 +976,13 @@ private fun ProjectTreeNode(
                         } else {
                             LocalIntelliJColors.current.iconFolder
                         },
-                    modifier = Modifier.size(Dimensions.iconLg.dp).padding(end = Spacing.xs.dp),
+                    modifier = Modifier.projectFileDrag(file).size(Dimensions.iconLg.dp).padding(end = Spacing.xs.dp),
                 )
             } else {
                 FileIcon(
                     fileName = file.name,
                     isIgnored = isIgnored,
-                    modifier = Modifier.padding(end = Spacing.xs.dp),
+                    modifier = Modifier.projectFileDrag(file).padding(end = Spacing.xs.dp),
                 )
             }
 

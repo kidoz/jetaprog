@@ -119,6 +119,18 @@ class AgentApprovalTest {
             files[firstArg()] = secondArg()
             Result.success(Unit)
         }
+        coEvery { fileSystem.writeReviewedText(any(), any(), any(), any()) } answers {
+            val path = firstArg<String>()
+            val matches = files[path] == arg<String?>(2) && arg<() -> Boolean>(3)()
+            if (matches) files[path] = secondArg()
+            Result.success(matches)
+        }
+        coEvery { fileSystem.deleteReviewedText(any(), any(), any()) } answers {
+            val path = firstArg<String>()
+            val matches = files[path] == secondArg<String>() && arg<() -> Boolean>(2)()
+            if (matches) files.remove(path)
+            Result.success(matches)
+        }
         coEvery { fileSystem.delete(any()) } answers {
             files.remove(firstArg<String>())
             Result.success(Unit)
@@ -903,6 +915,8 @@ class AgentApprovalTest {
                     .single()
             vm.dispatch(AgentIntent.RestoreCheckpoint(user.id))
             runCurrent()
+            vm.applyPreview()
+            runCurrent()
             assertEquals(old, files[javaPath])
         }
 
@@ -1273,6 +1287,8 @@ class AgentApprovalTest {
             val turn = review.turns.filterIsInstance<Turn.User>().single()
             vm.dispatch(AgentIntent.RestoreCheckpoint(turn.id))
             runCurrent()
+            vm.applyPreview()
+            runCurrent()
             assertEquals(original, files[javaPath])
         }
 
@@ -1369,6 +1385,8 @@ class AgentApprovalTest {
                     .filterIsInstance<Turn.User>()
                     .single()
             vm.dispatch(AgentIntent.RestoreCheckpoint(user.id))
+            runCurrent()
+            vm.applyPreview()
             runCurrent()
             assertEquals(original, files[javaPath])
         }
@@ -1571,5 +1589,14 @@ class AgentApprovalTest {
                 ),
             options = options,
         )
+    }
+
+    private fun AgentSessionViewModel.applyPreview() {
+        val preview = state.value.checkpointPreview ?: return
+        val paths =
+            preview.plan.restore
+                .map { it.first }
+                .toSet()
+        dispatch(AgentIntent.ApplyCheckpoint(preview, paths))
     }
 }

@@ -30,6 +30,27 @@ The list puts pending decisions first. Status updates keep rows in place until
 you reopen the picker. A closed session stays unavailable so you won't jump to
 a different checkout by mistake. Use **History** for older conversations.
 
+### Search the Agent workspace
+
+Choose **View → Agent Command Palette** or the magnifier beside the checkout
+path. Set its shortcut in **Settings → Keymap**. Search by task name, branch,
+agent name, action or file. Use the arrow keys to select a result and Enter
+to choose it. Escape closes the palette. A task opens the relevant session
+or its pending work. For a file, choose **Open** or **Attach to draft**.
+File search uses the current checkout. Use **Conversation history** for
+saved conversations outside the open tasks.
+
+To attach a path, drag the file or folder icon from the Project tree to
+the composer while both panes are visible. You can also drop local files
+from the desktop. JetaProg checks paths against the active checkout.
+The draft stays editable and nothing is sent. For a selection, use the
+existing editor selection action.
+
+Choose **Inspect context** to check the draft. The usage bar shows the
+last provider report. The draft summary counts characters separately for
+the prompt, selected text and project instructions. Path references
+exclude file contents. The eventual token count depends on the provider.
+
 ### Navigate tasks beside the conversation
 
 In the expanded Agent view, **Tasks** opens on the left when the project has
@@ -54,6 +75,12 @@ need permission, have pending files and have failed checks at the same time.
 Select the task to visit its conversation. Select its pending count to review
 files, **Checks** for local command output or the pull request label to inspect
 GitHub. Opening a task leaves its draft intact and grants no permissions.
+
+Drag either pane divider to resize it. With a divider focused, use Left
+or Right to change its width. Enter or a double-click resets that pane.
+JetaProg remembers the preferred widths, task pane visibility, Tasks or
+Inbox view, task filter and inspector tab for this project. A narrow
+window temporarily limits the widths. Search terms stay in memory only.
 
 ### Triage the Agent Inbox
 
@@ -99,6 +126,31 @@ right arrow keys to switch tabs.
 - **Usage** shows reported context and cost. **Inspect prompt context**
   shows what will be sent. **Compare session costs** opens project usage.
   Missing reports remain unknown.
+- **Timeline** lists messages, tool calls, decisions and edits in order.
+  Filter by command, filename or status such as `Failed`. Select a step to
+  reveal it in the conversation. **Jump to latest** resumes following output.
+  Reopened transcripts can show only the steps retained in history.
+
+### Branch a conversation or restore files
+
+Choose **Branch** on an earlier message, then **Create branch**. This saves
+a separate conversation through that message. The original conversation
+and its draft stay in History. The new chat starts locally. On first send,
+the agent receives up to 32,000 characters of recent visible conversation
+text as quoted context. You can turn that off before sending. Attachments,
+tool calls, private reasoning and file checkpoints stay behind. The branch
+uses the same checkout and does not create a Git branch. Finish or clear
+queued prompts and draft images before branching.
+
+To recover files, choose **Restore** on a user message. The left side lists
+files that would be replaced, recreated or deleted. Select a filename to
+inspect the comparison. Check only the files you want and choose
+**Restore selected**. Cancel leaves the disk untouched. Unsaved, unreadable
+and unrecognized revisions are skipped. If a selected file changes before
+the final check, reopen the preview. Each write is guarded individually,
+so a later failure can leave earlier files restored. The notice on the
+message reports the result. History stays in place. Command side effects
+may remain.
 
 At the bottom of the expanded task list, **Projects** opens the parallel
 run dashboard, **Parallel runs** opens the current group or its setup,
