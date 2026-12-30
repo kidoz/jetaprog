@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.common.filePath
 import su.kidoz.jetaprog.common.fileUri
+import su.kidoz.jetaprog.common.text.TextLineIndex
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.lsp.protocol.CallHierarchyIncomingCallsParams
 import su.kidoz.jetaprog.lsp.protocol.CallHierarchyOutgoingCallsParams
@@ -54,6 +55,7 @@ import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbol
 import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
 import su.kidoz.jetaprog.plugins.kotlin.SymbolKind
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzerProvider
+import su.kidoz.jetaprog.plugins.support.toLspPosition
 import su.kidoz.jetaprog.plugins.support.toLspRange
 import su.kidoz.jetaprog.plugins.support.toTextPosition
 import java.io.File
@@ -220,7 +222,8 @@ public class KotlinEmbeddedServer(
     ): LspLocation? {
         val analyzer = semanticAnalyzer?.forFile(path) ?: return null
 
-        val offset = position.toOffset(content)
+        val index = TextLineIndex(content)
+        val offset = index.offsetAt(position)
         val identifier = identifierAt(content, position)
         val candidates =
             if (identifier == null) {
@@ -248,18 +251,18 @@ public class KotlinEmbeddedServer(
 
         val targetPath = definition.filePath ?: path
         // Cross-file offsets are relative to what the analyzer read from disk.
-        val targetContent =
+        val targetIndex =
             if (definition.filePath == null) {
-                content
+                index
             } else {
-                File(targetPath).takeIf { it.isFile }?.readText() ?: return null
+                TextLineIndex(File(targetPath).takeIf { it.isFile }?.readText() ?: return null)
             }
         return LspLocation(
             uri = pathToUri(targetPath),
             range =
                 LspRange(
-                    start = offsetToLspPosition(targetContent, definition.startOffset),
-                    end = offsetToLspPosition(targetContent, definition.endOffset),
+                    start = targetIndex.positionAt(definition.startOffset).toLspPosition(),
+                    end = targetIndex.positionAt(definition.endOffset).toLspPosition(),
                 ),
         )
     }
@@ -400,44 +403,6 @@ public class KotlinEmbeddedServer(
     }
 
     private fun Char.isIdentifierChar(): Boolean = isLetterOrDigit() || this == '_'
-
-    private fun TextPosition.toOffset(text: String): Int {
-        var offset = 0
-        var currentLine = 0
-        while (currentLine < line && offset < text.length) {
-            when (text[offset]) {
-                '\r' -> {
-                    offset++
-                    if (offset < text.length && text[offset] == '\n') offset++
-                    currentLine++
-                }
-
-                '\n' -> {
-                    offset++
-                    currentLine++
-                }
-
-                else -> {
-                    offset++
-                }
-            }
-        }
-        if (currentLine < line) return text.length
-        var lineEnd = offset
-        while (lineEnd < text.length && text[lineEnd] != '\r' && text[lineEnd] != '\n') lineEnd++
-        return (offset + column).coerceIn(offset, lineEnd)
-    }
-
-    private fun offsetToLspPosition(
-        text: String,
-        offset: Int,
-    ): LspPosition {
-        val safe = offset.coerceIn(0, text.length)
-        val prefix = text.substring(0, safe)
-        val line = prefix.count { it == '\n' }
-        val column = safe - (prefix.lastIndexOf('\n') + 1)
-        return LspPosition(line, column)
-    }
 
     private fun uriToPath(uri: String): String? = uri.takeIf { it.startsWith("file://") }?.filePath()
 

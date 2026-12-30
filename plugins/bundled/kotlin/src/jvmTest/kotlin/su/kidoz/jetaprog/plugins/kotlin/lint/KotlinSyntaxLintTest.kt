@@ -11,6 +11,13 @@ import kotlin.test.assertEquals
 
 class KotlinSyntaxLintTest {
     @Test
+    fun removingTheFirstImportRetainsTheBom() {
+        val source = "\uFEFFimport a.A\r\nval n = 1"
+        val unused = KotlinUnusedImports.find(source).single()
+        assertEquals("\uFEFFval n = 1", source.removeRange(unused.startOffset, unused.endOffset))
+    }
+
+    @Test
     fun mixedLineEndingsPreserveImportAndErrorRanges() =
         runBlocking {
             val prefix = "package demo\r\n\nimport kotlin.Int\r\n"

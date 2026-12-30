@@ -5,6 +5,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class KotlinSemanticReferencesTest {
@@ -27,6 +28,20 @@ class KotlinSemanticReferencesTest {
         name: String,
         content: String,
     ): String = File(projectDir, name).apply { writeText(content) }.absolutePath
+
+    @Test
+    fun definitionAndReferencesUseOriginalOffsetsOnBothSidesOfAFileBoundary() {
+        val declaration = "\uFEFFpackage demo\r\n\r\nclass Widget {\r\n    fun ping() = 1\r\n}"
+        val path = write("Widget.kt", declaration)
+        val use = "package demo\r\n\r\nfun f(w: Widget) =\r\n    w.ping()"
+        val offset = use.indexOf("ping")
+        val location = assertNotNull(analyzer.definitionInContext(use, offset, listOf(path)))
+        assertEquals(path, location.filePath)
+        assertEquals("ping", declaration.substring(location.startOffset, location.endOffset))
+        val references = analyzer.references(use, offset, listOf(path))
+        assertEquals(declaration.indexOf("ping"), references.single { it.isDeclaration }.startOffset)
+        assertEquals(offset, references.single { !it.isDeclaration }.startOffset)
+    }
 
     @Test
     fun `finds uses of a declaration in the analyzed file`() {

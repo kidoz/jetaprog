@@ -151,8 +151,7 @@ public class KotlinSemanticAnalyzer(
         contextFiles: List<String> = emptyList(),
     ): List<KotlinSemanticDiagnostic> =
         synchronized(lock) {
-            val source = KotlinSource(text)
-            withAnalysis(source.text, contextFiles, filePath) { file, _ ->
+            withAnalysis(text, contextFiles, filePath) { file, _, source ->
                 file.diagnostics().map { it.toSemanticDiagnostic(source) }.toList()
             }.orEmpty()
         }
@@ -168,8 +167,9 @@ public class KotlinSemanticAnalyzer(
         filePath: String? = null,
     ): List<KotlinDeclaration> =
         synchronized(lock) {
-            withAnalysis(text, filePath = filePath) { file, _ ->
-                val scope = findReceiver(file, offset)?.expressionType?.scope ?: return@withAnalysis emptyList()
+            withAnalysis(text, filePath = filePath) { file, _, source ->
+                val receiver = findReceiver(file, source.normalizedOffset(offset))
+                val scope = receiver?.expressionType?.scope ?: return@withAnalysis emptyList()
                 val members = scope.getCallableSignatures().mapNotNull { it.toDeclaration() }
                 val classifiers =
                     scope.getClassifierSymbols().filterIsInstance<KaNamedClassSymbol>().map {
@@ -210,11 +210,12 @@ public class KotlinSemanticAnalyzer(
         filePath: String? = null,
     ): KotlinCrossFileDefinition? =
         synchronized(lock) {
-            withAnalysis(text, contextFiles, filePath) { file, context ->
-                val offsets = OriginalOffsets(file, text)
+            withAnalysis(text, contextFiles, filePath) { file, context, source ->
+                val offsets = OriginalOffsets(file, source)
+                val anchor = source.normalizedOffset(offset).coerceIn(0, maxOf(0, file.textLength - 1))
                 val reference =
                     PsiTreeUtil.getParentOfType(
-                        file.findElementAt(offset.coerceIn(0, maxOf(0, file.textLength - 1))),
+                        file.findElementAt(anchor),
                         KtNameReferenceExpression::class.java,
                         false,
                     ) ?: return@withAnalysis null
@@ -267,9 +268,10 @@ public class KotlinSemanticAnalyzer(
         filePath: String? = null,
     ): List<KotlinReference> =
         synchronized(lock) {
-            withAnalysis(text, contextFiles, filePath, includeBuffer = true) { file, context ->
-                val offsets = OriginalOffsets(file, text)
-                val target = targetDeclarationAt(file, offset) ?: return@withAnalysis emptyList()
+            withAnalysis(text, contextFiles, filePath, includeBuffer = true) { file, context, source ->
+                val offsets = OriginalOffsets(file, source)
+                val target =
+                    targetDeclarationAt(file, source.normalizedOffset(offset)) ?: return@withAnalysis emptyList()
                 if (target.containingFile != file && target.containingFile !in context) return@withAnalysis emptyList()
                 val results = mutableListOf<KotlinReference>()
 
@@ -310,9 +312,11 @@ public class KotlinSemanticAnalyzer(
         filePath: String? = null,
     ): KotlinHierarchy? =
         synchronized(lock) {
-            withAnalysis(text, contextFiles, filePath, includeBuffer = true) { file, context ->
-                val offsets = OriginalOffsets(file, text)
-                val root = targetDeclarationAt(file, offset) as? KtNamedDeclaration ?: return@withAnalysis null
+            withAnalysis(text, contextFiles, filePath, includeBuffer = true) { file, context, source ->
+                val offsets = OriginalOffsets(file, source)
+                val root =
+                    targetDeclarationAt(file, source.normalizedOffset(offset)) as? KtNamedDeclaration
+                        ?: return@withAnalysis null
                 val sources = listOf(file) + context
 
                 fun location(declaration: KtNamedDeclaration): KotlinCrossFileDefinition? {
@@ -393,31 +397,23 @@ public class KotlinSemanticAnalyzer(
             else -> virtualFile?.path?.let { File(it).path }
         }
 
-    /**
-     * Maps PSI offsets back to the original file text. Sources read from disk are
-     * normalized to LF by the compiler, while the in-memory editor file keeps its
-     * line endings.
-     */
+    /** Use the current buffer for the main file and load each referenced sibling at most once per query. */
     private class OriginalOffsets(
         private val main: KtFile,
-        private val mainText: String,
+        private val mainSource: KotlinSource,
     ) {
-        private val mainSource by lazy { KotlinSource(mainText) }
-        private val contextSources = mutableMapOf<String, KotlinSource?>()
+        private val contextSources = mutableMapOf<String, KotlinSource>()
 
         fun map(
             file: PsiFile,
             offset: Int,
         ): Int {
-            if (file == main) {
-                return if (file.textLength == mainText.length) offset else mainSource.originalOffset(offset)
-            }
+            if (file == main) return mainSource.originalOffset(offset)
             val path = file.virtualFile?.path ?: return offset
             val source =
                 contextSources.getOrPut(path) {
-                    val raw = File(path).takeIf { it.isFile }?.readText() ?: return@getOrPut null
-                    if (file.textLength == raw.length) null else KotlinSource(raw)
-                } ?: return offset
+                    KotlinSource(File(path).takeIf { it.isFile }?.readText() ?: return offset)
+                }
             return source.originalOffset(offset)
         }
     }
@@ -427,9 +423,10 @@ public class KotlinSemanticAnalyzer(
         contextFiles: List<String> = emptyList(),
         filePath: String? = null,
         includeBuffer: Boolean = false,
-        block: context(KaSession) (KtFile, List<KtFile>) -> R,
+        block: context(KaSession) (KtFile, List<KtFile>, KotlinSource) -> R,
     ): R? {
         if (disposed) return null
+        val source = KotlinSource(text)
         val classpath = classpathProvider(filePath).toList()
         val files =
             contextFiles
@@ -440,15 +437,15 @@ public class KotlinSemanticAnalyzer(
         // Reverse references need siblings to see the unsaved buffer as part of the module.
         // Ordinary requests can reuse the same snapshot with a fresh in-memory editor file.
         if (includeBuffer && files.isNotEmpty()) {
-            return KotlinAnalysisSession(classpath, files, text).use { session ->
-                val file = session.editorFile(text)
-                analyze(file) { block(file, session.files - file) }
+            return KotlinAnalysisSession(classpath, files, source.text).use { session ->
+                val file = session.editorFile(source.text)
+                analyze(file) { block(file, session.files - file, source) }
             }
         }
         val snapshot = Snapshot(classpath, files.map { Source(it, it.lastModified(), it.length()) })
         val session = sessions.getOrPut(snapshot) { KotlinAnalysisSession(classpath, files) }
-        val file = session.editorFile(text)
-        return analyze(file) { block(file, session.files) }
+        val file = session.editorFile(source.text)
+        return analyze(file) { block(file, session.files, source) }
     }
 
     private fun findReceiver(

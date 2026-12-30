@@ -108,6 +108,27 @@ class KotlinSemanticAnalyzerTest {
     }
 
     @Test
+    fun multilineDefinitionsAndCompletionsUseEditorOffsets() {
+        val lf = "package demo\nclass Box\n{\n    fun ping() = 1\n}\nfun f(b: Box) =\n    b.ping()"
+        for (separator in listOf("\n", "\r\n", "\r")) {
+            val text = lf.replace("\n", separator)
+            val definition = assertNotNull(analyzer.definition(text, text.lastIndexOf("ping")))
+            assertEquals(text.indexOf("ping"), definition.startOffset)
+            assertEquals("ping", text.substring(definition.startOffset, definition.endOffset))
+            val call = "\uFEFFpackage demo\nfun f(x: String) = x\n    .lowercase()".replace("\n", separator)
+            assertTrue(analyzer.memberCompletions(call, call.length).any { it.name == "length" })
+        }
+    }
+
+    @Test
+    fun hierarchyRestoresOffsetsAfterBomAndMixedLineEndings() {
+        val text = "\uFEFFpackage demo\r\ninterface Parent\nclass Child\r\n    : Parent"
+        val hierarchy = assertNotNull(analyzer.hierarchy(text, text.indexOf("Child")))
+        assertEquals(text.indexOf("Child"), hierarchy.root.startOffset)
+        assertEquals(text.indexOf("Parent"), hierarchy.parents.single().startOffset)
+    }
+
+    @Test
     fun goToDefinitionResolvesSameFileDeclaration() {
         val source =
             """

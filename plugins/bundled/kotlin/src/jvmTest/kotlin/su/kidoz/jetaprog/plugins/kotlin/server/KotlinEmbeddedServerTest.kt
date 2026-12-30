@@ -215,7 +215,7 @@ class KotlinEmbeddedServerTest {
                 "package sample\n\nclass Alpha {\n    fun ping(): Int = 1\n}\n",
             )
             File(projectDir, "Beta.kt").writeText(
-                "package sample\n\nclass Beta {\n    fun ping(): Int = 2\n}\n",
+                "\uFEFFpackage sample\r\n\r\nclass Beta {\r\n    fun ping(): Int = 2\r\n}\r\n",
             )
             symbolIndex.indexDirectory(projectDir.absolutePath)
 
@@ -236,8 +236,8 @@ class KotlinEmbeddedServerTest {
                                 languageId = "kotlin",
                                 version = 1,
                                 text =
-                                    "package sample\n\nfun use(): Int {\n" +
-                                        "    val b = Beta()\n    return b.ping()\n}\n",
+                                    "package sample\r\n\r\nfun use(): Int {\r\n" +
+                                        "    val b = Beta()\r\n    return b.ping()\r\n}\r\n",
                             ),
                     ),
                 )
@@ -254,12 +254,8 @@ class KotlinEmbeddedServerTest {
 
                 assertEquals(1, locations.size)
                 assertEquals(uriOf("Beta.kt"), locations.first().uri)
-                assertEquals(
-                    3,
-                    locations
-                        .first()
-                        .range.start.line,
-                )
+                assertEquals(LspPosition(3, 8), locations.single().range.start)
+                assertEquals(LspPosition(3, 12), locations.single().range.end)
             } finally {
                 analyzer.dispose()
             }

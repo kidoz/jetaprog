@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.plugins.kotlin.providers
 
 import su.kidoz.jetaprog.common.filePath
+import su.kidoz.jetaprog.common.text.TextLineIndex
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.plugins.api.language.CompletionItem
 import su.kidoz.jetaprog.plugins.api.language.CompletionItemKind
@@ -28,7 +29,7 @@ public class KotlinSemanticCompletionProvider(
         context: CompletionContext,
     ): CompletionList {
         val text = document.getText()
-        val offset = position.toOffset(text)
+        val offset = TextLineIndex(text).offsetAt(position)
         if (offset <= 0) return EMPTY
 
         val (memberAccess, prefix) = memberAccessAndPrefix(text, offset) ?: return EMPTY
@@ -51,33 +52,6 @@ public class KotlinSemanticCompletionProvider(
                     )
                 }
         return CompletionList(items = items, isIncomplete = false)
-    }
-
-    private fun TextPosition.toOffset(text: String): Int {
-        var offset = 0
-        var currentLine = 0
-        while (currentLine < line && offset < text.length) {
-            when (text[offset]) {
-                '\r' -> {
-                    offset++
-                    if (offset < text.length && text[offset] == '\n') offset++
-                    currentLine++
-                }
-
-                '\n' -> {
-                    offset++
-                    currentLine++
-                }
-
-                else -> {
-                    offset++
-                }
-            }
-        }
-        if (currentLine < line) return text.length
-        var lineEnd = offset
-        while (lineEnd < text.length && text[lineEnd] != '\r' && text[lineEnd] != '\n') lineEnd++
-        return (offset + column).coerceIn(offset, lineEnd)
     }
 
     /**
