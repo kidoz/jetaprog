@@ -525,7 +525,12 @@ public object SqlSchemaCompletion {
             val name = match.groupValues[2]
             if (owner.table.columns.isNotEmpty() && owner.table.columns.none { it.name.equals(name, true) }) {
                 val message = "${match.value} is absent from loaded ${owner.schema.name}.${owner.table.name} columns."
-                warnings.add(SqlColumnIssue(match.range, message))
+                val candidate =
+                    owner.table.columns.singleOrNull { field ->
+                        SIMPLE_NAME.matches(field.name) && oneEdit(name, field.name)
+                    }
+                val hint = candidate?.let { " Did you mean ${match.groupValues[1]}.${it.name}?" }.orEmpty()
+                warnings.add(SqlColumnIssue(match.range, message + hint))
             }
             if (warnings.size >= 5) break
         }
@@ -547,6 +552,19 @@ public object SqlSchemaCompletion {
             }
         }
         return warnings.take(5)
+    }
+
+    // Linear comparison. Avoid ambiguous suggestions and quadratic work while typing.
+    private fun oneEdit(
+        typed: String,
+        candidate: String,
+    ): Boolean {
+        if (typed.length < 3 || kotlin.math.abs(typed.length - candidate.length) > 1) return false
+        val short = if (typed.length <= candidate.length) typed else candidate
+        val long = if (typed.length <= candidate.length) candidate else typed
+        val first = short.indices.firstOrNull { !short[it].equals(long[it], true) } ?: return true
+        val next = if (short.length == long.length) first + 1 else first
+        return short.regionMatches(next, long, first + 1, short.length - next, ignoreCase = true)
     }
 
     /** Expands one simple SELECT wildcard in a copy. Declines joins, compound queries and ambiguous sources. */

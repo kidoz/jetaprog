@@ -317,7 +317,9 @@ For simple SELECTs, the inspector checks qualified fields against loaded
 columns and flags unqualified fields that occur in multiple joined tables.
 With a complete, current metadata snapshot the editor underlines these
 fields in a single active statement up to 64,000 characters long. Select
-the SQL warning count for details. Completion includes field types and
+the SQL warning count for details. For a mistyped qualified field with a
+single close match, the inspector suggests a spelling. The query stays
+unchanged. Completion includes field types and
 nullability. For duplicate field names in a recognized join, choosing a
 suggestion inserts the table or alias qualifier.
 

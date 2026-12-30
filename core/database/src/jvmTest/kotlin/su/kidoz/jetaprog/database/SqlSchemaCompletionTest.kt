@@ -32,6 +32,24 @@ internal class SqlSchemaCompletionTest {
             ),
         )
 
+    @Test
+    fun suggestsOneUnambiguousFieldWithoutGuessingQuotedOrNestedSources() {
+        val dialect = DatabaseDialect.POSTGRESQL
+
+        fun notes(field: String) =
+            SqlSchemaCompletion.columnWarnings("SELECT o.$field FROM orders o", dialect, pgSchemas)
+        assertTrue(notes("order_i").single().endsWith("Did you mean o.order_id?"))
+        assertTrue(notes("order_ix").single().endsWith("Did you mean o.order_id?"))
+        assertTrue(notes("order_idd").single().endsWith("Did you mean o.order_id?"))
+        assertTrue(notes("id").single().endsWith("columns."))
+        val table = pgSchemas.single().tables.first()
+        val other = table.columns.first().copy(name = "order_is")
+        val ambiguous = table.copy(columns = table.columns + other)
+        val schemas = listOf(pgSchemas.single().copy(tables = listOf(ambiguous)))
+        val issues = SqlSchemaCompletion.columnWarnings("SELECT o.order_i FROM orders o", dialect, schemas)
+        assertTrue(issues.single().endsWith("columns."))
+    }
+
     private val srSchemas =
         listOf(
             DatabaseSchema(
