@@ -216,41 +216,15 @@ class DotNetEcosystemUnitTest {
     }
 
     @Test
-    fun roslynInstallerChecksRuntimeAndInvokesToolInstallWithPrerelease() =
+    fun roslynInstallerRejectsOldRuntimeBeforeDownload() =
         runBlocking {
             val dir = Files.createTempDirectory("roslyn-bootstrap").toFile()
             try {
-                val executor =
-                    FakeExecutor { config ->
-                        if (config.command.contains("--list-runtimes")) {
-                            ProcessResult(0, "Microsoft.NETCore.App 10.0.7 [/sdk/shared]\n", "")
-                        } else {
-                            val targetIdx = config.command.indexOf("--tool-path") + 1
-                            val bin = File(config.command[targetIdx], "roslyn-language-server")
-                            bin.parentFile.mkdirs()
-                            bin.createNewFile()
-                            bin.setExecutable(true)
-                            ProcessResult(0, "installed", "")
-                        }
-                    }
-                val bootstrap = DotNetToolBootstrap(executor)
-                val result = bootstrap.installRoslyn("/usr/bin/dotnet", toolsDir = dir)
-                assertTrue(result.isSuccess, result.exceptionOrNull()?.message)
-                assertTrue(File(result.getOrThrow().executablePath).isFile)
-                assertTrue(executor.configs.any { config -> "--prerelease" in config.command })
-                assertEquals(bootstrap.findManagedRoslyn(dir), result.getOrThrow().executablePath)
-
-                val oldRuntime =
-                    FakeExecutor { config ->
-                        if (config.command.contains("--list-runtimes")) {
-                            ProcessResult(0, "Microsoft.NETCore.App 8.0.0 [/sdk8]\n", "")
-                        } else {
-                            ProcessResult(1, "", "should not install")
-                        }
-                    }
-                val failed = DotNetToolBootstrap(oldRuntime).installRoslyn("dotnet", toolsDir = dir)
+                val executor = FakeExecutor { ProcessResult(0, "Microsoft.NETCore.App 8.0.0 [/sdk8]", "") }
+                val failed = DotNetToolBootstrap(executor).installRoslyn("dotnet", toolsDir = dir)
                 assertFalse(failed.isSuccess)
                 assertTrue(failed.exceptionOrNull()!!.message!!.contains("10.0"))
+                assertEquals(listOf("dotnet", "--info"), executor.configs.single().command)
             } finally {
                 dir.deleteRecursively()
             }

@@ -3,6 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+tasks.withType<Test>().configureEach {
+    inputs.property("roslynInstall", providers.environmentVariable("JETAPROG_TEST_ROSLYN_INSTALL").orElse(""))
+}
+
 kotlin {
     sourceSets {
         commonMain {

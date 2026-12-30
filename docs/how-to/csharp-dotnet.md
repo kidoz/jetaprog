@@ -12,8 +12,12 @@ Open **Settings → Languages & Frameworks → .NET** (User scope):
   or enter an absolute path. Click **Check tools** to probe `dotnet --list-sdks`.
 - Click **Install Roslyn** to install the official `roslyn-language-server` tool into JetaProg's
   managed tools directory (`~/.jetaprog/tools/roslyn`) without changing global tools. Roslyn requires
-  a **.NET 10.0 or later runtime** and is installed with `--prerelease`. Roslyn starts with telemetry
-  disabled (`--telemetryLevel off`) and logs written to a temporary log directory; adjust
+  **.NET SDK 10 or later** and a .NET 10 or later runtime. JetaProg downloads version `5.13.0-1.26514.10`
+  and its platform package from NuGet.org, checks both SHA-256 hashes, and installs from an
+  isolated local feed. It checks the installed files before selecting the executable. Repeating
+  the install verifies that version again. If verification fails, the IDE leaves existing files
+  in place. Check `~/.jetaprog/logs/jetaprog.log` for timestamped `Roslyn installation` events.
+  Roslyn starts with telemetry disabled (`--telemetryLevel off`) and logs written to a temporary log directory; adjust
   **Roslyn log level** (default `Warning`) if you need more detail.
 - Click **Download netcoredbg** to fetch the official `netcoredbg` release archive from GitHub into
   `~/.jetaprog/tools/netcoredbg`. You can also unpack netcoredbg yourself and point to its executable.

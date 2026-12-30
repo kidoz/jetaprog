@@ -37,71 +37,21 @@ public class DotNetToolBootstrap(
 ) {
     /** Locate a previously installed Roslyn server under the managed root (passive check only). */
     public fun findManagedRoslyn(toolsDir: File = defaultToolsDirectory()): String? =
-        findExecutableUnder(File(toolsDir, "roslyn"), roslynExecutableName())
+        findExecutableUnder(File(toolsDir, "roslyn/$ROSLYN_VERSION"), roslynExecutableName(), maxDepth = 10)
+            ?: findExecutableUnder(File(toolsDir, "roslyn"), roslynExecutableName())
 
     /** Locate a previously downloaded netcoredbg executable under the managed root. */
     public fun findManagedNetCoreDbg(toolsDir: File = defaultToolsDirectory()): String? =
         findExecutableUnder(File(toolsDir, "netcoredbg"), debuggerExecutableName())
 
-    /**
-     * Install `roslyn-language-server` as a prerelease .NET tool into a managed tool directory.
-     * Requires a .NET 10+ runtime installed on the host.
-     */
+    /** Install only the pinned NuGet.org packages, isolated from global tools and feeds. */
     public suspend fun installRoslyn(
         cli: String,
         environment: Map<String, String> = emptyMap(),
         toolsDir: File = defaultToolsDirectory(),
-    ): Result<DotNetToolInstallResult> {
-        val runtimes = runCli(listOf(cli, "--list-runtimes"), environment, toolsDir)
-        if (runtimes.isFailure) {
-            return Result.failure(
-                IllegalStateException(runtimes.exceptionOrNull()?.message ?: "Cannot run dotnet --list-runtimes"),
-            )
-        }
-        val hasNet10 =
-            runtimes.getOrThrow().stdout.lineSequence().any { line ->
-                val parts = line.trim().split(Regex("\\s+"))
-                parts.getOrNull(0) == "Microsoft.NETCore.App" &&
-                    (parts.getOrNull(1)?.substringBefore('.')?.toIntOrNull() ?: 0) >= 10
-            }
-        if (!hasNet10) {
-            return Result.failure(
-                IllegalStateException(
-                    "Roslyn language server requires a .NET 10.0 or later runtime. Install a newer SDK/runtime first.",
-                ),
-            )
-        }
-
-        val targetDir = File(toolsDir, "roslyn").apply { mkdirs() }
-        val path = targetDir.absolutePath
-        val install =
-            runCli(
-                listOf(cli, "tool", "install", "--tool-path", path, "roslyn-language-server", "--prerelease"),
-                environment,
-                targetDir,
-            )
-        val succeeded =
-            if (install.isSuccess) {
-                true
-            } else {
-                runCli(
-                    listOf(cli, "tool", "update", "--tool-path", path, "roslyn-language-server", "--prerelease"),
-                    environment,
-                    targetDir,
-                ).isSuccess
-            }
-        if (!succeeded) {
-            return Result.failure(
-                IllegalStateException(install.exceptionOrNull()?.message ?: "dotnet tool install failed"),
-            )
-        }
-        val executable =
-            findManagedRoslyn(toolsDir)
-                ?: return Result.failure(
-                    IllegalStateException("Roslyn installed, but executable was not found under $path"),
-                )
-        return Result.success(DotNetToolInstallResult(executable, "Roslyn language server installed in $targetDir"))
-    }
+    ): Result<DotNetToolInstallResult> =
+        RoslynInstaller({ id, file -> downloadRoslynPackage(httpClient, id, file) }, ::runCli)
+            .install(cli, environment, toolsDir)
 
     /** Download the matching netcoredbg release archive from GitHub into the managed tools directory. */
     public suspend fun downloadNetCoreDbg(
@@ -191,6 +141,8 @@ public class DotNetToolBootstrap(
     }
 
     public companion object {
+        public const val ROSLYN_VERSION: String = "5.13.0-1.26514.10"
+
         /** Latest verified netcoredbg release tag from Samsung/netcoredbg. */
         public const val DEFAULT_NETCOREDBG_VERSION: String = "3.2.0-1092"
 
@@ -227,13 +179,14 @@ public class DotNetToolBootstrap(
         internal fun findExecutableUnder(
             directory: File,
             name: String,
+            maxDepth: Int = 8,
         ): String? {
             if (!directory.isDirectory) return null
             val direct = directory.listFiles()?.firstOrNull { it.name == name && it.isFile && it.canExecute() }
             if (direct != null) return direct.absolutePath
             return directory
                 .walkTopDown()
-                .maxDepth(8)
+                .maxDepth(maxDepth)
                 .firstOrNull {
                     it.isFile && it.name == name && it.canExecute()
                 }?.absolutePath

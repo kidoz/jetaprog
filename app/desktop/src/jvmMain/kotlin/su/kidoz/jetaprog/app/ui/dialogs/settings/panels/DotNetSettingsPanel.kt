@@ -145,7 +145,7 @@ internal fun DotNetSettingsPanel(
                 },
             )
             Text(
-                "Downloads the official prerelease dotnet tool locally (no global changes).",
+                "Verifies Roslyn ${DotNetToolBootstrap.ROSLYN_VERSION} from NuGet.org and installs locally.",
                 color = colors.textSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
