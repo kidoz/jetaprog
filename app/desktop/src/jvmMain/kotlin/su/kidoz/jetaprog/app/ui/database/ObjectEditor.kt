@@ -23,15 +23,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseState
 import su.kidoz.jetaprog.app.database.ObjectAction
@@ -57,6 +63,7 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.database.DatabaseConnectionProfile
 import su.kidoz.jetaprog.database.DatabaseDialect
 import su.kidoz.jetaprog.database.DatabaseSchema
+import java.awt.datatransfer.StringSelection
 
 @Composable
 internal fun ExplorerFolder(
@@ -325,17 +332,23 @@ internal fun ColumnScope.ObjectData(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun ColumnScope.ObjectDefinition(
     state: DatabaseState,
     target: TableStructure,
     dispatch: (DatabaseIntent) -> Unit,
+    clipboard: Clipboard,
 ) {
     val colors = LocalIntelliJColors.current
-    val text = target.definitionText()
+    val text = remember(target) { target.definitionText() }
+    val current = target.isCurrent(state)
+    val data = target.definition
+    val scope = rememberCoroutineScope()
+    var copied by remember(target) { mutableStateOf<Boolean?>(null) }
     val note =
         when {
-            !target.isCurrent(state) -> {
+            !current -> {
                 "Refresh the schema and reopen this object."
             }
 
@@ -347,38 +360,83 @@ internal fun ColumnScope.ObjectDefinition(
                 "Loading…"
             }
 
-            target.definition?.truncated == true -> {
-                "Definition exceeds the preview limit."
+            data?.truncated == true -> {
+                "Too many definition fragments. Partial SQL hidden."
             }
 
-            target.definition != null && text == null -> {
-                "No visible definition."
+            data != null && data.warnings.isNotEmpty() -> {
+                "The server returned a warning or shortened SQL. Preview hidden."
             }
 
-            target.profile.dialect == DatabaseDialect.POSTGRESQL && !target.table.isView -> {
-                "Column outline only. Defaults, constraints, indexes and storage settings are omitted."
+            data?.rows?.firstOrNull() == listOf("header", "unsupported") -> {
+                "Preview supports ordinary tables. Inheritance, partitions and foreign tables require a schema export."
             }
 
-            target.profile.dialect == DatabaseDialect.POSTGRESQL -> {
-                "View query"
+            data != null && text == null -> {
+                "No visible definition. Check the object and access."
+            }
+
+            target.profile.dialect != DatabaseDialect.POSTGRESQL -> {
+                "Server definition"
+            }
+
+            target.table.isView -> {
+                "Reconstructed view. Materialized views start empty."
             }
 
             else -> {
-                "Server definition"
+                "PostgreSQL schema preview · Excludes grants, triggers, policies and external dependencies."
             }
         }
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp), verticalAlignment = Alignment.CenterVertically) {
         IntelliJButton(
             if (text == null) "Load DDL" else "Refresh DDL",
             { dispatch(SqlIntent.Definition(target)) },
-            enabled = target.isCurrent(state) && state.transaction == null && !state.isBusy && state.review == null,
+            enabled = current && state.transaction == null && !state.isBusy && state.review == null,
         )
-        Text(note, Modifier.weight(1f), color = colors.textSecondary)
+        if (text != null) {
+            IntelliJButton("Copy DDL", {
+                scope.launch {
+                    try {
+                        clipboard.setClipEntry(ClipEntry(StringSelection(text)))
+                        copied = true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        copied = false
+                    }
+                }
+            }, enabled = current && !state.isBusy)
+        }
+        Text(
+            note,
+            Modifier.weight(1f),
+            color =
+                if (data != null &&
+                    text == null
+                ) {
+                    colors.warning
+                } else {
+                    colors.textSecondary
+                },
+        )
     }
     if (state.error != null) Text(state.error, color = colors.warning, maxLines = 2)
     if (text != null) {
+        when (copied) {
+            true -> Text("DDL copied", color = colors.success)
+            false -> Text("Clipboard unavailable. Select the SQL to copy it manually.", color = colors.warning)
+            null -> Unit
+        }
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-            SelectionContainer { Text(text, fontFamily = JetaProgFonts.codeFont, color = colors.textPrimary) }
+            SelectionContainer {
+                Text(
+                    text,
+                    Modifier.fillMaxWidth().background(colors.surfaceContainer).padding(Spacing.md.dp),
+                    fontFamily = JetaProgFonts.codeFont,
+                    color = colors.textPrimary,
+                )
+            }
         }
     }
 }

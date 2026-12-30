@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.database.COLUMN_TYPES
 import su.kidoz.jetaprog.app.database.DatabaseIntent
@@ -43,6 +44,7 @@ internal fun TableBrowser(
     state: DatabaseState,
     dispatch: (DatabaseIntent) -> Unit,
 ) {
+    val clipboard = LocalClipboard.current
     val target = state.browser.singleOrNull()
     val colors = LocalIntelliJColors.current
     val close = { dispatch(SqlIntent.Browse(emptyList())) }
@@ -117,7 +119,7 @@ internal fun TableBrowser(
                     }
 
                     "DDL" -> {
-                        ObjectDefinition(state, target, dispatch)
+                        ObjectDefinition(state, target, dispatch, clipboard)
                     }
 
                     "Build query" -> {

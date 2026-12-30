@@ -229,28 +229,7 @@ internal fun TableStructure.definitionCommand(): SqlCommand {
         }
 
         DatabaseDialect.POSTGRESQL -> {
-            val select =
-                if (table.type.contains("VIEW", true)) {
-                    "SELECT pg_catalog.pg_get_viewdef(c.oid, true)"
-                } else {
-                    """
-                SELECT pg_catalog.quote_ident(a.attname) || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) ||
-                       CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE '' END
-                """
-                }
-            val columns =
-                if (table.type.contains("VIEW", true)) {
-                    ""
-                } else {
-                    " JOIN pg_catalog.pg_attribute a ON c.oid=a.attrelid AND a.attnum>0 AND NOT a.attisdropped"
-                }
-            val order = if (columns.isBlank()) "" else " ORDER BY a.attnum"
-            return SqlCommand(
-                select.trimIndent() +
-                    " FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace" +
-                    columns + " WHERE n.nspname=:owner AND c.relname=:name" + order,
-                mapOf("owner" to schema.name, "name" to table.name),
-            )
+            postgresDefinition()
         }
 
         else -> {
@@ -260,11 +239,12 @@ internal fun TableStructure.definitionCommand(): SqlCommand {
 }
 
 internal fun TableStructure.definitionText(): String? {
-    val rows = definition?.takeUnless { it.truncated }?.rows?.takeIf { it.isNotEmpty() } ?: return null
+    val rows =
+        definition?.takeUnless { it.truncated || it.warnings.isNotEmpty() }?.rows?.takeIf { it.isNotEmpty() }
+            ?: return null
     return when {
         profile.dialect == DatabaseDialect.SQLITE -> rows.first().firstOrNull()
         profile.dialect != DatabaseDialect.POSTGRESQL -> rows.first().getOrNull(1)
-        table.type.contains("VIEW", true) -> rows.first().firstOrNull()
-        else -> "CREATE TABLE $target (\n    " + rows.joinToString(",\n    ") { it.first().orEmpty() } + "\n);"
+        else -> postgresScript(rows)
     }
 }

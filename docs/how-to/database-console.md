@@ -396,10 +396,20 @@ then load the rows again. Review staged edits in the grid and finish the
 transaction in its owning console.
 
 For PostgreSQL, SQLite, MySQL and MariaDB, **DDL → Load DDL** reads metadata
-without replacing the grid. PostgreSQL shows the view query or a table
-outline with names, types and nullability. Use the other tabs for indexes,
-relationships and dependencies. The outline omits defaults, constraints,
-storage settings and other features needed for a full schema restore.
+without replacing the grid. **Copy DDL** copies the visible script to the
+clipboard. The IDE hides the script if the result exceeds the row limit,
+a value was shortened or the driver reported a warning.
+
+For ordinary PostgreSQL tables, the preview reconstructs columns, defaults,
+identity and generated expressions, collations, constraints, storage options
+and valid indexes. Foreign keys appear after the table and indexes so they
+can refer to those keys. PostgreSQL views use the server's view query.
+Materialized view scripts use `WITH NO DATA`.
+
+Review the script before using it. It can refer to existing types, sequences,
+functions, tablespaces or other tables. The preview excludes grants, ownership,
+policies, triggers and comments. Use a schema export to preserve those details
+or to recreate inherited, partitioned, temporary or foreign tables.
 
 For these four engines, use the action menu beside a user schema to
 **Create table…** with an integer primary key. Regular table menus offer

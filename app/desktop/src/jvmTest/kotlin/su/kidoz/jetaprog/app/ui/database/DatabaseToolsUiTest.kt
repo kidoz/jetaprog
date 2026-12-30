@@ -1,8 +1,15 @@
 package su.kidoz.jetaprog.app.ui.database
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.asAwtTransferable
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -30,6 +37,7 @@ import su.kidoz.jetaprog.app.database.SqlChoice
 import su.kidoz.jetaprog.app.database.SqlIntent
 import su.kidoz.jetaprog.app.database.SqlRun
 import su.kidoz.jetaprog.app.database.TableStructure
+import su.kidoz.jetaprog.app.database.definitionText
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.database.DatabaseColumn
@@ -39,6 +47,7 @@ import su.kidoz.jetaprog.database.DatabaseQueryResult
 import su.kidoz.jetaprog.database.DatabaseResultColumn
 import su.kidoz.jetaprog.database.DatabaseSchema
 import su.kidoz.jetaprog.database.DatabaseTable
+import java.awt.datatransfer.DataFlavor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -190,6 +199,7 @@ internal class DatabaseToolsUiTest {
         }
 
     @Test
+    @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
     fun objectDataShowsOnlyMatchingResultsAndDefinition() =
         runComposeUiTest {
             val rows =
@@ -209,7 +219,18 @@ internal class DatabaseToolsUiTest {
                     profile,
                     schema,
                     table,
-                    definition = rows.copy(rows = listOf(listOf("region text"), listOf("order_id bigint NOT NULL"))),
+                    definition =
+                        rows.copy(
+                            rows =
+                                listOf(
+                                    listOf("header", ""),
+                                    listOf("column", "region text DEFAULT 'West'"),
+                                    listOf("column", "order_id bigint NOT NULL"),
+                                    listOf("constraint", "CONSTRAINT orders_pkey PRIMARY KEY (order_id)"),
+                                    listOf("storage", " WITH (fillfactor=85)"),
+                                    listOf("index", "CREATE INDEX orders_region ON sales.orders USING btree (region)"),
+                                ),
+                        ),
                 )
             val query =
                 SqlRun(
@@ -222,7 +243,27 @@ internal class DatabaseToolsUiTest {
                 )
             val state = mutableStateOf(model.copy(browser = listOf(target), result = rows, run = query))
             val intents = mutableListOf<DatabaseIntent>()
-            setContent { JetaProgTheme(darkTheme = true) { TableBrowser(state.value, { intents.add(it) }) } }
+            val dark = mutableStateOf(true)
+            var copied = ""
+            val board =
+                object : Clipboard {
+                    @Deprecated("Use awtClipboard")
+                    override val nativeClipboard: Any = java.awt.datatransfer.Clipboard("fixture")
+
+                    override suspend fun getClipEntry(): ClipEntry? = null
+
+                    override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                        val content = checkNotNull(clipEntry?.asAwtTransferable)
+                        copied = content.getTransferData(DataFlavor.stringFlavor) as String
+                    }
+                }
+            setContent {
+                JetaProgTheme(darkTheme = dark.value) {
+                    CompositionLocalProvider(LocalClipboard provides board) {
+                        TableBrowser(state.value, { intents.add(it) })
+                    }
+                }
+            }
             onNodeWithText("Structure").assertIsSelected()
             onNodeWithText("Data").performClick()
             onNodeWithText("North").assertDoesNotExist()
@@ -234,6 +275,19 @@ internal class DatabaseToolsUiTest {
             onNodeWithText("DDL").performClick()
             onNodeWithText("order_id bigint NOT NULL", substring = true).assertIsDisplayed()
             onNodeWithText("Orders staging", substring = true).onParent().saveUiArtifacts("database-object-definition")
+            dark.value = false
+            onNodeWithText("Copy DDL").performClick()
+            onNodeWithText("DDL copied").assertIsDisplayed()
+            assertEquals(target.definitionText(), copied)
+            assertEquals(1, intents.size)
+            onNodeWithText("Orders staging", substring = true).onParent().saveUiArtifacts("database-ddl-copied")
+            state.value = state.value.copy(browser = listOf(target.copy(definition = rows.copy(truncated = true))))
+            onNodeWithText("Partial SQL hidden", substring = true).assertIsDisplayed()
+            onNodeWithText("Copy DDL").assertDoesNotExist()
+            state.value =
+                state.value.copy(browser = listOf(target.copy(definition = rows.copy(warnings = listOf("clipped")))))
+            onNodeWithText("Preview hidden", substring = true).assertIsDisplayed()
+            onNodeWithText("Copy DDL").assertDoesNotExist()
         }
 
     @Test
