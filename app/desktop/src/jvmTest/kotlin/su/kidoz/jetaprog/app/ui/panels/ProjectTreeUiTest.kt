@@ -1,13 +1,20 @@
 package su.kidoz.jetaprog.app.ui.panels
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotSelected
@@ -17,6 +24,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -27,17 +35,24 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filter
 import su.kidoz.jetaprog.app.project.ProjectFileActions
+import su.kidoz.jetaprog.app.ui.components.IntelliJEditorTabs
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
+import su.kidoz.jetaprog.app.ui.theme.IntelliJColors
+import su.kidoz.jetaprog.app.ui.theme.IntelliJLightColors
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import su.kidoz.jetaprog.editor.document.DocumentUri
+import su.kidoz.jetaprog.editor.state.EditorTab
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.FileSystemEvent
 import su.kidoz.jetaprog.platform.filesystem.FileSystemEventType
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
+import su.kidoz.jetaprog.vcs.GitChangeType
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
@@ -65,6 +80,87 @@ class ProjectTreeUiTest {
         onNodeWithText(name).performMouseInput { click(button = MouseButton.Secondary) }
         onNodeWithText("Rename").performClick()
         onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()
+    }
+
+    private fun SemanticsNodeInteraction.nameColor(): Color {
+        val layouts = mutableListOf<TextLayoutResult>()
+        performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+        val layout = layouts.single()
+        return layout.layoutInput.style.color
+    }
+
+    @Test
+    fun projectTreeAndTabsShareGitColorsInBothThemes() {
+        val temp = createTempDirectory("tree").toFile()
+        try {
+            val root = temp.resolve("Project").apply { mkdir() }
+            val rules = root.resolve(".gitignore")
+            val statuses =
+                mapOf(
+                    "New.md" to GitChangeType.UNTRACKED,
+                    "Added.md" to GitChangeType.ADDED,
+                    "Edited.md" to GitChangeType.MODIFIED,
+                )
+            val tabs =
+                (statuses.keys + "Local.md").map { name ->
+                    val file = root.resolve(name).apply { createNewFile() }
+                    EditorTab(DocumentUri.file(file.path), name)
+                }
+            for (dark in listOf(true, false)) {
+                runComposeUiTest {
+                    rules.writeText("Local.md\n")
+                    val version = mutableIntStateOf(0)
+                    setContent {
+                        JetaProgTheme(darkTheme = dark) {
+                            Column(Modifier.size(620.dp, 260.dp).testTag("files")) {
+                                IntelliJEditorTabs(
+                                    tabs,
+                                    0,
+                                    {},
+                                    {},
+                                    gitStatuses = statuses,
+                                    projectRoot = root.path,
+                                    gitignoreVersion = version.intValue,
+                                )
+                                ProjectPanel(root.path, {}, gitStatuses = statuses, gitignoreVersion = version.intValue)
+                            }
+                        }
+                    }
+                    val ignored = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Ignored")
+                    waitUntil(timeoutMillis = 5_000) { onAllNodes(ignored).fetchSemanticsNodes().size == 2 }
+                    val colors = if (dark) IntelliJColors else IntelliJLightColors
+                    onNodeWithTag("files").saveUiArtifacts("tree-git-status-$dark")
+                    val expected =
+                        mapOf(
+                            "New.md" to colors.vcsUntracked,
+                            "Added.md" to colors.success,
+                            "Edited.md" to colors.info,
+                            "Local.md" to colors.treeForegroundIgnored,
+                        )
+                    val starts = mutableSetOf<Float>()
+                    for ((name, color) in expected) {
+                        val labels = onAllNodesWithText(name, useUnmergedTree = true)
+                        assertEquals(color, labels[0].nameColor(), "Tab $name")
+                        assertEquals(color, labels[1].nameColor(), "Tree $name")
+                        starts.add(labels[1].fetchSemanticsNode().boundsInRoot.left)
+                    }
+                    assertEquals(1, starts.size, "Tree filenames should align without status prefixes")
+                    onAllNodesWithText("New.md")[1].performClick()
+                    assertEquals(
+                        colors.textPrimary,
+                        onAllNodesWithText("New.md", useUnmergedTree = true)[1].nameColor(),
+                    )
+                    rules.writeText("")
+                    version.intValue++
+                    waitUntil(timeoutMillis = 5_000) { onAllNodes(ignored).fetchSemanticsNodes().isEmpty() }
+                    val local = onAllNodesWithText("Local.md", useUnmergedTree = true)
+                    assertEquals(colors.textPrimary, local[0].nameColor())
+                    assertEquals(colors.treeForeground, local[1].nameColor())
+                }
+            }
+        } finally {
+            temp.deleteRecursively()
+        }
     }
 
     @Test

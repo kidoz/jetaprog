@@ -1607,6 +1607,13 @@ public class ProjectSession(
      */
     public val gitViewModel: GitViewModel = gitModel(projectPath)
 
+    private val ignoreVersion = MutableStateFlow(0)
+    internal val gitignoreVersion = ignoreVersion.asStateFlow()
+
+    internal fun invalidateGitignore() {
+        ignoreVersion.update { it + 1 }
+    }
+
     internal val repositorySetup = RepositorySetupViewModel(RepositoryInitializer(processes))
 
     internal val versionControl =
@@ -2460,6 +2467,11 @@ public class ProjectSession(
                 agentSessionViewModel.invalidateCheckEvidence()
             }
             val changed = File(event.path)
+            if (event.type == FileSystemEventType.RESCAN || changed.name == ".gitignore" ||
+                changed.invariantSeparatorsPath.endsWith("/.git/info/exclude")
+            ) {
+                invalidateGitignore()
+            }
             if (event.type == FileSystemEventType.RESCAN || affectsGradleScripts(event.path)) {
                 gradleScripts.models = emptyMap()
             }

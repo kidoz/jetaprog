@@ -9,7 +9,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -99,7 +98,6 @@ import su.kidoz.jetaprog.app.ui.components.FileIcon
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.ToolWindowHeader
-import su.kidoz.jetaprog.app.ui.components.UntrackedMarker
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.opensContextMenu
 import su.kidoz.jetaprog.app.ui.dialogs.projectfile.ProjectFileDeleteDialog
@@ -906,8 +904,8 @@ private fun ProjectTreeNode(
                         selected = isSelected
                         if (isDirectory) {
                             stateDescription = if (isExpanded) "Expanded" else "Collapsed"
-                        } else if (gitStatus == GitChangeType.UNTRACKED) {
-                            stateDescription = "Untracked"
+                        } else {
+                            fileStatusDescription(gitStatus, isIgnored)?.let { stateDescription = it }
                         }
                     }.onPreviewKeyEvent {
                         if (it.type != KeyEventType.KeyDown || isRenaming) return@onPreviewKeyEvent false
@@ -994,17 +992,12 @@ private fun ProjectTreeNode(
                     onCancel = onRenameCancel,
                 )
             } else {
-                if (gitStatus == GitChangeType.UNTRACKED) {
-                    UntrackedMarker()
-                    Spacer(Modifier.width(Spacing.xs.dp))
-                }
                 Text(
                     text = displayName,
                     color =
                         when {
                             isSelected -> LocalIntelliJColors.current.textPrimary
                             isIgnored -> LocalIntelliJColors.current.treeForegroundIgnored
-                            gitStatus == GitChangeType.UNTRACKED -> LocalIntelliJColors.current.treeForeground
                             gitStatus != null -> gitStatus.statusColor()
                             isRoot -> LocalIntelliJColors.current.textPrimary
                             else -> LocalIntelliJColors.current.treeForeground

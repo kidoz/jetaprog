@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -58,7 +59,6 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -67,7 +67,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
+import su.kidoz.jetaprog.app.project.projectGitignoreMatcher
+import su.kidoz.jetaprog.app.ui.panels.fileStatusDescription
+import su.kidoz.jetaprog.app.ui.panels.statusColor
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalAppearance
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -97,7 +102,8 @@ import kotlin.math.roundToInt
  * @param onTabCloseAll Closes every tab, unsaved ones through the same prompt.
  * @param onTabCopyPath Copies the absolute path of the tab's file.
  * @param gitStatuses Optional repository-relative path to Git change type map for tab name coloring.
- * @param projectRoot Optional project root path used to resolve repository-relative paths for [gitStatuses].
+ * @param projectRoot Project root for Git status and ignore rules.
+ * @param gitignoreVersion Increment when ignore rules change to refresh open tabs.
  */
 @Composable
 @Suppress("LongParameterList")
@@ -112,12 +118,25 @@ public fun IntelliJEditorTabs(
     onTabCopyPath: ((String) -> Unit)? = null,
     gitStatuses: Map<String, GitChangeType> = emptyMap(),
     projectRoot: String? = null,
+    gitignoreVersion: Int = 0,
     onTabNavigate: (Int) -> Unit = onTabClick,
     onTabMove: ((DocumentUri, DocumentUri) -> Unit)? = null,
 ) {
     val drag = remember { TabDrag<DocumentUri>() }
     val normalizedRoot = remember(projectRoot) { projectRoot?.trimEnd('/', '\\')?.replace('\\', '/') }
-    val labels = remember(tabs) { distinctTabNames(tabs.map { it.filePath ?: it.name }) }
+    val paths = remember(tabs) { tabs.map { it.filePath } }
+    val labels = remember(tabs) { distinctTabNames(tabs.mapIndexed { index, tab -> paths[index] ?: tab.name }) }
+    val ignoredPaths by produceState(emptySet<String>(), projectRoot, paths, gitignoreVersion) {
+        value =
+            if (projectRoot == null) {
+                emptySet()
+            } else {
+                withContext(Dispatchers.IO) {
+                    val matcher = projectGitignoreMatcher(projectRoot)
+                    paths.filterNotNull().filterTo(mutableSetOf()) { matcher.isIgnored(it, isDirectory = false) }
+                }
+            }
+    }
     val scroll = rememberScrollState()
     val density = LocalDensity.current
     val labelLimit by remember(scroll, density) {
@@ -147,7 +166,7 @@ public fun IntelliJEditorTabs(
                     if (gitStatuses.isEmpty() || normalizedRoot == null) {
                         null
                     } else {
-                        tab.filePath
+                        paths[index]
                             ?.replace('\\', '/')
                             ?.takeIf { it.startsWith("$normalizedRoot/") }
                             ?.removePrefix("$normalizedRoot/")
@@ -205,6 +224,7 @@ public fun IntelliJEditorTabs(
                                 },
                             isActive = index == activeTabIndex,
                             gitStatus = tabGitStatus,
+                            isIgnored = paths[index] in ignoredPaths,
                             onClick = { onTabClick(index) },
                             onClose = { onTabClose(index) },
                         )
@@ -338,6 +358,7 @@ private fun IntelliJTab(
     modifier: Modifier,
     isActive: Boolean,
     gitStatus: GitChangeType?,
+    isIgnored: Boolean,
     onClick: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -354,18 +375,10 @@ private fun IntelliJTab(
         }
 
     val textColor =
-        if (isActive) {
-            palette.textPrimary
-        } else {
-            when (gitStatus) {
-                GitChangeType.ADDED -> palette.success
-                GitChangeType.MODIFIED -> palette.info
-                GitChangeType.DELETED -> palette.error
-                GitChangeType.RENAMED, GitChangeType.COPIED -> palette.warning
-                GitChangeType.UNTRACKED -> palette.textPrimary
-                GitChangeType.CONFLICTED -> palette.error
-                else -> if (isHovered) palette.textPrimary else palette.textSecondary
-            }
+        when {
+            isIgnored -> palette.treeForegroundIgnored
+            gitStatus != null -> gitStatus.statusColor()
+            else -> palette.textPrimary
         }
 
     Box(
@@ -374,11 +387,16 @@ private fun IntelliJTab(
                 .fillMaxHeight()
                 .semantics {
                     selected = isActive
-                    if (gitStatus == GitChangeType.UNTRACKED && tab.replacementPreview == null) {
-                        stateDescription = if (tab.isDirty) "Untracked, unsaved changes" else "Untracked"
-                    } else if (tab.replacementPreview != null) {
-                        stateDescription =
-                            if (tab.isDirty) "Replacement preview, unsaved changes" else "Replacement preview"
+                    val status =
+                        if (tab.replacementPreview !=
+                            null
+                        ) {
+                            "Replacement preview"
+                        } else {
+                            fileStatusDescription(gitStatus, isIgnored)
+                        }
+                    if (status != null) {
+                        stateDescription = if (tab.isDirty) "$status, unsaved changes" else status
                     } else if (tab.isDirty) {
                         stateDescription = "Unsaved changes"
                     }
@@ -413,10 +431,8 @@ private fun IntelliJTab(
                     modifier = Modifier.size(Dimensions.iconSm.dp),
                 )
             } else {
-                FileIcon(fileName = tab.name)
+                FileIcon(fileName = tab.name, isIgnored = isIgnored)
             }
-
-            if (gitStatus == GitChangeType.UNTRACKED) UntrackedMarker()
 
             // File name
             Text(
@@ -482,19 +498,6 @@ internal fun CloseButton(
             contentDescription = label,
             tint = if (isHovered) LocalIntelliJColors.current.error else LocalIntelliJColors.current.textSecondary,
             modifier = Modifier.size(Dimensions.iconXs.dp),
-        )
-    }
-}
-
-@Composable
-internal fun UntrackedMarker() {
-    ToolWindowTooltip("Untracked file") {
-        Text(
-            text = "U",
-            modifier = Modifier.clearAndSetSemantics {},
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = LocalIntelliJColors.current.textPrimary,
         )
     }
 }

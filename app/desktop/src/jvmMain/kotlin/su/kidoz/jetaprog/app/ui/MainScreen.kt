@@ -918,8 +918,7 @@ private fun MainScreenContent(
             }
         }
     val databaseState by session.databaseViewModel.state.collectAsState()
-    // Bumped when `.gitignore` changes outside the Project tree, so the tree reloads its ignore rules.
-    var gitignoreVersion by remember(session) { mutableStateOf(0) }
+    val gitignoreVersion by session.gitignoreVersion.collectAsState()
     val gitStatuses =
         remember(projectGit.staged, projectGit.unstaged) {
             buildMap {
@@ -2228,7 +2227,7 @@ private fun MainScreenContent(
                                         onPreview = previewFile,
                                         onSaveOpenDocuments = saveForVcs,
                                         onOpenFile = openReviewFile,
-                                        onGitignoreUpdated = { gitignoreVersion++ },
+                                        onGitignoreUpdated = session::invalidateGitignore,
                                         onInitialize = { initializeRepository(currentProjectPath) },
                                     )
                                 }
@@ -2430,7 +2429,7 @@ private fun MainScreenContent(
                                         },
                                         onAddToGitignore = { relativePath ->
                                             session.gitViewModel.addToGitignore(listOf(relativePath)) {
-                                                gitignoreVersion++
+                                                session.invalidateGitignore()
                                             }
                                         },
                                         onShowGitDiff = { relativePath ->
@@ -2466,7 +2465,7 @@ private fun MainScreenContent(
                                                                         session.gitViewModel.addToGitignore(
                                                                             listOf(relativePath),
                                                                         ) {
-                                                                            gitignoreVersion++
+                                                                            session.invalidateGitignore()
                                                                         }
                                                                     },
                                                                 ),
@@ -2584,6 +2583,7 @@ private fun MainScreenContent(
                                 session,
                                 gitStatuses,
                                 currentProjectPath,
+                                gitignoreVersion,
                             )
 
                             // Breadcrumbs navigation: file path plus the symbols containing the cursor
@@ -4076,6 +4076,7 @@ private fun WorkspaceEditorTabs(
     session: ProjectSession,
     gitStatuses: Map<String, GitChangeType>,
     currentProjectPath: String,
+    gitignoreVersion: Int,
 ) {
     val database by session.databaseViewModel.state.collectAsState()
     val tabs =
@@ -4117,6 +4118,7 @@ private fun WorkspaceEditorTabs(
         onTabCopyPath = ::copyToClipboard,
         gitStatuses = gitStatuses,
         projectRoot = currentProjectPath,
+        gitignoreVersion = gitignoreVersion,
     )
 }
 

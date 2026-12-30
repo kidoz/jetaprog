@@ -80,6 +80,16 @@ internal fun GitChangeType.statusLabel(): String =
         GitChangeType.UNKNOWN -> "?"
     }
 
+internal fun fileStatusDescription(
+    status: GitChangeType?,
+    ignored: Boolean,
+): String? =
+    when {
+        ignored -> "Ignored"
+        status == null || status == GitChangeType.UNKNOWN -> null
+        else -> status.name.lowercase().replaceFirstChar { it.uppercase() }
+    }
+
 @Composable
 internal fun GitChangeType.statusColor(): Color =
     when (this) {
