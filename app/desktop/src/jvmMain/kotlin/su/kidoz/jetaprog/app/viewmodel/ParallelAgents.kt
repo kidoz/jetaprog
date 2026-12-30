@@ -80,6 +80,9 @@ internal data class ParallelBatch(
     val commit: String,
     val slots: List<ParallelSlot>,
     val preferred: String? = null,
+    val startedAt: Long = 0L,
+    val limits: ParallelLimits = ParallelLimits(),
+    val previous: List<ParallelSlot> = emptyList(),
 ) {
     val busy: Boolean get() = slots.any { it.phase.busy }
 }
@@ -94,10 +97,13 @@ internal class ParallelAgents(
     private val trusted: () -> Boolean,
     private val prepare: suspend () -> Result<List<WorktreePlan>>,
     private val store: ParallelWorkspaceStore? = null,
+    private val conflict: suspend (String, String, String?) -> String? = { _, _, _ -> null },
     private val create: suspend (WorktreePlan, String, String) -> Result<AgentWorktree>,
 ) {
     private val state = MutableStateFlow<ParallelBatch?>(null)
     val batch = state.asStateFlow()
+    private val archived = MutableStateFlow<List<ParallelBatch>>(emptyList())
+    val history = archived.asStateFlow()
     private var provisioning: Job? = null
 
     @Volatile
@@ -109,8 +115,11 @@ internal class ParallelAgents(
 
     suspend fun restore() {
         if (closed || !trusted() || modified) return
-        val saved = store?.load() ?: return
-        if (!closed && !modified) state.value = saved.reconnect(host)
+        val saved = store?.read() ?: return
+        if (!closed && !modified) {
+            archived.value = saved.history
+            state.value = saved.batch?.reconnect(host)
+        }
     }
 
     private fun publish(next: ParallelBatch?) {
@@ -118,7 +127,7 @@ internal class ParallelAgents(
         modified = true
         if (store != null && !closed) {
             scope.launch(Dispatchers.Main) {
-                if (trusted() && !closed) saveFailed.value = !store.save { state.value }
+                if (trusted() && !closed) saveFailed.value = !store.save({ archived.value }) { state.value }
             }
         }
     }
@@ -145,7 +154,9 @@ internal class ParallelAgents(
         ref: String,
         prompt: String,
         options: List<Alternative>,
+        limits: ParallelLimits = ParallelLimits(),
     ): String? {
+        if (!limits.valid) return "Check time and cost limits."
         if (closed || !trusted()) return "Project tools are disabled."
         if (host.restoring.value || state.value != null || provisioning?.isActive == true) return "Project is busy."
         val plans = preview.plans.take(options.size)
@@ -164,7 +175,8 @@ internal class ParallelAgents(
                 val name = "${'A' + i} · ${option.approach.trim().take(72)}"
                 ParallelSlot(plans[i].tree.copy(taskName = name), option)
             }
-        publish(ParallelBatch(prompt.trim(), ref, commit, slots))
+        val created = System.currentTimeMillis()
+        publish(ParallelBatch(prompt.trim(), ref, commit, slots, startedAt = created, limits = limits))
         launchSlots(plans, ref, slots)
         return null
     }
@@ -189,7 +201,15 @@ internal class ParallelAgents(
         val name = "${'A' + index} · Try $attempt · ${option.approach.trim().take(72)}"
         val next = ParallelSlot(plan.tree.copy(taskName = name), option, attempt = attempt)
         val slots = batch.slots.toMutableList().apply { set(index, next) }
-        publish(batch.copy(slots = slots, preferred = batch.preferred?.takeUnless { it == path }))
+        publish(
+            batch.copy(
+                slots = slots,
+                preferred = batch.preferred?.takeUnless { it == path },
+                previous =
+                    (listOf(previous.copy(identity = null, generation = null)) + batch.previous)
+                        .take(RUN_HISTORY_LIMIT),
+            ),
+        )
         launchSlots(listOf(plan), batch.ref, listOf(next))
         return null
     }
@@ -235,7 +255,9 @@ internal class ParallelAgents(
             return
         }
         change(path) { it.copy(phase = RunPhase.STARTING) }
-        val task = checkNotNull(state.value).prompt
+        val group = checkNotNull(state.value)
+        val task = group.prompt
+        var watcher: Job? = null
         val started = System.nanoTime()
         val request =
             ParallelRequest(
@@ -248,9 +270,20 @@ internal class ParallelAgents(
                     change(path) {
                         it.copy(phase = RunPhase.ACTIVE, generation = generation, record = id, userId = user)
                     }
+                    watcher =
+                        scope.watchLimits(group.limits, owner) { reason ->
+                            val current = slot(path)
+                            if (current?.phase == RunPhase.ACTIVE && current.matches(owner) &&
+                                owner.state.value.isStreaming
+                            ) {
+                                change(path) { it.copy(problem = reason) }
+                                stop(path)
+                            }
+                        }
                 },
             )
         owner.startAlternative(request) { failure ->
+            watcher?.cancel()
             val result = owner.state.value
             change(path) {
                 val status =
@@ -263,7 +296,7 @@ internal class ParallelAgents(
                     }
                 it.copy(
                     phase = status,
-                    problem = failure.takeIf { status == RunPhase.FAILED },
+                    problem = it.problem ?: failure.takeIf { status == RunPhase.FAILED },
                     elapsedMillis = (System.nanoTime() - started) / 1_000_000,
                     usage = result.lastUsage.takeIf { _ -> it.matches(owner) },
                 )
@@ -326,31 +359,86 @@ internal class ParallelAgents(
         val before = main.copyText(relative)
         val after = owner.copyText(relative) ?: error("The worktree file is missing. No deletion will be applied.")
         check(after != before) { "Main already has this version." }
-        return MainCopy(path, relative, before, after, generation, record)
+        val commit = checkNotNull(state.value).commit
+        val warning = conflict(commit, relative, before)
+        return MainCopy(path, relative, before, after, generation, record, warning)
     }
 
-    suspend fun integrate(plan: MainCopy) {
+    suspend fun integrate(plan: MainCopy) = integrateAll(listOf(CopyDecision(plan)))
+
+    /** Preflight the complete selection before any write, then validate each file again under its write lock. */
+    suspend fun integrateAll(choices: List<CopyDecision>) {
+        check(choices.isNotEmpty()) { "Select at least one file." }
+        val source = choices.first().preview.worktree
+        check(choices.distinctBy { it.preview.relative }.size == choices.size) { "Duplicate file." }
+        for ((plan, text) in choices) {
+            check(plan.worktree == source && text != plan.before && '\u0000' !in text) { "Invalid file choice." }
+            check(previewCopy(source, plan.relative) == plan) { "${plan.relative} changed. Refresh the preview." }
+        }
+        var written = 0
+        for (choice in choices) {
+            try {
+                integrateOne(choice)
+                written++
+            } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
+                val reason = failure.message ?: STALE_COPY
+                if (written == 0) throw failure
+                error("$written of ${choices.size} copied. Review in Main. ${choice.preview.relative} · $reason")
+            }
+        }
+        host.reveal(host.main.state.value.workspacePath, openReview = true)
+    }
+
+    private suspend fun integrateOne(choice: CopyDecision) {
+        val plan = choice.preview
         val owner = preferredOwner(plan.worktree)
         val main = host.main
         val original = owner.copyPath(plan.relative)
         val source = owner.state.value.turns
         val target = main.state.value.turns
         check(previewCopy(plan.worktree, plan.relative) == plan) { STALE_COPY }
-        main.applyReviewedCopy(plan) {
+        main.applyReviewedCopy(plan.copy(after = choice.text)) {
             preferredOwner(plan.worktree) === owner && owner.state.value.turns === source &&
                 main.workflowGeneration == plan.mainGeneration && main.state.value.activeRecordId == plan.mainRecord &&
                 main.state.value.turns === target && owner.copyPath(plan.relative) == original
         }
-        host.reveal(main.state.value.workspacePath, openReview = true)
+    }
+
+    private fun archive(
+        current: ParallelBatch,
+        others: List<ParallelBatch>,
+    ): List<ParallelBatch> {
+        val detached = current.copy(slots = current.slots.map { it.copy(identity = null, generation = null) })
+        return (listOf(detached) + others).take(RUN_HISTORY_LIMIT)
+    }
+
+    /** Swap only idle groups. Reusing the monitor never creates a worktree or replays a prompt. */
+    fun reopen(saved: ParallelBatch): Boolean {
+        val current = state.value
+        if (closed || !trusted() || current?.busy == true || archived.value.none { it === saved }) return false
+        val others = archived.value.filterNot { it === saved }
+        archived.value = if (current == null) others else archive(current, others)
+        publish(saved.reconnect(host))
+        return true
+    }
+
+    fun forget(saved: ParallelBatch) {
+        if (closed || !trusted() || archived.value.none { it === saved }) return
+        archived.value = archived.value.filterNot { it === saved }
+        publish(state.value)
     }
 
     fun reset() {
-        if (state.value?.busy == false) publish(null)
+        val current = state.value ?: return
+        if (current.busy || closed || !trusted()) return
+        archived.value = archive(current, archived.value)
+        publish(null)
     }
 
     suspend fun shutdown() {
         closed = true
         provisioning?.join()
-        if (modified && trusted()) store?.save { state.value }
+        if (modified && trusted()) store?.save({ archived.value }) { state.value }
     }
 }

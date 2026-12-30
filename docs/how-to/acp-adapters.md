@@ -155,7 +155,15 @@ or right-click a session tab and choose **Parallel agents…**.
    under the base selector. Each worktree receives its own copy of those files.
 2. Choose an installed agent for A and B. You can use the same agent twice.
    Edit the approach for each one, or choose **Add third agent** for C.
-3. Choose **Run 2 agents** or **Run 3 agents**. Each agent receives the task
+3. Optionally expand **Per-agent limits**. Set minutes (1–1440), a positive
+   cost and its provider unit, or both. Leave a field blank to omit that
+   limit. Each attempt gets its own limits, including retries. The clock
+   starts with the prompt and includes time spent waiting for input.
+   The first threshold reached requests a stop. A spending limit depends
+   on cumulative cost reports in the same unit. Delayed or missing reports
+   can leave charges above the threshold. Use provider billing controls
+   when a hard cap matters.
+4. Choose **Run 2 agents** or **Run 3 agents**. Each agent receives the task
    and its approach. Each may consume provider quota. Worktrees separate
    files but do not restrict access to the rest of the machine.
 
@@ -176,7 +184,8 @@ monitor to keep working and reopen **Parallel agents** to return.
 
 #### Reopen or retry a task
 
-The monitor remembers the latest group in the trusted project's
+The monitor saves the current group, up to 30 archived groups and up to
+30 earlier attempts per group in the trusted project's
 `.jetaprog/agent-parallel.json`. This local file includes the shared prompt,
 approaches, worktree paths, attempt details and preference. Treat it as
 private project data. Reopening restores matching worktree conversations
@@ -187,8 +196,22 @@ Choose **Retry B…** on an idle row to adjust its agent or approach. Check
 the task, commit, new destination and any ignored files before choosing
 **Run B again**. Only B receives another prompt. Its old worktree remains
 available separately. If the starting ref has moved, use **New run** to
-choose a new base. **New run** clears the finished group and preference
-while keeping its worktree tabs.
+choose a new base. Expand **Previous attempts** to review earlier results.
+
+Choose **New run** to archive the idle group and keep its worktrees open.
+In **History**, search by task, agent, approach, branch, path, commit or
+status. Words can match different attempts in the same group. **Open run**
+swaps the archived group with the current idle group. It sends no prompt.
+**Forget…** removes an archive entry after confirmation. The separate
+worktrees, transcripts and provider records stay in place.
+
+#### Monitor open projects
+
+Open **Projects** to see parallel runs in this IDE's open project windows.
+Requests waiting for you come first. Search for a project, task or branch.
+**Open monitor** takes you to the owning window. Use **View request** there
+to see the exact conversation before answering. **Set up** opens the
+parallel agents form for a project without a current group.
 
 #### Compare usage
 
@@ -198,20 +221,27 @@ a snapshot of the context window. The header totals the current attempts
 only, separately for each reported unit. Missing reports stay unknown.
 Previous attempts may also have incurred charges.
 
-#### Bring a preferred file to Main
+#### Bring preferred files to Main
 
 1. Choose **Prefer A**, then **Bring to Main…** on that row.
-2. Select a recorded text file. Inspect the disk preview with Main on the
-   left and the preferred worktree on the right. Check every difference,
-   including any local changes in Main.
-3. Choose **Create in Main** or **Replace in Main** for that file. In Main
-   review, keep the change or revert it to the previous contents. Repeat
-   for other files you want to bring over.
+2. Select a recorded text file. Inspect Main on the left and the preferred
+   worktree on the right. With one clean file, choose **Create in Main** or
+   **Replace in Main**. With several files, choose **Include file** for each
+   one you want. Use **Next file** or the file menu to move between them.
+3. If Main differs from the starting commit or the original is unavailable,
+   decide whether to **Keep Main**, **Use preferred** or **Edit result**.
+   **Use edited text** adds the edited result to your selection. Inspect
+   the updated comparison before applying it. Unselected files stay intact.
+4. Check the included paths and choose **Bring 2 files** (the count varies).
+   In Main review, keep or revert each change separately.
 
-Save unsaved editors and resolve pending Main reviews first. If either copy
-changes after preview, use **Refresh** and inspect the new difference.
-Missing source files never trigger deletion. The guided copy handles one
-file at a time and leaves Git branches and commits alone.
+Save unsaved editors and resolve pending reviews first. **Refresh** clears
+the displayed file's selection and reads it again. JetaProg checks every
+selected preview before writing and rechecks each file at copy time.
+If a later write fails, the message reports how many files were copied.
+Review those changes in Main before retrying. A failed operation clears
+the selection. Missing source files never trigger deletion. Branches
+and commits stay unchanged.
 
 ### Start a separate Git worktree
 

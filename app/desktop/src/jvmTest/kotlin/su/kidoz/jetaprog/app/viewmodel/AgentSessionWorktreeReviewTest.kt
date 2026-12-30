@@ -108,10 +108,13 @@ private class ReviewTransport(
         }
     }
 
-    suspend fun diff(path: String = "/proj/src/Reader.kt") {
+    suspend fun diff(
+        path: String = "/proj/src/Reader.kt",
+        id: String = "edit",
+    ) {
         inbound.send(
             """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":""" +
-                """{"sessionUpdate":"tool_call","toolCallId":"edit","title":"Edit","kind":"edit",""" +
+                """{"sessionUpdate":"tool_call","toolCallId":"$id","title":"Edit","kind":"edit",""" +
                 """"status":"completed","content":[{"type":"diff","path":"$path",""" +
                 """"oldText":"old","newText":"new"}]}}}""",
         )
@@ -1003,6 +1006,56 @@ class AgentSessionWorktreeReviewTest {
         }
 
     @Test
+    fun perAttemptLimitsMatchTheReportedUnitAndOnlyStopTheirOwnTurn() =
+        runTest {
+            val peers = alternatives.associate { it.tree.path to ReviewTransport(holdFrom = 1) }
+            val host =
+                AgentSessionHost(model()) { tree ->
+                    model(peers.getValue(tree.path), AgentCheckout.WORKTREE, projectPath = tree.path)
+                }
+            host.restore()
+            val manager =
+                ParallelAgents(this, host, { true }, { Result.success(alternatives) }) { plan, _, _ ->
+                    Result.success(plan.tree)
+                }
+            val preview = manager.preview().getOrThrow()
+            val options = listOf("small", "fast").map { Alternative(preview.agents.single(), it) }
+            val limits = ParallelLimits(1, 0.5)
+            assertFalse(ParallelLimits(amount = Double.NaN).valid)
+            assertTrue(manager.start(preview, "HEAD", "fix", options, limits.copy(minutes = 0)) != null)
+            assertNull(manager.start(preview, "HEAD", "fix", options, limits))
+            runCurrent()
+            for ((path, unit) in listOf("/first" to "usd", "/second" to "credits")) {
+                peers.getValue(path).inbound.send(
+                    """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":""" +
+                        """{"sessionUpdate":"usage_update","size":10000,"used":100,""" +
+                        """"cost":{"amount":0.5,"currency":"$unit"}}}}""",
+                )
+            }
+            runCurrent()
+            peers.getValue("/first").allow()
+            runCurrent()
+            val slots = checkNotNull(manager.batch.value).slots
+            assertEquals(listOf(RunPhase.STOPPED, RunPhase.ACTIVE), slots.map { it.phase })
+            assertTrue(
+                slots
+                    .first()
+                    .problem
+                    .orEmpty()
+                    .startsWith("Spending limit"),
+            )
+            advanceTimeBy(60_000)
+            runCurrent()
+            peers.getValue("/second").allow()
+            runCurrent()
+            val finished = checkNotNull(manager.batch.value).slots
+            assertEquals(slots.first(), finished.first())
+            assertEquals(RunPhase.STOPPED, finished.last().phase)
+            assertEquals("Time limit reached · 1 min", finished.last().problem)
+            host.dispose()
+        }
+
+    @Test
     fun parallelFailureIsLocalAndTrustAndQueuedCancellationAreCheckedBeforeDispatch() =
         runTest {
             var trusted = false
@@ -1150,7 +1203,22 @@ class AgentSessionWorktreeReviewTest {
             val replaced = onDisk.copy(slots = onDisk.slots.map { it.copy(userId = "other") })
             assertNull(replaced.reconnect(reopened).preferred)
             restored.reset()
+            runCurrent()
+            val entry = restored.history.value.single()
+            assertTrue(entry.matchesQuery("FIX fast HEAD"))
+            assertFalse(entry.matchesQuery("unrelated"))
+            assertEquals(entry, store.read()?.history?.single())
+            assertFalse(restored.reopen(entry.copy()))
+            assertTrue(restored.reopen(entry))
+            assertTrue(restored.history.value.isEmpty())
+            assertEquals(saved.preferred, restored.batch.value?.preferred)
+            assertTrue(peer.prompts.isEmpty())
+            restored.reset()
+            restored.forget(restored.history.value.single())
+            assertTrue(restored.history.value.isEmpty())
+            assertEquals(2, reopened.worktrees.value.size)
             restored.shutdown()
+            assertTrue(store.read()?.history?.isEmpty() == true)
             assertNull(store.load())
             reopened.dispose()
         }
@@ -1182,6 +1250,13 @@ class AgentSessionWorktreeReviewTest {
             runCurrent()
             val result = checkNotNull(manager.batch.value)
             assertEquals("/second", result.preferred)
+            assertEquals(
+                "/first",
+                result.previous
+                    .single()
+                    .tree.path,
+            )
+            assertTrue(result.matchesQuery("/first try"))
             assertEquals(listOf(2, 1), result.slots.map { it.attempt })
             assertEquals(listOf("/third", "/second"), result.slots.map { it.tree.path })
             assertEquals(listOf("task\n\nApproach: try again"), peers.getValue("/third").prompts)
@@ -1211,7 +1286,11 @@ class AgentSessionWorktreeReviewTest {
             val main = model(editorDirty = { dirty })
             val host =
                 AgentSessionHost(main) { tree ->
-                    val peer = ReviewTransport { it.diff("${tree.path}/$relative") }
+                    val peer =
+                        ReviewTransport {
+                            it.diff("${tree.path}/$relative")
+                            it.diff("${tree.path}/other.kt", "second")
+                        }
                     model(peer, AgentCheckout.WORKTREE, projectPath = tree.path)
                 }
             host.restore()
@@ -1246,9 +1325,19 @@ class AgentSessionWorktreeReviewTest {
             assertEquals("editor", files[target])
             racing = false
             assertFailsWith<IllegalStateException> { manager.integrate(plan) }
-            manager.integrate(manager.previewCopy("/first", relative))
+            files["/first/other.kt"] = "new"
+            files["/proj/other.kt"] = "old"
+            val other = manager.previewCopy("/first", "other.kt")
+            val merged = CopyDecision(manager.previewCopy("/first", relative), "merged")
+            val decisions = listOf(merged, CopyDecision(other))
+            files["/proj/other.kt"] = "changed"
+            assertFailsWith<IllegalStateException> { manager.integrateAll(decisions) }
+            assertEquals("editor", files[target])
+            files["/proj/other.kt"] = "old"
+            manager.integrateAll(decisions)
             runCurrent()
-            assertEquals("new", files[target])
+            assertEquals("new", files["/proj/other.kt"])
+            assertEquals("merged", files[target])
             assertTrue(main.state.value.reviewVisible)
             assertFailsWith<IllegalStateException> { manager.previewCopy("/first", relative) }
             main.dispatch(AgentIntent.DismissReviewFile(target))

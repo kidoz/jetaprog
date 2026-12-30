@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.agent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import su.kidoz.jetaprog.platform.process.ProcessConfig
 import su.kidoz.jetaprog.platform.process.ProcessExecutor
 import su.kidoz.jetaprog.platform.process.ProcessResult
 import java.nio.file.Files
@@ -67,6 +68,32 @@ public class GitAgentWorktreeLauncher(
             check(plans.distinctBy { it.tree.path }.size == plans.size) { "Duplicate worktree destination. Refresh." }
             plans
         }
+
+    /** Compare Main against the exact run base. Missing paths are distinct from empty files. */
+    internal suspend fun mainConflict(
+        projectPath: String,
+        commit: String,
+        relative: String,
+        current: String?,
+    ): String? {
+        val unknown = "Starting text unavailable. Choose a version."
+        if (!Regex("[0-9a-f]{40}|[0-9a-f]{64}").matches(commit)) return unknown
+
+        suspend fun raw(vararg args: String): String? {
+            val command = listOf("git", "--literal-pathspecs") + args
+            val config = ProcessConfig(command, workingDirectory = projectPath, timeoutMillis = 10_000)
+            val result = processExecutor.executeRaw(config).getOrNull()
+            return result?.takeIf { it.isSuccess }?.stdout
+        }
+        val listing = raw("ls-tree", "-lz", commit, "--", relative) ?: return unknown
+        if (listing.isEmpty()) return if (current == null) null else "Main independently added this file."
+        val fields = listing.substringBefore('\t').trim().split(Regex("\\s+"))
+        if (fields.size != 4 || fields[1] != "blob") return unknown
+        if (current == null) return "Main removed this file."
+        if (fields[3].toLongOrNull() != current.toByteArray().size.toLong()) return "Main changed since the run began."
+        val original = raw("cat-file", "blob", fields[2]) ?: return unknown
+        return if (original == current) null else "Main changed since the run began."
+    }
 
     internal suspend fun lookupIssue(
         plan: WorktreePlan,

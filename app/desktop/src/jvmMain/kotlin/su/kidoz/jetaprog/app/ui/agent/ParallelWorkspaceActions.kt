@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,6 +29,7 @@ import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
+import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
 import su.kidoz.jetaprog.app.ui.dialogs.DialogOverlay
 import su.kidoz.jetaprog.app.ui.panels.DiffReview
@@ -35,6 +37,7 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 import su.kidoz.jetaprog.app.viewmodel.Alternative
+import su.kidoz.jetaprog.app.viewmodel.CopyDecision
 import su.kidoz.jetaprog.app.viewmodel.MainCopy
 import su.kidoz.jetaprog.app.viewmodel.ParallelBatch
 import su.kidoz.jetaprog.app.viewmodel.ParallelPreview
@@ -88,6 +91,7 @@ internal fun RetryAlternative(
         if (plan.included.isNotEmpty()) {
             Text("Files copied from .worktreeinclude\n" + plan.included.joinToString("\n"), color = colors.warning)
         }
+        RunLimitsSummary(batch)
         val moved = plan.bases[batch.ref] != batch.commit
         if (moved) Text("The base moved. Start a new group at the current commit.", color = colors.warning)
         Text(
@@ -108,21 +112,23 @@ internal fun MainCopyDialog(
     branch: String,
     files: List<String>,
     preview: suspend (String) -> MainCopy,
-    apply: suspend (MainCopy) -> Unit,
+    apply: suspend (List<CopyDecision>) -> Unit,
     back: () -> Unit,
     done: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
     val scope = rememberCoroutineScope()
     var selected by remember(files) { mutableStateOf(files.firstOrNull().orEmpty()) }
+    var choices by remember(files) { mutableStateOf<Map<String, CopyDecision>>(emptyMap()) }
     var refresh by remember { mutableIntStateOf(0) }
     var pending by remember { mutableStateOf(false) }
     var error by remember(selected, refresh) { mutableStateOf<String?>(null) }
+    var editing by remember(selected, refresh) { mutableStateOf<String?>(null) }
     var prepared by remember(selected, refresh) { mutableStateOf<Pair<MainCopy, DiffReview>?>(null) }
     LaunchedEffect(selected, refresh) {
         if (selected.isEmpty()) return@LaunchedEffect
         try {
-            val result = preview(selected)
+            val result = choices[selected]?.preview ?: preview(selected)
             val comparison = withContext(Dispatchers.Default) { result.comparison().prepareComparison() }
             checkNotNull(comparison) { "This file is too large to compare here." }
             prepared = result to comparison
@@ -130,6 +136,24 @@ internal fun MainCopyDialog(
             throw cancelled
         } catch (failure: Exception) {
             error = failure.message ?: "Preview unavailable."
+        }
+    }
+
+    fun submit(items: List<CopyDecision>) {
+        if (pending || items.isEmpty()) return
+        pending = true
+        scope.launch {
+            try {
+                apply(items)
+                done()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                choices = emptyMap()
+                error = failure.message ?: "Could not copy the files."
+            } finally {
+                pending = false
+            }
         }
     }
     DialogOverlay(true, { if (!pending) back() }) {
@@ -152,7 +176,7 @@ internal fun MainCopyDialog(
                     return@Column
                 }
                 Text(
-                    "From $branch   ·   One file at a time   ·   Keep or revert in Main review",
+                    "From $branch   ·   ${files.size} eligible   ·   Keep or revert in Main review",
                     color = colors.textSecondary,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -161,29 +185,96 @@ internal fun MainCopyDialog(
                     files,
                     { selected = it },
                     Modifier.fillMaxWidth(),
+                    itemToString = { if (it in choices) "Included  ·  $it" else it },
                     accessibleLabel = "File to bring to Main",
-                    enabled = !pending,
+                    enabled = !pending && editing == null,
                 )
                 val ready = prepared?.first
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-                    IntelliJButton(if (ready != null && ready.before == null) "Create in Main" else "Replace in Main", {
-                        if (ready != null && !pending) {
-                            pending = true
-                            scope.launch {
-                                try {
-                                    apply(ready)
-                                    done()
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (failure: Exception) {
-                                    error = failure.message ?: "Could not copy the file."
-                                } finally {
-                                    pending = false
+                val decision = choices[selected]
+                val multiple = files.size > 1 || ready?.conflict != null
+                val draft = editing
+                val available = ready != null && !pending && error == null
+                if (ready?.conflict != null) Text(ready.conflict, color = colors.warning)
+                if (draft != null && ready != null) {
+                    IntelliJTextField(
+                        draft,
+                        { editing = it },
+                        Modifier.fillMaxWidth(),
+                        "Result in Main",
+                        singleLine = false,
+                        inputModifier = Modifier.heightIn(max = Dimensions.agentIntroMinHeight.dp),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                        IntelliJButton("Use edited text", {
+                            choices = choices + (selected to CopyDecision(ready, draft))
+                            editing = null
+                        }, enabled = draft != ready.before && '\u0000' !in draft)
+                        IntelliJButton("Cancel edit", { editing = null })
+                    }
+                } else {
+                    if (multiple && ready != null) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                            IntelliJButton(if (ready.conflict == null) "Include file" else "Use preferred", {
+                                choices = choices + (selected to CopyDecision(ready))
+                            }, enabled = available && decision?.text != ready.after)
+                            IntelliJButton("Keep Main", {
+                                choices = choices - selected
+                                if (files.size > 1) {
+                                    selected = files[(files.indexOf(selected) + 1) % files.size]
+                                } else {
+                                    back()
                                 }
+                            }, enabled = !pending)
+                            IntelliJButton(
+                                "Edit result",
+                                { editing = decision?.text ?: ready.after },
+                                enabled = available,
+                            )
+                            if (files.size > 1) {
+                                IntelliJButton("Next file", {
+                                    selected = files[(files.indexOf(selected) + 1) % files.size]
+                                }, enabled = !pending)
                             }
                         }
-                    }, style = ButtonStyle.PRIMARY, enabled = ready != null && error == null && !pending)
-                    IntelliJButton("Refresh", { refresh++ }, enabled = !pending)
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
+                        if (multiple) {
+                            val label = if (choices.size == 1) "Bring 1 file" else "Bring ${choices.size} files"
+                            IntelliJButton(
+                                label,
+                                { submit(choices.values.toList()) },
+                                style = ButtonStyle.PRIMARY,
+                                enabled = choices.isNotEmpty() && !pending,
+                            )
+                        } else {
+                            val label =
+                                if (ready != null &&
+                                    ready.before == null
+                                ) {
+                                    "Create in Main"
+                                } else {
+                                    "Replace in Main"
+                                }
+                            IntelliJButton(
+                                label,
+                                { ready?.let { submit(listOf(CopyDecision(it))) } },
+                                style = ButtonStyle.PRIMARY,
+                                enabled = available,
+                            )
+                        }
+                        IntelliJButton("Refresh", {
+                            choices = choices - selected
+                            refresh++
+                        }, enabled = !pending)
+                    }
+                    if (choices.isNotEmpty()) {
+                        Text(
+                            "Included  ·  " + choices.keys.joinToString(", "),
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2,
+                        )
+                    }
                 }
                 val notice = error
                 when {
@@ -196,13 +287,15 @@ internal fun MainCopyDialog(
                     }
 
                     else -> {
-                        key(ready) {
+                        val result = decision?.text ?: ready.after
+                        val edited = result != ready.after
+                        key(ready, result) {
                             ComparisonBody(
                                 selected,
-                                ready.comparison(),
-                                "Preferred worktree",
+                                ready.copy(after = result).comparison(),
+                                if (edited) "Edited result" else "Preferred worktree",
                                 "Disk preview",
-                                prepared?.second,
+                                prepared?.second.takeUnless { edited },
                             )
                         }
                     }

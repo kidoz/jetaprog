@@ -13,6 +13,13 @@ internal data class MainCopy(
     val after: String,
     val mainGeneration: Int,
     val mainRecord: String?,
+    val conflict: String? = null,
+)
+
+/** Only explicitly selected results are eligible for a write. */
+internal data class CopyDecision(
+    val preview: MainCopy,
+    val text: String = preview.after,
 )
 
 internal fun AgentUiState.parallelFiles(): List<String> {

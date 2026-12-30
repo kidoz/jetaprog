@@ -1057,6 +1057,11 @@ private fun MainScreenContent(
         }
     }
     var showingParallel by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(window, session) {
+        for (requested in window.parallelRequests) {
+            if (requested === session) showingParallel = true
+        }
+    }
     val parallelBatch by session.parallelAgents.batch.collectAsState()
     var comparePath by remember(session) { mutableStateOf<String?>(null) }
     var pullPath by remember(session) { mutableStateOf<String?>(null) }
@@ -3839,6 +3844,7 @@ private fun MainScreenContent(
         }
         if (showingParallel) {
             ParallelAgentsDialog(
+                window,
                 session.parallelAgents,
                 session.agentSessionHost,
                 github,

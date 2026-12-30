@@ -1562,6 +1562,9 @@ public class ProjectSession(
             trusted = { workspaceTrust.trusted },
             prepare = { worktreeLauncher.prepareAlternatives(projectPath) },
             store = ParallelWorkspaceStore(fileSystem, projectPath),
+            conflict = { commit, relative, current ->
+                worktreeLauncher.mainConflict(projectPath, commit, relative, current)
+            },
             create = { plan, ref, name -> worktreeLauncher.createNamed(projectPath, plan, ref, name) },
         )
 

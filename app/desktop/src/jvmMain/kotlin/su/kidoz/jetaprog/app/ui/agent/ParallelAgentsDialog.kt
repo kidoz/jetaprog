@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.ProjectWindows.ProjectWindow
 import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.agent.AgentUsageReport
 import su.kidoz.jetaprog.app.agent.PullState
@@ -44,6 +45,7 @@ import su.kidoz.jetaprog.app.viewmodel.AgentSessionHost
 import su.kidoz.jetaprog.app.viewmodel.Alternative
 import su.kidoz.jetaprog.app.viewmodel.ParallelAgents
 import su.kidoz.jetaprog.app.viewmodel.ParallelBatch
+import su.kidoz.jetaprog.app.viewmodel.ParallelLimits
 import su.kidoz.jetaprog.app.viewmodel.ParallelPreview
 import su.kidoz.jetaprog.app.viewmodel.ParallelSlot
 import su.kidoz.jetaprog.app.viewmodel.RunPhase
@@ -52,12 +54,16 @@ import su.kidoz.jetaprog.app.viewmodel.parallelFiles
 
 @Composable
 internal fun ParallelAgentsDialog(
+    window: ProjectWindow,
     manager: ParallelAgents,
     host: AgentSessionHost,
     github: Map<String, PullState>,
     onOpen: (String, ActivityTarget) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val navigation: ParallelNavigation = { page, back ->
+        RunBrowser(window, manager, onDismiss, page, back)
+    }
     val current by manager.batch.collectAsState()
     val batch = current
     var retryPath by remember { mutableStateOf<String?>(null) }
@@ -71,7 +77,7 @@ internal fun ParallelAgentsDialog(
         LaunchedEffect(attempt) { result = manager.preview() }
         val preview = result?.getOrNull()
         if (preview == null) {
-            ParallelWindow(back) {
+            ParallelWindow(back, navigation.takeIf { batch == null }) {
                 val error = result?.exceptionOrNull()
                 val message = error?.message ?: "Reading local branches and agents…"
                 Text(message, color = LocalIntelliJColors.current.textPrimary)
@@ -82,7 +88,9 @@ internal fun ParallelAgentsDialog(
                 manager.retry(batch.slots[retryIndex].tree.path, preview, option)
             }, back)
         } else {
-            ParallelSetup(preview, { ref, task, options -> manager.start(preview, ref, task, options) }, onDismiss)
+            ParallelSetup(preview, { ref, task, options, limits ->
+                manager.start(preview, ref, task, options, limits)
+            }, onDismiss, navigation)
         }
         return
     }
@@ -111,7 +119,7 @@ internal fun ParallelAgentsDialog(
             tree.branch,
             evidence[copyIndex].eligible,
             { manager.previewCopy(tree.path, it) },
-            manager::integrate,
+            manager::integrateAll,
             { copyPath = null },
             onDismiss,
         )
@@ -132,6 +140,7 @@ internal fun ParallelAgentsDialog(
         retry = { retryPath = it },
         integrate = { copyPath = it },
         storageWarning = storageWarning,
+        navigation = navigation,
     )
 }
 
@@ -171,20 +180,44 @@ private fun rememberEvidence(
 @Composable
 internal fun ParallelWindow(
     close: () -> Unit,
+    navigation: ParallelNavigation? = null,
+    title: String? = null,
     content: @Composable () -> Unit,
 ) {
+    var page by remember { mutableStateOf<RunPage?>(null) }
+    if (navigation != null && page != null) {
+        navigation(checkNotNull(page)) { page = null }
+        return
+    }
     val colors = LocalIntelliJColors.current
     DialogOverlay(true, close) {
         val size = Modifier.width(Dimensions.popupUsagesWidth.dp).heightIn(max = Dimensions.dialogSettingsHeight.dp)
         DialogContainer(size) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Parallel agents",
-                    Modifier.weight(1f),
-                    color = colors.textPrimary,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                IntelliJButton("Close", close)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compact = maxWidth < Dimensions.dialogMinWidth.dp
+                val links: @Composable () -> Unit = {
+                    IntelliJButton("History", { page = RunPage.HISTORY })
+                    IntelliJButton("Projects", { page = RunPage.PROJECTS })
+                }
+                Column {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            title ?: "Parallel agents",
+                            Modifier.weight(1f),
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        if (navigation != null && !compact) links()
+                        IntelliJButton(if (title != null) "Back" else "Close", close)
+                    }
+                    if (navigation != null && compact) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) { links() }
+                    }
+                }
             }
             Column(
                 Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -204,8 +237,9 @@ private val approaches =
 @Composable
 internal fun ParallelSetup(
     preview: ParallelPreview,
-    onStart: (String, String, List<Alternative>) -> String?,
+    onStart: (String, String, List<Alternative>, ParallelLimits) -> String?,
     onDismiss: () -> Unit,
+    navigation: ParallelNavigation? = null,
 ) {
     val plan = preview.plans.first()
     val colors = LocalIntelliJColors.current
@@ -216,7 +250,8 @@ internal fun ParallelSetup(
     var options by remember {
         mutableStateOf(approaches.mapIndexed { i, text -> Alternative(preview.agents[i % preview.agents.size], text) })
     }
-    ParallelWindow(onDismiss) {
+    var limits by remember { mutableStateOf(LimitInputs()) }
+    ParallelWindow(onDismiss, navigation) {
         IntelliJTextField(
             task,
             { task = it },
@@ -260,6 +295,7 @@ internal fun ParallelSetup(
             style = MaterialTheme.typography.bodySmall,
             color = colors.textSecondary,
         )
+        LimitFields(limits) { limits = it }
         error?.let { Text(it, color = colors.error) }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
@@ -267,9 +303,9 @@ internal fun ParallelSetup(
         ) {
             IntelliJButton(
                 "Run $count agents",
-                { error = onStart(ref, task, selected) },
+                { error = onStart(ref, task, selected, limits.value) },
                 style = ButtonStyle.PRIMARY,
-                enabled = task.isNotBlank() && selected.none { it.approach.isBlank() },
+                enabled = limits.value.valid && task.isNotBlank() && selected.none { it.approach.isBlank() },
             )
             IntelliJButton(
                 if (count == 2) "Add third agent" else "Remove third agent",
@@ -327,6 +363,7 @@ internal fun ParallelMonitor(
     retry: ((String) -> Unit)? = null,
     integrate: ((String) -> Unit)? = null,
     storageWarning: Boolean = false,
+    navigation: ParallelNavigation? = null,
 ) {
     var pair by remember { mutableStateOf<Pair<String, String>?>(null) }
     val comparison = pair
@@ -339,7 +376,7 @@ internal fun ParallelMonitor(
         return
     }
     val colors = LocalIntelliJColors.current
-    ParallelWindow(close) {
+    ParallelWindow(close, navigation) {
         Text(batch.prompt, color = colors.textPrimary, maxLines = 3, overflow = TextOverflow.Ellipsis)
         val base = batch.ref.removePrefix("refs/heads/") + "  ·  " + batch.commit.take(10)
         val busy = batch.slots.count { it.phase.busy }
@@ -352,6 +389,7 @@ internal fun ParallelMonitor(
             style = MaterialTheme.typography.bodySmall,
             color = colors.textSecondary,
         )
+        RunLimitsSummary(batch)
         if (storageWarning) Text("Could not save this group locally.", color = colors.warning)
         val usage = batch.slots.mapIndexed { i, slot -> slot.usageRow(evidence[i]) }
         val totals = usage.costTotals()
@@ -379,6 +417,7 @@ internal fun ParallelMonitor(
             ) { open(path, it) }
         }
         HorizontalDivider(color = colors.border)
+        EarlierAttempts(batch)
         val paths =
             evidence.flatMap {
                 it.task

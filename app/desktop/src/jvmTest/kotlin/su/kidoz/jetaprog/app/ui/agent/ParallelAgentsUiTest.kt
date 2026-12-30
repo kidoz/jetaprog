@@ -22,6 +22,7 @@ import su.kidoz.jetaprog.app.gallery.sampleEvidence
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.app.viewmodel.Alternative
+import su.kidoz.jetaprog.app.viewmodel.CopyDecision
 import su.kidoz.jetaprog.app.viewmodel.MainCopy
 import su.kidoz.jetaprog.app.viewmodel.ParallelBatch
 import su.kidoz.jetaprog.app.viewmodel.ParallelSlot
@@ -52,7 +53,7 @@ class ParallelAgentsUiTest {
                     JetaProgTheme(darkTheme = dark) {
                         AgentSessionTabs(AgentWorkspaceSwitcherState(main), actions)
                         if (visible.value) {
-                            ParallelSetup(parallelExample, { ref, task, options ->
+                            ParallelSetup(parallelExample, { ref, task, options, _ ->
                                 assertEquals("HEAD", ref)
                                 assertEquals(prompt, task)
                                 requests += options
@@ -146,7 +147,7 @@ class ParallelAgentsUiTest {
             var started = 0
             setContent {
                 JetaProgTheme {
-                    ParallelSetup(preview, { _, _, options ->
+                    ParallelSetup(preview, { _, _, options, _ ->
                         started = options.size
                         null
                     }, {})
@@ -263,7 +264,7 @@ class ParallelAgentsUiTest {
                 setContent {
                     JetaProgTheme(darkTheme = dark) {
                         MainCopyDialog(slot.tree.branch, listOf(file), { plan }, {
-                            assertEquals(plan, it)
+                            assertEquals(listOf(CopyDecision(plan)), it)
                             check(fresh) { "Main changed" }
                         }, {}, { copied++ })
                     }

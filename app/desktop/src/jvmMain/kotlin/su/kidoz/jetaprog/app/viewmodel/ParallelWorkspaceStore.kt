@@ -9,11 +9,28 @@ import kotlinx.serialization.json.Json
 import su.kidoz.jetaprog.app.ui.agent.Turn
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 
+internal const val RUN_HISTORY_LIMIT = 30
+
 @Serializable
-private data class SavedParallelWorkspace(
+internal data class SavedParallelWorkspace(
     val project: String,
     val batch: ParallelBatch?,
+    val history: List<ParallelBatch> = emptyList(),
 )
+
+private fun ParallelBatch.validGroup(): Boolean =
+    prompt.isNotBlank() && commit.isNotBlank() && limits.valid &&
+        slots.size in 2..3 && slots.distinctBy { it.tree.path }.size == slots.size &&
+        slots.all { it.tree.path.isNotBlank() && it.option.approach.isNotBlank() && it.attempt > 0 }
+
+internal fun ParallelBatch.matchesQuery(query: String): Boolean {
+    val fields = mutableListOf(prompt, ref, commit)
+    for (slot in slots + previous) {
+        fields += listOf(slot.tree.branch, slot.tree.path, slot.option.agent.name)
+        fields += listOfNotNull(slot.option.approach, slot.phase.label, slot.problem, slot.tree.taskName)
+    }
+    return query.split(' ').all { word -> fields.any { it.contains(word, ignoreCase = true) } }
+}
 
 /** Local metadata only. The session host independently verifies membership of every checkout with Git. */
 internal class ParallelWorkspaceStore(
@@ -25,17 +42,17 @@ internal class ParallelWorkspaceStore(
     private val json = Json { ignoreUnknownKeys = true }
     private val writes = Mutex()
 
-    suspend fun load(): ParallelBatch? {
+    suspend fun load(): ParallelBatch? = read()?.batch
+
+    suspend fun read(): SavedParallelWorkspace? {
         return try {
             if (!files.exists(path)) return null
             val saved = json.decodeFromString<SavedParallelWorkspace>(files.readText(path).getOrThrow())
-            val group = saved.batch ?: return null
-            val slots = group.slots
-            group.takeIf {
-                saved.project == project && group.prompt.isNotBlank() && group.commit.isNotBlank() &&
-                    slots.size in 2..3 && slots.distinctBy { it.tree.path }.size == slots.size &&
-                    slots.all { it.tree.path.isNotBlank() && it.option.approach.isNotBlank() && it.attempt > 0 }
-            }
+            if (saved.project != project) return null
+            saved.copy(
+                batch = saved.batch?.takeIf { it.validGroup() },
+                history = saved.history.filter { it.validGroup() && !it.busy }.take(RUN_HISTORY_LIMIT),
+            )
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
             null
@@ -43,10 +60,13 @@ internal class ParallelWorkspaceStore(
     }
 
     /** Read the latest state under the lock so a late autosave cannot undo a reset. */
-    suspend fun save(latest: () -> ParallelBatch?): Boolean =
+    suspend fun save(
+        history: () -> List<ParallelBatch>,
+        latest: () -> ParallelBatch?,
+    ): Boolean =
         writes.withLock {
             try {
-                val value = SavedParallelWorkspace(project, latest())
+                val value = SavedParallelWorkspace(project, latest(), history())
                 if (!files.exists(directory)) files.createDirectory(directory).getOrThrow()
                 files.writeText(path, json.encodeToString(value)).getOrThrow()
                 true

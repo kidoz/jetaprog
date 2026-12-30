@@ -15,11 +15,16 @@ import su.kidoz.jetaprog.app.agent.WorktreePlan
 import su.kidoz.jetaprog.app.ui.agent.AgentOption
 import su.kidoz.jetaprog.app.ui.agent.MainCopyDialog
 import su.kidoz.jetaprog.app.ui.agent.ParallelMonitor
+import su.kidoz.jetaprog.app.ui.agent.ParallelNavigation
 import su.kidoz.jetaprog.app.ui.agent.ParallelSetup
+import su.kidoz.jetaprog.app.ui.agent.ProjectRun
+import su.kidoz.jetaprog.app.ui.agent.ProjectRunList
 import su.kidoz.jetaprog.app.ui.agent.RetryAlternative
 import su.kidoz.jetaprog.app.ui.agent.ReviewTask
 import su.kidoz.jetaprog.app.ui.agent.ReviewVersion
 import su.kidoz.jetaprog.app.ui.agent.RunEvidence
+import su.kidoz.jetaprog.app.ui.agent.RunHistory
+import su.kidoz.jetaprog.app.ui.agent.RunPage
 import su.kidoz.jetaprog.app.ui.agent.TaskVersion
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.viewmodel.MainCopy
@@ -65,10 +70,30 @@ internal fun ParallelAgentsSpecimen() {
     var current by remember { mutableStateOf<ParallelBatch?>(null) }
     var retry by remember { mutableStateOf<String?>(null) }
     var copy by remember { mutableStateOf<String?>(null) }
+    var history by remember { mutableStateOf(emptyList<ParallelBatch>()) }
+    val navigation: ParallelNavigation = { page, back ->
+        if (page == RunPage.PROJECTS) {
+            val reports =
+                current
+                    ?.slots
+                    .orEmpty()
+                    .indices
+                    .map(::measuredEvidence)
+            val shop = ProjectRun("shop", "/shop", current, history.size, reports, back)
+            val docs = ProjectRun("docs", "/docs", null, 0, emptyList(), back)
+            ProjectRunList(listOf(shop, docs), back)
+        } else {
+            RunHistory(history, false, { saved ->
+                history = listOfNotNull(current) + (history - saved)
+                current = saved
+                back()
+            }, { history = history - it }, back)
+        }
+    }
     Box(Modifier.size(Dimensions.dialogSettingsWidth.dp, Dimensions.dialogSettingsHeight.dp)) {
         val batch = current
         if (batch == null) {
-            ParallelSetup(parallelExample, { ref, prompt, options ->
+            ParallelSetup(parallelExample, { ref, prompt, options, limits ->
                 val slots =
                     options.mapIndexed { i, option ->
                         ParallelSlot(parallelExample.plans[i].tree, option, RunPhase.DONE)
@@ -82,9 +107,10 @@ internal fun ParallelAgentsSpecimen() {
                             .bases
                             .getValue(ref),
                         slots,
+                        limits = limits,
                     )
                 null
-            }, {})
+            }, {}, navigation)
         } else {
             val reports = batch.slots.indices.map(::measuredEvidence)
             val index = batch.slots.indexOfFirst { it.tree.path == retry }
@@ -110,7 +136,10 @@ internal fun ParallelAgentsSpecimen() {
                 else -> {
                     ParallelMonitor(batch, reports, {}, {}, { path ->
                         current = batch.copy(preferred = path.takeUnless { batch.preferred == it })
-                    }, { current = null }, { _, _ -> }, { current = null }, { retry = it }, { copy = it })
+                    }, {
+                        history = listOf(batch) + history
+                        current = null
+                    }, { _, _ -> }, { current = null }, { retry = it }, { copy = it }, navigation = navigation)
                 }
             }
         }

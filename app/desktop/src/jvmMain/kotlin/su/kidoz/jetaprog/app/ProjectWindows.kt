@@ -119,6 +119,7 @@ internal class ProjectWindows(
         val taskJournal: TaskJournal get() = tasks
         val integrationMonitor: IntegrationMonitor get() = monitor
         val jumps = Channel<JumpTarget>(Channel.CONFLATED)
+        val parallelRequests = Channel<ProjectSession>(Channel.CONFLATED)
 
         /** Focus the owning window. A closed project still uses the normal open and unsaved-change flow. */
         suspend fun jumpTo(target: JumpTarget) {
