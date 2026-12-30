@@ -153,6 +153,8 @@ public fun DatabaseToolWindow(
     if (customize) DatabaseLayoutDialog(state, dispatch, workspace) { customize = false }
     var tools by remember(state.selectedProfile) { mutableStateOf(false) }
     if (tools) DatabaseAdminDialog(state, dispatch) { tools = false }
+    var migrations by remember(state.selectedProfile) { mutableStateOf(false) }
+    if (migrations) MigrationDialog(state, dispatch) { migrations = false }
     var compare by remember { mutableStateOf(false) }
     if (compare) SchemaComparisonDialog(state, dispatch) { compare = false }
     var pendingDeleteProfile by remember { mutableStateOf<DatabaseConnectionProfile?>(null) }
@@ -191,6 +193,9 @@ public fun DatabaseToolWindow(
                     if (profile.dialect.isSql) {
                         add(IdeContextMenuItem("Database tools…", { tools = true }))
                         add(IdeContextMenuItem("Compare schemas…", { compare = true }))
+                        if (profile.dialect == DatabaseDialect.POSTGRESQL) {
+                            add(IdeContextMenuItem("Project migrations…", { migrations = true }))
+                        }
                     }
                     add(
                         IdeContextMenuItem(

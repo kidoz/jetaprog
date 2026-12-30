@@ -42,6 +42,7 @@ import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
+import su.kidoz.jetaprog.database.DatabaseDialect
 
 @Composable
 internal fun SchemaComparisonDialog(
@@ -158,7 +159,12 @@ private fun ColumnScope.SchemaChanges(
                 }
             }
         }
-        MigrationExport(selected.joinToString("\n") { checkNotNull(it.draft) }, ready && blocked == null, naming)
+        MigrationExport(
+            selected.joinToString("\n") { checkNotNull(it.draft) },
+            ready && blocked == null,
+            naming,
+            project = state.migrationProject.takeIf { destination.profile.dialect == DatabaseDialect.POSTGRESQL },
+        )
     } else {
         Text("Compared by exact name, object kind, column type name and nullability.", color = colors.textSecondary)
         Row(horizontalArrangement = space, verticalAlignment = Alignment.CenterVertically) {

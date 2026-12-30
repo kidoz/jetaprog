@@ -72,7 +72,7 @@ internal fun ColumnScope.SchemaDesigner(
     Text("${profile.targetSummary()} · $count staged", color = colors.textSecondary)
     if (blocked != null) Text(blocked, color = colors.warning)
     if (preview) {
-        MigrationReview(design, naming, blocked == null, { preview = false }, open)
+        MigrationReview(design, naming, state.migrationProject, blocked == null, { preview = false }, open)
         return
     }
     Row(
@@ -266,6 +266,7 @@ private fun ChangeInspector(
 private fun ColumnScope.MigrationReview(
     design: SchemaDesign,
     naming: MigrationNaming,
+    project: String?,
     enabled: Boolean,
     back: () -> Unit,
     open: (String) -> Unit,
@@ -306,7 +307,7 @@ private fun ColumnScope.MigrationReview(
             color = colors.textPrimary,
         )
     }
-    MigrationExport(sql, enabled, naming, reverse)
+    MigrationExport(sql, enabled, naming, reverse, project)
     FlowRow(horizontalArrangement = space, verticalArrangement = space) {
         IntelliJButton("Edit plan", back)
         if (!reverse) {

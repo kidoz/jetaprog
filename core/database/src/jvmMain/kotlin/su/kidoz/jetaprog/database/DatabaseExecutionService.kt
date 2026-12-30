@@ -176,6 +176,30 @@ public class JvmDatabaseExecutionService public constructor(
         }
     }
 
+    /** Run part of an owned PostgreSQL transaction behind a savepoint, preserving earlier work on SQL failure. */
+    public suspend fun withSavepoint(
+        token: String,
+        block: suspend () -> Unit,
+    ) {
+        suspend fun <T> access(action: (Connection) -> T): T =
+            operationMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    val session = checkNotNull(manual.get()) { "Transaction closed" }
+                    check(session.token == token && session.profile.dialect == DatabaseDialect.POSTGRESQL)
+                    action(session.connection)
+                }
+            }
+
+        val point = access { it.setSavepoint() }
+        try {
+            block()
+        } catch (failure: SQLException) {
+            access { it.rollback(point) }
+            throw failure
+        }
+        access { it.releaseSavepoint(point) }
+    }
+
     override suspend fun finish(
         token: String,
         commit: Boolean,

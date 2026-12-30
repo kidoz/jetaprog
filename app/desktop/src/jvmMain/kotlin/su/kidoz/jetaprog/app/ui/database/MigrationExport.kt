@@ -14,8 +14,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.app.database.MIGRATION_FOLDER
 import su.kidoz.jetaprog.app.database.migrationFilename
 import su.kidoz.jetaprog.app.database.saveMigration
+import su.kidoz.jetaprog.app.database.saveProjectMigration
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -53,6 +55,7 @@ internal fun MigrationExport(
     enabled: Boolean,
     naming: MigrationNaming,
     reverse: Boolean = false,
+    project: String? = null,
     choose: (String) -> File? = ::chooseMigration,
 ) {
     val colors = LocalIntelliJColors.current
@@ -60,6 +63,29 @@ internal fun MigrationExport(
     val filename = migrationFilename(naming.version, naming.description, reverse)
     var busy by remember { mutableStateOf(false) }
     var result by remember(sql, filename) { mutableStateOf<String?>(null) }
+    val canSave = enabled && !busy && filename != null && sql.isNotBlank()
+
+    fun save(
+        label: String,
+        write: suspend () -> Unit,
+    ) {
+        busy = true
+        scope.launch {
+            try {
+                write()
+                result = "Saved $label"
+            } catch (_: FileAlreadyExistsException) {
+                result = "File exists. Choose another version or filename."
+            } catch (_: IOException) {
+                result = "Could not save SQL. Check the folder and available space."
+            } catch (issue: IllegalArgumentException) {
+                result = issue.message ?: "Choose a .sql file."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
@@ -81,22 +107,14 @@ internal fun MigrationExport(
         )
         IntelliJButton("Save SQL…", {
             val file = filename?.let(choose) ?: return@IntelliJButton
-            busy = true
-            scope.launch {
-                try {
-                    saveMigration(file, sql)
-                    result = "Saved ${file.name}"
-                } catch (_: FileAlreadyExistsException) {
-                    result = "File exists. Choose another version or filename."
-                } catch (_: IOException) {
-                    result = "Could not save SQL. Check the folder and available space."
-                } catch (_: IllegalArgumentException) {
-                    result = "Choose a .sql file."
-                } finally {
-                    busy = false
-                }
-            }
-        }, enabled = enabled && !busy && filename != null && sql.isNotBlank())
+            save(file.name) { saveMigration(file, sql) }
+        }, enabled = canSave)
+        if (project != null) {
+            IntelliJButton("Save to project", {
+                val name = filename ?: return@IntelliJButton
+                save("$MIGRATION_FOLDER/$name") { saveProjectMigration(File(project), name, sql) }
+            }, enabled = canSave)
+        }
     }
     Text(
         result ?: filename ?: "Use 1–20 version digits and 1–64 letters, digits or underscores for the name.",

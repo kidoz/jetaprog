@@ -270,7 +270,9 @@ explorer after a schema change.
 5. **Save SQL…** exports the displayed direction as UTF-8. Edit the numeric
    version and name to match your project. Suggested filenames use
    `V<version>__<name>.sql` for forward changes and `U<version>__<name>.sql`
-   for rollback. Save each separately. Existing files are preserved.
+   for rollback. Save each separately. **Save to project** writes to
+   `db/migration` for the [project migration workflow](#run-project-migrations).
+   Existing files are preserved.
 6. **Open migration in console** opens the forward script for review on
    the source connection. Nothing executes during design or export.
    Refresh metadata after running changes.
@@ -280,6 +282,78 @@ the full forward script succeeded and you verified the objects still
 belong to this migration. Dropping a column or table destroys its data.
 If the forward script stopped partway, inspect the database before
 deciding which statements to reverse.
+
+## Run project migrations
+
+Use **Connection actions → Project migrations…** on a PostgreSQL connection.
+Load a user schema first. The panel reads saved project files and the
+server only when you choose **Refresh status**. It does not open a
+connection on startup or run scripts when you open a project.
+
+1. Save a forward script from the PostgreSQL designer or comparison
+   preview with **Save to project**. A matching rollback file is optional.
+   Use one target schema per set of files. The panel reads the project's
+   `db/migration` directory directly, including files added outside the IDE.
+   Save any editor changes before refreshing.
+2. Check the connection, host, database and selected schema. Choose
+   **Refresh status**. **Files** lists versions in numeric order.
+   Select one to read its SQL. **History** shows recorded attempts,
+   including failures. **Drift** compares tracked objects and forward files
+   with the last successful state recorded by JetaProg.
+3. Review the oldest pending change. Preflight checks table and column
+   names, index conflicts, referenced field types and single-column unique
+   keys. Existing data, permissions, locks or other dependencies can still
+   prevent execution. Finish any manual transaction or pending SQL review.
+4. Use a trusted project and writable connection. Check the SQL and target
+   box. On a production connection, also type the exact database name.
+   Choose **Apply** for that version. Each run checks the files, history
+   and catalog again under a migration lock before executing SQL.
+5. Check the outcome and **History**, then refresh the database explorer.
+   If a connection drops during commit, inspect server history and objects
+   before retrying. Do not assume the transaction failed.
+
+The first run creates `jetaprog_migration_history` in the selected schema.
+A successful change and its history entry commit together. PostgreSQL
+statement errors roll the script back to a savepoint. When the transaction
+remains usable, the IDE records a failed attempt with the step and SQLSTATE.
+Preflight rejections create no database records. A console run outside
+this workflow has no JetaProg history entry.
+
+### Rollback and drift
+
+Select the latest applied version with a matching `U` file. Inspect its
+inverse SQL, dependencies and backups. **Roll back** can drop columns,
+indexes, constraints or entire tables. Lost data cannot be recovered by
+applying the forward script again. The IDE checks that the tracked
+structure would return to the pre-migration state before committing.
+Later versions must be reverted first. The review also checks for dependent
+views and incoming foreign keys, including references from other schemas.
+PostgreSQL enforces remaining dependencies during execution.
+
+Missing or modified applied scripts and changes to tracked relations
+block execution. Restore the reviewed files from version control, or
+investigate the schema with **Compare schemas…** and reconcile the
+differences before refreshing. The catalog check covers relation names,
+column metadata, index definitions and constraints. It does not compare
+row values, grants, routines, trigger bodies or view queries. There is
+no drift baseline until a migration succeeds.
+
+### Supported project files
+
+Use UTF-8 files named `V12__add_region.sql` and `U12__add_region.sql`.
+Use 1–20 version digits and 1–64 ASCII letters, digits or underscores for
+the description. Each version has one forward file. The optional rollback
+must have the same version and description and match the exact generated
+inverse in reverse order. Newlines are normalized and trailing whitespace
+at the end of the file is ignored.
+
+The runner accepts up to 100 generated PostgreSQL statements per file,
+one per line, with quoted, schema-qualified names. It supports the
+designer's new tables, nullable columns, single-column indexes and foreign
+keys. Other SQL, cross-schema references and transaction control are
+rejected. Files are limited to 256 KiB each, 200 SQL files and four
+million characters per folder. Linked files and migration directories
+are rejected. This workflow does not import history from external tools.
 
 ## Build a SELECT visually
 

@@ -480,6 +480,8 @@ public class ProjectSession(
             executionService = databaseExecutionService,
             auditDirectory = projectUserData(projectPath).resolve("database-audit"),
             sharingDirectory = projectUserData(projectPath).resolve("database-sharing"),
+            migrationRoot = File(projectPath),
+            migrationTrusted = { workspaceTrust.trusted },
             confirmUnverified = { profile ->
                 launchConfirmation.confirm(
                     title = "Send a password without verified TLS?",

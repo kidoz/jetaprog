@@ -27,6 +27,7 @@ import su.kidoz.jetaprog.database.DatabaseSessionService
 import su.kidoz.jetaprog.database.DatabaseSslMode
 import su.kidoz.jetaprog.database.DatabaseTable
 import su.kidoz.jetaprog.database.DatabaseTransferService
+import su.kidoz.jetaprog.database.JvmDatabaseExecutionService
 import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
 import su.kidoz.jetaprog.database.SqlCommand
 import su.kidoz.jetaprog.database.SqlStatementExtractor
@@ -226,6 +227,12 @@ public data class DatabaseState(
     val layouts: Map<String, DatabaseLayout> = emptyMap(),
     /** Transient metadata for the active database tools dialog. */
     val admin: AdminSnapshot? = null,
+    /** Explicitly loaded project migrations and live catalog for the selected schema. */
+    val migrationBoard: MigrationBoard? = null,
+    /** Local project root for explicit migration exports. */
+    val migrationProject: String? = null,
+    /** Progress or completion of the last migration operation. */
+    val migrationStatus: String? = null,
     /** A separate retained result, never serialized. */
     val pinned: PinnedResult? = null,
     /** Other retained snapshots under the same project memory budget. */
@@ -537,8 +544,12 @@ public class DatabaseViewModel(
     private val executionService: DatabaseExecutionService,
     private val auditDirectory: java.io.File? = null,
     sharingDirectory: java.io.File? = null,
+    private val migrationRoot: java.io.File? = null,
+    private val migrationTrusted: () -> Boolean = { false },
     private val confirmUnverified: suspend (DatabaseConnectionProfile) -> Boolean = { false },
-) : MviViewModel<DatabaseIntent, DatabaseState, DatabaseEffect>(DatabaseState()) {
+) : MviViewModel<DatabaseIntent, DatabaseState, DatabaseEffect>(
+        DatabaseState(migrationProject = migrationRoot?.absolutePath),
+    ) {
     internal val mcpDatabase = McpDatabase(profileStore, credentialStore, auditDirectory)
 
     private fun revoke(profileId: String) {
@@ -685,6 +696,10 @@ public class DatabaseViewModel(
 
             is DatabaseIntent.ShareWithMcp -> {
                 share(intent)
+            }
+
+            is MigrationIntent -> {
+                handleMigration(intent)
             }
 
             is SqlIntent -> {
@@ -887,6 +902,8 @@ public class DatabaseViewModel(
         updateState {
             copy(
                 selectedProfileId = profileId,
+                migrationBoard = null,
+                migrationStatus = null,
                 admin = null,
                 error = null,
                 isAuthError = false,
@@ -1136,6 +1153,67 @@ public class DatabaseViewModel(
         val parts = SqlStatementExtractor.splitStatements(sql, profile.dialect)
         val choices = if (parts.size == 1) listOf(SqlChoice(sql)) else parts.map { SqlChoice(it.sql) }
         request(SqlReview(profile, choices, explain, currentState.transaction?.token, panelScope), false)
+    }
+
+    private fun handleMigration(intent: MigrationIntent) {
+        val state = currentState
+        if (state.isBusy) return
+        if (intent == MigrationIntent.Clear) {
+            updateState { copy(migrationBoard = null, migrationStatus = null) }
+            return
+        }
+        val root = migrationRoot ?: return
+        val driver = executionService as? JvmDatabaseExecutionService ?: return
+        val profile = state.selectedProfile ?: return
+        if (state.transaction != null || state.review != null || profile.dialect != DatabaseDialect.POSTGRESQL) return
+        val execute = intent as? MigrationIntent.Execute
+        val schema =
+            when (intent) {
+                is MigrationIntent.Inspect -> {
+                    if (intent.profile != profile) return
+                    intent.schema
+                }
+
+                is MigrationIntent.Execute -> {
+                    if (intent.board !== state.migrationBoard || intent.board.profile != profile ||
+                        profile.readOnly || !intent.confirmed()
+                    ) {
+                        return
+                    }
+                    intent.board.schema
+                }
+
+                MigrationIntent.Clear -> {
+                    return
+                }
+            }
+        if (state.schemas.none { it.name == schema && !it.isSystem }) return
+        updateState { copy(migrationBoard = null, migrationStatus = "Checking project and server…") }
+        val operation = if (execute == null) DatabaseOperation.DESCRIBING else DatabaseOperation.TRANSACTION
+        startOperation(operation, profile, PendingDatabaseAction.TEST) {
+            if (execute != null) check(migrationTrusted()) { "Trust the project before running migration files." }
+            val service = PostgresMigrations(driver, approvedCredential(profile), root, profile, schema)
+            withContext(Dispatchers.IO) {
+                val outcome =
+                    execute?.let { request ->
+                        service.execute(request) { progress -> updateState { copy(migrationStatus = progress) } }
+                    }
+                if (outcome != null) {
+                    updateState {
+                        val stale = loads[profile.id]?.copy(stale = true)
+                        copy(
+                            migrationStatus = outcome,
+                            loads = if (stale == null) loads else loads + (profile.id to stale),
+                        )
+                    }
+                }
+                val board = if (outcome == null) service.inspect() else service.afterCommit(outcome)
+                currentCoroutineContext().ensureActive()
+                updateState {
+                    if (selectedProfile != profile) this else copy(migrationBoard = board, migrationStatus = outcome)
+                }
+            }
+        }
     }
 
     private fun readAdmin(request: AdminRequest) {
@@ -2199,6 +2277,7 @@ public class DatabaseViewModel(
                     } else {
                         loads
                     },
+                migrationStatus = if (migrationBoard == null) null else migrationStatus,
                 isAuthError = authFailure,
                 authRetryAction = retryAction.takeIf { selected && authFailure },
                 pendingPasswordPrompt = prompt,
@@ -2228,6 +2307,7 @@ public class DatabaseViewModel(
                 transactionStatus = if (abort) null else transactionStatus,
                 error = if (abort) "Manual session closed. Check transaction outcome." else error,
                 queryStopped = queryStopped || operation == DatabaseOperation.EXECUTING,
+                migrationStatus = if (migrationBoard == null) null else migrationStatus,
                 dialogTestState =
                     if (dialogTestState is ConnectionTestState.Testing) {
                         ConnectionTestState.Idle
