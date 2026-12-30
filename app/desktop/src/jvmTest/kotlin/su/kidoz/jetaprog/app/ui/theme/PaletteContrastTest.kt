@@ -26,6 +26,9 @@ class PaletteContrastTest {
                 checkContrast(info, infoMuted)
                 checkContrast(treeForegroundIgnored, treeBackground)
                 checkContrast(treeForegroundIgnored, treeHoverBackground)
+                for (fill in listOf(treeBackground, treeHoverBackground, tabBackgroundSelected, tabBackgroundHover)) {
+                    checkContrast(vcsUntracked, fill)
+                }
                 checkContrast(treeForeground, treeSelectionBackground)
                 checkContrast(background, warning)
             }

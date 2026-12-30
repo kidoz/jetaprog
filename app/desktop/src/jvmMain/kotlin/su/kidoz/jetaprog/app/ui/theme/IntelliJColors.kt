@@ -315,7 +315,7 @@ public object IntelliJColors : IntelliJPalette {
     public override val diffAddedGutter: Color = Color(0xFF7FB97A)
 
     /** Untracked / unversioned file label in Git and Project panels (IntelliJ rust-terracotta). */
-    public override val vcsUntracked: Color = Color(0xFFD16969)
+    public override val vcsUntracked: Color = Color(0xFFE27D7D)
 
     /** Border of the approval (permission gate) card. */
     public override val approvalBorder: Color = Color(0xFF4A4326)
