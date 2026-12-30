@@ -288,10 +288,30 @@ public class KotlinRenameService internal constructor(
     private fun Char.isIdentifierChar(): Boolean = isLetterOrDigit() || this == '_'
 
     private fun TextPosition.toOffset(text: String): Int {
-        val lines = text.lines()
-        if (line >= lines.size) return text.length
-        val before = lines.take(line).sumOf { it.length + 1 }
-        return (before + column).coerceIn(0, text.length)
+        var offset = 0
+        var currentLine = 0
+        while (currentLine < line && offset < text.length) {
+            when (text[offset]) {
+                '\r' -> {
+                    offset++
+                    if (offset < text.length && text[offset] == '\n') offset++
+                    currentLine++
+                }
+
+                '\n' -> {
+                    offset++
+                    currentLine++
+                }
+
+                else -> {
+                    offset++
+                }
+            }
+        }
+        if (currentLine < line) return text.length
+        var lineEnd = offset
+        while (lineEnd < text.length && text[lineEnd] != '\r' && text[lineEnd] != '\n') lineEnd++
+        return (offset + column).coerceIn(offset, lineEnd)
     }
 
     private companion object {

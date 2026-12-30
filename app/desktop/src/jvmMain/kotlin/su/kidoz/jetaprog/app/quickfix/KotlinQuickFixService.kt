@@ -121,23 +121,24 @@ public class KotlinQuickFixService(
         fqName: String,
     ): TextReplacement {
         val statement = "import $fqName"
+        val separator = if ("\r\n" in content) "\r\n" else "\n"
         val importLines = lines.withIndex().filter { (_, line) -> line.trimStart().startsWith("import ") }
 
         if (importLines.isNotEmpty()) {
             val successor = importLines.firstOrNull { (_, line) -> line.trim() > statement }
             val anchorLine = successor?.index ?: (importLines.last().index + 1)
             val offset = offsetOfLineStart(content, anchorLine)
-            return TextReplacement(offset, offset, "$statement\n")
+            return TextReplacement(offset, offset, "$statement$separator")
         }
 
         val packageLine = lines.indexOfFirst { it.trimStart().startsWith("package ") }
         if (packageLine >= 0) {
             // Insert after the package declaration, separated by a blank line.
             val offset = offsetOfLineStart(content, packageLine + 1)
-            return TextReplacement(offset, offset, "\n$statement\n")
+            return TextReplacement(offset, offset, "$separator$statement$separator")
         }
 
-        return TextReplacement(0, 0, "$statement\n\n")
+        return TextReplacement(0, 0, "$statement$separator$separator")
     }
 
     private fun isImported(
@@ -167,9 +168,27 @@ public class KotlinQuickFixService(
         content: String,
         line: Int,
     ): Int {
-        val lines = content.lines()
-        if (line >= lines.size) return content.length
-        return lines.take(line).sumOf { it.length + 1 }.coerceAtMost(content.length)
+        var offset = 0
+        var currentLine = 0
+        while (currentLine < line && offset < content.length) {
+            when (content[offset]) {
+                '\r' -> {
+                    offset++
+                    if (offset < content.length && content[offset] == '\n') offset++
+                    currentLine++
+                }
+
+                '\n' -> {
+                    offset++
+                    currentLine++
+                }
+
+                else -> {
+                    offset++
+                }
+            }
+        }
+        return if (currentLine < line) content.length else offset
     }
 
     private fun isKotlinFile(filePath: String): Boolean = filePath.endsWith(".kt") || filePath.endsWith(".kts")
