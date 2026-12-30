@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.lint.engine
 
+import su.kidoz.jetaprog.common.text.TextLineIndex
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.lint.config.LintConfiguration
@@ -99,14 +100,7 @@ public class DefaultLintContext(
         content.lines()
     }
 
-    private val lineOffsets: IntArray by lazy {
-        val starts = IntArray(lines.size)
-        for (line in 1 until lines.size) {
-            val end = starts[line - 1] + lines[line - 1].length
-            starts[line] = end + if (content.startsWith("\r\n", end)) 2 else 1
-        }
-        starts
-    }
+    private val index by lazy { TextLineIndex(content) }
 
     override fun getText(range: TextRange): String {
         val startOffset = positionToOffset(range.start)
@@ -116,25 +110,9 @@ public class DefaultLintContext(
 
     override fun getLine(lineIndex: Int): String? = lines.getOrNull(lineIndex)
 
-    override fun offsetToPosition(offset: Int): TextPosition {
-        if (offset <= 0) return TextPosition.Zero
-        if (offset >= content.length) {
-            return TextPosition(lines.size - 1, lines.lastOrNull()?.length ?: 0)
-        }
+    override fun offsetToPosition(offset: Int): TextPosition = index.positionAt(offset)
 
-        val index = lineOffsets.binarySearch(offset)
-        val lineIndex = if (index >= 0) index else -index - 2
-        // Both characters of CRLF belong to the preceding line's end position.
-        val column = (offset - lineOffsets[lineIndex]).coerceAtMost(lines[lineIndex].length)
-        return TextPosition(lineIndex, column)
-    }
-
-    override fun positionToOffset(position: TextPosition): Int {
-        if (position.line < 0) return 0
-        if (position.line >= lines.size) return content.length
-
-        return lineOffsets[position.line] + position.column.coerceIn(0, lines[position.line].length)
-    }
+    override fun positionToOffset(position: TextPosition): Int = index.offsetAt(position)
 
     override fun rangeFromOffsets(
         startOffset: Int,
