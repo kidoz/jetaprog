@@ -374,6 +374,32 @@ compose.desktop {
     }
 }
 
+tasks.register<Exec>("packageSignedReleaseMsi") {
+    group = "distribution"
+    description = "Signs a copy of the release launcher, packages it, and signs and verifies the MSI."
+    dependsOn("createReleaseDistributable")
+    val release =
+        layout.buildDirectory
+            .dir("compose/binaries/main-release")
+            .get()
+            .asFile
+    commandLine(
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        rootProject.file("packaging/windows/Package-SignedRelease.ps1"),
+        "-Image",
+        release.resolve("app/JetaProg"),
+        "-JPackage",
+        file(appJdkHome.get()).resolve("bin/jpackage.exe"),
+        "-Version",
+        appVersion,
+        "-OutputDirectory",
+        release.resolve("signed"),
+    )
+}
+
 // Use jpackage's actual order. Gradle's test classpath can hide duplicate classes in bundled JARs.
 tasks.register<JavaExec>("verifyPackagedKotlin") {
     group = "verification"
