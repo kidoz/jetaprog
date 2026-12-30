@@ -484,7 +484,7 @@ class AgentSessionSurfaceUiTest {
     }
 
     @Test
-    fun theAgentMenuSelectsEmbeddedZCodeAndLeavesMissingRowsAlone() {
+    fun theAgentMenuSelectsKimiAndLeavesMissingRowsAlone() {
         val intents = mutableListOf<AgentIntent>()
         runComposeUiTest {
             setContent {
@@ -509,9 +509,9 @@ class AgentSessionSurfaceUiTest {
                                                 selectable = false,
                                             ),
                                             AgentMenuRow(
-                                                id = "zcode",
-                                                name = "ZCode",
-                                                detail = "ZCode Desktop · /Applications/ZCode.app",
+                                                id = "kimi",
+                                                name = "Kimi",
+                                                detail = "/bin/kimi acp",
                                                 selectable = true,
                                             ),
                                         ),
@@ -525,9 +525,9 @@ class AgentSessionSurfaceUiTest {
             onNodeWithText("Claude").performClick()
             onNodeWithText("codex was not found.").performClick()
             onNodeWithText("Copy install command").assertDoesNotExist()
-            onNodeWithText("ZCode").assertIsDisplayed().performClick()
+            onNodeWithText("Kimi").assertIsDisplayed().performClick()
         }
-        assertEquals(listOf(AgentIntent.RefreshAgents, AgentIntent.SelectAgent("zcode")), intents)
+        assertEquals(listOf(AgentIntent.RefreshAgents, AgentIntent.SelectAgent("kimi")), intents)
     }
 
     @Test

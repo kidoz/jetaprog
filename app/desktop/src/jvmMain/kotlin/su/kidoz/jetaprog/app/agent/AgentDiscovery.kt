@@ -19,9 +19,6 @@ internal const val GROK_AGENT_ID: String = "grok"
 /** Id stored for a Kimi chat. */
 internal const val KIMI_AGENT_ID: String = "kimi"
 
-/** Id stored for a ZCode chat. */
-internal const val ZCODE_AGENT_ID: String = "zcode"
-
 /** Shown when a turn is running in the chat being switched. */
 internal const val AGENT_BUSY_NOTICE: String = "Finish the running task before changing the agent."
 
@@ -33,8 +30,6 @@ internal const val CLAUDE_MISSING_DETAIL = "claude was not found."
 internal const val CODEX_MISSING_DETAIL = "codex was not found."
 internal const val GROK_MISSING_DETAIL = "grok was not found."
 internal const val KIMI_MISSING_DETAIL = "kimi was not found."
-internal const val ZCODE_APP_MISSING_DETAIL = "Install ZCode Desktop or set ZCODE_BIN to its CLI."
-internal const val ZCODE_RUNTIME_MISSING_DETAIL = "ZCode Desktop runtime not found. Check ZCODE_BIN."
 
 private val EXTRA_AGENT_DIRECTORIES =
     extraAgentDirectories(currentPlatform().type, System.getProperty("user.home"), System.getenv("APPDATA"))
@@ -62,7 +57,6 @@ public enum class AgentBackend {
     CODEX_APP_SERVER,
     CLAUDE_NATIVE,
     CLAUDE_TEXT,
-    ZCODE_APP_SERVER,
 }
 
 /**
@@ -71,7 +65,7 @@ public enum class AgentBackend {
  * @property id Stable id stored with the chat.
  * @property label Name shown on the agent chip.
  * @property command Program and arguments. Paths are absolute when discovery found them.
- * @property environment Variables for this process, such as the bundled ZCode provider configuration.
+ * @property environment Additional environment variables for the agent process.
  * @property backend Protocol used to communicate with this executable.
  */
 public data class AgentLaunch(
@@ -147,7 +141,6 @@ internal fun configuredAgentCatalog(): List<AgentCatalogEntry> =
     discoverAgentCatalog(
         claudeAdapter = System.getenv("JETAPROG_CLAUDE_ADAPTER"),
         codexAdapter = System.getenv("JETAPROG_CODEX_ADAPTER"),
-        zcodeAdapter = System.getenv("JETAPROG_ZCODE_ADAPTER"),
     )
 
 internal fun List<AgentCatalogEntry>.installedLaunches(): List<AgentLaunch> =
@@ -164,12 +157,10 @@ internal fun discoverInstalledAgents(
     pathSeparator: String = File.pathSeparator,
     extraDirectories: List<String> = EXTRA_AGENT_DIRECTORIES,
     fileExists: (String) -> Boolean = { candidate -> File(candidate).isFile },
-    zcodeBin: String? = System.getenv("ZCODE_BIN"),
-): List<AgentLaunch> =
-    discoverAgentCatalog(path, pathSeparator, extraDirectories, fileExists, zcodeBin).installedLaunches()
+): List<AgentLaunch> = discoverAgentCatalog(path, pathSeparator, extraDirectories, fileExists).installedLaunches()
 
 /**
- * Claude, Codex, Grok, Kimi, and ZCode, in that order, with a detail for every row.
+ * Claude, Codex, Grok and Kimi, in that order, with a detail for every row.
  *
  * Discovery only examines paths. Missing tools stay visible and disabled.
  */
@@ -178,10 +169,8 @@ internal fun discoverAgentCatalog(
     pathSeparator: String = File.pathSeparator,
     extraDirectories: List<String> = EXTRA_AGENT_DIRECTORIES,
     fileExists: (String) -> Boolean = { candidate -> File(candidate).isFile },
-    zcodeBin: String? = System.getenv("ZCODE_BIN"),
     claudeAdapter: String? = null,
     codexAdapter: String? = null,
-    zcodeAdapter: String? = null,
 ): List<AgentCatalogEntry> {
     val directories = agentSearchDirectories(path, pathSeparator, extraDirectories)
 
@@ -199,7 +188,6 @@ internal fun discoverAgentCatalog(
         },
         commandCatalogEntry(GROK_AGENT_ID, "Grok", grok, listOf("agent", "stdio"), GROK_MISSING_DETAIL),
         commandCatalogEntry(KIMI_AGENT_ID, "Kimi", kimi, listOf("acp"), KIMI_MISSING_DETAIL),
-        zcodeCatalogEntry(zcodeBin, zcodeAdapter, ::find, fileExists),
     )
 }
 
@@ -311,7 +299,6 @@ internal fun agentLabel(agentId: String?): String =
         CODEX_AGENT_ID -> "Codex"
         GROK_AGENT_ID -> "Grok"
         KIMI_AGENT_ID -> "Kimi"
-        ZCODE_AGENT_ID -> "ZCode"
         else -> agentId
     }
 

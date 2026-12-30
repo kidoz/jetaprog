@@ -11,7 +11,6 @@ private val CLAUDE_FULL_ACCESS_MODES: List<String> = listOf("bypassPermissions")
 private val CODEX_FULL_ACCESS_MODES: List<String> = listOf("agent-full-access", "full-access")
 private val GROK_FULL_ACCESS_MODES: List<String> = listOf("bypassPermissions", "yolo", "full-access")
 private val KIMI_FULL_ACCESS_MODES: List<String> = listOf("yolo", "full-access")
-private val ZCODE_FULL_ACCESS_MODES: List<String> = listOf("yolo", "full-access", "bypassPermissions")
 private val GENERIC_FULL_ACCESS_MODES: List<String> =
     listOf("bypassPermissions", "agent-full-access", "full-access", "yolo")
 private val KNOWN_FULL_ACCESS_MODES: Set<String> =
@@ -20,7 +19,6 @@ private val KNOWN_FULL_ACCESS_MODES: Set<String> =
             CODEX_FULL_ACCESS_MODES +
             GROK_FULL_ACCESS_MODES +
             KIMI_FULL_ACCESS_MODES +
-            ZCODE_FULL_ACCESS_MODES +
             GENERIC_FULL_ACCESS_MODES
     ).map { it.lowercase() }.toSet()
 
@@ -42,7 +40,6 @@ internal fun findFullAccessModeId(
             CODEX_AGENT_ID -> CODEX_FULL_ACCESS_MODES + GENERIC_FULL_ACCESS_MODES
             GROK_AGENT_ID -> GROK_FULL_ACCESS_MODES + GENERIC_FULL_ACCESS_MODES
             KIMI_AGENT_ID -> KIMI_FULL_ACCESS_MODES + GENERIC_FULL_ACCESS_MODES
-            ZCODE_AGENT_ID -> ZCODE_FULL_ACCESS_MODES + GENERIC_FULL_ACCESS_MODES
             else -> GENERIC_FULL_ACCESS_MODES
         }
     return candidates.firstNotNullOfOrNull { candidate ->

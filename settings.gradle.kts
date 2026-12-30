@@ -77,7 +77,6 @@ include(":acp:agent")
 include(":acp:adapters:common")
 include(":acp:adapters:codex")
 include(":acp:adapters:claude")
-include(":acp:adapters:zcode")
 
 // LSP
 include(":lsp:client")

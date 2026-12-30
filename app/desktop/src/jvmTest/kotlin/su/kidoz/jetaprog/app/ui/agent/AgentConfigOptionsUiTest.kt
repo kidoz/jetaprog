@@ -269,23 +269,20 @@ class AgentConfigOptionsUiTest {
     }
 
     @Test
-    fun emptyZCodeSessionExplainsSetupAndNewChatOffersConnection() {
+    fun emptyModelListShowsGuidanceUntilChoicesArrive() {
         runComposeUiTest {
-            val state =
-                mutableStateOf(
-                    AgentUiState(connection = AgentConnection.CONNECTED, agent = AgentOption("zcode", "ZCode")),
-                )
+            val model = AgentConfigOption("model", "Model", "", emptyList(), category = "model")
+            val state = mutableStateOf(AgentUiState(connection = AgentConnection.CONNECTED))
             setContent { JetaProgTheme { AgentSurfaceContent(state.value, {}, showRail = false) } }
             onNodeWithText("Start session").assertIsDisplayed()
-            runOnIdle { state.value = state.value.copy(sessionReady = true) }
+            runOnIdle { state.value = state.value.copy(sessionReady = true, configOptions = listOf(model)) }
             onNodeWithText("Start session").assertDoesNotExist()
-            onNodeWithText("In ZCode", substring = true).assertIsDisplayed()
+            onNodeWithText("No models available", substring = true).assertIsDisplayed()
             runOnIdle {
                 val choices = listOf(AgentConfigValue("team/text", "Text"))
-                val option = AgentConfigOption("model", "Model", "", choices, category = "model")
-                state.value = state.value.copy(configOptions = listOf(option))
+                state.value = state.value.copy(configOptions = listOf(model.copy(values = choices)))
             }
-            onNodeWithText("In ZCode", substring = true).assertDoesNotExist()
+            onNodeWithText("No models available", substring = true).assertDoesNotExist()
             onNodeWithContentDescription("Choose model: No model selected").assertIsDisplayed()
         }
     }

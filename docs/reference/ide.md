@@ -579,13 +579,12 @@ To check breakpoints, local variables and stepping with both SDKs, set
   Git worktrees, and change review
 - Open the agent menu to rescan for installed tools. JetaProg checks `PATH` first,
   then `~/.local/bin` (including native Claude Code installations) and common
-  package manager directories. Claude Code, Codex and ZCode use Kotlin adapters
+  package manager directories. Claude Code and Codex use Kotlin adapters
   packaged with JetaProg. Kimi and Grok speak ACP directly. Install and sign in
-  to your provider separately. JetaProg can launch ZCode Desktop's bundled
-  runtime directly, including on macOS without a separate Node.js installation.
+  to your provider separately.
   See [Connect coding agents](../how-to/acp-adapters.md) for setup,
   permissions and how to open older conversations.
-- Select **Claude**, **Codex**, **Kimi**, **Grok** or **ZCode**, open **History**, then
+- Select **Claude**, **Codex**, **Kimi** or **Grok**, open **History**, then
   choose the tab with the agent's name. It lists conversations the agent exposes
   for this checkout. Kimi also checks its terminal history. Search filters the
   titles loaded so far. Use **Load more** for older sessions or refresh after

@@ -34,13 +34,6 @@ class AgentFullAccessModeTest {
             )
         assertEquals("full-access", findFullAccessModeId(CODEX_AGENT_ID, codexFallback))
 
-        val zcodeModes =
-            listOf(
-                ModeOption("build", "Build"),
-                ModeOption("yolo", "YOLO"),
-            )
-        assertEquals("yolo", findFullAccessModeId(ZCODE_AGENT_ID, zcodeModes))
-
         val grokModes =
             listOf(
                 ModeOption("always-ask", "Ask"),

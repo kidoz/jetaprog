@@ -29,7 +29,6 @@ import su.kidoz.jetaprog.app.agent.AgentLaunch
 import su.kidoz.jetaprog.app.agent.CLAUDE_MISSING_DETAIL
 import su.kidoz.jetaprog.app.agent.CODEX_MISSING_DETAIL
 import su.kidoz.jetaprog.app.agent.KIMI_MISSING_DETAIL
-import su.kidoz.jetaprog.app.agent.ZCODE_RUNTIME_MISSING_DETAIL
 import su.kidoz.jetaprog.app.agent.projectUserData
 import su.kidoz.jetaprog.app.ui.agent.AgentConnection
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
@@ -580,9 +579,9 @@ class AgentSwitchTest {
             vm.dispatch(AgentIntent.SetComposerInput("keep"))
             runCurrent()
             val listed = vm.state.value.agentMenu
-            assertEquals(listOf("claude", "codex", "grok", "kimi", "zcode"), listed.map { it.id })
+            assertEquals(listOf("claude", "codex", "grok", "kimi"), listed.map { it.id })
             assertEquals(listOf("grok"), listed.filter { it.selectable }.map { it.id })
-            for (id in listOf("claude", "codex", "zcode")) {
+            for (id in listOf("claude", "codex", "kimi")) {
                 vm.dispatch(AgentIntent.SelectAgent(id))
                 runCurrent()
             }
@@ -628,11 +627,6 @@ class AgentSwitchTest {
                 countsAsInstalled = true,
             ),
             AgentCatalogEntry(id = "kimi", label = "Kimi", detail = KIMI_MISSING_DETAIL),
-            AgentCatalogEntry(
-                id = "zcode",
-                label = "ZCode",
-                detail = ZCODE_RUNTIME_MISSING_DETAIL,
-            ),
         )
 
     @Test

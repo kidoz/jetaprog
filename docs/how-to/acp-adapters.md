@@ -2,8 +2,8 @@
 
 Install and sign in to a provider, then open the agent menu in JetaProg.
 The menu scans for installed tools and explains missing prerequisites.
-Opening it starts no processes. JetaProg ships the adapters for Claude Code,
-Codex and ZCode and connects directly to Kimi and Grok. It never installs
+Opening it starts no processes. JetaProg ships the adapters for Claude Code
+and Codex and connects directly to Kimi and Grok. It never installs
 an adapter with npm or resends a submitted prompt on a different backend.
 
 | Agent | Default launch | Setup |
@@ -12,7 +12,6 @@ an adapter with npm or resends a submitted prompt on a different backend.
 | Codex | Built-in adapter for `codex app-server` | Install and sign in to the Codex CLI. |
 | Kimi | `kimi acp` | Run `kimi login` if asked to authenticate. |
 | Grok | `grok agent stdio` | Sign in through the Grok CLI. |
-| ZCode | ZCode Desktop’s bundled runtime or `zcode app-server --stdio` | Configure a compatible model in ZCode. See [ZCode Desktop](#zcode-desktop). |
 
 Claude Code and Codex stream replies and tool progress, accept images, forward
 stdio and HTTP MCP settings, and support cancellation. They use the CLI's login.
@@ -509,8 +508,7 @@ reports. Select **Default** where offered to follow the agent's default.
 
 The agent supplies the list. If the model control is missing, check that
 the session has connected and that the agent supports model selection.
-Claude's text-only profile omits it. For ZCode, see
-[When ZCode reports no models](#when-zcode-reports-no-models).
+Claude's text-only profile omits it.
 
 ## Choose a reasoning level
 
@@ -519,7 +517,7 @@ Kimi shows **Thinking**. In the narrowest docks, only the current level
 appears. Choose a level before your first message or between turns.
 The header updates when the agent confirms the change. Your draft stays in place.
 
-Claude Code, Codex, Grok, Kimi and ZCode supply their own choices. If the
+Claude Code, Codex, Grok and Kimi supply their own choices. If the
 selected model offers no levels, the picker disappears. You can also change
 the level in **Session settings** or above the search field in the model picker.
 
@@ -545,7 +543,6 @@ disables the corresponding agent until you clear it.
 
 - `JETAPROG_CLAUDE_ADAPTER=npm` or `JETAPROG_CLAUDE_ADAPTER=standalone`
 - `JETAPROG_CODEX_ADAPTER=npm`
-- `JETAPROG_ZCODE_ADAPTER=bridge`
 
 If a previous adapter used its own session IDs, the built-in adapter may
 be unable to resume a chat. You can still [continue from a saved transcript](#continue-from-a-saved-transcript).
@@ -555,81 +552,6 @@ be unable to resume a chat. You can still [continue from a saved transcript](#co
 JetaProg checks the capabilities reported by each CLI at connection time.
 Kimi History also checks the selected CLI for terminal conversations in this
 checkout. Grok 2.0.25 supports loading sessions and omits provider deletion.
-
-## ZCode Desktop
-
-1. Install ZCode Desktop. In **Settings → Model settings**, configure a
-   provider available to the CLI app server. Desktop OAuth sign-in alone
-   leaves the model list empty in the tested version.
-2. Open the agent menu in JetaProg. Select **ZCode**. The detail line shows
-   **ZCode Desktop** with the executable path or **ZCode CLI** for a separate CLI.
-3. Start a chat or choose **History → ZCode** to resume a saved conversation
-   for the current checkout. Change **Model** or **Reasoning effort** between
-   turns in **Session settings**. If ZCode lists models without selecting
-   one, choose a model there before sending a prompt.
-
-On macOS, JetaProg checks `/Applications` and your personal `Applications`
-folder. With ZCode Desktop 4.2.1 on Apple silicon, the app provides its own
-runtime, CLI 0.18.4 and provider configuration. You can leave the ZCode window
-closed. You do not need to install Node.js or an ACP bridge separately.
-
-JetaProg uses the bundled ZCode Helper on macOS when available. It keeps
-the CLI and its MCP tools out of the Dock. Older bundles fall back to the
-main executable in Node mode.
-
-JetaProg starts a separate background process for the checkout. It can resume
-persisted sessions visible to the bundled CLI under the same user profile.
-Finish work in the other client before resuming here. A live Desktop tab,
-unsaved messages and desktop-only tools stay in ZCode. Empty sessions can
-disappear on exit. Remove the local copy in JetaProg or manage the provider
-copy in ZCode. The tested CLI has no session deletion method.
-
-### Choose an installation
-
-JetaProg prefers a detected Desktop runtime. It also checks `/opt/ZCode`
-and `/opt/zcode` on Linux and the Programs and Program Files folders on
-Windows. These locations depend on the installer.
-
-| Setting | Effect |
-|---|---|
-| `ZCODE_BIN=/Applications/ZCode.app` | Use a particular app bundle. You can also specify the absolute path to its executable, its bundled `zcode.cjs` or a separate `zcode` CLI executable. |
-| `JETAPROG_ZCODE_ADAPTER=desktop` | Require the Desktop runtime. |
-| `JETAPROG_ZCODE_ADAPTER=native` | Prefer the `zcode` command on `PATH` when `ZCODE_BIN` is unset. |
-
-If `ZCODE_BIN` points to a standalone JavaScript file, change it to the
-Desktop bundle or a CLI executable. Restart JetaProg after changing
-environment variables.
-
-### When ZCode reports no models
-
-1. In ZCode Desktop, open **Settings → Model settings**. Add a provider
-   with an API key and enable a model. See [Connect Models](https://zcode.z.ai/en/docs/configuration).
-   The separate app server cannot use a login that requires authorization
-   headers from the Desktop window.
-2. Return to the same JetaProg chat and send the draft again. If you already
-   started another draft, the unsent message stays in the paused queue.
-   Resume the queue to retry.
-3. If prompted, choose a **Model** in **Session settings** and send again.
-   JetaProg waits for a selection when ZCode supplies no default.
-
-The adapter refreshes an empty model list on each send. Older servers without
-registry refresh may require restarting JetaProg. JetaProg does not read or
-forward Desktop account credentials.
-
-### Using a ZCode chat
-
-The adapter streams replies, shows progress and questions, and supports
-**Stop**. Attach images with a vision-capable model. JetaProg rejects images
-before submission when ZCode reports a text-only model. Type `/compact`
-with optional instructions to compact the conversation. Titles and context
-usage appear when reported. JetaProg handles `/goal` itself.
-
-The adapter requires **Build** permissions at creation, resume and before each
-prompt. A chat in another mode must be switched to Build in ZCode first.
-ZCode applies its own rules and forwards approval requests to JetaProg.
-An approval grants one use. Existing rules can let some tools run without
-prompting. Check MCP settings after connecting as a supplied server list
-can replace the CLI defaults.
 
 ## Continue from a saved transcript
 
@@ -710,7 +632,7 @@ apply once. Additional permission grants expire at the end of the turn.
 Build the standalone classpaths from the repository root with Gradle.
 
 ```sh
-./gradlew :acp:adapters:codex:installAdapter :acp:adapters:claude:installAdapter :acp:adapters:zcode:installAdapter
+./gradlew :acp:adapters:codex:installAdapter :acp:adapters:claude:installAdapter
 ```
 
 Use Java 25 or newer and start the process in the checkout used for ACP sessions. Replace
@@ -723,30 +645,7 @@ java -cp '/path/to/jetaprog/acp/adapters/codex/build/adapter/lib/*' \
 
 java -cp '/path/to/jetaprog/acp/adapters/claude/build/adapter/lib/*' \
   su.kidoz.jetaprog.acp.adapters.claude.ClaudeAdapterKt /path/to/claude
-
-java -cp '/path/to/jetaprog/acp/adapters/zcode/build/adapter/lib/*' \
-  su.kidoz.jetaprog.acp.adapters.zcode.ZCodeAdapterKt /path/to/zcode
 ```
 
 The desktop uses the same servers in memory. Only the provider CLI runs in a
 child process. All standalone commands reserve stdout for ACP JSON messages.
-
-### Standalone ZCode Desktop launcher for macOS
-
-Run `./gradlew :acp:adapters:zcode:packageMacOSAdapter` to build
-`acp/adapters/zcode/build/distributions/ZCode-ACP-macOS.zip`. Extract the
-whole archive and set another ACP client's command to the absolute path
-of `ZCode ACP/zcode-acp`. Leave arguments empty. The working directory must
-be the project root. Set `ZCODE_APP` to a custom app bundle path if needed.
-
-The equivalent command for ZCode Desktop 4.2.1 follows. Set these variables
-for the adapter process only. JetaProg supplies them automatically.
-
-```sh
-app=/Applications/ZCode.app/Contents
-ELECTRON_RUN_AS_NODE=1 \
-ZCODE_BUILTIN_PROVIDER_CONFIG_FILE="$app/Resources/config/provider/zcode-builtin.json" \
-java -cp '/path/to/jetaprog/acp/adapters/zcode/build/adapter/lib/*' \
-  su.kidoz.jetaprog.acp.adapters.zcode.ZCodeAdapterKt \
-  "$app/Frameworks/ZCode Helper.app/Contents/MacOS/ZCode Helper" "$app/Resources/glm/zcode.cjs"
-```

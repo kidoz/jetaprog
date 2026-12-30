@@ -33,8 +33,6 @@ import kotlinx.serialization.json.contentOrNull
 import su.kidoz.jetaprog.acp.adapters.claude.openClaudeAdapter
 import su.kidoz.jetaprog.acp.adapters.codex.openCodexAdapter
 import su.kidoz.jetaprog.acp.adapters.common.launchProvider
-import su.kidoz.jetaprog.acp.adapters.zcode.ZCODE_MODEL_REQUIRED
-import su.kidoz.jetaprog.acp.adapters.zcode.openZCodeAdapter
 import su.kidoz.jetaprog.acp.client.AcpClient
 import su.kidoz.jetaprog.acp.client.AcpClientHandler
 import su.kidoz.jetaprog.acp.client.StdioAgentConfig
@@ -1711,7 +1709,6 @@ public class AgentSessionViewModel(
         val transport =
             transportFactory?.invoke(config) ?: when (activeLaunch.backend) {
                 AgentBackend.EXTERNAL_ACP -> launchProvider(config.withAgentSearchPath())
-                AgentBackend.ZCODE_APP_SERVER -> openZCodeAdapter(config.withAgentSearchPath())
                 AgentBackend.CODEX_APP_SERVER -> openCodexAdapter(config.withAgentSearchPath())
                 AgentBackend.CLAUDE_NATIVE -> openClaudeAdapter(config.withAgentSearchPath())
                 AgentBackend.CLAUDE_TEXT -> openClaudeAdapter(config.withAgentSearchPath(), textOnly = true)
@@ -1897,7 +1894,7 @@ public class AgentSessionViewModel(
         attachments: List<ComposerAttachment>,
         clearComposer: Boolean,
         wirePrompt: String? = null,
-        queued: QueuedFollowUp? = null,
+        queuedId: String? = null,
         expectedQueueVersion: Long = 0,
         images: List<ComposerImageAttachment> = emptyList(),
         parallel: ParallelRequest? = null,
@@ -1914,7 +1911,7 @@ public class AgentSessionViewModel(
                 clearComposer,
                 includeInstructions = instructions != null,
                 includeJavaLevels = javaLevels != null,
-                queuedId = queued?.id,
+                queuedId = queuedId,
                 expectedQueueVersion = expectedQueueVersion,
                 parallel = parallel,
             )
@@ -1955,14 +1952,6 @@ public class AgentSessionViewModel(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: AcpRequestException) {
-            if (claim.generation != turnGeneration) return true
-            if (queued != null && activeLaunch.backend == AgentBackend.ZCODE_APP_SERVER &&
-                e.code == AcpError.INVALID_PARAMS && e.data == JsonPrimitive(ZCODE_MODEL_REQUIRED)
-            ) {
-                restoreUnsentPrompt(queued, claim.userId)
-            }
-            failTurn(claim, e)
         } catch (e: Exception) {
             if (claim.generation == turnGeneration) failTurn(claim, e)
         }
@@ -1982,30 +1971,6 @@ public class AgentSessionViewModel(
             )
         }
         endTurn()
-    }
-
-    // The adapter rejected the prompt before sending it. Keep newer edits and pause queued work in endTurn.
-    private fun restoreUnsentPrompt(
-        queued: QueuedFollowUp,
-        userId: String,
-    ) {
-        checkpoints.discardUnsent(userId)
-        _state.update { state ->
-            val turns = state.turns.takeWhile { it.id != userId }
-            if (queued.restoreComposerOnFailure && state.queuedPrompts.isEmpty() && state.composerInput.isEmpty() &&
-                state.composerAttachments.isEmpty() && state.composerImages.isEmpty()
-            ) {
-                state.copy(
-                    turns = turns,
-                    composerInput = queued.prompt,
-                    composerAttachments = queued.attachments,
-                    composerImages = queued.images,
-                )
-            } else {
-                state.copy(turns = turns, queuedPrompts = listOf(queued) + state.queuedPrompts)
-            }
-        }
-        rememberDraft()
     }
 
     /**
@@ -2113,14 +2078,7 @@ public class AgentSessionViewModel(
             val userId = nextId("usr")
             javaReview.cancel()
             checkpoints.begin(userId)
-            // Until the server confirms a model, a send may only refresh the picker. Keep it out of history.
-            val awaitingModel =
-                activeLaunch.backend == AgentBackend.ZCODE_APP_SERVER &&
-                    _state.value.configOptions
-                        ?.firstOrNull { it.category == "model" }
-                        ?.currentValue
-                        .isNullOrEmpty()
-            if (recordId == null && !awaitingModel) recordId = UUID.randomUUID().toString()
+            if (recordId == null) recordId = UUID.randomUUID().toString()
             val visibleText =
                 text.ifEmpty {
                     if (images.size == 1) "Attached image" else "Attached ${images.size} images"
@@ -2163,8 +2121,8 @@ public class AgentSessionViewModel(
                 _state.update { it.copy(taskNavigation = it.taskNavigation.copy(newChatDraft = AgentDraft())) }
             }
             rememberDraft()
-            if (!awaitingModel) persistConversation()
-            return TurnClaim(acpClient, activeSession, generation, transcript, userId)
+            persistConversation()
+            return TurnClaim(acpClient, activeSession, generation, transcript)
         } finally {
             sendMutex.unlock()
         }
@@ -2390,7 +2348,7 @@ public class AgentSessionViewModel(
                             queued.prompt,
                             queued.attachments,
                             clearComposer = false,
-                            queued = queued,
+                            queuedId = queued.id,
                             expectedQueueVersion = version,
                             images = queued.images,
                         )
@@ -6729,7 +6687,6 @@ public class AgentSessionViewModel(
         val sessionId: String,
         val generation: Int,
         val transcript: String,
-        val userId: String,
     )
 
     /**

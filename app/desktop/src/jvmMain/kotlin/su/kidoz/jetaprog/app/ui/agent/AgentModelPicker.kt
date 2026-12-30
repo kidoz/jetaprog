@@ -37,7 +37,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import su.kidoz.jetaprog.app.agent.ZCODE_AGENT_ID
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
@@ -60,7 +59,7 @@ internal fun AgentUiState.modelOption(): AgentConfigOption? {
     )
 }
 
-/** Claude, Codex and ZCode use effort, Grok uses reasoning_effort and Kimi uses thinking. */
+/** Claude and Codex use effort, Grok uses reasoning_effort and Kimi uses thinking. */
 internal fun List<AgentConfigOption>.reasoningOption(): AgentConfigOption? =
     firstOrNull { it.category == "thought_level" && it.booleanValue == null && it.values.isNotEmpty() }
 
@@ -68,12 +67,8 @@ private const val EMPTY_MODELS = "No models available. Check the agent's sign-in
 
 internal fun AgentUiState.modelGuidance(): String? {
     if (!sessionReady || connection != AgentConnection.CONNECTED || error != null) return null
-    val option = modelOption()
-    if (option != null && option.values.isNotEmpty()) return null
-    if (agent?.id == ZCODE_AGENT_ID) {
-        return "No models available. In ZCode → Settings → Model settings, enable a model with an API key, then retry."
-    }
-    return EMPTY_MODELS.takeIf { option != null }
+    val option = modelOption() ?: return null
+    return EMPTY_MODELS.takeIf { option.values.isEmpty() }
 }
 
 /** Shared by the header, session settings and the legacy composer selector. */

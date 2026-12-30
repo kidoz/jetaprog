@@ -108,7 +108,6 @@ to the client process. For a literal header, include the prefix once.
 | [Codex CLI](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) | In your private `config.toml`, set `url` and `bearer_token_env_var = "JETA_TOKEN"` under `[mcp_servers.jetaprog]`. Start Codex with the variable set and check `/mcp`. The default 60-second tool timeout can expire during IDE review. For longer reviews, consider `tool_timeout_sec = 135` in that section. The IDE still stops waiting after 120 seconds. |
 | [Kimi Code CLI](https://moonshotai.github.io/kimi-code/en/customization/mcp) | In your user `mcp.json`, add a `jetaprog` entry under `mcpServers` with `url` and `"bearerTokenEnvVar": "JETA_TOKEN"`. Start Kimi with the variable set. Check `/mcp`. Tools load on demand by default. |
 | [Grok Build](https://docs.grok.com/build/features/mcp-servers) | In your private `~/.grok/config.toml`, set `url` and `headers = { Authorization = "Bearer ${JETA_TOKEN}" }` under `[mcp_servers.jetaprog]`. With the variable set, run `grok mcp list-tools jetaprog`. |
-| [ZCode](https://zcode.z.ai/en/docs/mcp-services) | In **Settings → MCP Servers**, choose HTTP and Auto protocol. Use the URL and the full headers object. Keep credentials out of shared workspace files. Check the connection indicator and use `/reload` in an existing task. |
 
 Use a private client profile scoped to the intended project. A user-wide
 entry can expose the same IDE project to unrelated sessions. After a
