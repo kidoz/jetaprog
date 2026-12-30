@@ -1,13 +1,36 @@
 package su.kidoz.jetaprog.app.ui.database
 
+import su.kidoz.jetaprog.database.DatabaseColumn
 import su.kidoz.jetaprog.database.DatabaseQueryResult
 import su.kidoz.jetaprog.database.DatabaseResultColumn
+import su.kidoz.jetaprog.database.DatabaseSchema
+import su.kidoz.jetaprog.database.DatabaseTable
 import kotlin.system.measureNanoTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /** Exercise the largest selectable result and the first visible cells after a column reorder. */
 internal class WorkspacePerformanceTest {
+    @Test
+    fun largeExplorerKeepsExpansionAndSearchIndependent() {
+        val fields = List(25) { DatabaseColumn("col_$it", "text", false, it + 1) }
+        val tables = List(500) { DatabaseTable("table_$it", "TABLE", fields) }
+        val schemas = List(20) { DatabaseSchema(null, "tenant_$it", tables) }
+        val key = SchemaTreeNode.schemaKey(schemas.last())
+        val open = setOf(key, SchemaTreeNode.tableKey(key, tables.last()))
+        val normal = SchemaRows(schemas, open, searching = false, openSchemas = false)
+        assertEquals(545, normal.size)
+        assertEquals("col_24: text", normal[544].label)
+        val filtered = filterSchemas(schemas, "TENANT_19.TABLE_499.COL_24")
+        val results = SchemaRows(filtered, emptySet(), searching = true, openSchemas = true)
+        assertEquals(3, results.size)
+        assertEquals("col_24: text", results[2].label)
+        assertEquals("table_499", normal[519].label)
+        val all = SchemaRows(schemas, emptySet(), searching = true, openSchemas = true)
+        assertEquals(260020, all.size)
+        assertEquals("col_24: text", all[all.size - 1].label)
+    }
+
     @Test
     fun onlyMatchingRowsSupplyNumericKeys() {
         val fields = listOf(DatabaseResultColumn("bucket", "text"), DatabaseResultColumn("amount", "numeric"))

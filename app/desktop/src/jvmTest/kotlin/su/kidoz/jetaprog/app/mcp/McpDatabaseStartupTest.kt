@@ -75,6 +75,9 @@ internal class McpDatabaseStartupTest {
                 first.perform(DatabaseIntent.SaveProfile(target, null))
                 first.perform(DatabaseIntent.ShareWithMcp(target, DatabaseAccess.READ, read, onOpen = true))
                 val old = handle()
+                val moved = target.copy(group = "Orders", favorite = true)
+                first.perform(DatabaseIntent.SaveProfile(moved, null))
+                assertEquals(old, handle())
                 app.closeProject()
                 assertFalse(first.mcpDatabase.visible("db_read"))
                 val unrelated = open(other.path)
@@ -89,7 +92,7 @@ internal class McpDatabaseStartupTest {
                 val args = """"schema":"main","table":"orders","columns":["id"],"limit":1"""
                 assertIs<ToolResult.Error>(call("db_read", """"connection":"$old",$args"""))
                 assertIs<ToolResult.Success>(call("db_read", """"connection":"$fresh",$args"""))
-                next.perform(DatabaseIntent.ShareWithMcp(target, DatabaseAccess.REVIEW, read, onOpen = true))
+                next.perform(DatabaseIntent.ShareWithMcp(moved, DatabaseAccess.REVIEW, read, onOpen = true))
                 app.closeProject()
                 val reviewed = open(root.path)
                 assertTrue(reviewed.mcpDatabase.visible("db_apply_change"))
@@ -254,6 +257,44 @@ internal class McpDatabaseStartupTest {
         }
 
     @Test
+    fun previouslyGroupedPreferencesRequireAnExactMatchBeforeUpgrade() =
+        runBlocking<Unit> {
+            val directory = Files.createTempDirectory("legacy-sharing").toFile()
+            val store = DatabaseSharingStore(directory)
+            val startup = DatabaseStartup(DatabaseAccess.READ, scope, false)
+            val before = profile.copy(group = "Finance", favorite = true)
+            val after = before.copy(group = "Sales", favorite = false)
+            val json =
+                Json {
+                    encodeDefaults = true
+                    explicitNulls = false
+                }
+            try {
+                assertTrue(store.save(before, startup))
+                val saved = directory.listFiles()!!.single()
+                val oldTarget =
+                    java.security.MessageDigest
+                        .getInstance("SHA-256")
+                        .digest(json.encodeToString(before).encodeToByteArray())
+                        .toHexString()
+                val settings = Json.parseToJsonElement(saved.readText()).jsonObject
+                saved.writeText(
+                    kotlinx.serialization.json
+                        .JsonObject(
+                            settings + ("target" to kotlinx.serialization.json.JsonPrimitive(oldTarget)),
+                        ).toString(),
+                )
+                assertTrue(store.load(listOf(after)).isEmpty())
+                assertEquals(startup, store.load(listOf(before))[before.id])
+                val reopened = DatabaseSharingStore(directory)
+                assertEquals(startup, reopened.load(listOf(after))[after.id])
+                assertTrue(reopened.load(listOf(after.copy(host = "localhost2"))).isEmpty())
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+
+    @Test
     fun changedTargetsAndInvalidSettingsCannotRestoreAccess() =
         runBlocking<Unit> {
             val directory = Files.createTempDirectory("startup").toFile()
@@ -266,6 +307,10 @@ internal class McpDatabaseStartupTest {
                 val migrations = startup.copy(access = DatabaseAccess.REVIEW, scope = scope.copy(migrations = true))
                 assertFalse(migrations.allowed(profile))
                 assertTrue(store.save(profile, startup))
+                val organized = profile.copy(group = "Sales", favorite = true)
+                assertEquals(startup, store.load(listOf(organized))[organized.id])
+                assertTrue(store.load(listOf(organized.copy(production = true))).isEmpty())
+                assertTrue(store.load(listOf(organized.copy(name = "Other"))).isEmpty())
                 assertTrue(store.load(listOf(profile.copy(database = "different"))).isEmpty())
                 assertTrue(store.load(listOf(profile, profile)).isEmpty())
                 val file = directory.listFiles()!!.single()

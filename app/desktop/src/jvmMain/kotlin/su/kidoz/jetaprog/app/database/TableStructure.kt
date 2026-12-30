@@ -19,6 +19,7 @@ public data class TableStructure internal constructor(
     internal val details: DatabaseQueryResult? = null,
     internal val diagramFirst: Boolean = false,
     internal val diagram: DatabaseQueryResult? = null,
+    internal val definition: DatabaseQueryResult? = null,
     internal val dependencies: DatabaseQueryResult? = null,
 ) {
     internal val target: String get() = profile.dialect.qualifyTableName(schema, table)

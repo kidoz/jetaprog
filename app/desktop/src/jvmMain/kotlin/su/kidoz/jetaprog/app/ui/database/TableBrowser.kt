@@ -18,8 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.database.COLUMN_TYPES
 import su.kidoz.jetaprog.app.database.DatabaseIntent
@@ -90,11 +88,13 @@ internal fun TableBrowser(
                     Text("Cached metadata is stale", color = colors.warning)
                 }
                 var page by remember(target.profile.id, target.target, target.diagramFirst) {
-                    mutableStateOf(if (target.diagramFirst && diagram) "Diagram" else "Columns")
+                    mutableStateOf(if (target.diagramFirst && diagram) "Diagram" else "Structure")
                 }
                 val pages =
                     buildList {
-                        add("Columns")
+                        if (target.profile.dialect.isSql) add("Data")
+                        add("Structure")
+                        if (diagram) add("DDL")
                         if (target.profile.dialect.isSql) add("Build query")
                         if (diagram) {
                             add("Dependencies")
@@ -106,17 +106,20 @@ internal fun TableBrowser(
                             if (target.table.type == "TABLE") add("Design DDL")
                         }
                     }
-                FlowRow(horizontalArrangement = space, verticalArrangement = space) {
+                FlowRow(verticalArrangement = space) {
                     for (label in pages) {
-                        IntelliJButton(
-                            label,
-                            { page = label },
-                            Modifier.semantics { selected = page == label },
-                            style = if (page == label) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY,
-                        )
+                        SnapshotTab(label, page == label) { page = label }
                     }
                 }
                 when (page) {
+                    "Data" -> {
+                        ObjectData(state, target, dispatch)
+                    }
+
+                    "DDL" -> {
+                        ObjectDefinition(state, target, dispatch)
+                    }
+
                     "Build query" -> {
                         QueryBuilder(
                             target,
@@ -135,7 +138,7 @@ internal fun TableBrowser(
                         SchemaDiagram(state, target, dispatch)
                     }
 
-                    "Columns" -> {
+                    "Structure" -> {
                         Text(
                             "${target.table.type} · ${target.table.columns.size} loaded columns",
                             color = colors.textSecondary,

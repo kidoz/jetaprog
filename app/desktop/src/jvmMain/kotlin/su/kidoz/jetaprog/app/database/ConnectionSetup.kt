@@ -21,6 +21,10 @@ internal fun DatabaseConnectionProfile.matchesConnection(text: String): Boolean 
         listOf(name, host, database, dialect.displayName, folder, if (production) "Production" else environment.title)
             .any { it.contains(text.trim(), ignoreCase = true) }
 
+/** Only folder placement and favorite status have no effect on a reviewed target. */
+internal fun DatabaseConnectionProfile.grantTarget(): DatabaseConnectionProfile =
+    if (group.isEmpty() && !favorite) this else copy(group = "", favorite = false)
+
 internal fun DatabaseConnectionProfile.sameLogin(other: DatabaseConnectionProfile): Boolean =
     dialect == other.dialect && host == other.host && port == other.port && username == other.username &&
         authSource == other.authSource && sslMode == other.sslMode

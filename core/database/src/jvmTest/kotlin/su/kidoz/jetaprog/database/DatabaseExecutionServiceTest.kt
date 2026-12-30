@@ -21,6 +21,24 @@ import kotlin.test.assertFalse
 
 internal class DatabaseExecutionServiceTest {
     @Test
+    fun metadataSessionOwnsAnIndependentReadOnlyClient() =
+        runBlocking {
+            val held = mockk<Connection>(relaxed = true)
+            val fresh = mockk<Connection>(relaxed = true)
+            val clients = ArrayDeque(listOf(held, fresh))
+            val driver = JvmDatabaseExecutionService { _, _ -> clients.removeFirst() }
+            val profile = profile(DatabaseDialect.POSTGRESQL).copy(readOnly = true)
+            val session = driver.openExplorer(profile, DatabaseCredential.Empty)
+            verify(exactly = 1) { held.isReadOnly = true }
+            driver.testConnection(profile, DatabaseCredential.Empty)
+            verify(exactly = 1) { fresh.close() }
+            verify(exactly = 0) { held.close() }
+            session.close()
+            session.close()
+            verify(exactly = 1) { held.close() }
+        }
+
+    @Test
     fun abortRollsBackBeforeClosing() =
         runBlocking {
             val connection = mockk<Connection>(relaxed = true)

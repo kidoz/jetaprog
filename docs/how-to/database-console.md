@@ -38,10 +38,36 @@ tested. Saving then clears the profile's cached password. Changing the engine,
 host, port, user, authentication source or TLS mode also prevents reuse
 of a cached login. Enter a new password if needed.
 
-**Save** stores the profile without a console password. Saving an existing
-profile also clears its loaded metadata and revokes its MCP sharing, even
-when you only change a group or favorite. Load the objects again and review
-sharing permissions before granting access.
+**Save** stores the profile without a console password. Changing only **Group**
+or **Favorite** keeps the current explorer session, cached objects, connection
+test and MCP grants. Renaming a profile, changing other connection settings
+or replacing or clearing a password resets its metadata and revokes sharing.
+Review the new settings before sharing the connection again.
+
+### Connect and disconnect the explorer
+
+For occasional browsing, choose **Load** or **Refresh**. By default each
+request opens and releases its own database client.
+
+For repeated metadata refreshes, use the link icon beside **MCP** or
+**Connection actions → Connect explorer**. **Explorer open** identifies the
+server that accepted the connection and the time it took to open the client.
+This excludes the password prompt. After an unsuccessful connection attempt,
+**Retry explorer** tries again. In **Browse all connections**, use the
+menu on a connection row. Several profiles can have open explorers.
+
+- **Reconnect explorer** replaces the metadata client. If a password is
+  required, use the session password prompt. Check the destination before
+  approving an unverified connection.
+- **Disconnect explorer** releases this profile's metadata client. Its cached
+  objects remain available for searching. Subsequent loads use a fresh client.
+- A failed refresh closes the failed client and marks the previous snapshot
+  stale. Reconnect and refresh to update it. An open session indicator records
+  local ownership. There is no background polling to detect a server timeout.
+
+These controls leave query execution, manual transactions, SSH listeners
+and MCP grants independent. Close the project to release all explorer sessions.
+Sessions are never reopened automatically.
 
 ### Import a connection URL
 
@@ -81,6 +107,10 @@ objects. Search includes schema, table and column names. A missing match
 can mean the connection has not been loaded or the object lies outside the
 loaded scope. **Partial** indicates a limited load. **Stale** warns that a
 refresh failed and the previous snapshot is still visible.
+
+Use the configured **Find** action to focus the search field. With a branch
+focused, Right expands it and Left folds it. Up and Down move focus.
+The connection menu also offers **New console**.
 
 Choose a connection name to return to its explorer, or use **Reveal** on a
 table to filter that explorer by name. Check the schema for duplicate table
@@ -221,18 +251,23 @@ that database.
 
 Choose **Connection actions** → **Workspace layout…**. Increase row spacing
 in the explorer and result grid or keep object actions visible without
-hovering. For SQL connections, you can also hide column types or start
+hovering. Hide the connect button or the preview button beside each object
+to save space. Their actions remain in the connection and object menus.
+For SQL connections, you can also hide column types or start
 with tables and views grouped. Choose **Save layout** to remember these
 settings on this computer for the selected connection. To reset them,
 choose **Restore defaults**, then **Save layout**.
 
 JetaProg remembers your object filter and view separately for each connection
 while the project is open. To start future sessions with the current SQL
-explorer settings, check **Save the current object filter and view on this
-computer**. Check the preview before saving. Every **Save layout** with this
-option checked replaces the saved filter with the current text. It can contain
-object names and is stored in local preferences. Clear the option and save
-again to remove it.
+explorer settings, check **Save filter, view and expanded object names on this
+computer**. Review the search text before saving. Every **Save layout** with
+the option checked captures the filter, view, unfiltered expansion choices
+and this connection's branch in **Browse all connections**. After reopening
+the project, load metadata to see the saved objects. The saved text and
+object names stay in local preferences. Clear the option and save again to
+remove them. Very large snapshots can exceed the local preference limit.
+A session-only warning means the previous saved layout remains on disk.
 
 ## Find a table or collection
 
@@ -248,6 +283,18 @@ Use **Object view** beside the search field to see favorites on this connection.
 On SQL targets you can also show only tables, only views or group them by
 type. **Show all** restores all types and keeps the search text. Favorites
 are local to this computer. Renaming an object changes its identity.
+
+In **Group by type**, expand and collapse **Tables** and **Views** with
+the mouse or arrow keys. With the search field clear, PostgreSQL, MySQL,
+MariaDB and SQLite also offer **Indexes**, **Keys** and **Triggers**.
+The first three also offer **Routines**. Expanding one of these extra
+folders reads up to 200 entries from the server and replaces the previous
+folder listing. Clear any pending SQL review and finish manual transactions
+before loading a folder. A stale connection needs a refresh first.
+
+Choose an index, key or trigger to open its table if loaded. Routine names
+show the signature or type. For more detail use the database administration
+tools. The search field filters cached tables, views and columns only.
 
 MongoDB collection actions can prepare **find** and **count** commands.
 Redis key actions can prepare **TYPE** and **TTL**. Check the draft in the
@@ -284,6 +331,11 @@ formatted copy**. Changing the projection does not correct any other errors
 in the statement.
 
 ## Check the range and run
+
+The SQL toolbar shows **Auto-commit** when space permits. A manual transaction
+shows its own status, local changes and pending updates. On narrow screens
+use the transaction button. **Console actions → Target details** shows the
+database, access mode, transaction owner and any open explorer session.
 
 The editor highlights the current statement. You can also select SQL directly.
 The toolbar shows the line range and the active **Run SQL Statement** binding
@@ -329,6 +381,34 @@ column names, types and nullability. For PostgreSQL, **Load details** in
 **Indexes & keys** or **Relationships** fetches indexes, constraints and
 direct foreign keys. Choose the related table to navigate within the
 loaded scope. Finish any manual transaction before fetching details.
+
+### Browse an object and prepare changes
+
+**Structure** is the initial tab in **Table structure…**. Choose **Data**
+to see the current unpinned preview for this exact connection and object.
+**Load rows** replaces the current unpinned result. You can filter and sort
+the loaded cells, choose **Filter at source…** or page through supported
+tables with stable keys. **Reload unfiltered** removes source conditions.
+To edit a PostgreSQL table, begin a manual transaction in its console first,
+then load the rows again. Review staged edits in the grid and finish the
+transaction in its owning console.
+
+For PostgreSQL, SQLite, MySQL and MariaDB, **DDL → Load DDL** reads metadata
+without replacing the grid. PostgreSQL shows the view query or a table
+outline with names, types and nullability. Use the other tabs for indexes,
+relationships and dependencies. The outline omits defaults, constraints,
+storage settings and other features needed for a full schema restore.
+
+For these four engines, use the action menu beside a user schema to
+**Create table…** with an integer primary key. Regular table menus offer
+**Add column…**, **Rename table…**, **Duplicate table…** and **Drop table…**.
+The preview quotes identifiers and limits new names to 63 bytes. Duplicate
+creates an empty table. SQLite copies only columns. Check keys, defaults
+and sequence references on other engines. Drop requires typing the original
+name before opening the draft. Read-only connections allow preview only.
+
+**Open SQL in console** opens a draft for the selected profile. Check the
+server, database and SQL before choosing Run. Refresh after changing a table.
 
 On a regular PostgreSQL table, **Design DDL** can add or rename a column,
 create an index or add a unique constraint. Check the generated SQL, choose

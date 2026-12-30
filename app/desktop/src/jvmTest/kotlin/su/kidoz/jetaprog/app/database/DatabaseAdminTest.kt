@@ -13,6 +13,7 @@ import su.kidoz.jetaprog.database.DatabaseProfileStore
 import su.kidoz.jetaprog.database.DatabaseQueryResult
 import su.kidoz.jetaprog.database.DatabaseSchema
 import su.kidoz.jetaprog.database.DatabaseSslMode
+import su.kidoz.jetaprog.database.DatabaseTable
 import su.kidoz.jetaprog.database.JvmDatabaseExecutionService
 import su.kidoz.jetaprog.database.SessionDatabaseCredentialStore
 import java.nio.file.Files
@@ -50,7 +51,15 @@ internal class DatabaseAdminTest {
     @Test
     fun savedLayoutIsIsolatedAndResettable() {
         val id = UUID.randomUUID().toString()
-        val layout = DatabaseLayout(roomy = true, types = false, actions = true, grouped = true)
+        val layout =
+            DatabaseLayout(
+                roomy = true,
+                types = false,
+                actions = true,
+                grouped = true,
+                hidePreview = true,
+                hideConnect = true,
+            )
         try {
             DatabaseLayouts.write(id, layout)
             assertEquals(layout, DatabaseLayouts.read(id))
@@ -102,9 +111,40 @@ internal class DatabaseAdminTest {
         }
 
     @Test
+    fun objectPreviewsRejectCollisionsAndQuoteUserAndServerNames() {
+        val profile = DatabaseConnectionProfile.create()
+        val table = DatabaseTable("Odd\"name", "TABLE", listOf(DatabaseColumn("id", "integer", false, 1)))
+        val schema = DatabaseSchema(null, "East", listOf(table))
+        val draft = ObjectDraft(profile, schema, table, ObjectAction.RENAME)
+        val state =
+            DatabaseState(
+                profiles = listOf(profile),
+                selectedProfileId = profile.id,
+                schemasByProfileId = mapOf(profile.id to listOf(schema)),
+            )
+        assertTrue(draft.valid(state))
+        assertTrue(!draft.valid(state.copy(loads = mapOf(profile.id to SchemaLoad("12", false, stale = true)))))
+        assertTrue(!draft.valid(state.copy(selectedProfileId = null)))
+        assertNull(draft.preview(table.name, ""))
+        assertNull(draft.preview("é".repeat(32), ""))
+        assertNull(draft.preview("a\nb", ""))
+        assertEquals("ALTER TABLE \"East\".\"Odd\"\"name\" RENAME TO \"a\"\"b\";", draft.preview("a\"b", ""))
+        assertNull(draft.copy(action = ObjectAction.MODIFY).preview("note", "integer; DROP TABLE a"))
+        assertNull(draft.copy(action = ObjectAction.MODIFY).preview("id", "text"))
+        assertNull(draft.copy(schema = schema.copy(isSystem = true)).preview("next", ""))
+        assertNull(draft.copy(table = table.copy(type = "VIEW")).preview("next", ""))
+    }
+
+    @Test
     fun adminStateIsIsolated() =
         runBlocking {
             val file = Files.createTempFile("jp5-state", ".sqlite")
+            DriverManager.getConnection("jdbc:sqlite:$file").use { db ->
+                db.createStatement().use { statement ->
+                    statement.execute("CREATE TABLE inventory (name TEXT)")
+                    statement.execute("INSERT INTO inventory VALUES ('sample')")
+                }
+            }
             val profile = DatabaseConnectionProfile.create(DatabaseDialect.SQLITE).copy(database = file.toString())
             val store =
                 object : DatabaseProfileStore {
@@ -129,6 +169,12 @@ internal class DatabaseAdminTest {
                 val loaded = perform(DatabaseIntent.RefreshSchema)
                 val scope = loaded.schemas.single()
                 assertTrue(loaded.measurements.isNotEmpty())
+                val pending = ObjectListing(profile, scope, ObjectFolder.KEYS)
+                val response = perform(SqlIntent.ReadFolder(pending))
+                assertNotNull(response.listing?.data, response.error)
+                assertEquals(loaded.result, response.result)
+                assertNull(perform(DatabaseIntent.RefreshSchema).listing)
+                assertNull(perform(SqlIntent.ReadFolder(pending)).listing)
                 val request = AdminRequest(profile, AdminPage.TRIGGERS, scope.name)
                 val catalog = perform(SqlIntent.ReadAdmin(request))
                 assertNotNull(catalog.admin?.result, catalog.error)
@@ -138,6 +184,27 @@ internal class DatabaseAdminTest {
                 assertEquals(loaded.result, catalog.result)
                 assertNull(perform(SqlIntent.ClearAdmin).admin)
                 assertTrue(perform(SqlIntent.ClearMeasurements(profile.id)).measurements.isEmpty())
+                val refreshed =
+                    vm.state.value.schemas
+                        .single()
+                val inventory = TableStructure(profile, refreshed, refreshed.tables.single { it.name == "inventory" })
+                perform(SqlIntent.Browse(listOf(inventory)))
+                val ddl = perform(SqlIntent.Definition(inventory))
+                val defined = ddl.browser.single()
+                assertTrue("inventory" in assertNotNull(defined.definitionText(), ddl.error))
+                assertEquals(loaded.result, ddl.result)
+                val stale = perform(SqlIntent.LoadObject(inventory))
+                assertEquals(loaded.result, stale.result)
+                val data = perform(SqlIntent.LoadObject(defined))
+                assertEquals(
+                    "sample",
+                    data.result
+                        ?.rows
+                        ?.single()
+                        ?.single(),
+                    data.error,
+                )
+                assertEquals(defined.origin, data.run?.origin)
             } finally {
                 vm.dispose()
                 credentials.dispose()
@@ -215,6 +282,23 @@ internal class DatabaseAdminTest {
                 }
             }
             val schema = service.introspect(profile, secret).single { it.name == owner }
+            val target = TableStructure(profile, schema, schema.tables.single { it.name == child })
+            val definition = service.executeCommand(profile, secret, target.definitionCommand(), 500)
+            assertTrue("parent_id" in assertNotNull(target.copy(definition = definition).definitionText()))
+            execute("CREATE INDEX i$suffix ON $child(parent_id)")
+            for (folder in dialect.extraFolders()) {
+                val query = ObjectListing(profile, schema, folder).command()
+                val entries = service.executeCommand(profile, secret, query, ADMIN_LIMIT).rows
+                val expected =
+                    when (folder) {
+                        ObjectFolder.ROUTINES -> routine
+                        ObjectFolder.TRIGGERS -> trigger
+                        ObjectFolder.KEYS -> child
+                        else -> "i$suffix"
+                    }
+                assertTrue(entries.any { expected in it }, "$folder · $entries")
+            }
+            exerciseDrafts(profile, schema, service, secret, suffix)
             verifyMigration(profile, schema, child, service, secret)
             exerciseAdvanced(profile, service, secret, owner, child, parent)
             val root = TableStructure(profile, schema, schema.tables.single { it.name == child })
@@ -264,6 +348,42 @@ internal class DatabaseAdminTest {
                 observer.dispose()
                 service.dispose()
             }
+        }
+    }
+
+    private suspend fun exerciseDrafts(
+        profile: DatabaseConnectionProfile,
+        schema: DatabaseSchema,
+        service: JvmDatabaseExecutionService,
+        secret: DatabaseCredential,
+        suffix: String,
+    ) {
+        val first = "a$suffix"
+        val renamed = "b$suffix"
+        val duplicate = "d$suffix"
+
+        suspend fun execute(sql: String) = service.execute(profile, secret, sql)
+
+        suspend fun change(
+            action: ObjectAction,
+            source: String?,
+            name: String = "",
+        ) {
+            val table = source?.let { schema.tables.first().copy(name = it, columns = emptyList()) }
+            val draft = ObjectDraft(profile, schema, table, action)
+            execute(assertNotNull(draft.preview(name, "text")))
+        }
+        try {
+            change(ObjectAction.CREATE, null, first)
+            change(ObjectAction.MODIFY, first, "note")
+            execute("INSERT INTO $first (id, note) VALUES (1, 'kept')")
+            change(ObjectAction.RENAME, first, renamed)
+            change(ObjectAction.DUPLICATE, renamed, duplicate)
+            assertTrue(execute("SELECT note FROM $duplicate").rows.isEmpty())
+            change(ObjectAction.DROP, duplicate)
+            assertEquals("kept", execute("SELECT note FROM $renamed").rows.single().single())
+        } finally {
+            for (name in listOf(first, renamed, duplicate)) execute("DROP TABLE IF EXISTS $name")
         }
     }
 

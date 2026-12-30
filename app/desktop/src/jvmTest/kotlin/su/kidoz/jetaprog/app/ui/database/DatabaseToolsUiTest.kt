@@ -1,11 +1,13 @@
 package su.kidoz.jetaprog.app.ui.database
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -16,14 +18,18 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.database.DatabaseIntent
+import su.kidoz.jetaprog.app.database.DatabaseLayout
 import su.kidoz.jetaprog.app.database.DatabaseState
 import su.kidoz.jetaprog.app.database.FilterTerm
+import su.kidoz.jetaprog.app.database.ObjectFolder
+import su.kidoz.jetaprog.app.database.ObjectListing
 import su.kidoz.jetaprog.app.database.PreviewOrigin
 import su.kidoz.jetaprog.app.database.QueryContext
 import su.kidoz.jetaprog.app.database.SourceFilter
 import su.kidoz.jetaprog.app.database.SqlChoice
 import su.kidoz.jetaprog.app.database.SqlIntent
 import su.kidoz.jetaprog.app.database.SqlRun
+import su.kidoz.jetaprog.app.database.TableStructure
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import su.kidoz.jetaprog.database.DatabaseColumn
@@ -129,6 +135,105 @@ internal class DatabaseToolsUiTest {
             } finally {
                 saved.write(key, false)
             }
+        }
+
+    @Test
+    fun groupedFoldersAndDropStayBoundToTheOriginalTable() =
+        runComposeUiTest {
+            val listing =
+                ObjectListing(
+                    profile,
+                    schema,
+                    ObjectFolder.KEYS,
+                    DatabaseQueryResult(
+                        emptyList(),
+                        listOf(listOf("orders_pkey", "orders")),
+                        null,
+                        2,
+                        false,
+                        emptyList(),
+                    ),
+                )
+            val state =
+                model.copy(
+                    layouts =
+                        mapOf(
+                            profile.id to
+                                DatabaseLayout(grouped = true, actions = true, hidePreview = true, hideConnect = true),
+                        ),
+                    listing = listing,
+                )
+            val intents = mutableListOf<DatabaseIntent>()
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    DatabaseToolWindow(state, { intents.add(it) }, {}, Modifier.size(380.dp, 720.dp).testTag("folders"))
+                }
+            }
+            onNodeWithContentDescription("Connect explorer").assertDoesNotExist()
+            onNodeWithContentDescription("Preview 100 rows from orders").assertDoesNotExist()
+            onNodeWithText("Tables").performClick()
+            onNodeWithText("orders").assertDoesNotExist()
+            onNodeWithText("Views").assertIsDisplayed()
+            onNodeWithText("Tables").performClick()
+            onNodeWithTag("folders").saveUiArtifacts("database-object-folders")
+            onNodeWithText("orders_pkey · orders").performClick()
+            assertEquals(table, assertIs<SqlIntent.Browse>(intents.removeFirst()).choices.single().table)
+            onNodeWithContentDescription("Actions for orders").performClick()
+            onNodeWithText("Drop table…").performClick()
+            onNodeWithText("Open SQL in console").assertIsNotEnabled()
+            onNodeWithText("DROP TABLE", substring = true).onParent().saveUiArtifacts("database-object-drop")
+            onNodeWithContentDescription("Confirm table name").performTextReplacement("orders")
+            onNodeWithText("Open SQL in console").performClick()
+            val open = assertIs<DatabaseIntent.OpenSqlConsole>(intents.single())
+            assertEquals(profile.id, open.profileId)
+            assertEquals("DROP TABLE \"sales\".\"orders\";", open.initialSql)
+        }
+
+    @Test
+    fun objectDataShowsOnlyMatchingResultsAndDefinition() =
+        runComposeUiTest {
+            val rows =
+                DatabaseQueryResult(
+                    listOf(
+                        DatabaseResultColumn("order_id", "bigint"),
+                        DatabaseResultColumn("region", "text"),
+                    ),
+                    listOf(listOf("103", "North"), listOf("105", "East")),
+                    null,
+                    3,
+                    false,
+                    emptyList(),
+                )
+            val target =
+                TableStructure(
+                    profile,
+                    schema,
+                    table,
+                    definition = rows.copy(rows = listOf(listOf("region text"), listOf("order_id bigint NOT NULL"))),
+                )
+            val query =
+                SqlRun(
+                    11,
+                    QueryContext(profile.id, profile.name, 100, false),
+                    SqlChoice("SELECT * FROM sales.orders"),
+                    "billing",
+                    previewLimit = 100,
+                    origin = PreviewOrigin(profile, null, "sales", "recent"),
+                )
+            val state = mutableStateOf(model.copy(browser = listOf(target), result = rows, run = query))
+            val intents = mutableListOf<DatabaseIntent>()
+            setContent { JetaProgTheme(darkTheme = true) { TableBrowser(state.value, { intents.add(it) }) } }
+            onNodeWithText("Structure").assertIsSelected()
+            onNodeWithText("Data").performClick()
+            onNodeWithText("North").assertDoesNotExist()
+            onNodeWithText("Load rows").performClick()
+            assertEquals(target, assertIs<SqlIntent.LoadObject>(intents.single()).target)
+            state.value = state.value.copy(run = query.copy(origin = PreviewOrigin(profile, null, "sales", "orders")))
+            onNodeWithText("North").assertIsDisplayed()
+            onNodeWithText("Orders staging", substring = true).onParent().saveUiArtifacts("database-object-data")
+            onNodeWithText("DDL").performClick()
+            onNodeWithText("order_id bigint NOT NULL", substring = true).assertIsDisplayed()
+            onNodeWithText("Orders staging", substring = true).onParent().saveUiArtifacts("database-object-definition")
         }
 
     @Test

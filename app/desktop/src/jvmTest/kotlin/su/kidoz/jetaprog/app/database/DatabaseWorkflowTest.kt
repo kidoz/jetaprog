@@ -102,6 +102,10 @@ internal class DatabaseWorkflowTest {
                 execute("INSERT INTO $name VALUES (1,'West'), (2,'East'), (3,'O''Brien%_'), (4,NULL)")
             }
             val schema = driver.introspect(profile, credential).single { owner -> owner.tables.any { it.name == name } }
+            driver.openExplorer(profile, credential).use { client ->
+                assertTrue(client.info.productName.isNotBlank())
+                repeat(2) { assertTrue(client.introspect(false).any { s -> s.tables.any { it.name == name } }) }
+            }
             val target = TableStructure(profile, schema, schema.tables.single { it.name == name })
 
             val preview = profile.dialect.previewQuery(schema, target.table, 1)

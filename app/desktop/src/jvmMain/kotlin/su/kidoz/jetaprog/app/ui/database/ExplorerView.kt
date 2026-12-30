@@ -77,7 +77,7 @@ internal fun explorerObjects(
                 ExplorerView.GROUPED -> schema.tables.sortedBy { it.isView }
                 ExplorerView.ALL -> schema.tables
             }
-        if (tables.isEmpty()) null else schema.copy(tables = tables)
+        if (tables.isEmpty() && view != ExplorerView.GROUPED) null else schema.copy(tables = tables)
     }
 }
 

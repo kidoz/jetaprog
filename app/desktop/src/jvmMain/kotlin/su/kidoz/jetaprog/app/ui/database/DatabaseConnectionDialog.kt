@@ -50,6 +50,7 @@ import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseState
 import su.kidoz.jetaprog.app.database.PendingPasswordPrompt
 import su.kidoz.jetaprog.app.database.connectionAdvice
+import su.kidoz.jetaprog.app.database.grantTarget
 import su.kidoz.jetaprog.app.database.importAddress
 import su.kidoz.jetaprog.app.database.sameLogin
 import su.kidoz.jetaprog.app.ui.components.ButtonStyle
@@ -720,7 +721,12 @@ internal fun DatabaseConnectionDialog(
                             }
                         }
                     }
-                    if (manager != null && (profile.id in manager.mcpAccess || profile.id in manager.mcpStartup)) {
+                    if (manager != null && (profile.id in manager.mcpAccess || profile.id in manager.mcpStartup) &&
+                        (
+                            initialProfile.grantTarget() != draftProfile.grantTarget() ||
+                                effectiveCredential != null || noStoredPassword || !rememberPassword
+                        )
+                    ) {
                         Text("Saving revokes MCP sharing for this connection.", color = colors.warning)
                     }
                     if (showValidation &&

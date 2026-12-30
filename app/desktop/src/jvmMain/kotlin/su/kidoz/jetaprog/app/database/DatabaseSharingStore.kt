@@ -37,6 +37,8 @@ public data class DatabaseStartup(
 private data class SavedSharing(
     val target: String,
     val startup: DatabaseStartup,
+    // Legacy keychain accounts included folder and favorite in their digest.
+    val accountTarget: String? = null,
 )
 
 /** Only the IDE user directory is authoritative. Never read permissions from project files. */
@@ -56,6 +58,8 @@ internal class DatabaseSharingStore(
     private fun target(profile: DatabaseConnectionProfile): String =
         digest(json.encodeToString(profile.copy(includedSchemas = profile.includedSchemas.toSortedSet())))
 
+    private val legacyAccounts = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, String>()
+
     private fun file(id: String): File = directory.resolve(digest(id) + ".json")
 
     suspend fun hasSettings(): Boolean =
@@ -69,9 +73,21 @@ internal class DatabaseSharingStore(
                     if (!source.isFile || Files.isSymbolicLink(source.toPath())) continue
                     if (source.length() > 262144) continue
                     val saved = runCatching { json.decodeFromString<SavedSharing>(source.readText()) }.getOrNull()
-                    if (saved != null && saved.target == target(profile) && saved.startup.allowed(profile) &&
-                        profiles.count { it.id == profile.id } == 1
+                    if (saved == null || !saved.startup.allowed(profile) ||
+                        profiles.count { it.id == profile.id } != 1
                     ) {
+                        continue
+                    }
+                    val canonical = target(profile.grantTarget())
+                    if (saved.target == canonical || saved.target == target(profile)) {
+                        val original = saved.accountTarget ?: saved.target
+                        if (original != canonical) {
+                            saved.startup.keychainId?.let { legacyAccounts[canonical to it] = original }
+                        }
+                        if (saved.target != canonical) {
+                            // Upgrade a previously exact match before its folder can change.
+                            if (!save(profile, saved.startup)) continue
+                        }
                         put(profile.id, saved.startup)
                     }
                 }
@@ -81,7 +97,11 @@ internal class DatabaseSharingStore(
     private fun account(
         profile: DatabaseConnectionProfile,
         key: String,
-    ): String = digest("${directory.absolutePath}/${target(profile)}/$key")
+    ): String {
+        val canonical = target(profile.grantTarget())
+        val account = legacyAccounts[canonical to key] ?: canonical
+        return digest("${directory.absolutePath}/$account/$key")
+    }
 
     suspend fun password(
         profile: DatabaseConnectionProfile,
@@ -119,7 +139,9 @@ internal class DatabaseSharingStore(
         startup: DatabaseStartup,
     ): Boolean {
         require(startup.allowed(profile))
-        val content = json.encodeToString(SavedSharing(target(profile), startup))
+        val canonical = target(profile.grantTarget())
+        val account = startup.keychainId?.let { legacyAccounts[canonical to it] }
+        val content = json.encodeToString(SavedSharing(canonical, startup, account))
         return storage.writeText(file(profile.id).path, content).isSuccess
     }
 

@@ -349,7 +349,12 @@ internal fun SqlContextBar(
             verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            if (profile?.production == true) Text("PRODUCTION", color = colors.warning)
+            if (profile?.production == true) {
+                CompactTag("PRODUCTION", colors.errorMuted, colors.error, prominent = true)
+            }
+            if (tx == null && profile?.dialect?.isSql == true && !compact) {
+                CompactTag("Auto-commit", colors.surfaceContainer, colors.textSecondary, prominent = true)
+            }
             if (tx?.uri == uri) {
                 val status =
                     state.transactionStatus?.label
@@ -362,8 +367,12 @@ internal fun SqlContextBar(
                 if (compact) {
                     IntelliJButton(status, { transactionMenu = true })
                 } else {
-                    Text(status, color = colors.warning)
-                    IntelliJButton("Commit…", { decision = true }, enabled = !state.isBusy && tx.changes == null)
+                    CompactTag(status, colors.warningMuted, colors.warning, prominent = true)
+                    IntelliJButton(
+                        "Commit…",
+                        { decision = true },
+                        enabled = !state.isBusy && tx.changes == null,
+                    )
                     IntelliJButton("Rollback…", { decision = false }, enabled = !state.isBusy)
                 }
             } else if (tx != null) {
@@ -377,7 +386,7 @@ internal fun SqlContextBar(
             Text(
                 listOfNotNull(scopeName, label, shortcut?.takeIf { profile != null && !compact && !executing })
                     .joinToString(" · "),
-                color = colors.textSecondary,
+                color = colors.textPrimary,
             )
             if (current != null &&
                 !compact

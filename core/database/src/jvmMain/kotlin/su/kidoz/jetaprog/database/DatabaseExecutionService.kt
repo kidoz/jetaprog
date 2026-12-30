@@ -21,6 +21,15 @@ import java.sql.Types
 import java.util.Properties
 import java.util.concurrent.atomic.AtomicReference
 
+/** A dedicated metadata client. Never shared with SQL, transfers or a manual transaction. */
+public interface DatabaseExplorerSession : AutoCloseable {
+    /** Server details observed when the client was opened. */
+    public val info: DatabaseConnectionInfo
+
+    /** Refresh metadata using this client. A failure requires a new session. */
+    public suspend fun introspect(includeSystemSchemas: Boolean): List<DatabaseSchema>
+}
+
 /** Cancellable database operations used by connection tests, schema import, and SQL execution. */
 public interface DatabaseExecutionService : Disposable {
     /** Opens and validates a connection, returning server and driver information. */
@@ -77,6 +86,7 @@ public class JvmDatabaseExecutionService public constructor(
     private val activeConnection = AtomicReference<Connection?>()
     private val activeNative = AtomicReference<NativeDatabase?>()
     private val activeStatement = AtomicReference<Statement?>()
+    private val activeExplorer = AtomicReference<Explorer?>()
 
     override suspend fun testConnection(
         profile: DatabaseConnectionProfile,
@@ -99,42 +109,124 @@ public class JvmDatabaseExecutionService public constructor(
         includeSystemSchemas: Boolean,
     ): List<DatabaseSchema> {
         if (!profile.dialect.isSql) return withNative(profile, credential) { it.introspect(MAX_TABLES_PER_SCHEMA) }
-        return withConnection(profile, credential) { connection ->
-            when (profile.dialect) {
-                DatabaseDialect.MONGODB, DatabaseDialect.REDIS -> {
-                    error("Expected JDBC profile")
-                }
+        return withConnection(profile, credential) { readSchemas(it, profile, includeSystemSchemas) }
+    }
 
-                DatabaseDialect.ORACLE, DatabaseDialect.SQLSERVER, DatabaseDialect.CLICKHOUSE -> {
-                    connection.discoverColumns(profile, activeStatement)
-                }
+    /** Open an explicitly owned explorer client. The caller must close it on disconnect or project shutdown. */
+    public suspend fun openExplorer(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential,
+    ): DatabaseExplorerSession {
+        require(profile.validationErrors().isEmpty())
+        var opened: AutoCloseable? = null
+        try {
+            return operationMutex.withLock {
+                runInterruptible(Dispatchers.IO) {
+                    val client: AutoCloseable =
+                        if (profile.dialect.isSql) {
+                            connectionFactory.open(profile, credential)
+                        } else {
+                            nativeClient(profile, credential)
+                        }
+                    opened = client
+                    val details =
+                        when (client) {
+                            is Connection -> {
+                                client.applyReadOnly(profile)
+                                val metadata = client.metaData
+                                DatabaseConnectionInfo(
+                                    metadata.databaseProductName,
+                                    metadata.databaseProductVersion,
+                                    metadata.driverName,
+                                )
+                            }
 
-                DatabaseDialect.POSTGRESQL -> {
-                    introspectPostgres(connection.metaData, profile, includeSystemSchemas)
-                }
+                            is NativeDatabase -> {
+                                client.testConnection()
+                            }
 
-                DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE -> {
-                    val sqlite = profile.dialect == DatabaseDialect.SQLITE
-                    val schema = if (sqlite) "main" else profile.database
-                    if (profile.includedSchemas.isNotEmpty() &&
-                        schema !in profile.includedSchemas
-                    ) {
-                        return@withConnection emptyList()
+                            else -> {
+                                error("Invalid explorer client")
+                            }
+                        }
+                    Explorer(profile, client, details)
+                }
+            }
+        } catch (failure: Throwable) {
+            runCatching { opened?.close() }.onFailure { failure.addSuppressed(it) }
+            throw failure
+        }
+    }
+
+    private inner class Explorer(
+        private val profile: DatabaseConnectionProfile,
+        client: AutoCloseable,
+        override val info: DatabaseConnectionInfo,
+    ) : DatabaseExplorerSession {
+        private val current = AtomicReference<AutoCloseable?>(client)
+
+        override suspend fun introspect(includeSystemSchemas: Boolean): List<DatabaseSchema> =
+            operationMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    activeExplorer.set(this@Explorer)
+                    try {
+                        currentCoroutineContext().ensureActive()
+                        when (val client = current.get()) {
+                            is Connection -> readSchemas(client, profile, includeSystemSchemas)
+                            is NativeDatabase -> runInterruptible { client.introspect(MAX_TABLES_PER_SCHEMA) }
+                            else -> error("Explorer session closed")
+                        }
+                    } finally {
+                        activeStatement.set(null)
+                        activeExplorer.compareAndSet(this@Explorer, null)
                     }
-                    val tables =
-                        readTablesWithBatchedColumns(
-                            connection.metaData,
-                            if (sqlite) null else profile.database,
-                            null,
-                            arrayOf("TABLE", "BASE TABLE", "VIEW"),
-                            MAX_TABLES_PER_SCHEMA,
-                        )
-                    listOf(DatabaseSchema(null, schema, tables.filterNot { sqlite && it.name.startsWith("sqlite_") }))
                 }
+            }
 
-                DatabaseDialect.STARROCKS -> {
-                    introspectStarRocks(connection, profile, includeSystemSchemas)
+        override fun close() {
+            current.getAndSet(null)?.close()
+        }
+    }
+
+    private suspend fun readSchemas(
+        connection: Connection,
+        profile: DatabaseConnectionProfile,
+        includeSystemSchemas: Boolean,
+    ): List<DatabaseSchema> {
+        return when (profile.dialect) {
+            DatabaseDialect.MONGODB, DatabaseDialect.REDIS -> {
+                error("Expected JDBC profile")
+            }
+
+            DatabaseDialect.ORACLE, DatabaseDialect.SQLSERVER, DatabaseDialect.CLICKHOUSE -> {
+                connection.discoverColumns(profile, activeStatement)
+            }
+
+            DatabaseDialect.POSTGRESQL -> {
+                introspectPostgres(connection.metaData, profile, includeSystemSchemas)
+            }
+
+            DatabaseDialect.MYSQL, DatabaseDialect.MARIADB, DatabaseDialect.SQLITE -> {
+                val sqlite = profile.dialect == DatabaseDialect.SQLITE
+                val schema = if (sqlite) "main" else profile.database
+                if (profile.includedSchemas.isNotEmpty() &&
+                    schema !in profile.includedSchemas
+                ) {
+                    return emptyList()
                 }
+                val tables =
+                    readTablesWithBatchedColumns(
+                        connection.metaData,
+                        if (sqlite) null else profile.database,
+                        null,
+                        arrayOf("TABLE", "BASE TABLE", "VIEW"),
+                        MAX_TABLES_PER_SCHEMA,
+                    )
+                listOf(DatabaseSchema(null, schema, tables.filterNot { sqlite && it.name.startsWith("sqlite_") }))
+            }
+
+            DatabaseDialect.STARROCKS -> {
+                introspectStarRocks(connection, profile, includeSystemSchemas)
             }
         }
     }
@@ -460,6 +552,18 @@ public class JvmDatabaseExecutionService public constructor(
         return withNative(profile, credential, change.apply)
     }
 
+    private fun nativeClient(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential,
+    ): NativeDatabase {
+        require(profile.sslMode in profile.dialect.sslModes) { "Choose Disable or Verify Full for TLS" }
+        return when (profile.dialect) {
+            DatabaseDialect.MONGODB -> MongoDatabaseClient(profile, credential)
+            DatabaseDialect.REDIS -> RedisDatabaseClient(profile, credential)
+            else -> error("Expected native profile")
+        }
+    }
+
     private suspend fun <T> withNative(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential,
@@ -467,15 +571,9 @@ public class JvmDatabaseExecutionService public constructor(
     ): T {
         val errors = profile.validationErrors()
         require(errors.isEmpty()) { errors.joinToString(". ") }
-        require(profile.sslMode in profile.dialect.sslModes) { "Choose Disable or Verify Full for TLS" }
         return operationMutex.withLock {
             runInterruptible(Dispatchers.IO) {
-                val client =
-                    when (profile.dialect) {
-                        DatabaseDialect.MONGODB -> MongoDatabaseClient(profile, credential)
-                        DatabaseDialect.REDIS -> RedisDatabaseClient(profile, credential)
-                        else -> error("Expected native profile")
-                    }
+                val client = nativeClient(profile, credential)
                 activeNative.set(client)
                 try {
                     block(client)
@@ -491,6 +589,9 @@ public class JvmDatabaseExecutionService public constructor(
             runCatching { client.close() }.onFailure { /* Best effort cancellation. */ }
         }
         activeStatement.getAndSet(null)?.closeAfterCancel()
+        activeExplorer.getAndSet(null)?.let { client ->
+            runCatching { client.close() }.onFailure { /* Best effort cancellation. */ }
+        }
         activeConnection.getAndSet(null)?.let { connection ->
             // Some drivers commit on close. Cancel the transaction explicitly before releasing its connection.
             if (manual.get()?.connection === connection) abort() else connection.closeQuietly()
@@ -519,6 +620,12 @@ public class JvmDatabaseExecutionService public constructor(
         abort()
     }
 
+    private fun Connection.applyReadOnly(profile: DatabaseConnectionProfile) {
+        if (profile.readOnly && profile.dialect !in setOf(DatabaseDialect.SQLITE, DatabaseDialect.CLICKHOUSE)) {
+            isReadOnly = true
+        }
+    }
+
     private suspend fun <T> withConnection(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential,
@@ -540,11 +647,7 @@ public class JvmDatabaseExecutionService public constructor(
                     }
                 activeConnection.set(connection)
                 try {
-                    if (profile.readOnly &&
-                        profile.dialect !in setOf(DatabaseDialect.SQLITE, DatabaseDialect.CLICKHOUSE)
-                    ) {
-                        connection.isReadOnly = true
-                    }
+                    connection.applyReadOnly(profile)
                     block(connection)
                 } catch (error: SQLException) {
                     if (!currentCoroutineContext().isActive) {

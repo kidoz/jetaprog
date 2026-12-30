@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -18,7 +19,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -26,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.database.BrowseConnection
 import su.kidoz.jetaprog.app.database.ConnectionTestState
 import su.kidoz.jetaprog.app.database.DatabaseIntent
+import su.kidoz.jetaprog.app.database.DatabaseLayout
 import su.kidoz.jetaprog.app.database.DatabaseState
 import su.kidoz.jetaprog.app.database.SchemaLoad
 import su.kidoz.jetaprog.app.remote.PortForwards
@@ -249,6 +253,64 @@ internal class ConnectionManagerUiTest {
             onNodeWithText("Security").performClick()
             onNodeWithText("Stop").performClick()
             waitUntil(timeoutMillis = 5000) { ports.state.value.isEmpty() }
+        }
+
+    @Test
+    fun savedTreeRestoresOnLoadAndKeyboardActionsStayBound() =
+        runComposeUiTest {
+            val key = "schema:null:public/table:orders"
+            val layout = DatabaseLayout(startFilter = "", startExpanded = setOf(key), openBranch = true)
+            val memory = DatabaseWorkspace()
+            assertTrue(key in memory.explorer(stage, layout).expanded)
+            val schema =
+                DatabaseSchema(
+                    null,
+                    "public",
+                    listOf(
+                        DatabaseTable("orders", "TABLE", listOf(DatabaseColumn("id", "int4", false, 1))),
+                        DatabaseTable("latest", "VIEW", emptyList()),
+                    ),
+                )
+            val model =
+                state.copy(
+                    layouts = mapOf(stage.id to layout),
+                    schemasByProfileId = mapOf(stage.id to listOf(schema)),
+                    explorerSessions = mapOf(stage.id to DatabaseConnectionInfo("PostgreSQL", "17", "driver")),
+                )
+            val calls = mutableListOf<DatabaseIntent>()
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    DatabaseToolWindow(
+                        model,
+                        { calls.add(it) },
+                        {},
+                        Modifier.requiredSize(330.dp, 620.dp).testTag("saved"),
+                    )
+                }
+            }
+            onNodeWithText("Explorer open · PostgreSQL 17").assertIsDisplayed()
+            onNodeWithContentDescription("Browse all connections").performClick()
+            waitUntil(timeoutMillis = 5000) { onNodeWithText("orders").isAvailable() }
+            onNodeWithText("Views").assertIsDisplayed()
+            onNodeWithText("orders").requestFocus().performKeyInput { pressKey(Key.DirectionRight) }
+            onNodeWithText("id: int4").assertIsDisplayed()
+            onNodeWithTag("saved").saveUiArtifacts("database-restored-tree")
+            onNodeWithText("orders").performKeyInput { pressKey(Key.DirectionLeft) }
+            onNodeWithText("id: int4").assertDoesNotExist()
+            onNodeWithContentDescription("Explorer actions for Orders").performClick()
+            onNodeWithText("Reconnect explorer").performClick()
+            onNodeWithContentDescription("Explorer actions for Orders").performClick()
+            onNodeWithText("Disconnect explorer").performClick()
+            onNodeWithContentDescription("Explorer actions for Billing").performClick()
+            onNodeWithText("Connect explorer").performClick()
+            assertEquals(
+                listOf<DatabaseIntent>(
+                    DatabaseIntent.ConnectExplorer(stage),
+                    DatabaseIntent.DisconnectExplorer(stage),
+                    DatabaseIntent.ConnectExplorer(live),
+                ),
+                calls,
+            )
         }
 
     @Test

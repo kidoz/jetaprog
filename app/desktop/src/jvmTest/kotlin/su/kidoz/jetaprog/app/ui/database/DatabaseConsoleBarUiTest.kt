@@ -87,6 +87,27 @@ class DatabaseConsoleBarUiTest {
         }
 
     @Test
+    fun productionRequiresReviewAndShowsTheTransactionMode() =
+        runComposeUiTest {
+            val target = PROFILE.copy(production = true)
+            val state = DatabaseState(profiles = listOf(target))
+            val source = SqlSource("doc", 1, 0, 1, "orders.sql")
+            val scope = SqlScope(listOf(SqlChoice("SELECT 1", source)), false)
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    Column(Modifier.requiredSize(960.dp, 120.dp).testTag("production")) {
+                        DatabaseConsoleBar(state, target, false, {}, {}, {}, {}, {}, {}, {}, documentUri = "doc")
+                        SqlContextBar(state, "doc", target, scope, {}) {}
+                    }
+                }
+            }
+            onNodeWithText("PRODUCTION").assertIsDisplayed()
+            onNodeWithText("Review…").assertIsDisplayed()
+            onNodeWithText("Auto-commit").assertIsDisplayed()
+            onNodeWithTag("production").saveUiArtifacts("database-toolbar-production")
+        }
+
+    @Test
     fun `manual session actions stay with owner and commit needs review`() =
         runComposeUiTest {
             val tx = SqlTransaction("id", "doc", PROFILE.id)

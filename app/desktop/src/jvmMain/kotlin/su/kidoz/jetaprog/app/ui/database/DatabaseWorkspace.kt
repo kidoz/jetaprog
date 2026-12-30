@@ -108,7 +108,10 @@ internal class DatabaseWorkspace(
                 ExplorerView.entries.firstOrNull { it.name == layout.startView }
                     ?: if (layout.grouped) ExplorerView.GROUPED else ExplorerView.ALL
             }
-        return ExplorerNavigation(defaults, mode).also { explorers[id] = it }
+        return ExplorerNavigation(defaults, mode).also {
+            it.expanded = layout.startExpanded
+            explorers[id] = it
+        }
     }
 
     fun show(

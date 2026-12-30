@@ -16,12 +16,15 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,7 +36,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -49,10 +61,14 @@ import su.kidoz.jetaprog.app.database.DatabaseIntent
 import su.kidoz.jetaprog.app.database.DatabaseState
 import su.kidoz.jetaprog.app.database.folder
 import su.kidoz.jetaprog.app.database.matchesConnection
+import su.kidoz.jetaprog.app.keymap.EditorActions
+import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
+import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.focusOutline
+import su.kidoz.jetaprog.app.ui.editor.editorBindings
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
@@ -67,7 +83,18 @@ internal class ConnectionNavigation {
     var closedFolders by mutableStateOf(emptySet<String>())
     val position = LazyListState()
 
+    private val restored = mutableSetOf<String>()
+
+    fun restore(layouts: Map<String, su.kidoz.jetaprog.app.database.DatabaseLayout>) {
+        for ((id, layout) in layouts) {
+            if (!restored.add(id)) continue
+            if (layout.openBranch) expanded = expanded + id
+            if (layout.branchObjects.isNotEmpty()) expandedObjects = expandedObjects + (id to layout.branchObjects)
+        }
+    }
+
     fun retain(profiles: Set<String>) {
+        restored.retainAll(profiles)
         expanded = expanded.intersect(profiles)
         expandedObjects = expandedObjects.filterKeys { it in profiles }
         if (profiles.isEmpty()) {
@@ -109,6 +136,60 @@ private fun branches(
     }.groupBy { it.profile.folder }
     .toSortedMap()
 
+internal fun MutableList<IdeContextMenuItem>.explorerActions(
+    state: DatabaseState,
+    profile: DatabaseConnectionProfile,
+    dispatch: (DatabaseIntent) -> Unit,
+) {
+    val connected = profile.id in state.explorerSessions
+    add(
+        IdeContextMenuItem(
+            if (connected) "Reconnect explorer" else "Connect explorer",
+            { dispatch(DatabaseIntent.ConnectExplorer(profile)) },
+            enabled = !state.isBusy,
+        ),
+    )
+    if (connected) {
+        add(
+            IdeContextMenuItem(
+                "Disconnect explorer",
+                { dispatch(DatabaseIntent.DisconnectExplorer(profile)) },
+                enabled = !state.isBusy,
+            ),
+        )
+    }
+}
+
+@Composable
+internal fun Modifier.treeNavigation(
+    expanded: Boolean?,
+    toggle: () -> Unit,
+): Modifier {
+    val manager = LocalFocusManager.current
+    return onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (event.key) {
+            Key.DirectionDown -> {
+                manager.moveFocus(FocusDirection.Down)
+            }
+
+            Key.DirectionUp -> {
+                manager.moveFocus(FocusDirection.Up)
+            }
+
+            Key.DirectionLeft, Key.DirectionRight -> {
+                if (expanded == null) return@onPreviewKeyEvent false
+                if (expanded == (event.key == Key.DirectionLeft)) toggle()
+                true
+            }
+
+            else -> {
+                false
+            }
+        }
+    }
+}
+
 @Composable
 internal fun ConnectionExplorer(
     state: DatabaseState,
@@ -128,13 +209,31 @@ internal fun ConnectionExplorer(
         dispatch(BrowseConnection(profile, filter = filter))
         navigation.showAll = false
     }
-    Column(modifier.fillMaxWidth()) {
+    val searchFocus = remember { FocusRequester() }
+    val keymap = LocalKeymapManager.current
+    val bindings = editorBindings()
+    Column(
+        modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+            if (event.type == KeyEventType.KeyDown &&
+                (keymap?.findAction(event) ?: bindings.findAction(event)) == EditorActions.FIND
+            ) {
+                searchFocus.requestFocus()
+                true
+            } else {
+                false
+            }
+        },
+    ) {
         IntelliJTextField(
             navigation.query,
             { navigation.query = it },
             Modifier.fillMaxWidth().padding(Spacing.sm.dp),
             placeholder = "Connections and loaded objects",
-            inputModifier = Modifier.semantics { contentDescription = "Search all connections" },
+            inputModifier =
+                Modifier.focusRequester(searchFocus).semantics {
+                    contentDescription =
+                        "Search all connections"
+                },
             trailingContent = {
                 if (navigation.query.isNotEmpty()) {
                     ToolWindowButton(
@@ -206,7 +305,7 @@ internal fun ConnectionExplorer(
                             val status = state.loads[id]
                             val loaded = status != null || id in state.schemasByProfileId
                             val count = state.schemasByProfileId[id].orEmpty().sumOf { it.tables.size }
-                            val label =
+                            val objects =
                                 when {
                                     status?.stale == true -> "Stale"
                                     status?.limited == true -> "Partial"
@@ -214,6 +313,36 @@ internal fun ConnectionExplorer(
                                     count == 1 -> "1 object"
                                     else -> "$count objects"
                                 }
+                            val label =
+                                when {
+                                    state.connectingExplorer == id -> {
+                                        "Connecting…"
+                                    }
+
+                                    id in state.explorerSessions -> {
+                                        val elapsed = state.connectMillis[id]?.let { " · $it ms to open" }.orEmpty()
+                                        "Session open$elapsed · $objects"
+                                    }
+
+                                    id in state.explorerFailures -> {
+                                        "Connection failed · $objects"
+                                    }
+
+                                    id in state.failedTests -> {
+                                        "Check connection · $objects"
+                                    }
+
+                                    else -> {
+                                        objects
+                                    }
+                                }
+                            val toggle = {
+                                if (searching) {
+                                    hidden = hidden.toggle(id)
+                                } else {
+                                    navigation.expanded = openIds.toggle(id)
+                                }
+                            }
                             Row(
                                 Modifier.fillMaxWidth().background(
                                     if (active) colors.treeSelectionBackground else Color.Transparent,
@@ -222,14 +351,7 @@ internal fun ConnectionExplorer(
                             ) {
                                 ToolWindowButton(
                                     if (rows == null) Icons.Default.ChevronRight else Icons.Default.ExpandMore,
-                                    {
-                                        if (searching) {
-                                            hidden = hidden.toggle(id)
-                                        } else {
-                                            navigation.expanded =
-                                                openIds.toggle(id)
-                                        }
-                                    },
+                                    toggle,
                                     if (rows == null) "Expand ${profile.name}" else "Collapse ${profile.name}",
                                 )
                                 ConnectionAccent(profile)
@@ -239,6 +361,8 @@ internal fun ConnectionExplorer(
                                         .weight(
                                             1f,
                                         ).focusOutline()
+                                        .treeNavigation(rows != null, toggle)
+                                        .semantics { stateDescription = if (rows == null) "Collapsed" else "Expanded" }
                                         .clickable { open(profile) }
                                         .padding(Spacing.xs.dp),
                                 ) {
@@ -250,6 +374,8 @@ internal fun ConnectionExplorer(
                                     )
                                     Text(
                                         label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         color = if (active) colors.treeForeground else colors.textSecondary,
                                         fontSize = 11.sp,
                                     )
@@ -265,6 +391,14 @@ internal fun ConnectionExplorer(
                                     if (loaded) "Refresh ${profile.name}" else "Load ${profile.name}",
                                     enabled = !state.isBusy,
                                 )
+                                DatabaseActions("Explorer actions for ${profile.name}") {
+                                    explorerActions(state, profile, dispatch)
+                                    add(
+                                        IdeContextMenuItem("New console", {
+                                            dispatch(DatabaseIntent.OpenSqlConsole(profile.id))
+                                        }),
+                                    )
+                                }
                             }
                             if (rows != null && rows.size == 0) {
                                 InlineStatus(
@@ -297,17 +431,10 @@ internal fun ConnectionExplorer(
                                     Disclosure(node.label, rows.expanded(node.key), {
                                         val next = toggles + (id to toggles[id].orEmpty().toggle(node.key))
                                         if (searching) folded = next else navigation.expandedObjects = next
-                                    }, Modifier.weight(1f))
+                                    }, Modifier.weight(1f), node)
                                 } else {
-                                    val icon = if (table != null) Icons.Default.TableChart else Icons.Default.Folder
-                                    if (node !is SchemaTreeNode.ColumnNode) {
-                                        Icon(
-                                            icon,
-                                            null,
-                                            Modifier.size(Dimensions.iconSm.dp),
-                                            colors.textSecondary,
-                                        )
-                                    }
+                                    val inset = (Dimensions.iconSm + Spacing.sm).dp
+                                    Box(Modifier.padding(start = inset)) { ObjectIcon(node) }
                                     Text(
                                         node.label,
                                         Modifier.weight(1f).padding(Spacing.xs.dp),
@@ -334,11 +461,29 @@ internal fun ConnectionExplorer(
 private fun Set<String>.toggle(key: String) = if (key in this) this - key else this + key
 
 @Composable
+internal fun ObjectIcon(
+    node: SchemaTreeNode,
+    favorite: Boolean = false,
+) {
+    val colors = LocalIntelliJColors.current
+    val (icon, tint) =
+        when {
+            node is SchemaTreeNode.SchemaNode -> Icons.Default.Folder to colors.iconFolder
+            node is SchemaTreeNode.ColumnNode -> Icons.Default.ViewColumn to colors.textMuted
+            favorite -> Icons.Default.Star to colors.warning
+            node is SchemaTreeNode.TableNode && node.table.isView -> Icons.AutoMirrored.Filled.ViewList to colors.info
+            else -> Icons.Default.TableChart to colors.accent
+        }
+    Icon(icon, null, Modifier.size(Dimensions.iconSm.dp), tint)
+}
+
+@Composable
 private fun Disclosure(
     label: String,
     open: Boolean,
     toggle: () -> Unit,
     modifier: Modifier = Modifier,
+    node: SchemaTreeNode? = null,
 ) {
     val colors = LocalIntelliJColors.current
     Row(
@@ -346,6 +491,7 @@ private fun Disclosure(
             .fillMaxWidth()
             .focusOutline()
             .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+            .treeNavigation(open, toggle)
             .clickable(onClick = toggle)
             .padding(Spacing.xs.dp),
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
@@ -357,6 +503,7 @@ private fun Disclosure(
             Modifier.size(Dimensions.iconSm.dp),
             tint = colors.textSecondary,
         )
+        if (node != null) ObjectIcon(node)
         Text(
             label,
             color = colors.textPrimary,

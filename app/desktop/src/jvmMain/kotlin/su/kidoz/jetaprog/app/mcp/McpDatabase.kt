@@ -19,6 +19,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import su.kidoz.jetaprog.app.database.DatabaseAccess
 import su.kidoz.jetaprog.app.database.DatabaseScope
+import su.kidoz.jetaprog.app.database.grantTarget
 import su.kidoz.jetaprog.database.DatabaseConnectionProfile
 import su.kidoz.jetaprog.database.DatabaseCredential
 import su.kidoz.jetaprog.database.DatabaseDialect
@@ -139,7 +140,13 @@ internal class McpDatabase(
 
     // A restored password belongs only to the project grant, never to the window's other projects.
     fun restoredPassword(profile: DatabaseConnectionProfile): DatabaseCredential? =
-        grants[profile.id]?.takeIf { it.profile == profile && current(it) }?.restoredPassword
+        grants[profile.id]
+            ?.takeIf {
+                it.profile.grantTarget() == profile.grantTarget() &&
+                    current(
+                        it,
+                    )
+            }?.restoredPassword
 
     @Synchronized
     fun revoke(id: String) {
@@ -191,10 +198,14 @@ internal class McpDatabase(
     }
 
     suspend fun activity(profile: DatabaseConnectionProfile): List<String> {
-        val log = grants[profile.id]?.takeIf { it.profile == profile }?.audit ?: DatabaseAudit(auditDirectory, profile)
+        val log =
+            grants[profile.id]?.takeIf { it.profile.grantTarget() == profile.grantTarget() }?.audit
+                ?: DatabaseAudit(auditDirectory, profile)
         return log.history().map { event ->
             val version = event["version"]?.let { " · " + it.jsonPrimitive.content }.orEmpty()
-            "${event.text("time")} · ${event.text("tool")} · ${event.text("outcome")} · ${event["elapsedMillis"]} ms$version"
+            "${event.text(
+                "time",
+            )} · ${event.text("tool")} · ${event.text("outcome")} · ${event["elapsedMillis"]} ms$version"
         }
     }
 
@@ -202,7 +213,12 @@ internal class McpDatabase(
         !closed && grants[grant.profile.id] === grant && credentials.generation(grant.profile.id) == grant.generation
 
     private suspend fun valid(grant: DatabaseGrant): Boolean =
-        current(grant) && profiles.load().getOrNull()?.singleOrNull { it.id == grant.profile.id } == grant.profile &&
+        current(grant) && profiles
+            .load()
+            .getOrNull()
+            ?.singleOrNull { it.id == grant.profile.id }
+            ?.grantTarget() ==
+            grant.profile.grantTarget() &&
             current(grant)
 
     suspend fun call(
@@ -228,7 +244,10 @@ internal class McpDatabase(
             val allowed = grants.values.filter { it.permits(name) && current(it) }
             if (name == "db_connections") {
                 val saved = profiles.load().getOrThrow().groupBy { it.id }
-                val connections = allowed.filter { saved[it.profile.id]?.singleOrNull() == it.profile }
+                val connections =
+                    allowed.filter {
+                        saved[it.profile.id]?.singleOrNull()?.grantTarget() == it.profile.grantTarget()
+                    }
                 require(enabled())
                 return structured(
                     buildJsonObject {

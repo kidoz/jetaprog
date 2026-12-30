@@ -238,8 +238,10 @@ notification show whether sharing is active or paused.
   in Database and share the connection again.
 - **Revoke** clears the saved preference and stops access immediately.
   To keep sharing only until close, clear the checkbox and click **Update**.
-  Saving or removing the profile or replacing its session password in this
-  project clears its preference. A changed profile cannot inherit a grant.
+  Changing only the profile's group or favorite status preserves the grant
+  and startup preference. Renaming, changing connection or access settings,
+  removing the profile or replacing its session password clears the preference
+  in this project.
 
 The embedded server and the normal stdio bridge handle project reopening.
 Use the same project root for the IDE and client. After a disconnect, refresh

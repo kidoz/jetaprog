@@ -147,7 +147,8 @@ public fun DatabaseConsoleBar(
         }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val owner = databaseState.transaction?.uri
+        val transaction = databaseState.transaction
+        val owner = transaction?.uri
         val canRun =
             attachedProfile != null && hasStatement && !databaseState.isBusy && (owner == null || owner == documentUri)
         val running = databaseState.operation == DatabaseOperation.EXECUTING
@@ -181,6 +182,21 @@ public fun DatabaseConsoleBar(
                     Text(label, color = colors.textPrimary)
                     Text(attachedProfile.scopeLabel(), color = colors.textPrimary)
                     Text(attachedProfile.accessLabel(), color = colors.textSecondary)
+                    val mode =
+                        when {
+                            owner != null && owner == documentUri -> "Manual transaction · ${transaction.owner}"
+                            owner != null -> "Transaction in ${transaction.owner}"
+                            attachedProfile.dialect.isSql -> "Auto-commit · fresh connection per run"
+                            else -> "Fresh client per command"
+                        }
+                    Text(mode, color = colors.textSecondary)
+                    val session = databaseState.explorerSessions[attachedProfile.id]
+                    if (session != null) {
+                        Text(
+                            "Explorer session · ${session.productName} ${session.productVersion}",
+                            color = colors.success,
+                        )
+                    }
                     IntelliJButton("Close", { details = false })
                 }
             }
@@ -272,10 +288,11 @@ public fun DatabaseConsoleBar(
                     )
                 }
 
-                val action = if (needsReview) "Review…" else "Run"
+                val action = if (needsReview || attachedProfile?.production == true) "Review…" else "Run"
                 val description =
                     when {
                         running -> "Stop · ${databaseState.run?.target.orEmpty()}"
+                        owner != null && owner != documentUri -> "Transaction in ${transaction.owner}"
                         !hasStatement -> "No statement"
                         hasSelection -> "$action selection"
                         else -> action
@@ -288,7 +305,7 @@ public fun DatabaseConsoleBar(
                     icon =
                         when {
                             running -> Icons.Default.Cancel
-                            needsReview -> null
+                            needsReview || attachedProfile?.production == true -> null
                             else -> Icons.Default.PlayArrow
                         },
                     modifier =

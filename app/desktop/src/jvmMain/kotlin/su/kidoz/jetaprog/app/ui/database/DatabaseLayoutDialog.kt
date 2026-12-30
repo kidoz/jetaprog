@@ -40,11 +40,28 @@ internal fun DatabaseLayoutDialog(
     val colors = LocalIntelliJColors.current
     val space = Arrangement.spacedBy(Spacing.sm.dp)
     val saved = state.layouts[profile.id] ?: DatabaseLayout()
-    val view = workspace.explorer(profile, saved).view
+    val navigation = workspace.explorer(profile, saved)
+    val view = navigation.view
     var draft by remember(profile, saved) { mutableStateOf(saved) }
 
     fun DatabaseLayout.captureView(): DatabaseLayout =
-        copy(startFilter = state.schemaFilter, startView = view.name, grouped = view == ExplorerView.GROUPED)
+        copy(
+            startFilter = state.schemaFilter,
+            startView = view.name,
+            grouped = view == ExplorerView.GROUPED,
+            startExpanded = navigation.expanded,
+            openBranch = profile.id in workspace.connections.expanded,
+            branchObjects = workspace.connections.expandedObjects[profile.id].orEmpty(),
+        )
+
+    fun DatabaseLayout.clearView(): DatabaseLayout =
+        copy(
+            startView = null,
+            startFilter = null,
+            startExpanded = emptySet(),
+            openBranch = false,
+            branchObjects = emptySet(),
+        )
 
     IntelliJDialog(
         onDismissRequest = close,
@@ -60,6 +77,16 @@ internal fun DatabaseLayoutDialog(
                 label = "Wider row spacing in explorer and results",
             )
             IntelliJCheckbox(draft.actions, { draft = draft.copy(actions = it) }, label = "Always show object actions")
+            IntelliJCheckbox(
+                !draft.hidePreview,
+                { draft = draft.copy(hidePreview = !it) },
+                label = "Show preview button beside each object",
+            )
+            IntelliJCheckbox(
+                !draft.hideConnect,
+                { draft = draft.copy(hideConnect = !it) },
+                label = "Show connect button on the toolbar",
+            )
             if (profile.dialect.isSql) {
                 IntelliJCheckbox(
                     draft.types,
@@ -68,15 +95,15 @@ internal fun DatabaseLayoutDialog(
                 )
                 IntelliJCheckbox(
                     draft.grouped,
-                    { draft = draft.copy(grouped = it, startView = null, startFilter = null) },
+                    { draft = draft.clearView().copy(grouped = it) },
                     label = "Start with tables and views grouped",
                 )
                 IntelliJCheckbox(
                     draft.startFilter != null,
                     { checked ->
-                        draft = if (checked) draft.captureView() else draft.copy(startFilter = null, startView = null)
+                        draft = if (checked) draft.captureView() else draft.clearView()
                     },
-                    label = "Save the current object filter and view on this computer",
+                    label = "Save filter, view and expanded object names on this computer",
                 )
                 if (draft.startFilter != null) {
                     Text(

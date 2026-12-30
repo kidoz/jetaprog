@@ -20,6 +20,7 @@ import su.kidoz.jetaprog.database.DatabaseConnectionProfile
 import su.kidoz.jetaprog.database.DatabaseCredential
 import su.kidoz.jetaprog.database.DatabaseDialect
 import su.kidoz.jetaprog.database.DatabaseExecutionService
+import su.kidoz.jetaprog.database.DatabaseExplorerSession
 import su.kidoz.jetaprog.database.DatabaseProfileStore
 import su.kidoz.jetaprog.database.DatabaseQueryResult
 import su.kidoz.jetaprog.database.DatabaseSchema
@@ -111,6 +112,9 @@ public sealed interface ConnectionTestState {
 
 /** Operation to retry automatically after the user enters a session password. */
 public enum class PendingDatabaseAction {
+    /** Retry opening a dedicated metadata session. */
+    CONNECT,
+
     /** Retry testing the connection. */
     TEST,
 
@@ -192,6 +196,12 @@ public data class DatabaseState(
     val connectionInfoByProfileId: Map<String, DatabaseConnectionInfo> = emptyMap(),
     /** Most recently selected and used saved connections in this project session. */
     val recentConnections: List<String> = emptyList(),
+    /** Explicitly opened metadata clients, independent of the SQL execution and manual transaction lanes. */
+    val explorerSessions: Map<String, DatabaseConnectionInfo> = emptyMap(),
+    /** Connection currently opening an explorer session. */
+    val connectingExplorer: String? = null,
+    /** Profiles whose most recent attempt to open an explorer session failed. */
+    val explorerFailures: Set<String> = emptySet(),
     /** Elapsed time of the last successful explicit test for each saved connection. */
     val testDurations: Map<String, Long> = emptyMap(),
     /** Profiles for which the last saved-connection test failed. */
@@ -254,6 +264,10 @@ public data class DatabaseState(
     val pinned: PinnedResult? = null,
     /** Other retained snapshots under the same project memory budget. */
     val otherPins: List<PinnedResult> = emptyList(),
+    /** Last requested explorer folder. */
+    val listing: ObjectListing? = null,
+    /** Duration of the last successful explorer connection, excluding the credential prompt. */
+    val connectMillis: Map<String, Long> = emptyMap(),
     /** Loaded candidates for definition navigation or the selected object. */
     val browser: List<TableStructure> = emptyList(),
     /** Whether the retained result is selected. */
@@ -398,6 +412,18 @@ public sealed interface DatabaseIntent : Intent {
     public data class DeleteProfile(
         /** Profile identifier. */
         val profileId: String,
+    ) : DatabaseIntent
+
+    /** Open or replace a metadata session for the exact saved profile. */
+    public data class ConnectExplorer(
+        /** Saved target at the time of the action. */
+        val profile: DatabaseConnectionProfile,
+    ) : DatabaseIntent
+
+    /** Release a metadata session without closing an editor or transaction. */
+    public data class DisconnectExplorer(
+        /** Saved target at the time of the action. */
+        val profile: DatabaseConnectionProfile,
     ) : DatabaseIntent
 
     /** Tests the selected connection. */
@@ -576,6 +602,7 @@ public class DatabaseViewModel(
         updateState { copy(mcpAccess = mcpAccess - profileId, mcpScopes = mcpScopes - profileId) }
     }
 
+    private val explorers = java.util.concurrent.ConcurrentHashMap<String, DatabaseExplorerSession>()
     private var operationJob: Job? = null
     private var operationGeneration: Long = 0L
     private var consoleSequence: Int = 0
@@ -688,6 +715,7 @@ public class DatabaseViewModel(
                 restored?.takeIf { intent.password == null }
             }
         intent.password?.takeIf { projectPassword == null }?.let {
+            closeExplorer(profile.id)
             revoke(profile.id)
             credentialStore.put(profile.id, it)
             updateState {
@@ -720,6 +748,7 @@ public class DatabaseViewModel(
         }
         if (transaction?.changes != null && (
                 intent is DatabaseIntent.PreviewTable || intent is DatabaseIntent.InspectTableDdl ||
+                    intent is SqlIntent.LoadObject ||
                     intent == DatabaseIntent.ClearResult || intent is SqlIntent.Request ||
                     intent == SqlIntent.ReopenPreview ||
                     (intent is SqlIntent.Finish && intent.commit)
@@ -786,6 +815,16 @@ public class DatabaseViewModel(
 
             is DatabaseIntent.DeleteProfile -> {
                 deleteProfile(intent.profileId)
+            }
+
+            is DatabaseIntent.ConnectExplorer -> {
+                connectExplorer(intent.profile)
+            }
+
+            is DatabaseIntent.DisconnectExplorer -> {
+                if (!currentState.isBusy && intent.profile in currentState.profiles) {
+                    closeExplorer(intent.profile.id)
+                }
             }
 
             DatabaseIntent.TestConnection -> {
@@ -916,6 +955,8 @@ public class DatabaseViewModel(
         mcpDatabase.close()
         operationJob?.cancel()
         executionService.dispose()
+        explorers.values.forEach { runCatching { it.close() }.onFailure { /* Best effort during disposal. */ } }
+        explorers.clear()
         super.dispose()
     }
 
@@ -930,6 +971,7 @@ public class DatabaseViewModel(
             }
         result
             .onSuccess { loaded ->
+                explorers.keys.toList().forEach { closeExplorer(it) }
                 currentState.mcpAccess.keys.forEach(::revoke)
                 val profiles = loaded.sortedBy { it.name.lowercase() }
                 val startup = sharing?.load(profiles).orEmpty()
@@ -970,6 +1012,7 @@ public class DatabaseViewModel(
         updateState {
             copy(
                 selectedProfileId = profileId,
+                listing = null,
                 recentConnections = recent(profileId),
                 migrationBoard = null,
                 migrationStatus = null,
@@ -987,7 +1030,10 @@ public class DatabaseViewModel(
         credential: DatabaseCredential?,
         clearCredential: Boolean,
     ) {
-        val changedLogin = currentState.profiles.any { it.id == profile.id && !it.sameLogin(profile) }
+        if (currentState.isBusy) return
+        val previous = currentState.profiles.singleOrNull { it.id == profile.id }
+        val organize = previous?.grantTarget() == profile.grantTarget() && credential == null && !clearCredential
+        val changedLogin = previous != null && !previous.sameLogin(profile)
         val validationErrors = profile.validationErrors()
         if (validationErrors.isNotEmpty()) {
             updateState { copy(error = validationErrors.joinToString(". "), isAuthError = false) }
@@ -1001,6 +1047,18 @@ public class DatabaseViewModel(
         profileStore
             .save(profiles)
             .onSuccess {
+                if (organize) {
+                    updateState {
+                        copy(
+                            profiles = profiles,
+                            selectedProfileId = profile.id,
+                            recentConnections = recent(profile.id),
+                            dialogTestState = ConnectionTestState.Idle,
+                        ).withStarter()
+                    }
+                    return@onSuccess
+                }
+                closeExplorer(profile.id)
                 forgetSharing(profile.id)
                 when {
                     credential != null -> credentialStore.put(profile.id, credential)
@@ -1018,9 +1076,11 @@ public class DatabaseViewModel(
                         selectedProfileId = profile.id,
                         recentConnections = recent(profile.id),
                         failedTests = failedTests - profile.id,
+                        explorerFailures = explorerFailures - profile.id,
                         testDurations = testDurations - profile.id,
                         profilesWithCredential = updatedCredentials,
                         schemasByProfileId = schemasByProfileId - profile.id,
+                        listing = null,
                         loads = loads - profile.id,
                         admin = null,
                         monitor = null,
@@ -1042,6 +1102,7 @@ public class DatabaseViewModel(
         profileStore
             .save(profiles)
             .onSuccess {
+                closeExplorer(profileId)
                 forgetSharing(profileId)
                 credentialStore.remove(profileId)
                 withContext(Dispatchers.IO) { runCatching { DatabaseLayouts.write(profileId, DatabaseLayout()) } }
@@ -1055,9 +1116,11 @@ public class DatabaseViewModel(
                         selectedProfileId = nextSelected,
                         recentConnections = recentConnections - profileId,
                         failedTests = failedTests - profileId,
+                        explorerFailures = explorerFailures - profileId,
                         testDurations = testDurations - profileId,
                         profilesWithCredential = profilesWithCredential - profileId,
                         schemasByProfileId = schemasByProfileId - profileId,
+                        listing = null,
                         loads = loads - profileId,
                         admin = null,
                         monitor = null,
@@ -1185,6 +1248,45 @@ public class DatabaseViewModel(
             }
     }
 
+    private suspend fun closeExplorer(id: String) {
+        val session = explorers.remove(id) ?: return
+        updateState { copy(explorerSessions = explorerSessions - id, connectMillis = connectMillis - id) }
+        withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+            runCatching {
+                session.close()
+            }.onFailure { emitEffect(DatabaseEffect.ShowMessage("Could not close the explorer session.")) }
+        }
+    }
+
+    private fun connectExplorer(profile: DatabaseConnectionProfile) {
+        val service = executionService as? JvmDatabaseExecutionService ?: return
+        if (currentState.isBusy || profile !in currentState.profiles) return
+        if (profile != currentState.selectedProfile) selectProfile(profile.id)
+        updateState { copy(connectingExplorer = profile.id) }
+        startOperation(DatabaseOperation.TESTING, profile, PendingDatabaseAction.CONNECT) {
+            val credential = approvedCredential(profile)
+            closeExplorer(profile.id)
+            currentCoroutineContext().ensureActive()
+            val started = System.nanoTime()
+            val opened = service.openExplorer(profile, credential)
+            val elapsed = (System.nanoTime() - started) / 1_000_000L
+            explorers[profile.id] = opened
+            try {
+                currentCoroutineContext().ensureActive()
+                updateState {
+                    copy(
+                        explorerSessions = explorerSessions + (profile.id to opened.info),
+                        connectMillis = connectMillis + (profile.id to elapsed),
+                        explorerFailures = explorerFailures - profile.id,
+                    )
+                }
+            } catch (failure: Throwable) {
+                if (explorers.remove(profile.id, opened)) opened.close()
+                throw failure
+            }
+        }
+    }
+
     private fun refreshSchema() {
         val profile = selectedProfileOrFail() ?: return
         val includeSystem = currentState.includeSystemSchemas
@@ -1193,11 +1295,23 @@ public class DatabaseViewModel(
             profile = profile,
             retryAction = PendingDatabaseAction.REFRESH_SCHEMA,
         ) {
-            val schemas = executionService.introspect(profile, approvedCredential(profile), includeSystem)
+            val session = explorers[profile.id]
+            val schemas =
+                if (session == null) {
+                    executionService.introspect(profile, approvedCredential(profile), includeSystem)
+                } else {
+                    try {
+                        session.introspect(includeSystem)
+                    } catch (failure: Throwable) {
+                        if (explorers[profile.id] === session) closeExplorer(profile.id)
+                        throw failure
+                    }
+                }
             currentCoroutineContext().ensureActive()
             updateState {
                 copy(
                     schemasByProfileId = schemasByProfileId + (profile.id to schemas),
+                    listing = null,
                     loads =
                         loads + (profile.id to schemas.loadStatus()),
                 )
@@ -1392,6 +1506,34 @@ public class DatabaseViewModel(
         }
     }
 
+    private fun readFolder(request: ObjectListing?) {
+        val state = currentState
+        if (request == null) {
+            updateState { copy(listing = null) }
+            return
+        }
+        val service = sessions ?: return
+        val profile = request.profile
+        if (state.isBusy || state.transaction != null || state.review != null || profile != state.selectedProfile ||
+            state.schemas.none { it === request.schema } || request.folder !in profile.dialect.extraFolders() ||
+            state.loads[profile.id]?.stale == true
+        ) {
+            return
+        }
+        updateState { copy(listing = request) }
+        startOperation(DatabaseOperation.DESCRIBING, profile, PendingDatabaseAction.TEST) {
+            val result = service.executeCommand(profile, approvedCredential(profile), request.command(), ADMIN_LIMIT)
+            currentCoroutineContext().ensureActive()
+            updateState {
+                if (listing !== request || selectedProfile != profile || schemas.none { it === request.schema }) {
+                    this
+                } else {
+                    copy(listing = ObjectListing(profile, request.schema, request.folder, result))
+                }
+            }
+        }
+    }
+
     private fun describe(
         target: TableStructure,
         page: StructurePage,
@@ -1413,6 +1555,7 @@ public class DatabaseViewModel(
         startOperation(DatabaseOperation.DESCRIBING, profile, PendingDatabaseAction.TEST) {
             val command =
                 when (page) {
+                    StructurePage.DEFINITION -> target.definitionCommand()
                     StructurePage.DETAILS -> target.detailsCommand()
                     StructurePage.DIAGRAM -> target.diagramCommand()
                     StructurePage.DEPENDENCIES -> target.dependencyCommand()
@@ -1423,6 +1566,7 @@ public class DatabaseViewModel(
                 if (browser.singleOrNull() !== target) return@updateState this
                 val loaded =
                     when (page) {
+                        StructurePage.DEFINITION -> target.copy(definition = result)
                         StructurePage.DETAILS -> target.copy(details = result)
                         StructurePage.DIAGRAM -> target.copy(diagram = result)
                         StructurePage.DEPENDENCIES -> target.copy(dependencies = result)
@@ -1483,6 +1627,23 @@ public class DatabaseViewModel(
 
             is SqlIntent.FilterTable -> {
                 filterTable(intent)
+            }
+
+            is SqlIntent.ReadFolder -> {
+                readFolder(intent.listing)
+            }
+
+            is SqlIntent.Definition -> {
+                if (intent.target.isCurrent(currentState)) describe(intent.target, StructurePage.DEFINITION)
+            }
+
+            is SqlIntent.LoadObject -> {
+                val target = intent.target
+                if (target.isCurrent(currentState) && target.profile == currentState.selectedProfile &&
+                    currentState.browser.singleOrNull() === target && currentState.review == null
+                ) {
+                    previewTable(target.schema, target.table)
+                }
             }
 
             is SqlIntent.Browse -> {
@@ -2284,6 +2445,7 @@ public class DatabaseViewModel(
         credential: DatabaseCredential,
     ) {
         val prompt = currentState.pendingPasswordPrompt
+        closeExplorer(profileId)
         forgetSharing(profileId)
         credentialStore.put(profileId, credential)
         updateState {
@@ -2296,6 +2458,10 @@ public class DatabaseViewModel(
         }
         if (prompt != null && prompt.profileId == profileId && !currentState.isBusy) {
             when (prompt.action) {
+                PendingDatabaseAction.CONNECT -> {
+                    currentState.selectedProfile?.takeIf { it.id == profileId }?.let(::connectExplorer)
+                }
+
                 PendingDatabaseAction.TEST -> {
                     testConnection()
                 }
@@ -2357,7 +2523,13 @@ public class DatabaseViewModel(
                     if (operationGeneration == generation) handleOperationFailure(profile, retryAction, error)
                 } finally {
                     if (operationGeneration == generation) {
-                        updateState { copy(operation = DatabaseOperation.IDLE, testingProfile = null) }
+                        updateState {
+                            copy(
+                                operation = DatabaseOperation.IDLE,
+                                testingProfile = null,
+                                connectingExplorer = null,
+                            )
+                        }
                     }
                 }
             }
@@ -2397,8 +2569,11 @@ public class DatabaseViewModel(
         updateState {
             copy(
                 operation = DatabaseOperation.IDLE,
-                failedTests = if (operation == DatabaseOperation.TESTING) failedTests + profile.id else failedTests,
+                failedTests = if (testingProfile == profile.id) failedTests + profile.id else failedTests,
+                explorerFailures =
+                    if (connectingExplorer == profile.id) explorerFailures + profile.id else explorerFailures,
                 testingProfile = null,
+                connectingExplorer = null,
                 error =
                     when {
                         aborted && transactionStatus == TransactionAction.COMMIT -> {
@@ -2467,6 +2642,7 @@ public class DatabaseViewModel(
                 queryStopped = queryStopped || operation == DatabaseOperation.EXECUTING,
                 migrationStatus = if (migrationBoard == null) null else migrationStatus,
                 testingProfile = null,
+                connectingExplorer = null,
                 dialogTestState =
                     if (dialogTestState is ConnectionTestState.Testing) {
                         ConnectionTestState.Idle

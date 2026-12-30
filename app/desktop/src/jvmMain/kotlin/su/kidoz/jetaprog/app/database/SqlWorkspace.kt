@@ -269,6 +269,18 @@ internal sealed interface SqlIntent : DatabaseIntent {
         val profileId: String,
     ) : SqlIntent
 
+    class ReadFolder(
+        val listing: ObjectListing?,
+    ) : SqlIntent
+
+    class Definition(
+        val target: TableStructure,
+    ) : SqlIntent
+
+    class LoadObject(
+        val target: TableStructure,
+    ) : SqlIntent
+
     data class Describe(
         val target: TableStructure,
         val diagram: Boolean = false,

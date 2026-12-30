@@ -3,7 +3,7 @@ package su.kidoz.jetaprog.app.database
 import su.kidoz.jetaprog.database.DatabaseDialect
 import su.kidoz.jetaprog.database.SqlCommand
 
-internal enum class StructurePage { DETAILS, DIAGRAM, DEPENDENCIES }
+internal enum class StructurePage { DETAILS, DIAGRAM, DEPENDENCIES, DEFINITION }
 
 /** A direct dependency is identified by its direction, kind, schema, object and evidence. */
 internal fun TableStructure.dependencyCommand(): SqlCommand {

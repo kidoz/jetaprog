@@ -24,6 +24,9 @@ internal class NativeDatabaseIntegrationTest {
                 val writable = profile.copy(readOnly = false)
                 repeat(2) { service.execute(writable, credential, insert) }
                 val schema = service.introspect(profile, credential).single()
+                service.openExplorer(profile, credential).use { client ->
+                    assertEquals(schema.name, client.introspect(false).single().name)
+                }
                 val table = schema.tables.single { it.name == name }
                 val preview = profile.dialect.previewQuery(schema, table)
                 val result = service.execute(profile, credential, preview, 1)
@@ -92,6 +95,9 @@ internal class NativeDatabaseIntegrationTest {
                 assertFailsWith<IllegalArgumentException> { service.execute(profile, credential, set) }
                 service.execute(writable, credential, set)
                 val schema = service.introspect(profile, credential).single()
+                service.openExplorer(profile, credential).use { client ->
+                    assertEquals(schema.name, client.introspect(false).single().name)
+                }
                 val table = schema.tables.single { it.name == key }
                 val preview = profile.dialect.previewQuery(schema, table)
                 assertEquals(

@@ -926,6 +926,62 @@ internal class DatabaseViewModelTest {
         }
 
     @Test
+    fun explorerCanReconnectWithoutLosingTheSnapshotOrSharing() =
+        runBlocking {
+            val file =
+                java.nio.file.Files
+                    .createTempFile("explorer", ".db")
+                    .toFile()
+            val profile = DatabaseConnectionProfile.create(DatabaseDialect.SQLITE).copy(database = file.path)
+            val store = InMemoryProfileStore(listOf(profile))
+            val driver =
+                su.kidoz.jetaprog.database
+                    .JvmDatabaseExecutionService()
+            val vm = DatabaseViewModel(store, SessionDatabaseCredentialStore(), driver)
+            try {
+                driver.execute(profile.copy(readOnly = false), DatabaseCredential.Empty, "CREATE TABLE items (id INT)")
+                vm.perform(DatabaseIntent.ConnectExplorer(profile))
+                awaitCondition { !vm.state.value.isBusy }
+                assertTrue(profile.id in vm.state.value.explorerSessions)
+                vm.perform(DatabaseIntent.RefreshSchema)
+                awaitCondition { !vm.state.value.isBusy }
+                assertEquals(
+                    "items",
+                    vm.state.value.schemas
+                        .single()
+                        .tables
+                        .single()
+                        .name,
+                )
+                vm.perform(DatabaseIntent.ShareWithMcp(profile, DatabaseAccess.METADATA))
+                val moved = profile.copy(group = "Finance", favorite = true)
+                val organized = vm.perform(DatabaseIntent.SaveProfile(moved, null))
+                assertEquals(DatabaseAccess.METADATA, organized.mcpAccess[profile.id])
+                assertTrue(moved.id in organized.explorerSessions)
+                assertTrue(moved.id in organized.loads)
+                vm.perform(DatabaseIntent.DisconnectExplorer(profile))
+                assertTrue(moved.id in vm.state.value.explorerSessions)
+                vm.perform(DatabaseIntent.ConnectExplorer(moved))
+                awaitCondition { !vm.state.value.isBusy }
+                assertTrue(moved.id in vm.state.value.explorerSessions)
+                val offline = vm.perform(DatabaseIntent.DisconnectExplorer(moved))
+                assertTrue(offline.explorerSessions.isEmpty())
+                assertEquals(organized.schemas, offline.schemas)
+                assertEquals(organized.mcpAccess, offline.mcpAccess)
+                vm.perform(DatabaseIntent.ConnectExplorer(moved))
+                awaitCondition { !vm.state.value.isBusy }
+                val changed = vm.perform(DatabaseIntent.SaveProfile(moved.copy(production = true), null))
+                assertTrue(changed.explorerSessions.isEmpty())
+                assertTrue(changed.schemas.isEmpty())
+                assertTrue(changed.mcpAccess.isEmpty())
+            } finally {
+                vm.dispose()
+                file.delete()
+            }
+            Unit
+        }
+
+    @Test
     fun credentialAndDiagnosticsFollowTheExactSavedTarget() =
         runBlocking {
             val profile = DatabaseConnectionProfile.create().copy(username = "analyst")

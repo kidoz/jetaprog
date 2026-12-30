@@ -65,7 +65,14 @@ internal class DatabaseContinuityTest {
             val store = JvmDatabaseProfileStore(dir.resolve("profiles.json"))
             val a = DatabaseConnectionProfile.create().copy(name = "A")
             val b = DatabaseConnectionProfile.create().copy(name = "B")
-            val layout = DatabaseLayout(startFilter = "invoice", startView = "TABLES")
+            val layout =
+                DatabaseLayout(
+                    startFilter = "invoice",
+                    startView = "TABLES",
+                    startExpanded = setOf("schema:null:billing/table:invoice"),
+                    openBranch = true,
+                    branchObjects = setOf("schema:null:billing/table:records"),
+                )
             val credentials = SessionDatabaseCredentialStore()
 
             fun session() = DatabaseViewModel(store, credentials, JvmDatabaseExecutionService())
