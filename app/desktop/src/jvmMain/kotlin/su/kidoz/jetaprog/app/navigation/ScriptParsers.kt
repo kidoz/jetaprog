@@ -12,6 +12,14 @@ import org.treesitter.TreeSitterPython
 import org.treesitter.TreeSitterTsx
 import org.treesitter.TreeSitterTypescript
 
+/** Cache grammar metadata once per worker instead of converting strings across JNI per node. */
+internal class ScriptGrammar(
+    language: TSLanguage,
+) {
+    val fields = (1..language.fieldCount()).associate { language.fieldNameForId(it) to it }
+    val symbols = Array(language.symbolCount()) { language.symbolName(it) }
+}
+
 /** Each parse borrows its own native parser. A concurrent clear retires outstanding leases. */
 internal class ScriptParsers : AutoCloseable {
     private enum class Grammar(
@@ -27,6 +35,7 @@ internal class ScriptParsers : AutoCloseable {
         val grammar: Grammar,
     ) : AutoCloseable {
         val language = grammar.create()
+        val metadata = ScriptGrammar(language)
         val parser = TSParser()
         val buffer = ByteArray(8192)
 
@@ -58,7 +67,7 @@ internal class ScriptParsers : AutoCloseable {
         text: String,
         python: Boolean,
         retain: Boolean,
-        collect: (TSNode) -> ScriptFile,
+        collect: (TSNode, ScriptGrammar) -> ScriptFile,
     ): ScriptFile? {
         val grammar =
             when {
@@ -97,7 +106,7 @@ internal class ScriptParsers : AutoCloseable {
                 }, TSInputEncoding.TSInputEncodingUTF16LE) ?: return null
             var saved = false
             try {
-                val result = collect(tree.rootNode)
+                val result = collect(tree.rootNode, worker.metadata)
                 if (retain && text.length <= 128 * 1024 && !heapUnderPressure(75)) {
                     synchronized(this) {
                         if (generation == epoch) {

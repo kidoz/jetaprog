@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.navigation
 
+import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -138,7 +139,10 @@ internal class ScriptIndex(
     private val pause: suspend () -> Unit = {},
 ) {
     private val parsers = ScriptParsers()
-    private val files = mutableMapOf<String, ScriptFile>()
+
+    // Publish immutable snapshots without copying unaffected files or their disk revisions.
+    private val files = persistentMapOf<String, ScriptFile>().builder()
+    private val revisions = persistentMapOf<String, String>().builder()
     private val disk = mutableMapOf<String, Pair<String, ScriptFile>>()
     private var pending: Job? = null
     private var graph: ScriptGraph? = null
@@ -194,6 +198,9 @@ internal class ScriptIndex(
         }
         val previous = files.put(path, data)
         if (previous === data && key != null && disk[path]?.first == key) return
+        if (links != null) {
+            if (key == null) revisions.remove(path) else revisions[path] = key
+        }
         postings.replace(path, previous, data)
         links?.changed(path, key)
         graph = null
@@ -207,6 +214,7 @@ internal class ScriptIndex(
     fun remove(path: String) {
         parsers.forget(path)
         val previous = files.remove(path) ?: return
+        revisions.remove(path)
         postings.replace(path, previous, null)
         links?.changed(path, null)
         graph = null
@@ -230,6 +238,7 @@ internal class ScriptIndex(
         files.clear()
         postings = ScriptPostings()
         links?.clear()
+        revisions.clear()
         disk.clear()
         graph = null
         dirty = false
@@ -239,6 +248,7 @@ internal class ScriptIndex(
     @Synchronized
     fun invalidateCache() {
         pending?.cancel()
+        revisions.clear()
         disk.clear()
         cache.invalidate()
         links?.invalidate()
@@ -296,16 +306,6 @@ internal class ScriptIndex(
     @Synchronized
     fun snapshot(root: String): ScriptGraph {
         graph?.let { return it }
-        val revisions =
-            if (links == null) {
-                emptyMap()
-            } else {
-                buildMap {
-                    for ((path, pair) in disk) {
-                        if (files[path] === pair.second) put(path, pair.first)
-                    }
-                }
-            }
-        return ScriptGraph(root, files.toMap(), postings, links, revisions).also { graph = it }
+        return ScriptGraph(root, files.build(), postings, links, revisions.build()).also { graph = it }
     }
 }

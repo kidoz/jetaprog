@@ -94,6 +94,7 @@ kotlin {
                 implementation(libs.markdown.renderer.m3)
                 implementation(libs.jsvg)
                 implementation(libs.tomlj)
+                implementation(libs.collections.immutable)
                 implementation(libs.treesitter.core)
                 implementation(libs.treesitter.python)
                 implementation(libs.treesitter.javascript)

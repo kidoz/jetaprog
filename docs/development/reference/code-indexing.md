@@ -2,9 +2,9 @@
 
 Project scans start on demand by default. A file lookup can finish while
 the workspace scan is still running. On a workstation the cached TypeScript
-scan took **2.95 seconds** for 19,682 files. Under a two-processor JVM limit
-with a 256 MiB heap it took **3.28 seconds**. Background indexing remains
-opt-in. Physical low-power hardware, battery cost and end-to-end rendering
+scan took a median **3.03 seconds** for 19,682 files. Under a two-processor
+JVM limit with a 256 MiB heap it took **3.32 seconds**. Background indexing
+remains opt-in. Physical low-power hardware, battery cost and end-to-end rendering
 remain untested.
 
 ## Desktop behavior
@@ -46,7 +46,8 @@ remain untested.
   tree, reparses and collects fresh facts from the resulting tree. Set
   `-Djetaprog.index.treeSitter=false` to disable this path. Without it, web
   files retain their previous extractor and Python relies on providers.
-  Highlighting is unchanged.
+  Each worker caches the grammar's symbol names and field IDs. The syntax
+  visitor reads callees and arguments directly. Highlighting is unchanged.
 - [ScriptIndex] caches **saved** declarations, occurrences, import and
   re-export records, base types and receiver information in `syntax-v4.zip`
   in per-project user data. Reads verify a SHA-256 key for path and content,
@@ -74,6 +75,16 @@ can load explicit dependencies without scanning the whole workspace.
 [ScriptGraph] builds reverse lookups on demand. [ScriptPostings] maps names
 and aliases to candidate files. A binding check determines which candidates
 actually refer to the symbol. Editing one file updates its entries.
+[ScriptIndex] publishes immutable maps of files and saved revisions.
+A new snapshot shares unchanged portions of those maps with earlier
+snapshots. Name, offset and owner tables are built on demand.
+
+[ScriptPostings] keeps up to 2,048 unresolved or live queries in memory,
+with up to 8,192 input paths counted across all entries. Each lookup
+records the files it read, including missing candidates. A change drops
+queries that consulted that path. An older snapshot can still answer
+a query, but cannot populate this table for the newer revision.
+
 [ScriptModules] also tracks missing module candidates. Adding a Python stub
 can redirect a binding, and adding a second JavaScript or TypeScript match
 can make one ambiguous. Directory changes refresh affected imports. A

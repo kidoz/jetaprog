@@ -52,7 +52,7 @@ internal class ScriptGraph(
         compute: (ScriptResolver) -> List<IndexedSymbol>,
     ): List<IndexedSymbol> {
         val store = links ?: return compute(resolver)
-        if (query.path !in revisions) return compute(resolver)
+        postings.binding(generation, query)?.let { return it }
         val environment = scriptPaths.fingerprint
         val cached = store.lookup(query)
         if (cached != null && cached.environment == environment &&
@@ -68,8 +68,10 @@ internal class ScriptGraph(
         }
         val reads = mutableSetOf(query.path)
         val result = compute(ScriptResolver(root, files, scriptPaths, reads))
-        if (result.isEmpty() || result.any { it.kind == NavigationSymbolKind.PARAMETER }) return result
-        if (reads.size <= 96 && reads.none { it in files && it !in revisions }) {
+        if (reads.size > 96 || result.any { it.kind == NavigationSymbolKind.PARAMETER }) return result
+        if (result.isEmpty() || reads.any { it in files && it !in revisions }) {
+            postings.remember(generation, query, reads, result)
+        } else {
             store.remember(
                 LinkRecord(
                     query,

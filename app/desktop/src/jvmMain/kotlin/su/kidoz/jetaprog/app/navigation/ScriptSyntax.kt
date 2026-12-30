@@ -74,9 +74,16 @@ internal data class ScriptFile(
     val constructedResults: Map<Int, String> = emptyMap(),
 ) {
     // Reuse the unchanged files' lookup tables when a later session snapshot replaces one file.
-    val byOwner by lazy { declarations.groupBy { it.owner } }
-    val byOffset by lazy { declarations.associateBy { it.symbol.offset } }
-    val byName by lazy { declarations.groupBy { it.owner to it.symbol.name } }
+    // Most files never receive a query. Allocate tables on demand and publish only completed maps.
+    @Volatile private var owners: Map<Int, List<ScriptDeclaration>>? = null
+
+    @Volatile private var offsets: Map<Int, ScriptDeclaration>? = null
+
+    @Volatile private var names: Map<Pair<Int, String>, List<ScriptDeclaration>>? = null
+
+    val byOwner get() = owners ?: declarations.groupBy { it.owner }.also { owners = it }
+    val byOffset get() = offsets ?: declarations.associateBy { it.symbol.offset }.also { offsets = it }
+    val byName get() = names ?: declarations.groupBy { it.owner to it.symbol.name }.also { names = it }
 
     fun lexical(
         scope: Int,
@@ -85,10 +92,26 @@ internal data class ScriptFile(
     ): IndexedSymbol? {
         var owner = scope
         while (true) {
-            val enclosing = byOffset[owner]
+            val small = declarations.size <= 8
+            val enclosing =
+                when {
+                    owner == -1 -> null
+                    small -> declarations.firstOrNull { it.symbol.offset == owner }
+                    else -> byOffset[owner]
+                }
             if (enclosing == null || enclosing.symbol.kind !in typeKinds) {
-                val matches = byName[owner to name].orEmpty()
-                if (matches.isNotEmpty()) return matches.singleOrNull()?.symbol
+                if (small) {
+                    var match: IndexedSymbol? = null
+                    for (candidate in declarations) {
+                        if (candidate.owner != owner || candidate.symbol.name != name) continue
+                        if (match != null) return null
+                        match = candidate.symbol
+                    }
+                    if (match != null) return match
+                } else {
+                    val matches = byName[owner to name].orEmpty()
+                    if (matches.isNotEmpty()) return matches.singleOrNull()?.symbol
+                }
             }
             if (enclosing == null) return external()
             if (name in enclosing.parameters) return enclosing.parameter(name)
@@ -142,7 +165,9 @@ internal class ScriptExtractor(
         if (System.getProperty("jetaprog.index.treeSitter") == "false") return null
         return try {
             if (parsers == null) return ScriptParsers().use { parse(path, text, it, sharedNames = sharedNames) }
-            parsers.parse(path, text, python, retain) { SyntaxVisitor(path, text, python, sharedNames).collect(it) }
+            parsers.parse(path, text, python, retain) { root, grammar ->
+                SyntaxVisitor(path, text, python, sharedNames, grammar).collect(root)
+            }
         } catch (_: LinkageError) {
             null
         } catch (_: org.treesitter.TSException) {
@@ -150,8 +175,6 @@ internal class ScriptExtractor(
         }
     }
 }
-
-private fun TSNode.field(name: String): TSNode? = getChildByFieldName(name)?.takeUnless { it.isNull }
 
 private fun TSNode.children(): List<TSNode> = List(namedChildCount) { getNamedChild(it) }
 
@@ -163,7 +186,15 @@ private class SyntaxVisitor(
     private val text: String,
     private val python: Boolean,
     private val sharedNames: ScriptNames?,
+    private val grammar: ScriptGrammar,
 ) {
+    private val TSNode.kindName get() = grammar.symbols.getOrNull(symbol) ?: type
+
+    private fun TSNode.field(name: String): TSNode? {
+        val id = grammar.fields[name] ?: return null
+        return getChildByFieldId(id)?.takeUnless { it.isNull }
+    }
+
     private val declarations = mutableListOf<ScriptDeclaration>()
     private val imports = mutableListOf<ScriptImport>()
     private val uses = mutableListOf<ScriptUse>()
@@ -194,7 +225,13 @@ private class SyntaxVisitor(
                 }
             }
         }
-        val file = ScriptFile(declarations, imports, uses, constructedResults.ifEmpty { emptyMap() })
+        val file =
+            ScriptFile(
+                declarations.ifEmpty { emptyList() },
+                imports.ifEmpty { emptyList() },
+                uses.ifEmpty { emptyList() },
+                constructedResults.ifEmpty { emptyMap() },
+            )
         if (replacements.isNotEmpty() || localGetattrImports.isNotEmpty()) {
             uses.removeAll { replaced(file, it) }
         }
@@ -219,14 +256,14 @@ private class SyntaxVisitor(
         left: TSNode,
         owner: IndexedSymbol?,
     ) {
-        if (left.type == "identifier") {
+        if (left.kindName == "identifier") {
             if (!python) reassigned.add(left.value())
             return
         }
         val receiver = left.field("object") ?: return
-        if (receiver.type != "identifier" && receiver.type != "this") return
+        if (receiver.kindName != "identifier" && receiver.kindName != "this") return
         val name =
-            when (left.type) {
+            when (left.kindName) {
                 "subscript_expression" -> left.field("index")?.let(::literalName)
                 "member_expression" -> left.field("property")?.value()
                 "attribute" -> left.field("attribute")?.value()
@@ -245,7 +282,7 @@ private class SyntaxVisitor(
         export: Export = Export.LOCAL,
     ) {
         if (depth > 128) return
-        val type = node.type
+        val type = node.kindName
         when (type) {
             "ERROR", "comment", "string_fragment", "string_content", "regex", "jsx_text" -> {
                 return
@@ -255,7 +292,7 @@ private class SyntaxVisitor(
                 if (owner == null) {
                     val declaration = node.field("declaration")
                     if (declaration != null) {
-                        val mode = if (node.getChild(1).type == "default") Export.DEFAULT else Export.NAMED
+                        val mode = if (node.getChild(1).kindName == "default") Export.DEFAULT else Export.NAMED
                         visit(declaration, owner, depth + 1, export = mode)
                         return
                     }
@@ -309,13 +346,13 @@ private class SyntaxVisitor(
             }
 
             "call", "call_expression", "new_expression" -> {
-                val target = node.field("function") ?: node.field("constructor")
-                if (python && target?.type == "identifier" && target.value() == "getattr") {
+                val target = node.field(if (type == "new_expression") "constructor" else "function")
+                if (python && target?.kindName == "identifier" && target.value() == "getattr") {
                     readGetattr(node, owner, role)
                 }
-                for (child in node.children()) {
-                    visit(child, owner, depth + 1, if (child == target) UsageKind.CALL else UsageKind.READ)
-                }
+                if (target != null) visit(target, owner, depth + 1, UsageKind.CALL)
+                if (language == "typescript") node.field("type_arguments")?.let { visit(it, owner, depth + 1) }
+                node.field("arguments")?.let { visit(it, owner, depth + 1) }
                 return
             }
 
@@ -329,7 +366,7 @@ private class SyntaxVisitor(
                 "variable_declarator", "public_field_definition", "field_definition" -> node.field("value")
                 else -> null
             }
-        val valueType = value?.type
+        val valueType = value?.kindName
         val kind = kind(valueType, type, owner)
         val name = if (kind == null) null else node.field(if (type == "assignment") "left" else "name")
         if (owner == null && type == "variable_declarator" && valueType == "call_expression" &&
@@ -337,7 +374,7 @@ private class SyntaxVisitor(
         ) {
             return
         }
-        if (kind != null && name != null && name.type in names && !name.isMissing) {
+        if (kind != null && name != null && name.kindName in names && !name.isMissing) {
             val declaration = declare(node, name, kind, owner, value, export)
             val body =
                 when {
@@ -346,7 +383,7 @@ private class SyntaxVisitor(
                     else -> null
                 }
             if (body != null) {
-                if (valueType == "arrow_function" && body.type == "new_expression") {
+                if (valueType == "arrow_function" && body.kindName == "new_expression") {
                     recordConstructor(value, body, declaration)
                 }
                 visit(body, declaration, depth + 1)
@@ -365,7 +402,7 @@ private class SyntaxVisitor(
 
     /** Only literal names whose source range exactly matches the property text are navigable. */
     private fun literalName(node: TSNode): String? {
-        if (node.type != "string") return null
+        if (node.kindName != "string") return null
         val raw = node.value()
         if (raw.length < 3 || raw.first() !in "'\"" || raw.last() != raw.first()) return null
         val name = raw.substring(1, raw.lastIndex)
@@ -377,7 +414,7 @@ private class SyntaxVisitor(
         local: Boolean,
     ): Boolean =
         node.children().any { part ->
-            part.type == "wildcard_import" || (local && (part.field("alias") ?: part).value() == "getattr")
+            part.kindName == "wildcard_import" || (local && (part.field("alias") ?: part).value() == "getattr")
         }
 
     private fun readGetattr(
@@ -388,7 +425,7 @@ private class SyntaxVisitor(
         val args = node.field("arguments") ?: return
         if (args.namedChildCount != 2) return
         val receiver = args.getNamedChild(0)
-        if (receiver.type != "identifier") return
+        if (receiver.kindName != "identifier") return
         val key = args.getNamedChild(1)
         val name = literalName(key) ?: return
         uses.add(
@@ -410,7 +447,7 @@ private class SyntaxVisitor(
         owner: IndexedSymbol?,
         role: UsageKind,
     ) {
-        val kind = receiver.type
+        val kind = receiver.kindName
         val form =
             when {
                 python && kind == "call" && receiver.value() == "super()" -> ReceiverForm.VALUE
@@ -421,11 +458,11 @@ private class SyntaxVisitor(
         val base =
             when (form) {
                 ReceiverForm.NEW -> {
-                    receiver.field("constructor")?.takeIf { it.type == "identifier" }?.value()
+                    receiver.field("constructor")?.takeIf { it.kindName == "identifier" }?.value()
                 }
 
                 ReceiverForm.CALL -> {
-                    receiver.field("function")?.takeIf { it.type == "identifier" }?.value()
+                    receiver.field("function")?.takeIf { it.kindName == "identifier" }?.value()
                 }
 
                 else -> {
@@ -445,11 +482,11 @@ private class SyntaxVisitor(
         result: TSNode,
         owner: IndexedSymbol,
     ) {
-        if (result.type != (if (python) "call" else "new_expression")) return
+        if (result.kindName != (if (python) "call" else "new_expression")) return
         val constructor = result.field(if (python) "function" else "constructor") ?: return
-        if (constructor.type != "identifier") return
-        if (function.type !in factoryFunctions) return
-        if (function.getChild(0).type == "async" || function.parent.type == "decorated_definition") return
+        if (constructor.kindName != "identifier") return
+        if (function.kindName !in factoryFunctions) return
+        if (function.getChild(0).kindName == "async" || function.parent.kindName == "decorated_definition") return
         constructedResults[owner.offset] = constructor.value()
     }
 
@@ -533,14 +570,14 @@ private class SyntaxVisitor(
         val parameters = mutableMapOf<String, ScriptParameter>()
         val arguments = params?.children() ?: if (callable) listOfNotNull(value?.field("parameter")) else emptyList()
         for (param in arguments) {
-            val type = param.type
+            val type = param.kindName
             val key =
                 when (type) {
                     "identifier" -> param
                     "typed_parameter" -> param.children().firstOrNull()
                     else -> param.field("pattern") ?: param.field("name")
                 } ?: continue
-            if (type != "identifier" && key.type != "identifier") continue
+            if (type != "identifier" && key.kindName != "identifier") continue
             val offset = key.startByte / 2
             val label = key.value()
             if (type != "identifier") annotation(param)?.let { receivers[label] = it }
@@ -549,15 +586,15 @@ private class SyntaxVisitor(
         var fromCall = false
         if (kind == NavigationSymbolKind.VARIABLE) {
             val constructed =
-                when (value?.type) {
+                when (value?.kindName) {
                     "new_expression" -> value.field("constructor")
                     "call", "call_expression" -> value.field("function")
                     else -> null
                 }
             val explicit = annotation(node)
-            val initializer = constructed?.takeIf { it.type == "identifier" }?.value()
+            val initializer = constructed?.takeIf { it.kindName == "identifier" }?.value()
             val inferred = explicit ?: initializer?.takeUnless { !python && it == "require" }
-            fromCall = explicit == null && inferred != null && value?.type != "new_expression"
+            fromCall = explicit == null && inferred != null && value?.kindName != "new_expression"
             if (inferred != null) receivers[simple] = inferred
         }
         val bases =
@@ -593,13 +630,13 @@ private class SyntaxVisitor(
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i)
                 if (child.startByte >= start) break
-                if (child.type == "static") return true
+                if (child.kindName == "static") return true
             }
             return false
         }
         val parent = node.parent
-        return parent.type == "decorated_definition" &&
-            parent.children().any { it.type == "decorator" && it.value() == "@staticmethod" }
+        return parent.kindName == "decorated_definition" &&
+            parent.children().any { it.kindName == "decorator" && it.value() == "@staticmethod" }
     }
 
     private fun annotation(node: TSNode): String? {
@@ -608,11 +645,11 @@ private class SyntaxVisitor(
     }
 
     private fun simpleType(node: TSNode): TSNode? =
-        when (node.type) {
+        when (node.kindName) {
             "generic_type" -> node.field("name")
             "subscript" -> node.field("value")
             else -> node
-        }?.takeIf { it.type in names }
+        }?.takeIf { it.kindName in names }
 
     private fun bases(
         node: TSNode,
@@ -620,13 +657,13 @@ private class SyntaxVisitor(
     ): List<String> {
         val heritage =
             node.field("superclasses") ?: node.children().firstOrNull {
-                it.type == "class_heritage" || it.type == "extends_type_clause"
+                it.kindName == "class_heritage" || it.kindName == "extends_type_clause"
             } ?: return emptyList()
         val bases = mutableListOf<String>()
         for (clause in heritage.children()) {
-            val implements = clause.type == "implements_clause"
+            val implements = clause.kindName == "implements_clause"
             val kind = if (implements) UsageKind.IMPLEMENTATION else UsageKind.INHERITANCE
-            val targets = if (implements || clause.type == "extends_clause") clause.children() else listOf(clause)
+            val targets = if (implements || clause.kindName == "extends_clause") clause.children() else listOf(clause)
             for (part in targets) {
                 val target = simpleType(part) ?: continue
                 val name = target.value()
@@ -638,7 +675,7 @@ private class SyntaxVisitor(
     }
 
     private fun readExports(node: TSNode): Boolean {
-        val clause = node.children().firstOrNull { it.type == "export_clause" } ?: return false
+        val clause = node.children().firstOrNull { it.kindName == "export_clause" } ?: return false
         val module =
             node
                 .field("source")
@@ -658,14 +695,23 @@ private class SyntaxVisitor(
     private fun readCommonExports(node: TSNode) {
         val left = node.field("left")?.value() ?: return
         val value = node.field("right") ?: return
-        if (left == "module.exports" && value.type == "object") {
+        if (left == "module.exports" && value.kindName == "object") {
             for (item in value.children()) {
-                val target = if (item.type == "shorthand_property_identifier") item else item.field("value") ?: continue
-                if (target.type !in setOf("identifier", "shorthand_property_identifier")) continue
+                val target =
+                    if (item.kindName ==
+                        "shorthand_property_identifier"
+                    ) {
+                        item
+                    } else {
+                        item.field("value") ?: continue
+                    }
+                if (target.kindName !in setOf("identifier", "shorthand_property_identifier")) continue
                 val alias = item.field("key")?.value() ?: target.value()
                 imports.add(ScriptImport("", target.value(), alias, reexport = true))
             }
-        } else if (value.type == "identifier" && (left.startsWith("exports.") || left.startsWith("module.exports."))) {
+        } else if (value.kindName == "identifier" &&
+            (left.startsWith("exports.") || left.startsWith("module.exports."))
+        ) {
             imports.add(ScriptImport("", value.value(), left.substringAfterLast('.'), reexport = true))
         }
     }
@@ -676,14 +722,14 @@ private class SyntaxVisitor(
     ): Boolean {
         if (value.field("function")?.value() != "require") return false
         val arg = value.field("arguments")?.children()?.singleOrNull() ?: return false
-        if (arg.type != "string") return false
+        if (arg.kindName != "string") return false
         val module = arg.value().drop(1).dropLast(1)
-        if (name.type == "identifier") {
+        if (name.kindName == "identifier") {
             imports.add(ScriptImport(module, "*", name.value(), namespaceOffset = name.startByte / 2))
             return false
-        } else if (name.type == "object_pattern") {
+        } else if (name.kindName == "object_pattern") {
             for (item in name.children()) {
-                if (item.type !in setOf("pair_pattern", "shorthand_property_identifier_pattern")) continue
+                if (item.kindName !in setOf("pair_pattern", "shorthand_property_identifier_pattern")) continue
                 val key = item.field("key") ?: item
                 val alias = item.field("value") ?: key
                 imports.add(ScriptImport(module, key.value(), alias.value()))
@@ -696,7 +742,7 @@ private class SyntaxVisitor(
     }
 
     private fun readImports(node: TSNode) {
-        if (python && node.type == "import_statement") {
+        if (python && node.kindName == "import_statement") {
             for (part in node.children()) {
                 val module = (part.field("name") ?: part).value()
                 val alias = part.field("alias")?.value()
@@ -721,19 +767,19 @@ private class SyntaxVisitor(
         if (python) {
             for (part in node.children()) {
                 if (part.startByte == source.startByte) continue
-                when (part.type) {
+                when (part.kindName) {
                     "aliased_import" -> part.field("name")?.let { record(it, part.field("alias")) }
                     "dotted_name" -> record(part, null)
                 }
             }
         } else {
-            val clause = node.children().firstOrNull { it.type == "import_clause" } ?: return
+            val clause = node.children().firstOrNull { it.kindName == "import_clause" } ?: return
             for (part in clause.children()) {
-                if (part.type == "identifier") record(part, null, "default")
-                if (part.type == "namespace_import") {
+                if (part.kindName == "identifier") record(part, null, "default")
+                if (part.kindName == "namespace_import") {
                     part.children().singleOrNull()?.let { imports.add(ScriptImport(module, "*", it.value())) }
                 }
-                if (part.type == "named_imports") {
+                if (part.kindName == "named_imports") {
                     for (spec in part.children()) spec.field("name")?.let { record(it, spec.field("alias")) }
                 }
             }

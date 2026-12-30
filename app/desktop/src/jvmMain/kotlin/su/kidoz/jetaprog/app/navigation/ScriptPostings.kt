@@ -12,6 +12,48 @@ internal data class ScriptCandidates(
 internal class ScriptPostings {
     private val byName = mutableMapOf<String, MutableSet<String>>()
     private val aliases = mutableMapOf<String, MutableSet<String>>()
+
+    // Live buffers and misses must never reach the disk cache. Invalidate by the files read,
+    // including absent module candidates, even when the querying file itself has not changed.
+    private class Binding(
+        val inputs: Set<String>,
+        val targets: List<IndexedSymbol>,
+    )
+
+    private val bindings = linkedMapOf<LinkQuery, Binding>()
+    private val readers = mutableMapOf<String, MutableSet<LinkQuery>>()
+    private var inputCount = 0
+
+    @Synchronized
+    fun binding(
+        version: Long,
+        query: LinkQuery,
+    ): List<IndexedSymbol>? = if (version == revision) bindings[query]?.targets else null
+
+    @Synchronized
+    fun remember(
+        version: Long,
+        query: LinkQuery,
+        inputs: Set<String>,
+        result: List<IndexedSymbol>,
+    ) {
+        if (version != revision || query in bindings || inputs.size > 96) return
+        while (bindings.size >= 2048 || inputCount + inputs.size > 8192) drop(bindings.keys.first())
+        bindings[query] = Binding(inputs, result)
+        inputCount += inputs.size
+        for (path in inputs) readers.getOrPut(path) { mutableSetOf() }.add(query)
+    }
+
+    private fun drop(query: LinkQuery) {
+        val record = bindings.remove(query) ?: return
+        inputCount -= record.inputs.size
+        for (path in record.inputs) {
+            val queries = readers[path] ?: continue
+            queries.remove(query)
+            if (queries.isEmpty()) readers.remove(path)
+        }
+    }
+
     private var ready = false
     private var modules: ScriptModules? = null
 
@@ -39,6 +81,7 @@ internal class ScriptPostings {
         next: ScriptFile?,
     ) {
         revision++
+        readers.remove(path)?.forEach(::drop)
         if (previous?.imports != next?.imports) modules?.changed(path, previous == null || next == null)
         if (!ready) return
         if (previous != null) index(path, previous, false)
