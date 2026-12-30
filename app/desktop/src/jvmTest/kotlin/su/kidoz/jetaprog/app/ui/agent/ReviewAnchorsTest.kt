@@ -52,6 +52,17 @@ class ReviewAnchorsTest {
     }
 
     @Test
+    fun restoredReviewNotesAnchorToTheDisplayedCheckpoint() {
+        val state =
+            AgentUiState(
+                reviewRevisions = mapOf("A.kt" to ReviewRevision(true, ReviewVersion("one\ntwo\nthree"))),
+            )
+        val anchored = state.attachNote(note.copy(scope = ReviewScope.AGENT))
+        assertEquals(listOf("two", "three"), anchored.anchor?.context)
+        assertFalse(anchored.needsRecheck)
+    }
+
+    @Test
     fun identicalIndexAndWorktreeLineNumbersAreNotInterchangeable() {
         val diff = "@@ -1 +1 @@\n-old\n+new"
         val state =

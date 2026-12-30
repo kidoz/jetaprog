@@ -666,6 +666,26 @@ public class AgentSessionViewModel(
                 file?.pendingBlockIds?.firstOrNull()?.let { decideDiff(it, accept = false, checkOnly = true) }
             }
 
+            is AgentIntent.SelectReviewFile -> {
+                val state = _state.value
+                if (state.reviewVisible && state.activeRecordId == intent.owner &&
+                    state.reviewRows().any { it.key == intent.path }
+                ) {
+                    _state.update { it.copy(reviewTarget = intent.path) }
+                    intent.owner?.let { id ->
+                        if (state.taskNavigation.tasks[id]?.reviewPath != intent.path) {
+                            _state.update { current ->
+                                val navigation = current.taskNavigation
+                                val task = navigation.tasks[id] ?: AgentTaskNavigation()
+                                val updated = navigation.tasks + (id to task.copy(reviewPath = intent.path))
+                                current.copy(taskNavigation = navigation.copy(tasks = updated))
+                            }
+                            scheduleNavigationSave()
+                        }
+                    }
+                }
+            }
+
             AgentIntent.ShowReview -> {
                 showReview(clearComposer = false)
             }
@@ -2511,7 +2531,9 @@ public class AgentSessionViewModel(
         _state.update {
             it.copy(
                 reviewVisible = true,
-                reviewTarget = target?.takeIf { path -> files.any { file -> file.key == path } },
+                reviewTarget =
+                    (target ?: it.taskNavigation.tasks[it.activeRecordId]?.reviewPath)
+                        ?.takeIf { path -> files.any { file -> file.key == path } },
                 reviewScope =
                     if (files.isEmpty() &&
                         it.javaReviewWarnings.isEmpty()
@@ -4651,9 +4673,9 @@ public class AgentSessionViewModel(
 
     private fun publishReviewCounts() {
         refreshJavaReview()
+        val originals = fileReview.netContents()
         val counts =
-            fileReview
-                .netContents()
+            originals
                 .mapNotNull { (path, contents) ->
                     su.kidoz.jetaprog.app.ui.agent
                         .netReviewDelta(contents.first, contents.second)
@@ -4675,6 +4697,8 @@ public class AgentSessionViewModel(
                 reviewCounts = counts,
                 reviewFileHunks = hunks,
                 reviewContents = fileReview.contents(),
+                reviewOriginals = originals.mapValues { it.value.first },
+                reviewPending = fileReview.pendingContents(),
             )
         }
     }
@@ -4839,6 +4863,8 @@ public class AgentSessionViewModel(
                 reviewCounts = emptyMap(),
                 reviewConflicts = emptyMap(),
                 reviewContents = emptyMap(),
+                reviewOriginals = emptyMap(),
+                reviewPending = emptyMap(),
                 reviewRevisions = emptyMap(),
                 lastUsage = null,
                 reviewFileHunks = emptyMap(),

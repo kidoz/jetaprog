@@ -977,6 +977,7 @@ internal fun ReviewCard(
     onRecheck: ((String) -> Unit)? = null,
     verification: (@Composable () -> Unit)? = null,
     showHeader: Boolean = true,
+    focused: Boolean = false,
     revisionActions: (@Composable (ReviewFile) -> Unit)? = null,
     fileHunks: Map<String, List<AgentReviewHunk>> = emptyMap(),
     onKeepHunk: ((path: String, hunkIndex: Int) -> Unit)? = null,
@@ -1023,23 +1024,25 @@ internal fun ReviewCard(
                 }
             }
         }
-        Text(
-            text = "Recorded session changes · ${files.size} ${if (files.size == 1) "file" else "files"}",
-            color = colors.textPrimary,
-            style = MaterialTheme.typography.labelMedium,
-        )
-        Text(
-            text = "Keep acknowledges saved edits. Revert restores pending edits when safe.",
-            color = colors.textSecondary,
-            style = MaterialTheme.typography.bodySmall,
-        )
-        verification?.invoke()
+        if (!focused) {
+            Text(
+                text = "Recorded session changes · ${files.size} ${if (files.size == 1) "file" else "files"}",
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.labelMedium,
+            )
+            Text(
+                text = "Keep acknowledges saved edits. Revert restores pending edits when safe.",
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            verification?.invoke()
+        }
         // Move to a neutral heading after resolving a file, never to a destructive action.
         val pending = files.filter { it.pendingBlockIds.isNotEmpty() }.map { it.key }
         var previous by remember { mutableStateOf(pending) }
         val next = remember { FocusRequester() }
         LaunchedEffect(pending) {
-            if (pending.isNotEmpty() && previous.any { it !in pending }) next.requestFocus()
+            if (!focused && pending.isNotEmpty() && previous.any { it !in pending }) next.requestFocus()
             previous = pending
         }
         files.forEach { file ->
@@ -1091,7 +1094,7 @@ internal fun ReviewCard(
                             Text("Net diff unavailable", color = colors.textMuted, fontSize = 11.sp)
                         }
                     }
-                    if (file.pathLabel.isNotBlank() && file.pathLabel != ".") {
+                    if (!focused && file.pathLabel.isNotBlank() && file.pathLabel != ".") {
                         Text(
                             text = file.pathLabel,
                             color = colors.textMuted,
@@ -1176,6 +1179,7 @@ internal fun ReviewCard(
                 }
             }
         }
+        if (focused) verification?.invoke()
     }
 }
 

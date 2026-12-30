@@ -160,6 +160,16 @@ internal class AgentFileReview {
                 file.after.content?.let { path to it }
             }.toMap()
 
+    /** The baseline advances on Keep hunk. A broken chain has no reliable pending comparison. */
+    fun pendingContents(): Map<String, String> =
+        files
+            .mapNotNull { (path, file) ->
+                val start = file.pending ?: return@mapNotNull null
+                if (!file.canRevert || !file.after.existed) return@mapNotNull null
+                val text = if (start.existed) start.content ?: return@mapNotNull null else ""
+                path to text
+            }.toMap()
+
     /** Observed text for read-only comparisons, independent of the pending revert baseline. */
     fun contents(): Map<String, String?> = files.mapValues { it.value.after.content }
 

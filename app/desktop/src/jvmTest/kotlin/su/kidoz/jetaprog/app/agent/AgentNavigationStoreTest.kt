@@ -22,6 +22,7 @@ class AgentNavigationStoreTest {
                 """{"tasks":{"old":{"draft":{"text":"existing draft"}}}}""",
             )
             val task = store.load().tasks.getValue("old")
+            assertEquals(null, task.reviewPath)
             assertEquals(AgentConversationView(), task.view)
             assertEquals(task.draft.text.length, task.draft.selectionStart)
             assertEquals(task.draft.selectionStart, task.draft.selectionEnd)
@@ -59,6 +60,7 @@ class AgentNavigationStoreTest {
                                         ),
                                 ),
                                 AgentConversationView("turn", 4, 27, false),
+                                reviewPath = "/project/Reader.kt",
                             ),
                     ),
                     draft,

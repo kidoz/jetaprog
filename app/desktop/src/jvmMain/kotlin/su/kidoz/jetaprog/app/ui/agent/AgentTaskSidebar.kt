@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ForkRight
@@ -246,6 +247,16 @@ internal fun AgentTaskSidebar(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
             )
+            if (switcher.backgrounds.isNotEmpty()) {
+                actions.onCompareTasks?.let { compare ->
+                    ToolWindowTooltip("Compare tasks") {
+                        IconActionButton(Icons.AutoMirrored.Filled.CompareArrows, "Compare tasks", {
+                            leave()
+                            compare(switcher.active.path)
+                        })
+                    }
+                }
+            }
             actions.onActivity?.let { show ->
                 ToolWindowTooltip("Agent Activity Center") {
                     IconActionButton(Icons.Default.Notifications, "Agent Activity Center", {

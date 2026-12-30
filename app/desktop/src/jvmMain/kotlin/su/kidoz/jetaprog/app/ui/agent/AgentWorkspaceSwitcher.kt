@@ -228,6 +228,8 @@ public data class AgentWorkspaceSwitcherActions(
     val onReopenWorktree: ((String) -> Unit)? = null,
     /** Inspect this checkout on GitHub without switching the active conversation. */
     val onPullRequest: ((String) -> Unit)? = null,
+    /** Inspect two open sessions without switching or modifying either checkout. */
+    val onCompareTasks: ((String) -> Unit)? = null,
 )
 
 /**

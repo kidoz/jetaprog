@@ -85,6 +85,8 @@ public data class AgentTaskNavigation(
     val draft: AgentDraft = AgentDraft(),
     /** Last reading position and follow-output choice for this conversation. */
     val view: AgentConversationView = AgentConversationView(),
+    /** Last selected file in the recorded diff, validated against this conversation on return. */
+    val reviewPath: String? = null,
 )
 
 /** Navigation state belonging only to one checkout. */

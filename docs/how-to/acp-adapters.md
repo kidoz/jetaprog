@@ -235,6 +235,21 @@ pending files. You can also enter `/review` in the agent composer and select
 **Agent changes**. The progress bar counts files with a completed Keep or
 Revert decision. A new edit to a reviewed file makes it pending again.
 
+The expanded view opens **Diff** when there is room. In a dock, choose
+**Diff** beside **Checklist**. Select a file to see its recorded text.
+With the file picker or its arrows focused, use Left and Right to move
+between files and Home or End to jump to the first or last file. The
+conversation remembers your selected file. If you have enough space,
+**Toggle review conversation** shows or hides the chat beside the diff.
+
+**Pending edits** compares against the remaining undecided changes, including
+any earlier hunk decisions. Use the revision selector to change the baseline
+or choose **Preview** for the recorded text. Select an added or unchanged line to comment. Extend
+the range if needed and choose **Save comment**. Check **Review feedback**
+before adding the notes to the draft. The review does not send anything.
+
+Choose **Checklist** to work through all files or apply a batch decision.
+
 1. Choose **Since review** to hide completed files. The arrows beside the
    filters focus one pending file at a time. Choose **All files** to return
    to the full list.
@@ -260,6 +275,22 @@ Comparison points refer to existing file checkpoints in
 [private session history](../reference/ide.md#project-permissions-and-agent-data).
 Text supplied only in an agent report is available for comparison during the
 live session. A saved comparison does not enable Revert after reopening.
+
+### Compare tasks and check GitHub
+
+With two or more open checkouts, choose **Compare tasks** in Tasks or
+Agent changes. The current task stays on the left. Pick another task and a
+file to inspect the recorded results side by side. Paths are relative to
+each checkout. **Left only** and **Right only** indicate that only one task
+recorded an edit. A missing snapshot tells you nothing about deletion.
+Matching starting text applies to that file alone. It does not establish a
+common Git commit. Comparison never switches tasks, copies files or merges.
+
+Choose **GitHub** in Agent changes to inspect the checkout's pull request,
+review comments and CI. Compare the PR head with the local commit before
+using a result. Drafting a fix or response adds both revisions and the
+selected evidence to the owning conversation. Choosing identical evidence
+twice leaves the draft unchanged. Check the draft before sending it.
 
 ## Choose a model
 

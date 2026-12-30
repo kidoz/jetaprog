@@ -149,7 +149,9 @@ internal fun AgentUiState.comparisons(
                 } else {
                     revision?.previous
                 }
-            previous?.let { add(RevisionPair("Previous edit", it, current)) }
+            val pending = reviewPending[path]?.takeUnless { current.reported }
+            if (previous != null && previous.text != pending) add(RevisionPair("Previous edit", previous, current))
+            if (pending != null) add(RevisionPair("Pending edits", ReviewVersion(pending), current))
         }
     }
 }

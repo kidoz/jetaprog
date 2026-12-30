@@ -864,6 +864,10 @@ public data class AgentUiState(
     val reviewRevisions: Map<String, ReviewRevision> = emptyMap(),
     /** Latest IDE-observed file contents, including null for a deletion. */
     val reviewContents: Map<String, String?> = emptyMap(),
+    /** First observed contents in a continuous chain of edits, for read-only task comparison. */
+    val reviewOriginals: Map<String, String?> = emptyMap(),
+    /** Text before the remaining pending edits, including prior hunk decisions. */
+    val reviewPending: Map<String, String> = emptyMap(),
     /** Exact net counts for files with complete IDE-observed baselines. */
     val reviewCounts: Map<String, ReviewDelta> = emptyMap(),
     /** Compatibility findings for pending full-file Java writes in this checkout. */
@@ -1486,6 +1490,12 @@ public sealed interface AgentIntent {
 
     /** Opens local file review without sending or clearing the composer. */
     public data object ShowReview : AgentIntent
+
+    /** Remember the file selected in this conversation without making a review decision. */
+    public data class SelectReviewFile(
+        val owner: String?,
+        val path: String,
+    ) : AgentIntent
 
     /** Open the recorded changes for [path] without sending a message. */
     public data class ReviewPath(

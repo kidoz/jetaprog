@@ -45,7 +45,7 @@ import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
 import su.kidoz.jetaprog.app.ui.theme.Spacing
 
 /** The hunk engine allocates an LCS table. Bound both its dimensions and its total area. */
-internal fun RevisionPair.prepareComparison(): DiffReview? {
+internal fun RevisionPair.preparePatch(): String? {
     if (before.text.length > 512 * 1024 || after.text.length > 512 * 1024) return null
 
     fun lines(text: String): List<String> {
@@ -61,8 +61,11 @@ internal fun RevisionPair.prepareComparison(): DiffReview? {
     while (head < shorter && old[head] == new[head]) head++
     while (head + tail < shorter && old[old.lastIndex - tail] == new[new.lastIndex - tail]) tail++
     if ((old.size - head - tail).toLong() * (new.size - head - tail) > 1_000_000) return null
-    val patch = comparisonPatch(old, new)
-    val (left, right) = parseUnifiedDiff(patch)
+    return comparisonPatch(old, new)
+}
+
+internal fun RevisionPair.prepareComparison(): DiffReview? {
+    val (left, right) = parseUnifiedDiff(preparePatch() ?: return null)
     return DiffReview(left, right)
 }
 
@@ -81,7 +84,17 @@ private fun comparisonPatch(
             val from = maxOf(end, start - CONTEXT_LINES)
             if (index == 0 || from > end) {
                 val newStart = hunk.newStart - (start - from)
-                appendLine("@@ -${from + 1} +$newStart @@")
+                var last = hunk
+                var next = index + 1
+                while (next < hunks.size &&
+                    hunks[next].oldStart - last.oldStart - last.oldCount <= CONTEXT_LINES * 2
+                ) {
+                    last = hunks[next++]
+                }
+                val tail = minOf(CONTEXT_LINES, old.size - (last.oldStart - 1 + last.oldCount))
+                val oldCount = last.oldStart - 1 + last.oldCount + tail - from
+                val newCount = last.newStart + last.newCount + tail - newStart
+                appendLine("@@ -${from + 1},$oldCount +$newStart,$newCount @@")
             }
             for (i in from until start) appendLine(" ${old[i]}")
             hunk.oldLines.forEach { appendLine("-$it") }
@@ -130,13 +143,17 @@ internal fun RevisionComparison(
 }
 
 @Composable
-private fun ComparisonBody(
+internal fun ComparisonBody(
     path: String,
     pair: RevisionPair,
+    afterTitle: String = "Latest revision",
+    sourceLabel: String? = null,
+    snapshot: DiffReview? = null,
 ) {
     val colors = LocalIntelliJColors.current
-    val prepared by produceState<Pair<Boolean, DiffReview?>>(false to null, pair) {
-        value = true to withContext(Dispatchers.Default) { pair.prepareComparison() }
+    val initial = (snapshot != null) to snapshot
+    val prepared by produceState(initial, pair, snapshot) {
+        if (snapshot == null) value = true to withContext(Dispatchers.Default) { pair.prepareComparison() }
     }
     val review = prepared.second
     val notice =
@@ -157,7 +174,7 @@ private fun ComparisonBody(
     val source = if (pair.before.reported || pair.after.reported) "Includes agent-reported text" else "Recorded edits"
     Row(Modifier.fillMaxWidth().padding(vertical = Spacing.xs.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            "$source · Read-only",
+            "${sourceLabel ?: source} · Read-only",
             Modifier.weight(1f),
             color = colors.textSecondary,
             style = MaterialTheme.typography.bodySmall,
@@ -168,7 +185,7 @@ private fun ComparisonBody(
             IconActionButton(Icons.Default.ChevronRight, "Next difference", { scope.launch { nav.move(1) } })
         }
     }
-    SideBySideDiffColumns(review, null, path.substringAfterLast('.', ""), pair.label, "Latest revision", list)
+    SideBySideDiffColumns(review, null, path.substringAfterLast('.', ""), pair.label, afterTitle, list)
 }
 
 @Composable

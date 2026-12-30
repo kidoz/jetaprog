@@ -67,6 +67,11 @@ class ReviewRevisionsTest {
 
         fun version(lines: List<String>) = ReviewVersion(lines.joinToString("\n"))
         val comparison = RevisionPair("Last review", version(original), version(updated))
+        val lines = parseWorkspacePreviewLines(assertNotNull(comparison.preparePatch()))
+        assertEquals(4, lines.single { it.text == "+new" }.newLine)
+        assertEquals(7, lines.single { it.text == "+changed" }.newLine)
+        assertEquals(26, lines.single { it.text == "-line 26" }.oldLine)
+        assertEquals(2, lines.count { it.kind == PreviewLineKind.HUNK })
         val review = assertNotNull(comparison.prepareComparison())
         assertEquals(2, review.additions)
         assertEquals(2, review.deletions)

@@ -145,8 +145,10 @@ import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
 import su.kidoz.jetaprog.app.ui.agent.GitHubPullDialog
 import su.kidoz.jetaprog.app.ui.agent.NewWorktreeDialog
 import su.kidoz.jetaprog.app.ui.agent.ProjectTemplates
+import su.kidoz.jetaprog.app.ui.agent.ReviewTaskComparison
 import su.kidoz.jetaprog.app.ui.agent.WorkspaceAutomationDialog
 import su.kidoz.jetaprog.app.ui.agent.WorktreeCloseDialog
+import su.kidoz.jetaprog.app.ui.agent.appendPullEvidence
 import su.kidoz.jetaprog.app.ui.agent.checkoutSummary
 import su.kidoz.jetaprog.app.ui.agent.dockAgentToToolWindow
 import su.kidoz.jetaprog.app.ui.agent.openActivity
@@ -2099,6 +2101,7 @@ private fun MainScreenContent(
                                 session.agentSessionHost.showWorktree(path)
                             },
                             onPullRequest = { pullPath = it },
+                            onCompareTasks = { comparePath = it },
                             onCreateWorktree = { creatingWorktree = true },
                             onQuickCreate = {
                                 session.agentSessionHost.main.dispatch(AgentIntent.OpenWorktree)
@@ -3735,7 +3738,7 @@ private fun MainScreenContent(
                     onDraft = { text ->
                         if (host.sessionAt(path) === owner) {
                             val current = owner.state.value.composerInput
-                            val draft = if (current.isBlank()) text else current + "\n\n" + text
+                            val draft = appendPullEvidence(current, text)
                             owner.dispatch(AgentIntent.HideReview)
                             owner.dispatch(AgentIntent.SetComposerInput(draft))
                             host.reveal(path)
@@ -3827,6 +3830,9 @@ private fun MainScreenContent(
                     onSelectedActivityItemChange(ActivityBarItem.AGENT)
                 },
             )
+        }
+        comparePath?.let { path ->
+            ReviewTaskComparison(session.agentSessionHost, path, gitState.branch, github) { comparePath = null }
         }
         if (showingActivity) {
             AgentActivityCenter(

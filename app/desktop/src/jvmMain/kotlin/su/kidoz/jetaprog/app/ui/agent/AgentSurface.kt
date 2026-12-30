@@ -355,6 +355,10 @@ internal fun AgentSurfaceContent(
         val compact = maxWidth < Dimensions.agentInspectorBreakpoint.dp
         var compactPanel by remember(compact) { mutableStateOf(false) }
         val panelVisible = if (compact) compactPanel else state.taskPanelVisible
+        val canShowReviewChat =
+            reviewing && showRail && maxWidth >= Dimensions.fullStatusWidth.dp &&
+                maxHeight >= Dimensions.agentApprovalMinHeight.dp && approval == null && state.questions.isEmpty()
+        val reviewChat = canShowReviewChat && panelVisible
         val reviewShortcut =
             Modifier.onPreviewKeyEvent { event ->
                 if (approval == null || event.key != Key.F6 || event.isShiftPressed ||
@@ -412,6 +416,7 @@ internal fun AgentSurfaceContent(
                 dispatch = dispatch,
                 showRail = showRail,
                 panelVisible = panelVisible,
+                canShowReviewChat = canShowReviewChat,
                 onTogglePanel = {
                     if (compact) compactPanel = !compactPanel else dispatch(AgentIntent.ToggleTaskPanel)
                 },
@@ -485,6 +490,9 @@ internal fun AgentSurfaceContent(
                                     },
                                 checks = checks,
                                 pendingAnnotation = pendingAnnotation,
+                                switcher = switcher,
+                                actions = switcherActions,
+                                startInDiff = showRail && !compact && switcher != null,
                                 modifier = if (workspaceReview) Modifier.weight(1f) else Modifier,
                             )
                             if (!workspaceReview) {
@@ -514,6 +522,26 @@ internal fun AgentSurfaceContent(
                                 Conversation(state, dispatch, onAnnotateLine = requestAnnotation)
                             }
                         }
+                    }
+                }
+                if (reviewChat) {
+                    Box(
+                        Modifier
+                            .width(Dimensions.dividerThickness.dp)
+                            .fillMaxHeight()
+                            .background(LocalIntelliJColors.current.divider),
+                    )
+                    Column(Modifier.width(Dimensions.popupCompletionWidth.dp).fillMaxHeight()) {
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            Conversation(state, dispatch, onAnnotateLine = requestAnnotation)
+                        }
+                        AgentComposer(
+                            state,
+                            promptFocus,
+                            dispatch,
+                            viewportHeight = this@AgentTaskLayout.maxHeight,
+                            compactHeight = false,
+                        )
                     }
                 }
                 if (showRail && !reviewing && panelVisible) {
@@ -571,14 +599,16 @@ internal fun AgentSurfaceContent(
                 AgentStatusMessage("Draft references an outdated check. Review before sending.", isError = true)
             }
             state.configError?.let { AgentStatusMessage(it, isError = true) }
-            AgentComposer(
-                state,
-                promptFocus,
-                dispatch,
-                viewportHeight = this@AgentTaskLayout.maxHeight,
-                compactHeight =
-                    (shortPanel && busy) || this@AgentTaskLayout.maxHeight < Dimensions.agentIntroMinHeight.dp,
-            )
+            if (!reviewChat) {
+                AgentComposer(
+                    state,
+                    promptFocus,
+                    dispatch,
+                    viewportHeight = this@AgentTaskLayout.maxHeight,
+                    compactHeight =
+                        (shortPanel && busy) || this@AgentTaskLayout.maxHeight < Dimensions.agentIntroMinHeight.dp,
+                )
+            }
         }
         if (shortPanel && expandedPanel == TaskPanel.APPROVAL && approval != null) {
             val hide = {
@@ -747,6 +777,7 @@ private fun AgentHeader(
     dispatch: (AgentIntent) -> Unit,
     showRail: Boolean,
     panelVisible: Boolean,
+    canShowReviewChat: Boolean,
     onTogglePanel: () -> Unit,
     checkoutLabel: String?,
     onSwitchCheckout: (() -> Unit)?,
@@ -762,7 +793,7 @@ private fun AgentHeader(
         state.telemetry.title?.takeIf { it.isNotBlank() }
             ?: state.goal?.objective?.takeIf { it.isNotBlank() }
             ?: "Agent"
-    val taskPanelAvailable = showRail && !state.reviewVisible
+    val taskPanelAvailable = showRail && (!state.reviewVisible || canShowReviewChat)
     val usageLabel = if (taskPanelAvailable && panelVisible) null else formatCompactUsage(state.telemetry)
     val model = state.modelOption()
     val reasoning = state.configOptions?.reasoningOption()
@@ -855,7 +886,7 @@ private fun AgentHeader(
                 if (taskPanelAvailable) {
                     IconActionButton(
                         icon = Icons.AutoMirrored.Filled.ViewSidebar,
-                        label = "Toggle task panel",
+                        label = if (canShowReviewChat) "Toggle review conversation" else "Toggle task panel",
                         onClick = onTogglePanel,
                         tint = if (panelVisible) colors.accent else colors.textSecondary,
                         selected = panelVisible,

@@ -230,6 +230,13 @@ private fun AgentQueuePreview() {
 @Suppress("UnusedPrivateMember")
 @Preview
 @Composable
+private fun AgentRecordedReviewPreview() {
+    JetaProgTheme { ReviewWorkspaceSpecimen() }
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
 private fun AgentWorkspaceReviewPreview() {
     JetaProgTheme {
         su.kidoz.jetaprog.app.ui.agent.AgentReviewPanel(

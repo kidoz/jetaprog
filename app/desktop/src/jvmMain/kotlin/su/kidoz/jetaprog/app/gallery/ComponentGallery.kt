@@ -347,6 +347,8 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
             )
         }
 
+        GallerySection("Agent · Review workspace") { ReviewWorkspaceSpecimen() }
+
         GallerySection("Agent · Workspace review") {
             var galleryReview by remember {
                 mutableStateOf(

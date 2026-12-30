@@ -358,6 +358,8 @@ class AgentHunkReviewTest {
 
             vm.dispatch(AgentIntent.KeepReviewHunk(target.path, hunkIndex = 0))
             runCurrent()
+            assertEquals(before, vm.state.value.reviewOriginals[target.path])
+            assertEquals("a\nnew1\nb\nold2\nc\n", vm.state.value.reviewPending[target.path])
             // Keep never writes: the edited contents stay exactly as the agent left them.
             assertEquals(after, target.readText())
             assertEquals(
@@ -369,6 +371,7 @@ class AgentHunkReviewTest {
 
             vm.dispatch(AgentIntent.KeepReviewHunk(target.path, hunkIndex = 0))
             runCurrent()
+            assertNull(vm.state.value.reviewPending[target.path])
             // The last hunk completes the file, so it no longer offers per-hunk controls.
             assertTrue(
                 vm.state.value.reviewFileHunks[target.path]
@@ -503,12 +506,28 @@ class AgentHunkReviewTest {
             }
             verifyRevision(vm)
             val id = assertNotNull(vm.state.value.activeRecordId)
+            vm.dispatch(AgentIntent.ShowReview)
+            runCurrent()
+            vm.dispatch(AgentIntent.SelectReviewFile("wrong owner", path))
+            vm.dispatch(AgentIntent.SelectReviewFile(id, "/outside.kt"))
+            runCurrent()
+            assertNull(vm.state.value.reviewTarget)
+            vm.dispatch(AgentIntent.SelectReviewFile(id, path))
+            runCurrent()
+            assertEquals(
+                path,
+                vm.state.value.taskNavigation.tasks[id]
+                    ?.reviewPath,
+            )
             vm.shutdown()
             viewModels.remove(vm)
             val reopened = connectedViewModel()
             reopened.dispatch(AgentIntent.RestoreSession(id))
             runCurrent()
             verifyRevision(reopened)
+            reopened.dispatch(AgentIntent.ShowReview)
+            runCurrent()
+            assertEquals(path, reopened.state.value.reviewTarget)
             reopened.dispatch(AgentIntent.DismissReviewFile(path))
             runCurrent()
             assertTrue(path in reopened.state.value.reviewConflicts)

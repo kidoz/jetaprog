@@ -52,6 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -97,6 +99,9 @@ internal fun AgentReviewPanel(
     checks: List<AgentCheck>,
     pendingAnnotation: ReviewAnnotationTarget? = null,
     modifier: Modifier = Modifier,
+    switcher: AgentWorkspaceSwitcherState? = null,
+    actions: AgentWorkspaceSwitcherActions? = null,
+    startInDiff: Boolean = false,
 ) {
     val colors = LocalIntelliJColors.current
     Column(
@@ -118,6 +123,11 @@ internal fun AgentReviewPanel(
                 label = "Close review",
                 onClick = { dispatch(AgentIntent.HideReview) },
             )
+        }
+        var inspect by remember(state.workspacePath, state.activeRecordId) { mutableStateOf(startInDiff) }
+        val focused = inspect && files.isNotEmpty()
+        if (state.reviewScope == ReviewScope.AGENT) {
+            ReviewToolbar(files, inspect, { inspect = it }, switcher, actions, state.workspacePath)
         }
         if (state.reviewScope == ReviewScope.AGENT && state.javaReviewWarnings.isNotEmpty()) {
             JavaReviewWarnings(state, dispatch)
@@ -145,10 +155,15 @@ internal fun AgentReviewPanel(
             }
             val diffs = remember(state.turns) { state.latestDiffs() }
             val comparisons =
-                remember(files, diffs, state.reviewContents, state.reviewRevisions) {
+                remember(files, diffs, state.reviewContents, state.reviewRevisions, state.reviewPending) {
                     files.associate { it.key to state.comparisons(it.key, diffs[it.key]) }
                 }
-            val ordered = reviewNavigator(files, state.reviewTarget, comparisons)
+            val ordered =
+                if (focused) {
+                    listOf(reviewFilePicker(state, files, dispatch))
+                } else {
+                    reviewNavigator(files, state.reviewTarget, comparisons)
+                }
             ReviewCard(
                 files = ordered,
                 onRecheck = { dispatch(AgentIntent.RecheckRevert(it)) },
@@ -156,6 +171,7 @@ internal fun AgentReviewPanel(
                 onDismiss = { dispatch(AgentIntent.DismissReviewFile(it)) },
                 onClose = { dispatch(AgentIntent.HideReview) },
                 showHeader = false,
+                focused = focused,
                 onOpen = { path ->
                     state.turns
                         .filterIsInstance<Turn.Agent>()
@@ -166,6 +182,9 @@ internal fun AgentReviewPanel(
                         ?: dispatch(AgentIntent.OpenFileLocation(path))
                 },
                 revisionActions = { file ->
+                    if (focused) {
+                        RecordedFilePreview(state, file.key, diffs[file.key], comparisons[file.key].orEmpty(), dispatch)
+                    }
                     if (file.pendingBlockIds.isNotEmpty()) {
                         RevisionActions(
                             file.key,
@@ -187,7 +206,7 @@ internal fun AgentReviewPanel(
                     )
                     ReviewEvidence(state, checks, dispatch)
                     // Batch decisions validate the whole pending set. Never include a hidden file.
-                    if (!state.isStreaming &&
+                    if (!focused && !state.isStreaming &&
                         files.count { it.statusLabel == null } == ordered.count { it.statusLabel == null }
                     ) {
                         ReviewBatchActions(ordered, dispatch)
@@ -681,22 +700,33 @@ private fun workspaceCodeBadge(file: WorkspaceChange): Pair<String, StatusTone> 
 }
 
 @Composable
-private fun WorkspacePreview(
+internal fun WorkspacePreview(
     path: String,
     preview: String,
     workspacePath: String,
     comments: List<ReviewComment>,
     dispatch: (AgentIntent) -> Unit,
+    scope: ReviewScope = ReviewScope.WORKSPACE,
+    fullText: Boolean = false,
     onSelectionOpened: () -> Unit = {},
 ) {
     val colors = LocalIntelliJColors.current
     val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
-    val parsedLines = remember(preview) { parseWorkspacePreviewLines(preview) }
+    val parsedLines =
+        remember(preview, fullText) {
+            if (fullText) {
+                preview.removeSuffix("\n").lines().mapIndexed { index, text ->
+                    PreviewDiffLine(index, text, PreviewLineKind.CONTENT, newLine = index + 1)
+                }
+            } else {
+                parseWorkspacePreviewLines(preview)
+            }
+        }
     val annotatableLines = remember(parsedLines) { parsedLines.mapNotNull { it.newLine }.distinct().sorted() }
     val fileComments =
-        remember(comments, path, workspacePath) {
+        remember(comments, path, workspacePath, scope) {
             comments.filter {
-                it.scope == ReviewScope.WORKSPACE && !it.resolved && !it.needsRecheck &&
+                it.scope == scope && !it.resolved && !it.needsRecheck &&
                     sameReviewPath(it.path, path, workspacePath)
             }
         }
@@ -965,6 +995,8 @@ private fun InlineAnnotationComposer(
     val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
     val fieldShape = RoundedCornerShape(Dimensions.cornerRadiusSmall.dp)
     val rangeLabel = formatReviewLineRange(range.first, range.last)
+    val field = remember { FocusRequester() }
+    LaunchedEffect(Unit) { field.requestFocus() }
     Column(
         modifier =
             Modifier
@@ -1048,6 +1080,7 @@ private fun InlineAnnotationComposer(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 24.dp, max = 96.dp)
+                        .focusRequester(field)
                         .semantics { contentDescription = "Inline review comment" }
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

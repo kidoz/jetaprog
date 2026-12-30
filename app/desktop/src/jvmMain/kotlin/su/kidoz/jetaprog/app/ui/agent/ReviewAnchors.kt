@@ -14,7 +14,7 @@ private data class SourceLine(
 
 private fun AgentUiState.sourceLines(note: ReviewComment): List<SourceLine> {
     if (note.scope == ReviewScope.AGENT) {
-        val content =
+        val diff =
             turns
                 .asReversed()
                 .asSequence()
@@ -22,7 +22,8 @@ private fun AgentUiState.sourceLines(note: ReviewComment): List<SourceLine> {
                 .flatMap { it.blocks.asReversed() }
                 .filterIsInstance<Block.Diff>()
                 .firstOrNull { sameReviewPath(it.absolutePath, note.path, workspacePath) }
-                ?.newText ?: return emptyList()
+        val path = diff?.absolutePath ?: note.path
+        val content = reviewVersion(path, diff)?.text ?: diff?.newText ?: return emptyList()
         return content.lineSequence().mapIndexed { i, line -> SourceLine("Agent", i + 1, line) }.toList()
     }
     val review = workspaceReview
