@@ -80,6 +80,22 @@ class ProjectWatchTest {
         }
 
     @Test
+    fun pasteIsWatchedOnlyAfterTheCompletedFolderMovesIntoPlace() =
+        watching {
+            val staging = Files.createTempDirectory(root.toPath(), ".jetaprog-paste-")
+            val copy = staging.resolve("folder")
+            Files.createDirectories(copy.resolve("nested"))
+            // Let the watcher process staging before attempting the move.
+            await(root.resolve(".jetaprog-paste-notes").apply { writeText("ordinary file") })
+            assertFalse(events.any { File(it.path).toPath().startsWith(staging) })
+
+            val target = root.resolve("folder")
+            Files.move(copy, target.toPath())
+            await(target, FileSystemEventType.CREATED)
+            await(target.resolve("nested/child.kt").apply { writeText("source") })
+        }
+
+    @Test
     fun existingEnvironmentReportsOnlyInterpreterInputsAndExplicitFiles() {
         val env = root.resolve(".venv")
         val packages = env.resolve("lib/site-packages").apply { mkdirs() }

@@ -84,6 +84,10 @@ internal fun requiresRescan(events: List<WatchEvent<*>>): Boolean = events.any {
 
 private const val ENVIRONMENT_MARKER = "pyvenv.cfg"
 
+// ProjectFileActions.paste builds its copy here. On Windows, watching a nested
+// directory holds a handle that prevents moving the completed folder into place.
+private val pasteStagingDirectory = Regex("""\.jetaprog-paste-[0-9]+""")
+
 private class DirectoryWatcher(
     private val service: WatchService,
     private val root: Path,
@@ -123,6 +127,10 @@ private class DirectoryWatcher(
     private fun isEnvironment(dir: Path): Boolean =
         project && dir != root && (dir.name == ".venv" || Files.isRegularFile(dir.resolve(ENVIRONMENT_MARKER)))
 
+    private fun isExcluded(path: Path): Boolean =
+        pasteStagingDirectory.matches(path.name) ||
+            ScanExclusions.isExcludedRelativePath(root.relativize(path).toString())
+
     fun registerTree(start: Path) {
         if (!recursive || (start == root && Files.isSymbolicLink(start))) {
             register(start)
@@ -136,7 +144,7 @@ private class DirectoryWatcher(
                         dir: Path,
                         attrs: BasicFileAttributes,
                     ): FileVisitResult {
-                        if (dir != root && ScanExclusions.isExcludedRelativePath(root.relativize(dir).toString())) {
+                        if (dir != root && isExcluded(dir)) {
                             return FileVisitResult.SKIP_SUBTREE
                         }
                         register(dir)
@@ -227,7 +235,7 @@ private class DirectoryWatcher(
         val env = environments.keys.firstOrNull { parent.startsWith(it) }
         if (env != null) {
             if (path !in environments.getValue(env)) return null
-        } else if (ScanExclusions.isExcludedRelativePath(root.relativize(path).toString())) {
+        } else if (isExcluded(path)) {
             return null
         }
         val directory = path in registrations || Files.isDirectory(path)
