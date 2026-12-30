@@ -19,7 +19,9 @@ import java.io.File
 import java.io.IOException
 
 /** The desktop owns the windows. Each window owns its editor, services and unsaved-change guard. */
-internal class ProjectWindows {
+internal class ProjectWindows(
+    initialProject: String? = null,
+) {
     private val recents = RecentProjectsService()
     private val bounds = WindowStateStore()
     private val tasks by lazy { TaskJournal() }
@@ -35,7 +37,7 @@ internal class ProjectWindows {
     val open: List<ProjectWindow> get() = windows
 
     init {
-        newWindow()
+        newWindow(initialProject)
     }
 
     /** Keep every window visible until unresolved previews have been dealt with. */
@@ -81,8 +83,8 @@ internal class ProjectWindows {
             JetaProgApplication(
                 windowStateStore = bounds,
                 recentProjectsService = recents,
-                // Keep the conventional endpoint for the first window. Let the OS assign the rest.
-                mcpPort = if (windows.isEmpty()) SseConfig().port else 0,
+                // A direct project launch can run alongside an IDE already on the default port.
+                mcpPort = if (windows.isEmpty() && path == null) SseConfig().port else 0,
             )
         windows.add(ProjectWindow(app, path))
     }

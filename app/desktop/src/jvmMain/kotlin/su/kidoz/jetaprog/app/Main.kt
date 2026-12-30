@@ -106,9 +106,18 @@ public fun main(args: Array<String>) {
     }
     val project = startupProject(args)
     application {
-        val windows = remember { ProjectWindows() }
+        val windows = remember { ProjectWindows(project) }
         DesktopWindows(windows, onLastClose = ::exitApplication)
     }
+}
+
+/** Only open an explicit directory. Platform launch arguments must not select a workspace. */
+internal fun startupProject(args: Array<String>): String? {
+    if (args.firstOrNull() != "--open-project") return null
+    require(args.size == 2 && args[1].isNotBlank()) { "Expected --open-project <directory>" }
+    val project = File(args[1]).canonicalFile
+    require(project.isDirectory) { "Project directory unavailable: $project" }
+    return project.path
 }
 
 @Composable

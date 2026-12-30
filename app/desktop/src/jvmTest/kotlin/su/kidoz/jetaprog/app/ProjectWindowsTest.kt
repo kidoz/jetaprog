@@ -11,12 +11,50 @@ import java.nio.file.FileSystemException
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ProjectWindowsTest {
+    @Test
+    fun explicitStartupOpensOneProjectAndIgnoresUnrelatedArguments() =
+        runBlocking {
+            val root = Files.createTempDirectory("project with spaces").toRealPath().toFile()
+            val flag = "--open-project"
+            val path = startupProject(arrayOf(flag, root.resolve(".").path))
+            val windows = ProjectWindows(path)
+            val window = windows.open.single()
+            try {
+                assertNull(startupProject(emptyArray()))
+                assertNull(startupProject(arrayOf("--mcp-stdio", root.path)))
+                assertNull(startupProject(arrayOf(root.path)))
+                assertFailsWith<IllegalArgumentException> { startupProject(arrayOf(flag)) }
+                assertFailsWith<IllegalArgumentException> { startupProject(arrayOf(flag, "")) }
+                assertFailsWith<IllegalArgumentException> {
+                    startupProject(
+                        arrayOf(flag, root.resolve("missing").path),
+                    )
+                }
+                window.initialize()
+                assertEquals(
+                    root.path,
+                    window.app.session.value
+                        ?.projectPath,
+                )
+                assertTrue(window.app.mcpServer.running)
+                assertTrue(
+                    window.app.mcpServer.tools
+                        .list()
+                        .none { it.name.startsWith("db_") },
+                )
+            } finally {
+                window.app.shutdown()
+                root.deleteRecursively()
+            }
+        }
+
     @Test
     fun blankWindowCanFocusAnotherProjectWithoutRemainingOnTheOpeningScreen() =
         runBlocking {

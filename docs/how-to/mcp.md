@@ -35,6 +35,23 @@ for the enabled catalog. Modern discovery, lists and resource reads return
 Use `server/discover` for modern health checks. The IDE's connection test
 uses the legacy ping.
 
+## Open a project from the command line
+
+Pass `--open-project` and an existing project directory to the packaged
+desktop executable. For example, on macOS you can run this command from
+the project root.
+
+```sh
+/Applications/JetaProg.app/Contents/MacOS/JetaProg --open-project "$PWD"
+```
+
+This opens the IDE and restores the project's saved permissions. The OS
+assigns an available port so the window can run alongside another IDE.
+Open each project in only one instance. The bridge looks up the current
+endpoint by the canonical directory. Keep `--mcp-stdio` as the client
+command and supply the same directory. Password-protected database
+connections can require [resuming sharing](#restore-sharing-when-a-project-opens).
+
 ## Set up the project's `.mcp.json`
 
 After the embedded server starts, JetaProg checks `.mcp.json` in the
