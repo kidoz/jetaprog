@@ -20,6 +20,7 @@ import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.app.ProjectWindows
 import su.kidoz.jetaprog.app.agent.AgentCheckout
+import su.kidoz.jetaprog.app.agent.AgentSessionStatus
 import su.kidoz.jetaprog.app.agent.GitHubPull
 import su.kidoz.jetaprog.app.agent.PullAction
 import su.kidoz.jetaprog.app.agent.PullAuthor
@@ -186,16 +187,37 @@ class GitHubPullUiTest {
         runDesktopComposeUiTest(900, 600) {
             val state = PullState().refreshed(report, null)
             val summary = AgentCheckoutSummary(AgentCheckout.WORKTREE, "Postal", path = checkout.path)
-            val row = SessionActivity(summary, github = state)
+            val waiting =
+                summary.copy(
+                    status = AgentSessionStatus.WAITING_APPROVAL,
+                    statusLabel = "Waiting for approval",
+                    pendingFiles = 1,
+                    isRunning = true,
+                )
+            val row = mutableStateOf(SessionActivity(waiting, reviewed = 4, github = state))
             val opened = mutableListOf<Pair<String, ActivityTarget>>()
             setContent {
                 JetaProgTheme {
-                    ActivityDialog(listOf(row), false, {}, {}) { item, target -> opened += item.summary.path to target }
+                    ActivityDialog(listOf(row.value), false, {}, {}) { item, target ->
+                        opened += item.summary.path to target
+                    }
                 }
             }
             onNodeWithText("Failed 1").performClick()
+            onNodeWithText("Needs you 1").assertIsDisplayed()
+            onNodeWithText("Waiting for approval").assertIsDisplayed()
+            onNodeWithText("CI failed").assertIsDisplayed()
+            onNodeWithText("4 of 5 reviewed").assertIsDisplayed()
+            onNodeWithText("View request").performClick()
+            assertEquals(checkout.path to ActivityTarget.CHAT, opened.single())
+            runOnIdle { row.value = row.value.copy(summary = summary.copy(pendingFiles = 1)) }
+            onNodeWithText("View request").assertDoesNotExist()
+            onNodeWithText("Review (1)").assertIsDisplayed()
+            onNodeWithText("CI failed").assertIsDisplayed()
+            runOnIdle { row.value = row.value.copy(summary = summary, reviewed = 5) }
+            onNodeWithText("Review (1)").assertDoesNotExist()
             onNodeWithText("#42 · CI failed").assertIsDisplayed()
             onNodeWithText("GitHub").performClick()
-            assertEquals(checkout.path to ActivityTarget.GITHUB, opened.single())
+            assertEquals(checkout.path to ActivityTarget.GITHUB, opened.last())
         }
 }

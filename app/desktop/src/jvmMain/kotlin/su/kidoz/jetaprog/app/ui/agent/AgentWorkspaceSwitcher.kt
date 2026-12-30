@@ -239,10 +239,12 @@ public fun checkoutSummary(
     taskName: String? = null,
     unseen: Boolean = false,
 ): AgentCheckoutSummary {
-    val attention = agentAttention(state.turns, state.isStreaming, state.error, state.interrupted)
-    val waitingForInput = state.questions.isNotEmpty() && attention.approval == null
+    val attention = state.currentAttention()
+    val stopping = state.stopState == AgentStopState.STOPPING
+    val waitingForInput = !stopping && state.questions.isNotEmpty() && attention.approval == null
     val statusLabel =
         when {
+            stopping -> "Stopping"
             waitingForInput -> "Waiting for input"
             state.connection == AgentConnection.ERROR -> "Connection failed"
             else -> sessionStatusLabel(attention.status)
@@ -293,8 +295,8 @@ public fun checkoutSummary(
 
 internal fun checkoutStatusTone(summary: AgentCheckoutSummary): StatusTone =
     when {
-        summary.status == AgentSessionStatus.FAILED -> StatusTone.ERROR
         summary.waitingForInput || summary.status == AgentSessionStatus.WAITING_APPROVAL -> StatusTone.WARNING
+        summary.status == AgentSessionStatus.FAILED && !summary.historicalFailure -> StatusTone.ERROR
         summary.isRunning || summary.status == AgentSessionStatus.REVIEW_READY -> StatusTone.ACCENT
         else -> StatusTone.NEUTRAL
     }

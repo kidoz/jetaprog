@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import su.kidoz.jetaprog.app.agent.AgentCheckout
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
 import kotlin.test.Test
@@ -40,11 +41,13 @@ class AgentDockUiTest {
     fun shortDockKeepsPromptAndPrimaryActionsAvailable() =
         runComposeUiTest {
             val draft = (1..10).joinToString("\n") { "Line $it" }
-            val state = mutableStateOf(dock.copy(composerInput = draft))
+            val workspace = "/projects/worktrees/a-long-worktree-name/postal"
+            val taller = mutableStateOf(false)
+            val state = mutableStateOf(dock.copy(composerInput = draft, workspacePath = workspace))
             val intents = mutableListOf<AgentIntent>()
             setContent {
                 JetaProgTheme {
-                    Box(Modifier.size(200.dp, 236.dp)) {
+                    Box(if (taller.value) Modifier.size(264.dp, 360.dp) else Modifier.size(200.dp, 236.dp)) {
                         AgentSurfaceContent(state.value, { intents += it }, showRail = false)
                     }
                 }
@@ -71,14 +74,37 @@ class AgentDockUiTest {
                         composerAttachments = listOf(ComposerAttachment("Reader.kt", "/project/Reader.kt")),
                     )
             }
+            runOnIdle { taller.value = true }
+            onRoot().saveUiArtifacts("agent-split-queue")
+            onNodeWithContentDescription("Active workspace").assertIsDisplayed()
+            onNodeWithText("Review request").assertIsDisplayed()
+            onNodeWithText("Stop").assertIsDisplayed()
+            field.assertIsDisplayed()
+            runOnIdle { taller.value = false }
             onRoot().saveUiArtifacts("agent-short-queue")
+            onNodeWithText("Waiting for approval").assertIsDisplayed()
+            onNodeWithText("Not run").assertDoesNotExist()
             field.assertIsDisplayed().assertHeightIsAtLeast(20.dp)
             val queue = onNodeWithContentDescription("Queue message")
             queue.assertIsDisplayed().assertHeightIsAtLeast(32.dp).performClick()
             assertEquals(3, intents.filterIsInstance<AgentIntent.Send>().size)
-            onNodeWithText("Review request").assertIsDisplayed()
+            onNodeWithContentDescription("Active workspace").assertIsDisplayed()
+            onNodeWithContentDescription("More options").assertIsDisplayed()
+            onNodeWithText("Review request").assertIsDisplayed().assertHeightIsAtLeast(32.dp).performClick()
+            onNodeWithText(workspace).performScrollTo().assertIsDisplayed()
+            onRoot().saveUiArtifacts("agent-short-request")
+            onNodeWithText("Hide request").performClick()
+            onRoot().saveUiArtifacts("agent-short-return")
+            field.assertIsFocused().assertIsDisplayed()
             onNodeWithText("Stop").assertIsDisplayed().performClick()
             assertEquals(AgentIntent.Stop, intents.last())
+            runOnIdle { state.value = state.value.copy(stopState = AgentStopState.STOPPING) }
+            onRoot().saveUiArtifacts("agent-short-stopping")
+            onNodeWithText("Stopping").assertIsDisplayed()
+            onNodeWithText("Review request").assertDoesNotExist()
+            onNodeWithText("Stop").assertDoesNotExist()
+            assertEquals("Stopping", checkoutSummary(AgentCheckout.MAIN, state.value, active = true).statusLabel)
+            assertEquals(null, agentNeed(state.value))
         }
 
     @Test
@@ -103,6 +129,7 @@ class AgentDockUiTest {
                         }
                     }
                 }
+                onNodeWithContentDescription("More options").assertIsDisplayed()
                 val review = onNodeWithText("Review request").assertIsDisplayed().assertWidthIsAtLeast(100.dp)
                 val stop = onNodeWithText("Stop").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
                 onRoot().saveUiArtifacts("agent-approval-dock-$width")

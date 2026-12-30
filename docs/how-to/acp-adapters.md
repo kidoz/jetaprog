@@ -41,6 +41,14 @@ turn in an open session. It does not certify that the task is correct.
 Choose **View request** or **Answer** to return to the conversation and make
 the decision there. **Review** opens the changed files. **Failed checks**
 opens the recorded command output. Opening a session never grants permission.
+If a request and a failing GitHub check arrive together, the decision comes
+first. Choose **CI failed** to inspect GitHub without answering the request.
+
+In a short split, the checkout stays above the conversation. Select the path
+to see it in full. **Review request** shows the destination and tool details.
+**Hide request** returns to the draft. The badge in **More options → Review
+changes** counts distinct files still awaiting a decision. After the last
+decision, the menu item stays available without a badge.
 
 Enable **Desktop alerts while JetaProg is in the background** to see a brief
 pop-up for questions, approvals, failures and completed turns. This setting
@@ -175,11 +183,12 @@ whose head branch belongs to that repository. Fork PRs are unsupported.
 
 ### Follow up on a failure
 
-Expand **Checks** and inspect the failed command. Choose **Include output
-excerpt** if you want to share the displayed tail of the output. **Draft fix
-request** appends the command and available exit information to this session's
-draft. Review the text before sending. If the files have changed or a newer
-attempt has replaced the failure, use the latest result.
+Expand **Checks** or choose **View command checks** below a failed tool
+group. Inspect the failed command. Choose **Include output excerpt** if you
+want to share the displayed tail of the output. **Draft fix request** appends
+the command and available exit information to this session's draft. Review
+the text before sending. If the files have changed or a newer attempt has
+replaced the failure, use the latest result.
 
 ### Keep a review checklist
 

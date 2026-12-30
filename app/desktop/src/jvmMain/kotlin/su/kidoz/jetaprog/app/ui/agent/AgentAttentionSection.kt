@@ -59,7 +59,7 @@ internal fun AgentAttentionSection(
     dispatch: (AgentIntent) -> Unit,
     modifier: Modifier = Modifier,
     reviewVisible: Boolean = false,
-    reviewEvidence: String? = null,
+    showChecksNotRun: Boolean = false,
     presence: Presence? = null,
     stopState: AgentStopState = AgentStopState.NONE,
     waitingForInput: Boolean = false,
@@ -69,7 +69,14 @@ internal fun AgentAttentionSection(
     requestExpanded: Boolean? = null,
     onRequestExpandedChange: ((Boolean) -> Unit)? = null,
 ) {
-    if (attention.status == AgentSessionStatus.IDLE && !connectionFailed && !reviewVisible) return
+    if (attention.execution == AgentExecution.IDLE && !connectionFailed && !waitingForInput &&
+        attention.approval == null && stopState != AgentStopState.STOPPING
+    ) {
+        if (reviewVisible || attention.pendingFiles > 0) {
+            ReviewNavigation(attention.pendingFiles, reviewVisible, dispatch, modifier, showChecksNotRun)
+        }
+        return
+    }
     val approval = attention.approval
     var expanded by remember(approval?.id) { mutableStateOf(false) }
     val showingRequest = requestExpanded ?: expanded
@@ -97,12 +104,6 @@ internal fun AgentAttentionSection(
 
             connectionFailed -> {
                 "Connection failed"
-            }
-
-            attention.status == AgentSessionStatus.REVIEW_READY -> {
-                val count = attention.pendingFiles
-                val files = if (count == 1) "1 file to review" else "$count files to review"
-                if (reviewEvidence == null) files else "$files · $reviewEvidence"
             }
 
             else -> {
@@ -135,8 +136,9 @@ internal fun AgentAttentionSection(
             }.background(if (needsUser) colors.warning.copy(alpha = 0.06f) else colors.toolCardBackground),
         verticalArrangement = Arrangement.spacedBy(Spacing.xxs.dp),
     ) {
+        val inset = if (approval != null && !showPreview) Spacing.xxs.dp else Spacing.sm.dp
         FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = inset),
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
@@ -155,7 +157,7 @@ internal fun AgentAttentionSection(
                 )
             }
             if (attention.execution == AgentExecution.RUNNING && approval == null && presence != null &&
-                !waitingForInput
+                !waitingForInput && stopState != AgentStopState.STOPPING
             ) {
                 TaskActivity(presence, Modifier.weight(1f))
             } else {
@@ -244,12 +246,7 @@ internal fun AgentAttentionSection(
         val reviewAction =
             reviewVisible || (attention.pendingFiles > 0 && attention.execution != AgentExecution.RUNNING)
         if (reviewAction) {
-            Row(modifier = Modifier.padding(horizontal = Spacing.sm.dp)) {
-                AttentionButton(
-                    if (reviewVisible) "Back to conversation" else "Review changes (${attention.pendingFiles})",
-                    onClick = { dispatch(if (reviewVisible) AgentIntent.HideReview else AgentIntent.ShowReview) },
-                )
-            }
+            ReviewNavigation(attention.pendingFiles, reviewVisible, dispatch)
         }
         if (showingRequest && approval != null) {
             key(approval.id) {
@@ -263,6 +260,30 @@ internal fun AgentAttentionSection(
                     ApprovalCard(approval, dispatch, Modifier.focusRequester(choices))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReviewNavigation(
+    pending: Int,
+    reviewVisible: Boolean,
+    dispatch: (AgentIntent) -> Unit,
+    modifier: Modifier = Modifier,
+    showChecksNotRun: Boolean = false,
+) {
+    FlowRow(
+        modifier = modifier.fillMaxWidth().padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        AttentionButton(
+            if (reviewVisible) "Back to conversation" else "Review changes ($pending)",
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            onClick = { dispatch(if (reviewVisible) AgentIntent.HideReview else AgentIntent.ShowReview) },
+        )
+        if (showChecksNotRun && !reviewVisible) {
+            Text("Checks not run", color = LocalIntelliJColors.current.textSecondary, fontSize = 12.sp)
         }
     }
 }

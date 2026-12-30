@@ -118,7 +118,7 @@ class AgentReviewEvidenceUiTest {
             // An idle session with no turns shows no checks band; the workspace identity stands alone.
             onNodeWithText("Not run").assertDoesNotExist()
             onNodeWithText("Checks").assertDoesNotExist()
-            onAllNodesWithText("Worktree").assertCountEquals(1)
+            onAllNodesWithText("Switch to Worktree").assertCountEquals(1)
         }
 
     private fun reviewState(): AgentUiState =

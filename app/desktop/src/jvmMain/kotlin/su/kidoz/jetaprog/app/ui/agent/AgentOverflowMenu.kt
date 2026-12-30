@@ -36,6 +36,7 @@ import su.kidoz.jetaprog.app.ui.theme.Spacing
 @Composable
 internal fun AgentOverflowMenu(
     state: AgentUiState,
+    pendingFiles: Int,
     dispatch: (AgentIntent) -> Unit,
     modifier: Modifier = Modifier,
     onRequestEnableFullAccess: () -> Unit = { dispatch(AgentIntent.SetFullAccess(true)) },
@@ -72,9 +73,8 @@ internal fun AgentOverflowMenu(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text("Review changes", color = colors.textPrimary, fontSize = 12.sp)
-                    val count = state.sessionChanges.size
-                    if (count > 0) {
-                        StatusChip(text = "$count", tone = StatusTone.ACCENT)
+                    if (pendingFiles > 0) {
+                        StatusChip(text = "$pendingFiles pending", tone = StatusTone.ACCENT)
                     }
                 }
             }

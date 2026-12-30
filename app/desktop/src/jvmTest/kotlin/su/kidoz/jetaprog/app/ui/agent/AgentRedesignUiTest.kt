@@ -51,8 +51,7 @@ class AgentRedesignUiTest {
                     }
                 }
                 onNodeWithText("Refactor parser").assertIsDisplayed()
-                // Compact usage appears in both the header chip and the task-panel disclosure summary.
-                onAllNodesWithText("32k/200k · 16%").assertCountEquals(2)
+                onNodeWithText("32k/200k · 16%").assertDoesNotExist()
                 onNodeWithText("32k / 200k").assertIsDisplayed()
                 onNodeWithText("Cost · $0.142").assertIsDisplayed()
                 onNodeWithText("Rate limit approaching").assertIsDisplayed()
@@ -62,11 +61,37 @@ class AgentRedesignUiTest {
                 assertTrue(AgentIntent.ReviewPath("/projects/jetaprog/src/Reader.kt") in intents)
                 onRoot().saveUiArtifacts("agent-perspective-panel-$dark")
 
+                onNodeWithText("USAGE").performClick()
+                onNodeWithText("32k/200k · 16%").assertIsDisplayed()
+                onNodeWithText("32k / 200k").assertDoesNotExist()
                 onNodeWithContentDescription("Toggle task panel").assertIsDisplayed().performClick()
                 onNodeWithText("32k / 200k").assertDoesNotExist()
+                onNodeWithText("32k/200k · 16%").assertIsDisplayed()
             }
         }
     }
+
+    @Test
+    fun taskPanelKeepsUsageWithoutALimitAndOpensCommandEvidence() =
+        runComposeUiTest {
+            val command = Block.Tool("run", "Run tests", "execute", "", ToolStatus.OK, null, false, exitCode = 0)
+            val state =
+                AgentUiState(
+                    telemetry = AgentSessionTelemetry(contextUsed = 32_000),
+                    turns = listOf(Turn.Agent("turn", "now", listOf(command))),
+                )
+            val intents = mutableListOf<AgentIntent>()
+            setContent {
+                JetaProgTheme {
+                    Box(Modifier.size(1000.dp, 720.dp)) {
+                        AgentSurfaceContent(state, { intents += it }, showRail = true)
+                    }
+                }
+            }
+            onNodeWithText("32k").assertIsDisplayed()
+            onNodeWithText("EVIDENCE").performClick()
+            assertEquals(AgentIntent.RevealChecks(true), intents.last())
+        }
 
     @Test
     fun dockedOverflowExposesUsageNoticesAndPermissions() {
@@ -93,6 +118,38 @@ class AgentRedesignUiTest {
             assertTrue(AgentIntent.ShowReview in intents)
         }
     }
+
+    @Test
+    fun overflowCountsOnlyDistinctPendingFilesAndKeepsReviewAfterResolution() =
+        runComposeUiTest {
+            val base = perspectiveTelemetryState().copy(docked = true)
+            val turn = base.turns.last() as Turn.Agent
+            val diff = turn.blocks.single() as Block.Diff
+            val settled =
+                (1..4).map { index ->
+                    diff.copy(
+                        id = "settled-$index",
+                        fileName = "Other$index.kt",
+                        absolutePath = "/projects/jetaprog/src/Other$index.kt",
+                        decision = if (index == 4) DiffDecision.REJECTED else DiffDecision.ACCEPTED,
+                    )
+                }
+            val files = mutableStateOf(settled + diff + diff.copy(id = "another-edit"))
+            setContent {
+                JetaProgTheme {
+                    Box(Modifier.size(420.dp, 640.dp)) {
+                        val state = base.copy(turns = listOf(turn.copy(blocks = files.value)))
+                        AgentSurfaceContent(state, {}, showRail = false)
+                    }
+                }
+            }
+            onNodeWithText("Review changes (1)").assertIsDisplayed()
+            onNodeWithContentDescription("More options").performClick()
+            onNodeWithText("1 pending").assertIsDisplayed()
+            runOnIdle { files.value = settled + diff.copy(decision = DiffDecision.ACCEPTED) }
+            onNodeWithText("1 pending").assertDoesNotExist()
+            onNodeWithText("Review changes").assertIsDisplayed()
+        }
 
     @Test
     fun composerAddContextMenuAndPromptRecallAndMentionTabNavigationWork() {

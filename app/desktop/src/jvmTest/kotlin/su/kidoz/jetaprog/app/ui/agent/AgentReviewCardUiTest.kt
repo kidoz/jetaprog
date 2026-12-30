@@ -373,7 +373,7 @@ class AgentReviewCardUiTest {
                     }
                 }
             }
-            onNodeWithText("Worktree").assertIsDisplayed().performClick()
+            onNodeWithText("Switch to Worktree").assertIsDisplayed().performClick()
             onNodeWithContentDescription("Close review").assertDoesNotExist()
             assertEquals(1, switches)
         }

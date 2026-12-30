@@ -81,10 +81,11 @@ class AgentTranscriptLedgerUiTest {
     fun ledgerRendersToolsAndCollapsesReasoningOnceCompleteInBothThemes() {
         for (dark in listOf(true, false)) {
             runComposeUiTest {
+                val intents = mutableListOf<AgentIntent>()
                 setContent {
                     JetaProgTheme(darkTheme = dark) {
                         Box(Modifier.size(480.dp, 760.dp)) {
-                            AgentSurfaceContent(state = ledgerState(), dispatch = {}, showRail = false)
+                            AgentSurfaceContent(state = ledgerState(), dispatch = { intents += it }, showRail = false)
                         }
                     }
                 }
@@ -98,6 +99,9 @@ class AgentTranscriptLedgerUiTest {
                 onNodeWithText("Reader.kt:12").assertIsDisplayed()
                 onNodeWithContentDescription("Running tests tool call").assertIsDisplayed()
                 onNodeWithText("exit 1").assertIsDisplayed()
+                onNodeWithText("View command checks").performClick()
+                assertEquals(AgentIntent.RevealChecks(true), intents.last())
+                onRoot().saveUiArtifacts("agent-failed-command-$dark")
 
                 // Reasoning is complete, so it starts collapsed: only its first line is the summary.
                 onNodeWithText(

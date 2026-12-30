@@ -134,7 +134,7 @@ internal fun AgentTaskPanel(
 
             if (checks.isNotEmpty()) {
                 TaskPanelDivider()
-                TaskPanelChecksSummary(checks)
+                TaskPanelChecksSummary(checks) { dispatch(AgentIntent.RevealChecks(true)) }
             }
 
             TaskPanelDivider()
@@ -269,7 +269,10 @@ private fun TaskPanelChangeRow(
 }
 
 @Composable
-private fun TaskPanelChecksSummary(checks: List<AgentCheck>) {
+private fun TaskPanelChecksSummary(
+    checks: List<AgentCheck>,
+    onOpen: () -> Unit,
+) {
     val summary = checkSummary(checks)
     val tone = checkStatusTone(checks)
     Row(
@@ -277,6 +280,8 @@ private fun TaskPanelChecksSummary(checks: List<AgentCheck>) {
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = Dimensions.popupRowHeight.dp)
+                .agentFocusRing(RoundedCornerShape(Dimensions.cornerRadius.dp))
+                .clickable(role = Role.Button, onClickLabel = "View command checks", onClick = onOpen)
                 .padding(horizontal = Spacing.md.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
@@ -300,10 +305,10 @@ internal fun TaskPanelTelemetrySection(
 ) {
     val colors = LocalIntelliJColors.current
     val telemetry = state.telemetry
-    val compactUsage = formatCompactUsage(telemetry)
+    val hasMeter = telemetry.contextUsed != null && telemetry.contextSize != null && telemetry.contextSize > 0L
     DisclosureRow(
         label = "USAGE",
-        summary = compactUsage,
+        summary = if (expanded && hasMeter) null else formatCompactUsage(telemetry),
         expanded = expanded,
         onToggle = onToggle,
         onClickLabel = "Show or hide usage and telemetry",
@@ -315,7 +320,7 @@ internal fun TaskPanelTelemetrySection(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md.dp, vertical = Spacing.xs.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
     ) {
-        if (telemetry.contextUsed != null && telemetry.contextSize != null && telemetry.contextSize > 0L) {
+        if (hasMeter) {
             ContextUsageMeter(
                 used = telemetry.contextUsed,
                 size = telemetry.contextSize,

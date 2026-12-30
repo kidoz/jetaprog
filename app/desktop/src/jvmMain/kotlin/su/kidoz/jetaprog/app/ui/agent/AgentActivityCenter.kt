@@ -46,6 +46,26 @@ internal data class SessionActivity(
     val github: PullState? = null,
 )
 
+/** Pick one destination without dropping the other reasons a session needs attention. */
+internal fun SessionActivity.primaryTarget(): ActivityTarget =
+    when (summary.group()) {
+        SessionGroup.DECISION, SessionGroup.FAILED -> {
+            ActivityTarget.CHAT
+        }
+
+        SessionGroup.CHECK -> {
+            ActivityTarget.CHECKS
+        }
+
+        else -> {
+            when {
+                github?.failed == true -> ActivityTarget.GITHUB
+                summary.pendingFiles > 0 -> ActivityTarget.REVIEW
+                else -> ActivityTarget.CHAT
+            }
+        }
+    }
+
 internal enum class ActivityFilter(
     val label: String,
 ) {
@@ -229,12 +249,14 @@ private fun ActivityRow(
 ) {
     val row = item.summary
     val colors = LocalIntelliJColors.current
+    val primary = item.primaryTarget()
     val status =
         when {
+            primary == ActivityTarget.CHECKS -> "Check failed"
+            primary == ActivityTarget.GITHUB -> "CI failed"
+            ActivityFilter.WAITING.matches(item) -> row.statusLabel
             row.historicalFailure && row.status == AgentSessionStatus.FAILED -> "Past failure"
-            item.github?.failed == true -> "CI failed"
-            row.failedCheck && !row.isRunning -> "Check failed"
-            item.finished && row.pendingFiles == 0 -> "Finished"
+            item.finished && row.pendingFiles == 0 && !ActivityFilter.FAILED.matches(item) -> "Finished"
             else -> row.statusLabel
         }
     val tint =
@@ -288,12 +310,21 @@ private fun ActivityRow(
                     row.status == AgentSessionStatus.WAITING_APPROVAL -> "View request"
                     else -> "Open"
                 }
-            IntelliJButton(action, onClick = { onOpen(ActivityTarget.CHAT) })
-            if (row.pendingFiles > 0) {
-                IntelliJButton("Review (${row.pendingFiles})", onClick = { onOpen(ActivityTarget.REVIEW) })
+            val actions =
+                buildMap {
+                    put(ActivityTarget.CHAT, action)
+                    if (row.pendingFiles > 0) put(ActivityTarget.REVIEW, "Review (${row.pendingFiles})")
+                    if (row.failedCheck) put(ActivityTarget.CHECKS, "Failed checks")
+                    val secondaryFailure = item.github?.failed == true && primary != ActivityTarget.GITHUB
+                    put(ActivityTarget.GITHUB, if (secondaryFailure) "CI failed" else "GitHub")
+                }
+            for (target in actions.keys.sortedBy { it != primary }) {
+                IntelliJButton(
+                    actions.getValue(target),
+                    onClick = { onOpen(target) },
+                    style = if (target == primary) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY,
+                )
             }
-            IntelliJButton("GitHub", onClick = { onOpen(ActivityTarget.GITHUB) })
-            if (row.failedCheck) IntelliJButton("Failed checks", onClick = { onOpen(ActivityTarget.CHECKS) })
         }
     }
 }

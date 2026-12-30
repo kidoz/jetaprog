@@ -54,7 +54,10 @@ import java.time.Instant
 
 /** Persistent active checkout identity; switch controls refer to a different checkout. */
 @Composable
-internal fun AgentWorkspaceContext(workspace: String) {
+internal fun AgentWorkspaceContext(
+    workspace: String,
+    actions: (@Composable () -> Unit)? = null,
+) {
     val colors = LocalIntelliJColors.current
     val resolved = workspace.ifBlank { "Workspace unavailable" }
     var showPath by remember(workspace) { mutableStateOf(false) }
@@ -109,6 +112,7 @@ internal fun AgentWorkspaceContext(workspace: String) {
                     }
                 }
             }
+            actions?.invoke()
         }
         Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
     }

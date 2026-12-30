@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.ui.agent
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -109,9 +111,11 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.app.agent.AgentConversationView
@@ -132,6 +136,7 @@ import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.revealSelection
 import su.kidoz.jetaprog.app.ui.dialogs.DialogContainer
 import su.kidoz.jetaprog.app.ui.dialogs.DialogOverlay
+import su.kidoz.jetaprog.app.ui.dialogs.LocalModalFocus
 import su.kidoz.jetaprog.app.ui.panels.FileBadge
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.JetaProgFonts
@@ -142,7 +147,6 @@ import su.kidoz.jetaprog.app.viewmodel.AgentSessionViewModel
 private const val CONVERSATION_MAX_WIDTH = 760
 private const val COMPOSER_MAX_LINES = 8
 private const val HEADER_COMPACT_BREAKPOINT = 340
-private const val HEADER_OVERFLOW_MIN_WIDTH = 220
 private const val MODEL_CHIP_MAX_WIDTH = 148
 private const val CONFIRM_DIALOG_WIDTH = 420
 private const val FULL_ACCESS_CHIP_BG_ALPHA = 0.14f
@@ -242,6 +246,30 @@ public fun AgentToolWindow(
 
 private enum class TaskPanel { CHECKS, APPROVAL }
 
+/** Keep the checkout and its actions outside the scrolling content of short splits. */
+@Composable
+private fun AgentViewport(
+    modifier: Modifier,
+    height: Dp,
+    scroll: ScrollState,
+    pinnedWorkspace: String?,
+    actions: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
+        if (pinnedWorkspace != null) AgentWorkspaceContext(pinnedWorkspace, actions)
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(scroll, reverseScrolling = true)
+                    .height(height),
+            content = content,
+        )
+    }
+}
+
 @Composable
 internal fun AgentSurfaceContent(
     state: AgentUiState,
@@ -264,10 +292,11 @@ internal fun AgentSurfaceContent(
     val reviewing = state.reviewVisible
     val workspaceReview = reviewing && state.reviewScope == ReviewScope.WORKSPACE
     val attention =
-        remember(state.turns, state.isStreaming, state.error, state.interrupted) {
-            agentAttention(state.turns, state.isStreaming, state.error, state.interrupted)
+        remember(state.turns, state.isStreaming, state.error, state.interrupted, state.stopState) {
+            state.currentAttention()
         }
-    var expandedPanel by remember(state.workspacePath, state.activeRecordId, attention.approval?.id) {
+    val approval = attention.approval
+    var expandedPanel by remember(state.workspacePath, state.activeRecordId, approval?.id) {
         mutableStateOf<TaskPanel?>(null)
     }
     LaunchedEffect(state.revealChecks, state.activeRecordId) {
@@ -276,11 +305,16 @@ internal fun AgentSurfaceContent(
             dispatch(AgentIntent.RevealChecks(false))
         }
     }
+    val modalFocus = LocalModalFocus.current
+    val viewportScroll = rememberScrollState()
     var returnToPrompt by remember(state.workspacePath, state.activeRecordId) { mutableStateOf(false) }
     LaunchedEffect(expandedPanel, returnToPrompt) {
         if (returnToPrompt && expandedPanel != TaskPanel.APPROVAL) {
-            returnToPrompt = false
+            // Let the window restore its focus group before selecting the draft within it.
+            snapshotFlow { modalFocus?.returnTo }.first { it == null }
+            viewportScroll.scrollTo(0)
             promptFocus.requestFocus()
+            returnToPrompt = false
         }
     }
     var confirmFullAccess by remember { mutableStateOf(false) }
@@ -301,17 +335,14 @@ internal fun AgentSurfaceContent(
             dispatch(AgentIntent.ShowReview)
         }
     }
-    // Checks stay reachable once a command has run, while a turn is active, or while their
-    // drawer is open. An idle session with no command evidence no longer spends a row on "Not run".
-    // Review hosts its own checks evidence, so the bottom band yields to keep one surface at a time.
-    val checksRelevant =
-        !reviewing &&
-            (checks.isNotEmpty() || attention.execution != AgentExecution.IDLE || expandedPanel == TaskPanel.CHECKS)
     // The session tabs replace the plain checkout chip wherever the host lists the sessions.
     val switcher = workspaceSwitcher
     val switcherActions = workspaceSwitcherActions
     val listsSessions = switcher != null && switcherActions != null
     BoxWithConstraints(modifier.fillMaxSize()) {
+        // Preserve actual evidence in short splits. The empty drawer can wait until there is room.
+        val showEmpty = maxHeight >= Dimensions.agentBusyMinHeight.dp && attention.execution != AgentExecution.IDLE
+        val checksRelevant = !reviewing && (checks.isNotEmpty() || showEmpty || expandedPanel == TaskPanel.CHECKS)
         val detailMaxHeight = maxHeight / 4
         val shortPanel = maxHeight < Dimensions.agentApprovalMinHeight.dp
         val compact = maxWidth < Dimensions.agentInspectorBreakpoint.dp
@@ -319,7 +350,7 @@ internal fun AgentSurfaceContent(
         val panelVisible = if (compact) compactPanel else state.taskPanelVisible
         val reviewShortcut =
             Modifier.onPreviewKeyEvent { event ->
-                if (attention.approval == null || event.key != Key.F6 || event.isShiftPressed ||
+                if (approval == null || event.key != Key.F6 || event.isShiftPressed ||
                     event.isCtrlPressed || event.isMetaPressed || event.isAltPressed
                 ) {
                     return@onPreviewKeyEvent false
@@ -342,14 +373,21 @@ internal fun AgentSurfaceContent(
                 busy -> Dimensions.agentBusyMinHeight.dp
                 else -> (Dimensions.agentIntroMinHeight + Dimensions.lineHeightCode).dp
             }
-        val height = maxOf(maxHeight, minimum)
-        Column(
-            modifier =
-                reviewShortcut
-                    .fillMaxSize()
-                    .background(LocalIntelliJColors.current.background)
-                    .verticalScroll(rememberScrollState(), reverseScrolling = true)
-                    .height(height),
+        val pinWorkspace = maxHeight < minimum
+        val overflow: @Composable () -> Unit = {
+            AgentOverflowMenu(
+                state = state,
+                pendingFiles = attention.pendingFiles,
+                dispatch = dispatch,
+                onRequestEnableFullAccess = { confirmFullAccess = true },
+            )
+        }
+        AgentViewport(
+            modifier = reviewShortcut,
+            height = maxOf(maxHeight, minimum),
+            scroll = viewportScroll,
+            pinnedWorkspace = state.workspacePath.takeIf { pinWorkspace },
+            actions = overflow,
         ) {
             // A project that is no Git repository shows the strip only once a worktree is open.
             if (
@@ -371,9 +409,9 @@ internal fun AgentSurfaceContent(
                 onSwitchCheckout = onSwitchCheckout.takeIf { !listsSessions },
                 layoutDocked = layoutDocked,
                 mirrorLayout = mirrorLayout,
-                onRequestEnableFullAccess = { confirmFullAccess = true },
+                overflow = overflow.takeUnless { pinWorkspace },
             )
-            AgentWorkspaceContext(state.workspacePath)
+            if (!pinWorkspace) AgentWorkspaceContext(state.workspacePath)
             state.restoration?.let { restoration ->
                 val id = state.activeRecordId
                 AgentRestorationNotice(
@@ -490,7 +528,7 @@ internal fun AgentSurfaceContent(
                     detailMaxHeight = detailMaxHeight,
                 )
             }
-            if (attention.approval == null) {
+            if (approval == null && state.stopState != AgentStopState.STOPPING) {
                 state.questions.firstOrNull()?.let {
                     AgentQuestionSection(it, state.agentName ?: state.agent?.name ?: "Agent", dispatch, detailMaxHeight)
                 }
@@ -505,25 +543,13 @@ internal fun AgentSurfaceContent(
                 attention,
                 dispatch,
                 reviewVisible = reviewing,
-                reviewEvidence =
-                    when (val status = summaryCheck(checks)?.status) {
-                        null -> "Checks not run"
-                        CheckStatus.PASSED -> status.label
-                        else -> "Checks " + status.label.lowercase()
-                    },
+                showChecksNotRun = !reviewing && !checksRelevant,
                 showPreview = this@BoxWithConstraints.maxHeight >= Dimensions.agentBusyMinHeight.dp,
                 presence = state.presence,
                 stopState = state.stopState,
-                waitingForInput = state.questions.isNotEmpty(),
+                waitingForInput = state.questions.isNotEmpty() && state.stopState != AgentStopState.STOPPING,
                 connectionFailed = state.connection == AgentConnection.ERROR,
-                detailMaxHeight =
-                    if (attention.approval !=
-                        null
-                    ) {
-                        this@BoxWithConstraints.maxHeight / 3
-                    } else {
-                        detailMaxHeight
-                    },
+                detailMaxHeight = if (approval != null) this@BoxWithConstraints.maxHeight / 3 else detailMaxHeight,
                 requestExpanded = !shortPanel && expandedPanel == TaskPanel.APPROVAL,
                 onRequestExpandedChange = { expandedPanel = if (it) TaskPanel.APPROVAL else null },
             )
@@ -535,21 +561,31 @@ internal fun AgentSurfaceContent(
                 state,
                 promptFocus,
                 dispatch,
+                viewportHeight = this@BoxWithConstraints.maxHeight,
                 compactHeight =
-                    (this@BoxWithConstraints.maxHeight < Dimensions.agentBusyMinHeight.dp && blocking) ||
-                        this@BoxWithConstraints.maxHeight < Dimensions.agentIntroMinHeight.dp,
+                    (shortPanel && busy) || this@BoxWithConstraints.maxHeight < Dimensions.agentIntroMinHeight.dp,
             )
         }
-        if (shortPanel && expandedPanel == TaskPanel.APPROVAL && attention.approval != null) {
-            val approval = attention.approval
-            val hide = { expandedPanel = null }
+        if (shortPanel && expandedPanel == TaskPanel.APPROVAL && approval != null) {
+            val hide = {
+                returnToPrompt = true
+                expandedPanel = null
+            }
             DialogOverlay(isVisible = true, onDismiss = hide) {
-                DialogContainer(Modifier.width(Dimensions.dialogMinWidth.dp)) {
+                DialogContainer(Modifier.width(Dimensions.dialogMinWidth.dp), contentPadding = Spacing.sm.dp) {
                     val close = remember { FocusRequester() }
                     LaunchedEffect(Unit) { close.requestFocus() }
                     IntelliJButton("Hide request", hide, modifier = Modifier.focusRequester(close))
                     Spacer(Modifier.height(Spacing.sm.dp))
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        SelectionContainer {
+                            Text(
+                                workspace,
+                                color = LocalIntelliJColors.current.textSecondary,
+                                fontFamily = JetaProgFonts.codeFont,
+                                fontSize = 11.sp,
+                            )
+                        }
                         ApprovalCard(approval, dispatch)
                     }
                 }
@@ -702,14 +738,18 @@ private fun AgentHeader(
     onSwitchCheckout: (() -> Unit)?,
     layoutDocked: Boolean?,
     mirrorLayout: ((AgentIntent) -> Unit)?,
-    onRequestEnableFullAccess: () -> Unit,
+    overflow: (@Composable () -> Unit)?,
 ) {
     var headerHeightPx by remember { mutableStateOf(0) }
     var pendingDelete by remember { mutableStateOf<SessionListRow?>(null) }
     val colors = LocalIntelliJColors.current
     val docked = layoutDocked ?: state.docked
-    val title = state.telemetry.title?.takeIf { it.isNotBlank() } ?: "Agent"
-    val usageLabel = formatCompactUsage(state.telemetry)
+    val title =
+        state.telemetry.title?.takeIf { it.isNotBlank() }
+            ?: state.goal?.objective?.takeIf { it.isNotBlank() }
+            ?: "Agent"
+    val taskPanelAvailable = showRail && !state.reviewVisible
+    val usageLabel = if (taskPanelAvailable && panelVisible) null else formatCompactUsage(state.telemetry)
     val model = state.modelOption()
     val reasoning = state.configOptions?.reasoningOption()
     val canConnect =
@@ -724,7 +764,6 @@ private fun AgentHeader(
     ) {
         val compact = maxWidth < HEADER_COMPACT_BREAKPOINT.dp
         val separatePickers = compact || (reasoning != null && maxWidth < Dimensions.agentInspectorBreakpoint.dp)
-        val showOverflowInCompact = maxWidth >= HEADER_OVERFLOW_MIN_WIDTH.dp
         val hideTitle =
             maxWidth < Dimensions.toolWindowDefaultWidth.dp && canConnect
         Column(modifier = Modifier.fillMaxWidth().background(colors.background)) {
@@ -737,11 +776,13 @@ private fun AgentHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
             ) {
-                AgentAvatar(
-                    tileSize = if (compact) 20 else 22,
-                    iconSize = if (compact) 12 else 14,
-                    cornerRadius = Dimensions.cornerRadius,
-                )
+                if (!hideTitle) {
+                    AgentAvatar(
+                        tileSize = if (compact) 20 else 22,
+                        iconSize = if (compact) 12 else 14,
+                        cornerRadius = Dimensions.cornerRadius,
+                    )
+                }
                 if (!canConnect) StatusDot(connectionDotColor(state.connection))
                 if (hideTitle) {
                     Spacer(Modifier.weight(1f))
@@ -790,14 +831,14 @@ private fun AgentHeader(
                         CheckoutChip(checkoutLabel, onSwitchCheckout)
                     }
                 }
-                if (!compact) {
+                if (!compact && !state.reviewVisible) {
                     IconActionButton(Icons.AutoMirrored.Filled.CompareArrows, "Review changes", {
                         dispatch(AgentIntent.ShowReview)
                     })
                 }
                 IconActionButton(Icons.Default.History, "History", { dispatch(AgentIntent.ShowHistory) })
                 IconActionButton(Icons.Default.Add, "New chat", { dispatch(AgentIntent.NewChat) })
-                if (showRail) {
+                if (taskPanelAvailable) {
                     IconActionButton(
                         icon = Icons.AutoMirrored.Filled.ViewSidebar,
                         label = "Toggle task panel",
@@ -805,12 +846,8 @@ private fun AgentHeader(
                         tint = if (panelVisible) colors.accent else colors.textSecondary,
                         selected = panelVisible,
                     )
-                } else if (!compact || showOverflowInCompact) {
-                    AgentOverflowMenu(
-                        state = state,
-                        dispatch = dispatch,
-                        onRequestEnableFullAccess = onRequestEnableFullAccess,
-                    )
+                } else {
+                    overflow?.invoke()
                 }
                 if (docked) {
                     IconActionButton(Icons.Default.OpenInFull, "Expand", {
@@ -974,7 +1011,7 @@ private fun CheckoutChip(
 ) {
     val shape = RoundedCornerShape(Dimensions.cornerRadius.dp)
     Text(
-        text = label,
+        text = "Switch to $label",
         color = LocalIntelliJColors.current.accent,
         fontSize = 11.sp,
         maxLines = 1,
@@ -1203,7 +1240,7 @@ private fun ConversationList(
                         stateDescription = if (followOutput) "Following output" else "Scroll paused"
                     },
             contentPadding = PaddingValues(vertical = Spacing.md.dp),
-            verticalArrangement = Arrangement.spacedBy(Spacing.md.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) Spacing.sm.dp else Spacing.lg.dp),
         ) {
             items(state.turns, key = { it.id }) { turn ->
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -1303,8 +1340,11 @@ private fun UserTurnView(
                     fontSize = 11.sp,
                     modifier =
                         Modifier
+                            .heightIn(min = Dimensions.popupRowHeightCompact.dp)
+                            .agentFocusRing(RoundedCornerShape(Dimensions.cornerRadius.dp))
                             .semantics { contentDescription = "Restore checkpoint" }
-                            .clickable { dispatch(AgentIntent.RestoreCheckpoint(turn.id)) },
+                            .clickable(role = Role.Button) { dispatch(AgentIntent.RestoreCheckpoint(turn.id)) }
+                            .padding(horizontal = Spacing.xs.dp, vertical = Spacing.xs.dp),
                 )
             }
         }
@@ -1473,7 +1513,7 @@ private fun AgentTurnView(
             modifier = if (compact) Modifier else Modifier.padding(start = Spacing.xxl.dp),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
-            groupToolBlocks(turn.blocks).forEach { run ->
+            remember(turn.blocks) { groupToolBlocks(turn.blocks) }.forEach { run ->
                 when (run) {
                     is BlockRun.Single -> BlockView(run.block, dispatch, onAnnotateLine)
                     is BlockRun.Tools -> ToolGroupView(run.group, dispatch, compact)
@@ -1528,6 +1568,19 @@ private fun ToolGroupView(
                         onToggle = { dispatch(AgentIntent.ToggleToolCall(tool.id)) },
                         onOpenLocation = { path, line -> dispatch(AgentIntent.OpenFileLocation(path, line)) },
                         onKillTerminal = { terminalId -> dispatch(AgentIntent.KillTerminal(terminalId)) },
+                    )
+                }
+                if (group.tools.any { it.kind == "execute" && it.displayStatus == ToolStatus.FAILED }) {
+                    Text(
+                        "View command checks",
+                        color = LocalIntelliJColors.current.accent,
+                        fontSize = 12.sp,
+                        modifier =
+                            Modifier
+                                .heightIn(min = Dimensions.popupRowHeightCompact.dp)
+                                .agentFocusRing(RoundedCornerShape(Dimensions.cornerRadius.dp))
+                                .clickable(role = Role.Button) { dispatch(AgentIntent.RevealChecks(true)) }
+                                .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
                     )
                 }
             }
@@ -2020,6 +2073,7 @@ private fun AgentComposer(
     state: AgentUiState,
     promptFocus: FocusRequester,
     dispatch: (AgentIntent) -> Unit,
+    viewportHeight: Dp,
     compactHeight: Boolean,
 ) {
     val colors = LocalIntelliJColors.current
@@ -2082,11 +2136,14 @@ private fun AgentComposer(
     Box(modifier = Modifier.fillMaxWidth().height(Dimensions.dividerThickness.dp).background(colors.divider))
     val limit =
         if (compactHeight && !state.fullAccess) {
-            Modifier.heightIn(max = (Dimensions.buttonHeight * 4 + Spacing.md).dp)
+            // The scrollable parent can be taller than the split. Leave the decision above the draft.
+            val halfPanel = viewportHeight / 2 + Spacing.sm.dp
+            Modifier.heightIn(max = maxOf(halfPanel, (Dimensions.buttonHeight * 4).dp))
         } else {
             Modifier
         }
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth().then(limit).padding(Spacing.sm.dp)) {
+    val inset = if (compactHeight) Spacing.xs.dp else Spacing.sm.dp
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().then(limit).padding(inset)) {
         val wideComposer = maxWidth >= HEADER_COMPACT_BREAKPOINT.dp
         val separateAccessRow = maxWidth < Dimensions.toolWindowMaxWidth.dp
         val disableAccess = { dispatch(AgentIntent.SetFullAccess(false)) }
@@ -2101,7 +2158,7 @@ private fun AgentComposer(
                         Dimensions.dividerThickness.dp,
                         if (focused) colors.inputBorderFocused else colors.border,
                         containerShape,
-                    ).padding(if (wideComposer && !compactHeight) Spacing.md.dp else Spacing.sm.dp),
+                    ).padding(inset),
             verticalArrangement = Arrangement.spacedBy(if (compactHeight) Spacing.xs.dp else Spacing.sm.dp),
         ) {
             if (state.fullAccess && separateAccessRow) {
@@ -2358,21 +2415,6 @@ private fun AgentComposer(
                     queueing = queueing,
                     showLabel = wideComposer,
                 )
-            }
-            if (wideComposer && queueing && !compactHeight) {
-                FlowRow(
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
-                ) {
-                    ShortcutHintChip("Enter", "queue next")
-                    ShortcutHintChip(
-                        "Ctrl/Cmd+Enter",
-                        if (state.isStreaming) "stop after tool and send first" else "send first",
-                    )
-                    if (state.availableModes.size > 1) {
-                        ShortcutHintChip("Shift+Tab", "mode")
-                    }
-                }
             }
         }
     }

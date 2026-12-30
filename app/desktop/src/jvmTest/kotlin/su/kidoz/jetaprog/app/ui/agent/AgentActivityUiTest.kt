@@ -44,6 +44,28 @@ class AgentActivityUiTest {
         )
 
     @Test
+    fun questionsTakePriorityOverChecksAndRestoredFailuresStayQuiet() {
+        val history =
+            task.copy(
+                status = AgentSessionStatus.FAILED,
+                historicalFailure = true,
+                isRunning = false,
+                pendingFiles = 1,
+            )
+        val restored = SessionActivity(history)
+        assertEquals(false, ActivityFilter.FAILED.matches(restored))
+        assertEquals(ActivityTarget.REVIEW, restored.primaryTarget())
+        assertEquals(StatusTone.NEUTRAL, checkoutStatusTone(history))
+        val question = SessionActivity(history.copy(waitingForInput = true, failedCheck = true))
+        assertTrue(ActivityFilter.WAITING.matches(question))
+        assertTrue(ActivityFilter.FAILED.matches(question))
+        assertTrue(ActivityFilter.REVIEW.matches(question))
+        assertEquals(ActivityTarget.CHAT, question.primaryTarget())
+        assertEquals(StatusTone.WARNING, checkoutStatusTone(question.summary))
+        assertEquals(ActivityTarget.CHECKS, SessionActivity(history.copy(failedCheck = true)).primaryTarget())
+    }
+
+    @Test
     fun filtersFollowLiveStateAndActionsStayOnTheSelectedTask() {
         for (dark in listOf(true, false)) {
             runComposeUiTest {

@@ -58,6 +58,12 @@ internal fun agentAttention(
     )
 }
 
+/** A Stop request cancels any live decision before the adapter finishes its turn. */
+internal fun AgentUiState.currentAttention(): AgentAttention {
+    val attention = agentAttention(turns, isStreaming, error, interrupted)
+    return if (stopState == AgentStopState.STOPPING) attention.copy(approval = null) else attention
+}
+
 /** What a session waits for from the user. Only a decision clears it. */
 internal enum class AgentNeedKind { APPROVAL, QUESTION, FAILURE }
 
@@ -72,13 +78,13 @@ internal data class AgentNeed(
  * permission request, then an open question, then a failure. A conversation restored from
  * history asks for nothing, since it holds no live request and no open question.
  */
-internal fun agentNeed(state: AgentUiState): AgentNeed? =
-    agentNeed(agentAttention(state.turns, state.isStreaming, state.error, state.interrupted), state)
+internal fun agentNeed(state: AgentUiState): AgentNeed? = agentNeed(state.currentAttention(), state)
 
 private fun agentNeed(
     attention: AgentAttention,
     state: AgentUiState,
 ): AgentNeed? {
+    if (state.stopState == AgentStopState.STOPPING) return null
     val approval = attention.approval
     val question = state.questions.firstOrNull()
     val failure = attention.failure
@@ -118,7 +124,7 @@ internal data class AgentAttentionSnapshot(
 
 /** Takes the [AgentAttentionSnapshot] of [state]. */
 internal fun agentAttentionSnapshot(state: AgentUiState): AgentAttentionSnapshot {
-    val attention = agentAttention(state.turns, state.isStreaming, state.error, state.interrupted)
+    val attention = state.currentAttention()
     return AgentAttentionSnapshot(
         need = agentNeed(attention, state),
         streaming = state.isStreaming,
