@@ -177,6 +177,7 @@ internal fun AgentCheckoutLoading(modifier: Modifier = Modifier) {
  * @param mirrorLayout Receives dock and expand so the window follows the main session.
  * @param workspaceSwitcher Combined main/worktree status for the workspace switcher pill and rail.
  * @param workspaceSwitcherActions Callbacks for switching checkouts, creating a worktree, and bringing changes.
+ * @param taskSidebar Project-scoped task navigation shared across checkout switches.
  */
 @Composable
 public fun AgentPerspective(
@@ -188,6 +189,7 @@ public fun AgentPerspective(
     mirrorLayout: ((AgentIntent) -> Unit)? = null,
     workspaceSwitcher: AgentWorkspaceSwitcherState? = null,
     workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
+    taskSidebar: AgentTaskSidebarState? = null,
 ) {
     LaunchedEffect(viewModel) { viewModel.loadAgents() }
     val state by viewModel.state.collectAsState()
@@ -202,6 +204,7 @@ public fun AgentPerspective(
         mirrorLayout = mirrorLayout,
         workspaceSwitcher = workspaceSwitcher,
         workspaceSwitcherActions = workspaceSwitcherActions,
+        taskSidebar = taskSidebar,
     )
 }
 
@@ -216,6 +219,7 @@ public fun AgentPerspective(
  * @param mirrorLayout Receives dock and expand so the window follows the main session.
  * @param workspaceSwitcher Combined main/worktree status for the workspace switcher pill and popover.
  * @param workspaceSwitcherActions Callbacks for switching checkouts, creating a worktree, and bringing changes.
+ * @param taskSidebar Project-scoped task navigation shared across checkout switches.
  */
 @Composable
 public fun AgentToolWindow(
@@ -227,6 +231,7 @@ public fun AgentToolWindow(
     mirrorLayout: ((AgentIntent) -> Unit)? = null,
     workspaceSwitcher: AgentWorkspaceSwitcherState? = null,
     workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
+    taskSidebar: AgentTaskSidebarState? = null,
 ) {
     LaunchedEffect(viewModel) { viewModel.loadAgents() }
     val state by viewModel.state.collectAsState()
@@ -241,6 +246,7 @@ public fun AgentToolWindow(
         mirrorLayout = mirrorLayout,
         workspaceSwitcher = workspaceSwitcher,
         workspaceSwitcherActions = workspaceSwitcherActions,
+        taskSidebar = taskSidebar,
     )
 }
 
@@ -282,6 +288,7 @@ internal fun AgentSurfaceContent(
     mirrorLayout: ((AgentIntent) -> Unit)? = null,
     workspaceSwitcher: AgentWorkspaceSwitcherState? = null,
     workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
+    taskSidebar: AgentTaskSidebarState? = null,
 ) {
     val promptFocus = remember { FocusRequester() }
     val checks =
@@ -339,7 +346,7 @@ internal fun AgentSurfaceContent(
     val switcher = workspaceSwitcher
     val switcherActions = workspaceSwitcherActions
     val listsSessions = switcher != null && switcherActions != null
-    BoxWithConstraints(modifier.fillMaxSize()) {
+    AgentTaskLayout(modifier, showRail, taskSidebar, switcher, switcherActions) { sidebarVisible, showTasks ->
         // Preserve actual evidence in short splits. The empty drawer can wait until there is room.
         val showEmpty = maxHeight >= Dimensions.agentBusyMinHeight.dp && attention.execution != AgentExecution.IDLE
         val checksRelevant = !reviewing && (checks.isNotEmpty() || showEmpty || expandedPanel == TaskPanel.CHECKS)
@@ -387,7 +394,10 @@ internal fun AgentSurfaceContent(
             height = maxOf(maxHeight, minimum),
             scroll = viewportScroll,
             pinnedWorkspace = state.workspacePath.takeIf { pinWorkspace },
-            actions = overflow,
+            actions = {
+                if (showTasks != null) ShowTasksButton(showTasks)
+                overflow()
+            },
         ) {
             // A project that is no Git repository shows the strip only once a worktree is open.
             if (
@@ -411,7 +421,11 @@ internal fun AgentSurfaceContent(
                 mirrorLayout = mirrorLayout,
                 overflow = overflow.takeUnless { pinWorkspace },
             )
-            if (!pinWorkspace) AgentWorkspaceContext(state.workspacePath)
+            if (!pinWorkspace) {
+                AgentWorkspaceContext(state.workspacePath) {
+                    if (showTasks != null) ShowTasksButton(showTasks)
+                }
+            }
             state.restoration?.let { restoration ->
                 val id = state.activeRecordId
                 AgentRestorationNotice(
@@ -507,7 +521,7 @@ internal fun AgentSurfaceContent(
                         state = state,
                         checks = checks,
                         dispatch = dispatch,
-                        workspaceSwitcher = workspaceSwitcher,
+                        workspaceSwitcher = workspaceSwitcher.takeUnless { sidebarVisible },
                         workspaceSwitcherActions = workspaceSwitcherActions,
                         onRequestEnableFullAccess = { confirmFullAccess = true },
                     )
@@ -544,12 +558,12 @@ internal fun AgentSurfaceContent(
                 dispatch,
                 reviewVisible = reviewing,
                 showChecksNotRun = !reviewing && !checksRelevant,
-                showPreview = this@BoxWithConstraints.maxHeight >= Dimensions.agentBusyMinHeight.dp,
+                showPreview = this@AgentTaskLayout.maxHeight >= Dimensions.agentBusyMinHeight.dp,
                 presence = state.presence,
                 stopState = state.stopState,
                 waitingForInput = state.questions.isNotEmpty() && state.stopState != AgentStopState.STOPPING,
                 connectionFailed = state.connection == AgentConnection.ERROR,
-                detailMaxHeight = if (approval != null) this@BoxWithConstraints.maxHeight / 3 else detailMaxHeight,
+                detailMaxHeight = if (approval != null) this@AgentTaskLayout.maxHeight / 3 else detailMaxHeight,
                 requestExpanded = !shortPanel && expandedPanel == TaskPanel.APPROVAL,
                 onRequestExpandedChange = { expandedPanel = if (it) TaskPanel.APPROVAL else null },
             )
@@ -561,9 +575,9 @@ internal fun AgentSurfaceContent(
                 state,
                 promptFocus,
                 dispatch,
-                viewportHeight = this@BoxWithConstraints.maxHeight,
+                viewportHeight = this@AgentTaskLayout.maxHeight,
                 compactHeight =
-                    (shortPanel && busy) || this@BoxWithConstraints.maxHeight < Dimensions.agentIntroMinHeight.dp,
+                    (shortPanel && busy) || this@AgentTaskLayout.maxHeight < Dimensions.agentIntroMinHeight.dp,
             )
         }
         if (shortPanel && expandedPanel == TaskPanel.APPROVAL && approval != null) {

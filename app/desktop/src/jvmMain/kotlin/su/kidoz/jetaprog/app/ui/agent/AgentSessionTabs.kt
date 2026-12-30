@@ -226,7 +226,7 @@ private fun sessionTabMenuItems(
     )
 }
 
-private fun selectSession(
+internal fun selectSession(
     actions: AgentWorkspaceSwitcherActions,
     session: AgentCheckoutSummary,
 ) {

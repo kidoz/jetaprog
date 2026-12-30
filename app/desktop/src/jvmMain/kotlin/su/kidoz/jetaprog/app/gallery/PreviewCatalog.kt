@@ -301,6 +301,13 @@ private fun AgentDesktopAlertPreview() {
 @Suppress("UnusedPrivateMember")
 @Preview
 @Composable
+private fun AgentTaskSidebarPreview() {
+    JetaProgTheme { SessionTabsSpecimen(sidebar = true) }
+}
+
+@Suppress("UnusedPrivateMember")
+@Preview
+@Composable
 private fun AgentSessionTabsPreview() {
     val sessions =
         listOf(

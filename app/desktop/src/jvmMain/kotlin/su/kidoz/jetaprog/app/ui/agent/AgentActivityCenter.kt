@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import su.kidoz.jetaprog.app.agent.AgentCheckout
@@ -41,10 +42,12 @@ internal enum class ActivityTarget { CHAT, REVIEW, CHECKS, GITHUB }
 
 internal data class SessionActivity(
     val summary: AgentCheckoutSummary,
-    val finished: Boolean = false,
+    val finished: Boolean = summary.finished,
     val reviewed: Int = 0,
     val github: PullState? = null,
-)
+) {
+    val ciFailed: Boolean get() = github?.failed ?: summary.ciFailed
+}
 
 /** Pick one destination without dropping the other reasons a session needs attention. */
 internal fun SessionActivity.primaryTarget(): ActivityTarget =
@@ -59,7 +62,7 @@ internal fun SessionActivity.primaryTarget(): ActivityTarget =
 
         else -> {
             when {
-                github?.failed == true -> ActivityTarget.GITHUB
+                ciFailed -> ActivityTarget.GITHUB
                 summary.pendingFiles > 0 -> ActivityTarget.REVIEW
                 else -> ActivityTarget.CHAT
             }
@@ -94,7 +97,7 @@ internal enum class ActivityFilter(
                 }
 
                 FAILED -> {
-                    item.github?.failed == true || failedCheck ||
+                    item.ciFailed || failedCheck ||
                         (status == AgentSessionStatus.FAILED && !historicalFailure)
                 }
 
@@ -111,6 +114,64 @@ internal enum class ActivityFilter(
                 }
             }
         }
+}
+
+/** Cache command evidence independently of typing, selection and other composer changes. */
+@Composable
+internal fun AgentCheckoutSummary.withActivity(
+    state: AgentUiState,
+    pull: PullState?,
+): AgentCheckoutSummary {
+    val failed =
+        remember(state.turns, state.workspaceRevision, state.isStreaming, state.hasUnsavedEdits) {
+            state.failedChecks().isNotEmpty()
+        }
+    val ci = pull?.failed == true
+    return copy(
+        failedCheck = failed,
+        pullLabel = pull?.badge,
+        ciFailed = ci,
+        finished = state.finishedTurn() && !failed && !ci,
+    )
+}
+
+internal fun SessionActivity.statusText(): String =
+    when {
+        primaryTarget() == ActivityTarget.CHECKS -> "Check failed"
+        primaryTarget() == ActivityTarget.GITHUB -> "CI failed"
+        ActivityFilter.WAITING.matches(this) -> summary.statusLabel
+        summary.historicalFailure && summary.status == AgentSessionStatus.FAILED -> "Past failure"
+        finished && summary.pendingFiles == 0 && !ActivityFilter.FAILED.matches(this) -> "Finished"
+        else -> summary.statusLabel
+    }
+
+@Composable
+internal fun SessionActivity.statusColor(): Color {
+    val colors = LocalIntelliJColors.current
+    return when {
+        ActivityFilter.WAITING.matches(this) -> colors.warning
+        ActivityFilter.FAILED.matches(this) -> colors.error
+        finished -> colors.success
+        summary.isRunning -> colors.accent
+        else -> colors.textSecondary
+    }
+}
+
+/** Resolve the checkout again at click time. A closed worktree must never fall back to Main. */
+internal fun AgentSessionHost.openActivity(
+    path: String,
+    target: ActivityTarget,
+    onPullRequest: (String) -> Unit,
+): Boolean {
+    val owner = sessionAt(path) ?: return false
+    if (target == ActivityTarget.GITHUB) {
+        onPullRequest(path)
+        return true
+    }
+    reveal(path, openReview = target == ActivityTarget.REVIEW)
+    if (target == ActivityTarget.CHAT) owner.dispatch(AgentIntent.HideReview)
+    if (target == ActivityTarget.CHECKS) owner.dispatch(AgentIntent.RevealChecks(true))
+    return true
 }
 
 internal fun AgentUiState.finishedTurn(): Boolean =
@@ -146,18 +207,12 @@ internal fun AgentActivityCenter(
                         tree?.taskName,
                         state.workspacePath in unseen,
                     )
-                val failed = state.failedChecks().isNotEmpty()
                 val reviewed =
                     remember(state.turns, state.reviewRevisions) {
                         state.reviewRows().count { it.pendingBlockIds.isEmpty() }
                     }
                 val pull = github[state.workspacePath]
-                SessionActivity(
-                    summary.copy(failedCheck = failed),
-                    state.finishedTurn() && !failed && pull?.failed != true,
-                    reviewed,
-                    pull,
-                )
+                SessionActivity(summary.withActivity(state, pull), reviewed = reviewed, github = pull)
             }
         }
     ActivityDialog(
@@ -168,16 +223,9 @@ internal fun AgentActivityCenter(
         onUsage,
         onWorkflows,
     ) { item, target ->
-        val owner = owners.find { it.state.value.workspacePath == item.summary.path } ?: return@ActivityDialog
-        if (owner !== host.main && host.worktrees.value.none { it.session === owner }) return@ActivityDialog
-        if (target == ActivityTarget.GITHUB) {
-            onPullRequest(item.summary.path)
-            return@ActivityDialog
-        }
-        host.reveal(item.summary.path, openReview = target == ActivityTarget.REVIEW)
-        if (target == ActivityTarget.CHAT) owner.dispatch(AgentIntent.HideReview)
-        if (target == ActivityTarget.CHECKS) owner.dispatch(AgentIntent.RevealChecks(true))
-        onShow()
+        val path = item.summary.path
+        if (host.sessionAt(path) !in owners) return@ActivityDialog
+        if (host.openActivity(path, target, onPullRequest) && target != ActivityTarget.GITHUB) onShow()
     }
 }
 
@@ -192,6 +240,8 @@ internal fun ActivityDialog(
     onOpen: (SessionActivity, ActivityTarget) -> Unit,
 ) {
     var filter by remember { mutableStateOf(ActivityFilter.ALL) }
+    var query by remember { mutableStateOf("") }
+    val matches = sessions.filter { it.summary.matches(query) }
     val colors = LocalIntelliJColors.current
     DialogOverlay(true, onDismiss) {
         val size = Modifier.width(Dimensions.popupUsagesWidth.dp).heightIn(max = Dimensions.dialogSettingsHeight.dp)
@@ -211,13 +261,14 @@ internal fun ActivityDialog(
                 }
                 IntelliJButton("Close", onClick = onDismiss)
             }
+            TaskSearchField(query, { query = it }, "Search activity")
             FlowRow(
                 Modifier.padding(vertical = Spacing.sm.dp),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
             ) {
                 ActivityFilter.entries.forEach { option ->
-                    val count = sessions.count(option::matches)
+                    val count = matches.count(option::matches)
                     IntelliJButton(
                         "${option.label} $count",
                         style = if (filter == option) ButtonStyle.PRIMARY else ButtonStyle.SECONDARY,
@@ -225,7 +276,7 @@ internal fun ActivityDialog(
                     )
                 }
             }
-            val visible = sessions.filter(filter::matches)
+            val visible = matches.filter(filter::matches)
             if (visible.isEmpty()) Text("No sessions in this group", color = colors.textSecondary)
             LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp)) {
                 items(visible, key = { it.summary.path }) { item ->
@@ -250,23 +301,8 @@ private fun ActivityRow(
     val row = item.summary
     val colors = LocalIntelliJColors.current
     val primary = item.primaryTarget()
-    val status =
-        when {
-            primary == ActivityTarget.CHECKS -> "Check failed"
-            primary == ActivityTarget.GITHUB -> "CI failed"
-            ActivityFilter.WAITING.matches(item) -> row.statusLabel
-            row.historicalFailure && row.status == AgentSessionStatus.FAILED -> "Past failure"
-            item.finished && row.pendingFiles == 0 && !ActivityFilter.FAILED.matches(item) -> "Finished"
-            else -> row.statusLabel
-        }
-    val tint =
-        when {
-            ActivityFilter.WAITING.matches(item) -> colors.warning
-            ActivityFilter.FAILED.matches(item) -> colors.error
-            item.finished -> colors.success
-            row.isRunning -> colors.accent
-            else -> colors.textSecondary
-        }
+    val status = item.statusText()
+    val tint = item.statusColor()
     Column(
         Modifier.fillMaxWidth().background(colors.background).padding(Spacing.sm.dp),
         verticalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
@@ -315,7 +351,7 @@ private fun ActivityRow(
                     put(ActivityTarget.CHAT, action)
                     if (row.pendingFiles > 0) put(ActivityTarget.REVIEW, "Review (${row.pendingFiles})")
                     if (row.failedCheck) put(ActivityTarget.CHECKS, "Failed checks")
-                    val secondaryFailure = item.github?.failed == true && primary != ActivityTarget.GITHUB
+                    val secondaryFailure = item.ciFailed && primary != ActivityTarget.GITHUB
                     put(ActivityTarget.GITHUB, if (secondaryFailure) "CI failed" else "GitHub")
                 }
             for (target in actions.keys.sortedBy { it != primary }) {

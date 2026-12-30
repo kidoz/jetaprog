@@ -98,6 +98,10 @@ public data class AgentCheckoutSummary(
     val historicalFailure: Boolean = false,
     /** Current pull request and CI label for an inspected checkout. */
     val pullLabel: String? = null,
+    /** Whether the last inspected pull request has failing CI. */
+    val ciFailed: Boolean = false,
+    /** Whether the latest turn ended without a current local or CI failure. */
+    val finished: Boolean = false,
 ) {
     /** Whether the user has an approval, question, or failure waiting in this checkout. */
     public val needsAttention: Boolean

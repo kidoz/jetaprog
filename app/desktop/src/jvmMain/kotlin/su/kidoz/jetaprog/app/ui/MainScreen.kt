@@ -137,6 +137,7 @@ import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.AgentPerspective
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionPicker
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionShortcutHints
+import su.kidoz.jetaprog.app.ui.agent.AgentTaskSidebarState
 import su.kidoz.jetaprog.app.ui.agent.AgentToolWindow
 import su.kidoz.jetaprog.app.ui.agent.AgentUsageDashboard
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
@@ -148,6 +149,8 @@ import su.kidoz.jetaprog.app.ui.agent.WorkspaceAutomationDialog
 import su.kidoz.jetaprog.app.ui.agent.WorktreeCloseDialog
 import su.kidoz.jetaprog.app.ui.agent.checkoutSummary
 import su.kidoz.jetaprog.app.ui.agent.dockAgentToToolWindow
+import su.kidoz.jetaprog.app.ui.agent.openActivity
+import su.kidoz.jetaprog.app.ui.agent.withActivity
 import su.kidoz.jetaprog.app.ui.agent.worktreeCloseNotice
 import su.kidoz.jetaprog.app.ui.command.CommandPaletteHost
 import su.kidoz.jetaprog.app.ui.components.ActivityBadge
@@ -1056,6 +1059,12 @@ private fun MainScreenContent(
     var worktreeTemplate by remember(session) { mutableStateOf<WorkflowTemplate?>(null) }
     var showingUsage by remember(session) { mutableStateOf(false) }
     var showingActivity by remember(session) { mutableStateOf(false) }
+    val taskSidebar =
+        remember(session) {
+            AgentTaskSidebarState { path, target ->
+                session.agentSessionHost.openActivity(path, target) { pullPath = it }
+            }
+        }
     var findingSession by remember(session) { mutableStateOf(false) }
     val agentUnseen by agentAttention.unseen.collectAsState()
     val agentWindowShown =
@@ -2058,7 +2067,7 @@ private fun MainScreenContent(
                                         taskName = entry.tree.taskName,
                                         branch = entry.tree.branch,
                                         unseen = wtState.workspacePath in agentUnseen.paths,
-                                    ).copy(pullLabel = github[wtState.workspacePath]?.badge)
+                                    ).withActivity(wtState, github[wtState.workspacePath])
                                 }
                             AgentWorkspaceSwitcherState(
                                 main =
@@ -2068,7 +2077,7 @@ private fun MainScreenContent(
                                         active = !viewingWorktree,
                                         branch = gitState.branch,
                                         unseen = mainAgentState.workspacePath in agentUnseen.paths,
-                                    ).copy(pullLabel = github[mainAgentState.workspacePath]?.badge),
+                                    ).withActivity(mainAgentState, github[mainAgentState.workspacePath]),
                                 worktree = worktreeSummaries.firstOrNull(),
                                 worktrees = worktreeSummaries,
                                 isGitRepository = projectGit.isRepository,
@@ -2289,6 +2298,7 @@ private fun MainScreenContent(
                                                     mirrorLayout = mirrorLayout,
                                                     workspaceSwitcher = workspaceSwitcher,
                                                     workspaceSwitcherActions = workspaceSwitcherActions,
+                                                    taskSidebar = taskSidebar,
                                                 )
                                             }
                                         }
@@ -2451,6 +2461,7 @@ private fun MainScreenContent(
                                                 },
                                                 workspaceSwitcher = workspaceSwitcher,
                                                 workspaceSwitcherActions = workspaceSwitcherActions,
+                                                taskSidebar = taskSidebar,
                                             )
                                         }
                                     }
@@ -2499,6 +2510,7 @@ private fun MainScreenContent(
                                             mirrorLayout = mirrorLayout,
                                             workspaceSwitcher = workspaceSwitcher,
                                             workspaceSwitcherActions = workspaceSwitcherActions,
+                                            taskSidebar = taskSidebar,
                                         )
                                     }
                                 }

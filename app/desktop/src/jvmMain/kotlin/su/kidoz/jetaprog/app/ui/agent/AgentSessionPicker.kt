@@ -62,7 +62,7 @@ internal fun AgentCheckoutSummary.group(): SessionGroup =
         else -> SessionGroup.OTHER
     }
 
-private fun AgentCheckoutSummary.matches(query: String): Boolean =
+internal fun AgentCheckoutSummary.matches(query: String): Boolean =
     listOfNotNull(title, branch, path, taskName, label).any { it.contains(query.trim(), ignoreCase = true) }
 
 private fun AgentCheckoutSummary.reviewSummary(): String {

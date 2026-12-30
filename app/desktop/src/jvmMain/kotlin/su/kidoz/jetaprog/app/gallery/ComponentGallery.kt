@@ -58,6 +58,8 @@ import su.kidoz.jetaprog.app.ui.agent.AgentReviewPanel
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionShortcutHints
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionTabs
 import su.kidoz.jetaprog.app.ui.agent.AgentTaskDetails
+import su.kidoz.jetaprog.app.ui.agent.AgentTaskSidebar
+import su.kidoz.jetaprog.app.ui.agent.AgentTaskSidebarState
 import su.kidoz.jetaprog.app.ui.agent.AgentUiState
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceContext
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
@@ -296,6 +298,8 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
         GallerySection("Workspace · Split panes") {
             WorkspaceSplitSpecimen()
         }
+
+        GallerySection("Agent · Task sidebar") { SessionTabsSpecimen(sidebar = true) }
 
         GallerySection("Agent · Session tabs") {
             SessionTabsSpecimen()
@@ -588,7 +592,7 @@ private fun ActivityBadgeSpecimen() {
  * each session's state, and the dropdown takes what does not fit.
  */
 @Composable
-private fun SessionTabsSpecimen() {
+internal fun SessionTabsSpecimen(sidebar: Boolean = false) {
     var activity by remember { mutableStateOf(false) }
     var alerts by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
@@ -646,7 +650,24 @@ private fun SessionTabsSpecimen() {
             sessionShortcuts = AgentSessionShortcutHints("Ctrl+Tab", "Ctrl+Shift+Tab"),
         )
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-        AgentSessionTabs(switcher = switcher, actions = actions)
+        if (sidebar) {
+            var visible by remember { mutableStateOf(true) }
+            val tasks = remember { AgentTaskSidebarState { path, _ -> activePath = path } }
+            if (visible) {
+                AgentTaskSidebar(
+                    tasks,
+                    switcher,
+                    actions,
+                    Modifier.size(Dimensions.projectPanelWidth.dp, Dimensions.popupSearchHeight.dp),
+                    temporary = false,
+                    close = { visible = false },
+                )
+            } else {
+                IntelliJButton("Show tasks", { visible = true })
+            }
+        } else {
+            AgentSessionTabs(switcher = switcher, actions = actions)
+        }
         if (activity) {
             val rows = sessions.map { SessionActivity(it) }
             ActivityDialog(rows, alerts, { alerts = it }, { activity = false }) { row, _ ->
@@ -660,8 +681,10 @@ private fun SessionTabsSpecimen() {
                 finding = false
             }
         }
-        Box(modifier = Modifier.width(220.dp)) {
-            AgentSessionTabs(switcher = switcher, actions = actions)
+        if (!sidebar) {
+            Box(modifier = Modifier.width(Dimensions.dialogSettingsNavWidth.dp)) {
+                AgentSessionTabs(switcher = switcher, actions = actions)
+            }
         }
     }
 }

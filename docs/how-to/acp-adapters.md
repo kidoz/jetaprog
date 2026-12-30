@@ -30,10 +30,36 @@ The list puts pending decisions first. Status updates keep rows in place until
 you reopen the picker. A closed session stays unavailable so you won't jump to
 a different checkout by mistake. Use **History** for older conversations.
 
+### Navigate tasks beside the conversation
+
+In the expanded Agent view, **Tasks** opens on the left when the project has
+linked or kept worktrees and there is room for the conversation and inspector.
+Use **Hide tasks** to collapse it. Choose **Show tasks** beside the current
+checkout to bring it back. In a dock or narrow split the same list opens
+temporarily. Escape dismisses it.
+
+Search by task name, conversation title, branch or path. Use the up and down
+arrows in the search field and press Enter to open a match. The search and
+activity filter stay with the project when you switch sessions or dock the
+panel. **Clear task search** keeps the current filter. Use **All** to see
+kept worktrees and select a row marked **Reopen** to restore its session.
+
+When you open an **Unseen** result in the expanded sidebar, the row stays
+visible as **Seen** while you inspect it. The count excludes that row.
+Switch filters to refresh the list. Requests remain under **Needs you**
+until you answer them.
+
+The filter uses the same activity groups as the Activity Center. A task may
+need permission, have pending files and have failed checks at the same time.
+Select the task to visit its conversation. Select its pending count to review
+files, **Checks** for local command output or the pull request label to inspect
+GitHub. Opening a task leaves its draft intact and grants no permissions.
+
 ### Monitor open sessions
 
 Open **View → Agent Activity Center**, or right-click an agent tab and choose
-**Agent Activity Center**. The counters update as sessions change. A session
+**Agent Activity Center**. Search by task name, conversation title, branch or
+path. The counters update as sessions change and reflect your search. A session
 can appear in more than one group. For example, a running agent that needs
 permission also appears under **Needs you**. **Finished** refers to the latest
 turn in an open session. It does not certify that the task is correct.

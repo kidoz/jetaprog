@@ -8,6 +8,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -113,7 +114,11 @@ class AgentActivityUiTest {
                 onNodeWithText("Desktop alerts", substring = true).performClick()
                 runOnIdle { assertTrue(alerts.value) }
                 onRoot().saveUiArtifacts("agent-activity-$dark")
+                onNodeWithContentDescription("Search activity").performTextReplacement("JETAPROG/POST")
+                onNodeWithText("All 1").assertIsDisplayed()
+                onNodeWithText("Failed 0").assertIsDisplayed()
                 onNodeWithText("Needs you 1").performClick()
+                onNodeWithContentDescription("Clear task search").performClick()
                 onNodeWithText("View request").performScrollTo().performClick()
                 runOnIdle { rows.value = rows.value.drop(1) }
                 onNodeWithText("No sessions in this group").assertIsDisplayed()

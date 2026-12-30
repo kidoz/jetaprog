@@ -23,10 +23,12 @@ import su.kidoz.jetaprog.app.agent.AgentSessionRecord
 import su.kidoz.jetaprog.app.agent.AgentTaskNavigation
 import su.kidoz.jetaprog.app.agent.AgentWorktree
 import su.kidoz.jetaprog.app.agent.AgentWorktreeLauncher
+import su.kidoz.jetaprog.app.ui.agent.ActivityTarget
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.SessionRestoration
 import su.kidoz.jetaprog.app.ui.agent.Turn
 import su.kidoz.jetaprog.app.ui.agent.agentAttentionSnapshot
+import su.kidoz.jetaprog.app.ui.agent.openActivity
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import java.io.File
 import java.nio.file.Files
@@ -488,6 +490,40 @@ class AgentSessionHostRestoreTest {
             host.closeWorktree(secondTree.path)
             host.cycleActive(forward = true)
             assertSame(first, host.active.value)
+            assertEquals(0, launches)
+        }
+
+    @Test
+    fun taskLinksAreScopedToTheLiveCheckoutAndNeverLaunchAnAgent() =
+        runTest {
+            val host = host(load = { Result.success(null) })
+            host.restore()
+            host.attach(tree, activate = false, initialDraft = "Review taxes")
+            val linked = assertNotNull(host.worktree.value)
+            linked.awaitInitialization()
+            advanceUntilIdle()
+            val pulls = mutableListOf<String>()
+
+            fun open(target: ActivityTarget) = host.openActivity(tree.path, target) { pulls += it }
+
+            assertTrue(open(ActivityTarget.GITHUB))
+            assertSame(host.main, host.active.value)
+            assertEquals(listOf(tree.path), pulls)
+            assertTrue(open(ActivityTarget.REVIEW))
+            runCurrent()
+            assertTrue(linked.state.value.reviewVisible)
+            host.showMain()
+            assertTrue(open(ActivityTarget.CHECKS))
+            runCurrent()
+            assertSame(linked, host.active.value)
+            assertTrue(linked.state.value.revealChecks)
+            assertFalse(linked.state.value.reviewVisible)
+            assertFalse(host.main.state.value.revealChecks)
+            assertEquals("Review taxes", linked.state.value.composerInput)
+            host.closeWorktree(tree.path)
+            ActivityTarget.entries.forEach { assertFalse(open(it)) }
+            assertSame(host.main, host.active.value)
+            assertEquals(listOf(tree.path), pulls)
             assertEquals(0, launches)
         }
 
