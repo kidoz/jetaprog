@@ -16,8 +16,8 @@ a service on `127.0.0.1`. Omitted ports skip the corresponding live tests.
 | StarRocks | `JETAPROG_TEST_SR_PORT` | FE SQL port, default catalog, local `root` with empty password. Create `jetaprog_test.items(id INT, label VARCHAR(50))` with rows `(1,'West')` and `(2,'East')`. Enable table creation in this database. |
 | MongoDB | `JETAPROG_TEST_MONGODB_PORT` | Standalone test server with local access to the `test` database. |
 | Redis | `JETAPROG_TEST_REDIS_PORT` | Local test server with logical databases 0 and 2, EVAL and KEEPTTL support. |
-| MySQL | `JETAPROG_TEST_MYSQL_PORT` | TLS enabled. Database and user `jetaprog_test` with disposable password `fixture` and rights to manage InnoDB tables in that database. |
-| MariaDB | `JETAPROG_TEST_MARIADB_PORT` | Same database, user and disposable password as MySQL. The loopback test uses plaintext. |
+| MySQL | `JETAPROG_TEST_MYSQL_PORT` | TLS enabled. Database and user `jetaprog_test` with disposable password `fixture` and permission to manage InnoDB tables, routines and triggers. Start the disposable MySQL container with `--skip-log-bin` so the trigger test can run without global privileges. Set `JETAPROG_TEST_MYSQL_PASSWORD=fixture`. |
+| MariaDB | `JETAPROG_TEST_MARIADB_PORT` | Same database, user and disposable password as MySQL. Set `JETAPROG_TEST_MARIADB_PASSWORD=fixture`. The loopback test uses plaintext. |
 | SQLite | None | The test creates a temporary file with spaces in the path and deletes it on completion. |
 | SQL Server | `JETAPROG_TEST_SQLSERVER_PORT` | Database and user `jetaprog_test` with create and drop access in `dbo`. Set `JETAPROG_TEST_SQLSERVER_PASSWORD`. The loopback test uses encrypted transport with a trusted test certificate setting. |
 | Oracle | `JETAPROG_TEST_ORACLE_PORT` | TCP listener for `FREEPDB1`, owner `JETAPROG_TEST` with table creation rights and tablespace quota. Set `JETAPROG_TEST_ORACLE_PASSWORD`. |
@@ -43,8 +43,16 @@ With this variable set, `McpDatabaseStartupTest` runs the external clients
 after reopening a SQLite project with saved sharing. With the PostgreSQL
 fixture, `McpEndpointTest` also runs `mcp_database_clients.py` against a
 reviewed insert. The Python SDK and Codex app server list tools, read a
-known row and verify rejection of a second table. The SDK also reads the schema resource and retrieves
-a database prompt. Claude Code checks connection status and tool discovery.
+known row and verify rejection of a second table. The SDK also reads the
+schema resource and retrieves a database prompt. Claude Code checks
+connection status and tool discovery.
+
+For both fixtures, Codex previews an insert, checks denial and rollback,
+then inserts, reads, updates and deletes a disposable row. The test process
+answers the review requests and checks that a second request can read the
+pending status while a concurrent query is rejected. The SQLite test also
+checks recovery when the file becomes available again.
+
 The CLIs run with temporary configuration directories and no model prompt.
 Keep the test server configuration private. It contains a session token.
 Omitting the variable leaves the external checks out of the endpoint test.
@@ -59,7 +67,7 @@ the opt-in control and disabled **Resume** button before password entry.
 
 ## Run the checks
 
-Use `--rerun` for the two JVM test tasks so cached results do not hide
+Use `--rerun` for the test tasks so cached results do not hide
 a change to the environment.
 
 ```sh
@@ -68,6 +76,7 @@ a change to the environment.
   :app:desktop:jvmTest --rerun \
   --tests '*McpDatabase*' --tests '*McpEndpointTest' \
   --tests '*McpWorkflowTest' --tests '*app.database.*' \
+  --tests '*McpConcurrencyTest' --tests '*McpStdioBridgeTest' --tests '*ProjectWindowsTest*' \
   --tests '*McpCompactTest' --tests '*McpActionAuthorizerTest' \
   :app:desktop:uiTest --rerun --tests '*ui.database.*'
 ```
@@ -80,8 +89,9 @@ fixture even when the rest of the endpoint test passes. It opens a real
 project session, reads its generated client configuration, approves a write
 in the test process and checks both read-back and revocation.
 
-When using external clients, check each test's XML output for three success
-messages, one per client. Remove the temporary Python environment and
+When using external clients, check the Gradle output for each client's
+success message and for `Codex reviewed CRUD, denial, rollback and status
+checks passed` on both fixtures. Remove the temporary Python environment and
 unset `JETAPROG_TEST_MCP_PYTHON` after verification.
 
 Review both theme variants of `database-*.png`, `sharing-dialog-*.png`, `limits-dialog-*.png`

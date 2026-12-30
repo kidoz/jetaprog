@@ -67,9 +67,10 @@ internal class McpDatabaseStartupTest {
             }
 
             try {
-                service.execute(target, DatabaseCredential.Empty, "CREATE TABLE orders (id INT PRIMARY KEY)")
+                val create = "CREATE TABLE orders (id INT PRIMARY KEY, label TEXT)"
+                service.execute(target, DatabaseCredential.Empty, create)
                 service.execute(target, DatabaseCredential.Empty, "CREATE TABLE hidden (id INT PRIMARY KEY)")
-                service.execute(target, DatabaseCredential.Empty, "INSERT INTO orders VALUES (42)")
+                service.execute(target, DatabaseCredential.Empty, "INSERT INTO orders (id) VALUES (42)")
                 val first = open(root.path)
                 first.perform(DatabaseIntent.SaveProfile(target, null))
                 first.perform(DatabaseIntent.ShareWithMcp(target, DatabaseAccess.READ, read, onOpen = true))
@@ -92,7 +93,15 @@ internal class McpDatabaseStartupTest {
                 app.closeProject()
                 val reviewed = open(root.path)
                 assertTrue(reviewed.mcpDatabase.visible("db_apply_change"))
-                verifyExternalClients(app, "main")
+                val current = handle()
+                val database = root.resolve("private.sqlite")
+                val offline = root.resolve("offline")
+                Files.move(database.toPath(), offline.toPath())
+                val connection = """"connection":"$current""""
+                assertIs<ToolResult.Error>(call("db_test", connection))
+                Files.move(offline.toPath(), database.toPath())
+                assertIs<ToolResult.Success>(call("db_test", connection))
+                verifyExternalClients(app, "main", current)
                 reviewed.perform(DatabaseIntent.ShareWithMcp(target, null))
                 assertFalse(reviewed.mcpDatabase.visible("db_read"))
                 app.closeProject()

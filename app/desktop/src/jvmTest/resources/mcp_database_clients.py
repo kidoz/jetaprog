@@ -1,4 +1,4 @@
-"""Opt-in discovery and read checks on the disposable McpEndpointTest project."""
+"""Opt-in client checks against disposable JetaProg test projects."""
 import asyncio
 import json
 import os
@@ -76,6 +76,45 @@ def codex(process):
     args = dict(target, connection=handle)
     assert tool("db_read", args)["structuredContent"]["rows"] == [["42"]]
     assert tool("db_read", dict(args, table="hidden"))["isError"]
+
+    if sys.argv[3:] == ["--fixture-crud"]:
+        connection, = tool("db_connections", {})["structuredContent"]["connections"]
+        assert connection["access"] == "REVIEW"
+        assert ((connection["engine"] == "SQLITE" and target["schema"] == "main") or
+                (connection["engine"] == "POSTGRESQL" and target["schema"].startswith("http_")))
+        assert connection["connection"] == handle
+        reviewed_crud(tool, dict(connection=handle, schema=target["schema"], table="orders"))
+
+
+def reviewed_crud(tool, table):
+    def data(name, **args):
+        return tool("db_" + name, args)["structuredContent"]
+
+    def rows():
+        return data("read", **table, columns=["id", "label"], where={"id": 43})["rows"]
+
+    def change(n, expected_status, operation, **args):
+        before = rows()
+        preview = data("preview_change", **table, operation=operation, **args)["previewId"]
+        assert rows() == before
+        op = f"fixture-{n}"
+        if expected_status == "rolled_back":
+            result = data("transaction", connection=table["connection"], previewIds=[preview],
+                          action="rollback", operationId=op)
+        else:
+            result = data("apply_change", previewId=preview, operationId=op)
+        assert result["status"] == expected_status
+        assert data("change_status", operationId=op)["status"] == expected_status
+
+    assert not rows()
+    for n, outcome in enumerate(["denied", "rolled_back", "committed"]):
+        change(n, outcome, "insert", set={"id": 43, "label": "start"})
+        assert rows() == ([["43", "start"]] if outcome == "committed" else [])
+    change(3, "committed", "update", where={"id": 43}, expected={"label": "start"}, set={"label": "next"})
+    assert rows() == [["43", "next"]]
+    change(4, "committed", "delete", where={"id": 43}, expected={"label": "next"})
+    assert not rows()
+    print("Codex reviewed CRUD, denial, rollback and status checks passed", flush=True)
 
 
 def claude(process):

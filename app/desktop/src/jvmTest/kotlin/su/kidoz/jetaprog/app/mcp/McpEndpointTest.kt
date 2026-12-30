@@ -5,7 +5,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
@@ -27,6 +30,7 @@ import su.kidoz.jetaprog.database.DatabaseCredential
 import su.kidoz.jetaprog.database.JvmDatabaseExecutionService
 import su.kidoz.jetaprog.editor.state.EditorIntent
 import su.kidoz.jetaprog.mcp.server.protocol.MCP_PROTOCOL_VERSION
+import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 import su.kidoz.jetaprog.settings.SettingsCategory
 import java.io.File
 import java.net.URI
@@ -37,6 +41,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -271,7 +276,7 @@ class McpEndpointTest {
                 .text("connection")
         sql("CREATE SCHEMA $schema")
         try {
-            sql("CREATE TABLE $schema.orders (id int PRIMARY KEY)")
+            sql("CREATE TABLE $schema.orders (id int PRIMARY KEY, label text)")
             sql("CREATE TABLE $schema.hidden (id int PRIMARY KEY)")
             database.perform(DatabaseIntent.SaveProfile(profile, credentials))
             val scope = DatabaseScope("$schema.orders")
@@ -314,7 +319,7 @@ class McpEndpointTest {
                     .single()
                     .jsonPrimitive.content,
             )
-            verifyExternalClients(app, schema)
+            verifyExternalClients(app, schema, handle())
             database.perform(DatabaseIntent.InspectMcpActivity(profile))
             assertTrue(
                 database.state.value.mcpActivity
@@ -480,7 +485,38 @@ class McpEndpointTest {
     }
 }
 
-internal fun verifyExternalClients(
+internal suspend fun verifyExternalClients(
+    app: JetaProgApplication,
+    schema: String,
+    handle: String,
+) {
+    if (System.getenv("JETAPROG_TEST_MCP_PYTHON") == null) return
+    val tools = app.mcpServer.tools
+    val read = """"schema":"$schema","table":"orders","columns":["id"],"limit":1"""
+    val args = Json.parseToJsonElement("""{"connection":"$handle",$read}""").jsonObject
+    withTimeout(90000) {
+        coroutineScope {
+            val client =
+                launch {
+                    runInterruptible(Dispatchers.IO) { runDatabaseClients(app, schema) }
+                }
+            var count = 0
+            app.mcpApprovals.requests.filterNotNull().take(5).collect { request ->
+                assertTrue("orders" in request.message && schema in request.message && "43" in request.message)
+                // A second client can poll the pending operation but must not start another query.
+                val op = Json.parseToJsonElement("""{"operationId":"fixture-$count"}""").jsonObject
+                val status = assertIs<ToolResult.Success>(tools.execute("db_change_status", op))
+                assertEquals("pending", assertNotNull(status.structuredContent).text("status"))
+                assertIs<ToolResult.Error>(tools.execute("db_read", args))
+                if (count++ == 0) request.deny() else request.allow()
+            }
+            client.join()
+        }
+    }
+    assertIs<ToolResult.Success>(tools.execute("db_read", args))
+}
+
+private fun runDatabaseClients(
     app: JetaProgApplication,
     schema: String,
 ) {
@@ -490,7 +526,8 @@ internal fun verifyExternalClients(
         checkNotNull(McpEndpointTest::class.java.getResourceAsStream("/mcp_database_clients.py"))
             .bufferedReader()
             .use { it.readText() }
-    val process = ProcessBuilder(python, "-c", script, file.absolutePath, schema).inheritIO().start()
+    val command = listOf(python, "-c", script, file.absolutePath, schema, "--fixture-crud")
+    val process = ProcessBuilder(command).inheritIO().start()
     try {
         assertTrue(process.waitFor(90, java.util.concurrent.TimeUnit.SECONDS))
         assertEquals(0, process.exitValue())
