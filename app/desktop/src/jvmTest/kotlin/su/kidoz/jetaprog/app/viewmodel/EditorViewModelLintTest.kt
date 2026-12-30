@@ -16,6 +16,8 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import su.kidoz.jetaprog.common.fileUri
+import su.kidoz.jetaprog.common.text.MarkedString
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.state.DiagnosticSeverity
@@ -287,6 +289,9 @@ class EditorViewModelLintTest {
 
             assertEquals("syntax error", diagnostics.single().message)
             assertEquals(DiagnosticSeverity.ERROR, diagnostics.single().severity)
+            viewModel.dispatch(EditorIntent.RequestHover(TextPosition.Zero))
+            val hover = viewModel.state.first { it.hoverState.isVisible }.hoverState
+            assertEquals(MarkedString.Markdown("Error (lint:kotlin): syntax error"), hover.contents.single())
             viewModel.dispose()
         }
 
@@ -404,12 +409,12 @@ class EditorViewModelLintTest {
             try {
                 model.perform(EditorIntent.RestoreSession(listOf("/p/A.kt", "/p/B.kt"), 0))
                 model.state.first { it.diagnostics.isNotEmpty() }
-                coVerify(exactly = 0) { lintService.lintFile("file:///p/B.kt", any(), any()) }
+                coVerify(exactly = 0) { lintService.lintFile(fileUri("/p/B.kt"), any(), any()) }
                 model.perform(EditorIntent.SwitchTab(1))
                 model.state.first { it.diagnostics.isNotEmpty() }
                 model.perform(EditorIntent.SwitchTab(0))
-                coVerify(exactly = 1) { lintService.lintFile("file:///p/A.kt", any(), any()) }
-                coVerify(exactly = 1) { lintService.lintFile("file:///p/B.kt", any(), any()) }
+                coVerify(exactly = 1) { lintService.lintFile(fileUri("/p/A.kt"), any(), any()) }
+                coVerify(exactly = 1) { lintService.lintFile(fileUri("/p/B.kt"), any(), any()) }
             } finally {
                 model.dispose()
             }

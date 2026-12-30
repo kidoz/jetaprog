@@ -4743,7 +4743,7 @@ public class EditorViewModel(
                         DiagnosticSeverity.HINT -> "Hint"
                     }
                 val source = diagnostic.source?.let { " ($it)" } ?: ""
-                MarkedString.Markdown("**$label**$source: ${diagnostic.message}")
+                MarkedString.Markdown("$label$source: ${diagnostic.message}")
             }
 
     private fun setHoverContent(
