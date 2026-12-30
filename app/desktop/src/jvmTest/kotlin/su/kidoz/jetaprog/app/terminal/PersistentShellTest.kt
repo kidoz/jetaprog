@@ -69,6 +69,8 @@ class PersistentShellTest {
                 input(first, "JP_TEST=retained; echo \"\$\$ \$JP_TEST\" > before")
                 val before = read(first, "before")
                 assertTrue(before.endsWith(" retained"))
+                input(first, "echo \"\$TERM_PROGRAM\" > program")
+                assertEquals("JetaProg", read(first, "program"))
                 val original = store()
                 original.state.value = original.state.value.copy(terminals = first.state.value.locations())
                 assertTrue(original.save())

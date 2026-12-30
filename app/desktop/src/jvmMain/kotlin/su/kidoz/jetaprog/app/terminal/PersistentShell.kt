@@ -52,7 +52,8 @@ internal object PersistentShell {
     fun end(id: String): Boolean = valid(id) && (control(null, "-S", id, "-X", "quit") == 0 || !exists(id))
 
     private fun environment() =
-        TerminalProcessConfiguration.environment().toMutableMap().apply {
+        // GNU Screen does not forward the Kitty graphics commands consumed by the IDE.
+        TerminalProcessConfiguration.environment(overrides = "TERM_PROGRAM=JetaProg").toMutableMap().apply {
             remove("STY")
             remove("WINDOW")
             put("TERM", "xterm-256color")

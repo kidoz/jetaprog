@@ -40,7 +40,6 @@ class TerminalProfilesTest {
             assertEquals("--no-daemon", profile.arguments)
             val launch = TerminalProcessConfiguration.environment(environment, overrides = profile.environment)
             assertEquals("JetaProg-kitty-graphics", launch["TERM_PROGRAM"])
-            assertEquals("JetaProg", TerminalProcessConfiguration.environment(environment)["TERM_PROGRAM"])
             val custom = profile.copy(arguments = "--no-alt-screen", environment = "TERM_PROGRAM=custom")
             val profiles = TerminalSettings().withProfile(custom).availableProfiles(listOf(profile))
             assertEquals(custom, profiles.single { it.id == profile.id })

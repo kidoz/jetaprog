@@ -352,6 +352,8 @@ internal object TerminalProcessConfiguration {
                 this[TERM_ENV] = DEFAULT_TERM
             }
             if (!isWindows(osName)) this[PATH_ENV] = augmentedPath(this[PATH_ENV])
+            // Codex 0.180 checks TERM_PROGRAM for "kitty" even when launched from a regular shell.
+            if (isWindows(osName)) keys.removeAll { it.equals(TERM_PROGRAM_ENV, ignoreCase = true) }
             this[TERM_PROGRAM_ENV] = TERM_PROGRAM_VALUE
             this[COLORTERM_ENV] = TRUE_COLOR_VALUE
             for (entry in overrides.lineSequence()) {
@@ -401,7 +403,7 @@ internal object TerminalProcessConfiguration {
     private const val FISH_SHELL = "fish"
     private const val LOGIN_FLAG = "-l"
     private const val FISH_LOGIN_FLAG = "--login"
-    private const val TERM_PROGRAM_VALUE = "JetaProg"
+    private const val TERM_PROGRAM_VALUE = "JetaProg-kitty-graphics"
     private const val TRUE_COLOR_VALUE = "truecolor"
 
     private val DEVELOPER_PATH_ENTRIES =

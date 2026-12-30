@@ -32,8 +32,6 @@ internal suspend fun detectTerminalProfiles(): List<TerminalProfile> =
         if (codex == null) shells else shells + codex
     }
 
-// Codex 0.179 checks TERM_PROGRAM for "kitty" before trying a graphics query.
-// Limit the compatibility hint to the dedicated profile, preserving the identity of ordinary shells.
 internal fun codexTerminalProfile(environment: Map<String, String>): TerminalProfile? {
     val path = environment.entries.firstOrNull { it.key.equals("PATH", ignoreCase = true) }?.value ?: return null
     val name = if (TerminalProcessConfiguration.isWindows()) "codex.exe" else "codex"
@@ -51,7 +49,6 @@ internal fun codexTerminalProfile(environment: Map<String, String>): TerminalPro
         executable = executable.path,
         // A shared server can outlive the terminal and keep JetaProg in the macOS Dock.
         arguments = "--no-daemon",
-        environment = "TERM_PROGRAM=JetaProg-kitty-graphics",
     )
 }
 

@@ -183,9 +183,15 @@ This keeps a new server from leaving JetaProg marked “Running in Background”
 Saved profiles keep their arguments. To update an existing Codex profile, add `--no-daemon` on its own
 line in **Shell arguments**. This option leaves any running server and its other sessions alone.
 
-From a regular shell, run `codex --no-daemon`. For inline image previews on macOS or Linux, run
-`TERM_PROGRAM=JetaProg-kitty-graphics codex --no-daemon`. The built-in profile enables Kitty PNG
-previews automatically. Sixel and other image protocols are unsupported.
+**Image previews in Codex** — Open a new regular terminal tab and run `codex --no-daemon`, or use
+the **Codex** profile. Paste a local image path into the composer or open an image link in the
+Codex sidebar. Both launch methods advertise Kitty PNG support with `TERM_PROGRAM=JetaProg-kitty-graphics`.
+If Codex reports that previews are unavailable, check for a profile or shell startup override of
+`TERM_PROGRAM` and restart Codex in a fresh tab. In an existing macOS or Linux shell, run
+`TERM_PROGRAM=JetaProg-kitty-graphics codex --no-daemon` for one session.
+
+Use a regular tab outside tmux or Zellij. Persistent tabs use GNU Screen and do not support these
+previews. JetaProg supports direct Kitty PNG transfers with cell dimensions, but not Sixel or OSC 1337.
 
 - Enter one argument per line. A path containing spaces needs no surrounding quotes.
 - Leave the starting directory blank for the project root, enter a relative or absolute path, or use `~` for home.

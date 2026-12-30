@@ -164,10 +164,23 @@ class TerminalProcessConfigurationTest {
         val pathEntries = environment.getValue("PATH").split(File.pathSeparatorChar)
 
         assertEquals("xterm-256color", environment["TERM"])
-        assertEquals("JetaProg", environment["TERM_PROGRAM"])
         assertEquals("truecolor", environment["COLORTERM"])
         assertEquals("/custom/bin", pathEntries.first())
         assertTrue("/opt/homebrew/bin" in pathEntries)
         assertTrue("/usr/local/bin" in pathEntries)
+    }
+
+    @Test
+    fun regularTabsAdvertiseCodexPreviewsUnlessTheProfileOverridesTheTerminal() {
+        for (os in listOf("Mac OS X", "Linux", "Windows 11")) {
+            val key = if (os == "Windows 11") "Term_Program" else "TERM_PROGRAM"
+            val source = mapOf(key to "other", "TERM" to "xterm-256color")
+            val regular = TerminalProcessConfiguration.environment(source, os)
+            assertEquals("JetaProg-kitty-graphics", regular["TERM_PROGRAM"])
+            assertEquals(1, regular.keys.count { it.equals("TERM_PROGRAM", ignoreCase = true) })
+            assertEquals("xterm-256color", regular["TERM"])
+            val custom = TerminalProcessConfiguration.environment(source, os, "TERM_PROGRAM=custom")
+            assertEquals("custom", custom["TERM_PROGRAM"])
+        }
     }
 }
