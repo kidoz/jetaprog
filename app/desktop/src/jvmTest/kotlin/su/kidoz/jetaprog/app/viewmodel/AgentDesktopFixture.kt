@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.unit.dp
@@ -39,7 +38,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Manual native gesture check. The real project tree and composer share an isolated window. */
+/** The real project tree and composer share a disposable window for layout and manual gesture checks. */
 class AgentDesktopFixture {
     @Test
     fun projectTreeToComposer() =
@@ -53,6 +52,8 @@ class AgentDesktopFixture {
             val switcher = AgentWorkspaceSwitcherState(main, isGitRepository = false)
             val actions = AgentWorkspaceSwitcherActions(onSelectCheckout = {})
             val closed = AtomicBoolean()
+            val drag = AgentFileDrag()
+            val smoke = java.lang.Boolean.getBoolean("jetaprog.agent.window.smoke")
             var window: ComposeWindow? = null
             try {
                 root.resolve("Order total.kt").writeText("val total = 42")
@@ -79,7 +80,7 @@ class AgentDesktopFixture {
                     frame.setContent {
                         val state by vm.state.collectAsState()
                         JetaProgTheme(darkTheme = true) {
-                            CompositionLocalProvider(LocalAgentFileDrag provides remember { AgentFileDrag() }) {
+                            CompositionLocalProvider(LocalAgentFileDrag provides drag) {
                                 Row(Modifier.fillMaxSize()) {
                                     val panel = Modifier.width(Dimensions.projectPanelWidth.dp).fillMaxHeight()
                                     ProjectPanel(root.path, {}, panel, disk)
@@ -98,7 +99,15 @@ class AgentDesktopFixture {
                         }
                     }
                     frame.isVisible = true
-                    frame.toFront()
+                    if (!smoke) frame.toFront()
+                }
+                if (smoke) {
+                    verifyResize(checkNotNull(window), drag)
+                    val result = vm.state.value
+                    assertEquals(draft, result.composerInput)
+                    assertTrue(result.turns.isEmpty() && result.composerAttachments.isEmpty())
+                    println("DESKTOP resize=true draftPreserved=true sent=false")
+                    return@runBlocking
                 }
                 println(
                     "DESKTOP Drag the file icon and the src folder icon into the draft. Close the window to verify.",
@@ -118,4 +127,23 @@ class AgentDesktopFixture {
                 root.deleteRecursively()
             }
         }
+
+    private suspend fun verifyResize(
+        frame: ComposeWindow,
+        drag: AgentFileDrag,
+    ) = withContext(Dispatchers.Main) {
+        withTimeout(30000) {
+            while (!frame.isShowing || drag.target?.bounds?.isEmpty != false) delay(50)
+            val original = checkNotNull(drag.target).bounds
+            frame.setSize(Dimensions.dialogSettingsWidth, Dimensions.dialogSettingsHeight)
+            while (true) {
+                val current = drag.target?.bounds
+                if (current != null && !current.isEmpty && current.width < original.width) break
+                delay(50)
+            }
+            val width = Dimensions.dialogSettingsWidth + Dimensions.projectPanelWidth
+            frame.setSize(width, Dimensions.dialogSettingsHeight)
+            while (drag.target?.bounds?.width != original.width) delay(50)
+        }
+    }
 }

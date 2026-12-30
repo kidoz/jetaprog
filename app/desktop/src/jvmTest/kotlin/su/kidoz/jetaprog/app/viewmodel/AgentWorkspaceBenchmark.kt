@@ -88,7 +88,7 @@ class AgentWorkspaceBenchmark {
             val times =
                 (listOf("Item99_199.kt") + queries).map { query ->
                     measureTime {
-                        val match = vm.paletteFiles(query).single()
+                        val match = vm.paletteFiles(query).matches.single()
                         assertEquals(query, match.label)
                         check(File(match.path).isFile)
                     }.inWholeMicroseconds
@@ -96,13 +96,28 @@ class AgentWorkspaceBenchmark {
             report(if (reuse) "watched" else "rebuild", times)
             println("SCALE reuse=$reuse directoryLists=${reads.get()}")
             if (reuse) {
+                val before = reads.get()
+                val scoped =
+                    (listOf("Item99_199.kt") + queries).map { name ->
+                        val folder = name.substringAfter("Item").substringBefore('_')
+                        val query = "module$folder/$name"
+                        index.clear()
+                        measureTime {
+                            val result = vm.paletteFiles(query)
+                            assertEquals(query, result.matches.single().path)
+                        }.inWholeMicroseconds
+                    }
+                report("scoped", scoped)
+                assertEquals(queries.size + 1, reads.get() - before)
+                println("SCALE scopedDirectoryLists=${reads.get() - before}")
                 val new = root.resolve("module99/AddedFile.kt")
                 new.writeText("package example")
                 index.onEvent(FileSystemEvent(FileSystemEventType.CREATED, new.path, false))
-                assertEquals(new.path, vm.paletteFiles(new.name).single().path)
+                val created = vm.paletteFiles(new.name)
+                assertEquals(new.path, created.matches.single().path)
                 check(new.delete())
                 index.onEvent(FileSystemEvent(FileSystemEventType.DELETED, new.path, false))
-                check(vm.paletteFiles(new.name).isEmpty())
+                check(vm.paletteFiles(new.name).matches.isEmpty())
                 println("SCALE create=true delete=true")
             }
         } finally {

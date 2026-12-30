@@ -56,6 +56,7 @@ import java.time.Instant
 @Composable
 internal fun AgentWorkspaceContext(
     workspace: String,
+    description: String = "Active workspace",
     actions: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalIntelliJColors.current
@@ -91,8 +92,10 @@ internal fun AgentWorkspaceContext(
                         Modifier
                             .fillMaxWidth()
                             .agentFocusRing(RoundedCornerShape(Dimensions.cornerRadius.dp))
-                            .semantics { contentDescription = "Active workspace" }
-                            .clickable(enabled = workspace.isNotBlank(), onClickLabel = "Show full path") {
+                            .semantics {
+                                contentDescription = description
+                                stateDescription = resolved
+                            }.clickable(enabled = workspace.isNotBlank(), onClickLabel = "Show full path") {
                                 showPath = true
                             },
                     style = style,

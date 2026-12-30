@@ -33,11 +33,20 @@ a different checkout by mistake. Use **History** for older conversations.
 
 Choose **View → Agent Command Palette** or the magnifier beside the checkout
 path. Set its shortcut in **Settings → Keymap**. Search by task name, branch,
-agent name, action or file. Use the arrow keys to select a result and Enter
-to choose it. Escape closes the palette. A task opens the relevant session
-or its pending work. For a file, choose **Open** or **Attach to draft**.
-File search uses the current checkout. Use **Conversation history** for
-saved conversations outside the open tasks.
+agent name, action or file. The palette shows the checkout and branch
+above the search field. Select the path to reveal its full value.
+
+- Use Up and Down to move one result, Page Up and Page Down to move through
+  longer lists, and Enter to choose. Escape returns focus to the draft.
+- A task opens its session or pending work. Use **Conversation history**
+  for saved conversations outside the open tasks.
+- For a file, choose **Open** or **Attach to draft**. Attaching returns
+  focus to the prompt without sending. Files in the checkout root can
+  appear while the rest of the checkout is still being searched.
+- To search one folder, enter a relative path such as `src/Order` or
+  `src\Order`. Switching checkouts clears pending results. **File search
+  incomplete** means that some files could not be searched. Results from
+  the available sources remain usable.
 
 To attach a path, drag the file or folder icon from the Project tree to
 the composer while both panes are visible. You can also drop local files

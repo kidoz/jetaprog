@@ -265,7 +265,7 @@ private fun AgentViewport(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxSize().background(LocalIntelliJColors.current.background)) {
-        if (pinnedWorkspace != null) AgentWorkspaceContext(pinnedWorkspace, actions)
+        if (pinnedWorkspace != null) AgentWorkspaceContext(pinnedWorkspace, actions = actions)
         Column(
             modifier =
                 Modifier
@@ -291,7 +291,7 @@ internal fun AgentSurfaceContent(
     workspaceSwitcher: AgentWorkspaceSwitcherState? = null,
     workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
     taskSidebar: AgentTaskSidebarState? = null,
-    fileSearch: suspend (String) -> List<MentionMatch> = { emptyList() },
+    fileSearch: PaletteFileSearch = { _, _ -> PaletteFiles() },
 ) {
     val promptFocus = remember { FocusRequester() }
     var target by remember(state.workspacePath, state.activeRecordId) { mutableStateOf<TimelineEntry?>(null) }
@@ -364,7 +364,9 @@ internal fun AgentSurfaceContent(
         overlays = {
             if (taskSidebar?.palette == true && switcher != null) {
                 androidx.compose.runtime.key(state.workspacePath, state.activeRecordId) {
-                    AgentPalette(state, switcher, switcherActions, taskSidebar, dispatch, fileSearch)
+                    AgentPalette(state, switcher, switcherActions, taskSidebar, dispatch, fileSearch) {
+                        returnToPrompt = true
+                    }
                 }
             }
             state.checkpointPreview?.let { preview ->

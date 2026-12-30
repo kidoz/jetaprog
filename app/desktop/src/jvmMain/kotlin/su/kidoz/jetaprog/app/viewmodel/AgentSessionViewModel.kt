@@ -202,6 +202,7 @@ import su.kidoz.jetaprog.app.ui.agent.JavaFixPreview
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.app.ui.agent.ModeOption
 import su.kidoz.jetaprog.app.ui.agent.ModelOption
+import su.kidoz.jetaprog.app.ui.agent.PaletteFiles
 import su.kidoz.jetaprog.app.ui.agent.PermissionKind
 import su.kidoz.jetaprog.app.ui.agent.PermissionPolicy
 import su.kidoz.jetaprog.app.ui.agent.PlanStep
@@ -3263,16 +3264,33 @@ public class AgentSessionViewModel(
         if (textChanged) searchMentions(query)
     }
 
-    internal suspend fun paletteFiles(query: String): List<MentionMatch> {
-        if (query.isBlank()) return emptyList()
-        val local = mentionResults { browseMentions(query, fileSystem, pathGuard) }.orEmpty()
-        val indexed = mentionResults { mentionSearch(query) }.orEmpty()
-        return (local + indexed)
-            .asSequence()
-            .filter { !it.path.endsWith('/') && resolvedPath(it.path) != null }
-            .distinctBy { relativeCheckoutPath(projectPath, it.path) ?: it.path }
-            .take(MENTION_RESULT_LIMIT)
-            .toList()
+    internal suspend fun paletteFiles(
+        query: String,
+        showLocal: (List<MentionMatch>) -> Unit = {},
+    ): PaletteFiles {
+        if (query.isBlank()) return PaletteFiles()
+        val needle = query.replace('\\', '/')
+        val local =
+            mentionResults {
+                browseMentions(needle, fileSystem, pathGuard)
+                    .asSequence()
+                    .filter { !it.path.endsWith('/') && resolvedPath(it.path) != null }
+                    .take(MENTION_RESULT_LIMIT)
+                    .toList()
+            }
+        // The project index matches basenames only. A path already names the directory to list.
+        val first = local.orEmpty()
+        if ('/' in needle || first.size == MENTION_RESULT_LIMIT) return PaletteFiles(first, local == null)
+        if (first.isNotEmpty()) showLocal(first)
+        val indexed =
+            mentionResults {
+                mentionSearch(needle).filter { !it.path.endsWith('/') && resolvedPath(it.path) != null }
+            }
+        val matches =
+            (first + indexed.orEmpty())
+                .distinctBy { relativeCheckoutPath(projectPath, it.path) ?: it.path }
+                .take(MENTION_RESULT_LIMIT)
+        return PaletteFiles(matches, local == null || indexed == null)
     }
 
     private suspend fun attachPaths(intent: AgentIntent.AttachPaths) {

@@ -979,12 +979,19 @@ temporary project. Run them from the repository root.
 - `./gradlew :app:desktop:agentWorkspaceBenchmark` compares repeated traversal
   and a watched index for the same 20,000 files. It verifies each result,
   checks a creation and deletion, then constructs a 5,000-turn timeline.
-  The first sample is separate. The median and 95th percentile use 20 warm
-  samples in microseconds. The measurements exclude UI debounce and rendering.
+  For folder-qualified queries it clears the index before each lookup and
+  verifies exactly one listing per query. The median and 95th percentile
+  use 20 samples after the first. Times are in microseconds and exclude
+  UI debounce and rendering.
 - `./gradlew :app:desktop:agentDesktopFixture` opens a native window for five
   minutes. Drag the **Order total.kt** file icon and the **src** folder icon
   into the draft. Close the window to verify both paths, the unchanged draft
-  and that no message was sent.
+  and that no message was sent. Add `-PagentWindowSmoke=true` to check
+  window resizing and draft preservation automatically without manual
+  gestures. Use `xvfb-run -a` on a Linux host without an interactive display.
+- The manual **Agent desktop checks** workflow runs the resize, keyboard,
+  search, tab and accessibility checks on macOS, Linux and Windows.
+  It saves screenshots and test results. No live provider is required.
 - `./gradlew :app:desktop:liveAgentRecoveryTest` exercises real provider
   cancellation, restart and continuation in disposable Git checkouts.
 

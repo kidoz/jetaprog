@@ -458,6 +458,7 @@ internal fun TaskSearchField(
     search: FocusRequester = remember { FocusRequester() },
     inputModifier: Modifier = Modifier,
     placeholder: String = "Task, branch or path",
+    clearLabel: String = "Clear task search",
 ) {
     IntelliJTextField(
         query,
@@ -466,7 +467,7 @@ internal fun TaskSearchField(
         modifier = Modifier.fillMaxWidth(),
         trailingContent = {
             if (query.isNotEmpty()) {
-                IconActionButton(Icons.Default.Close, "Clear task search", {
+                IconActionButton(Icons.Default.Close, clearLabel, {
                     update("")
                     search.requestFocus()
                 })

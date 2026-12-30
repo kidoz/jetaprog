@@ -280,6 +280,10 @@ externalChecks.forEach { (task, suite) ->
         if (task == "agentProviderLiveTest") {
             systemProperty("jetaprog.agent.probe", providers.gradleProperty("agentProbe").orNull.orEmpty())
         }
+        if (task == "agentDesktopFixture") {
+            val smoke = providers.gradleProperty("agentWindowSmoke").orElse("false")
+            systemProperty("jetaprog.agent.window.smoke", smoke.get())
+        }
         systemProperty("java.awt.headless", (task != "agentDesktopFixture").toString())
         systemProperty("user.home", temporaryDir.resolve("home").absolutePath)
     }

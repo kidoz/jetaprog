@@ -222,7 +222,9 @@ class AgentProductivityUiTest {
                             workspaceSwitcher = switcher,
                             workspaceSwitcherActions = actions,
                             taskSidebar = layout,
-                            fileSearch = { listOf(MentionMatch("Order.kt", "/store/src/Order.kt")) },
+                            fileSearch = { _, _ ->
+                                PaletteFiles(listOf(MentionMatch("Order.kt", "/store/src/Order.kt")))
+                            },
                         )
                     }
                 }

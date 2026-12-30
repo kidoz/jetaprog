@@ -2,6 +2,7 @@ package su.kidoz.jetaprog.app.ui.agent
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import su.kidoz.jetaprog.app.agent.AgentCheckout
 import java.awt.Canvas
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
@@ -27,6 +28,15 @@ private class ProjectFileTransfer(
 }
 
 class AgentProductivityTest {
+    @Test
+    fun worktreeTabsShowTheFolderNameForWindowsAndUnixCheckouts() {
+        for (root in listOf("C:\\users\\dev\\orders\\", "/home/dev/orders/", "/Users/dev/orders")) {
+            val tree = AgentCheckoutSummary(AgentCheckout.WORKTREE, "Worktree", path = root)
+            assertEquals("orders", agentSessionTabLabel(tree))
+            assertEquals("src/App.kt", relativeCheckoutPath(root, root.trimEnd('/', '\\') + "/src/App.kt"))
+        }
+    }
+
     @Test
     fun projectDragKeepsFileIdentityAndIgnoresTextDrops() {
         val file = File("src/Order total.kt").absoluteFile

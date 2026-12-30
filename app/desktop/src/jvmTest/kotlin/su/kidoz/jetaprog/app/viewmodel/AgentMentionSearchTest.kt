@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.viewmodel
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.app.ui.agent.MentionMatch
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
@@ -53,6 +54,41 @@ class AgentMentionSearchTest {
                 assertTrue(browse("alias/").isEmpty())
             } finally {
                 Files.delete(link)
+            }
+        }
+
+    @Test
+    fun paletteScopesBothSeparatorsAndKeepsLocalFilesWhenIndexFails() =
+        runBlocking {
+            checkout.resolve("src").mkdir()
+            checkout.resolve("src/Order.kt").writeText("")
+            checkout.resolve("Order.kt").writeText("")
+            val calls = mutableListOf<String>()
+            val early = mutableListOf<String>()
+            val vm =
+                AgentSessionViewModel(
+                    checkout.path,
+                    disk,
+                    mentionSearch = { query ->
+                        calls += query
+                        assertEquals(listOf("Order.kt"), early)
+                        error("Index unavailable")
+                    },
+                )
+            try {
+                for (query in listOf("src/Order", "src\\Order")) {
+                    val result = vm.paletteFiles(query)
+                    assertEquals("src/Order.kt", result.matches.single().path)
+                    assertTrue(!result.incomplete)
+                }
+                assertTrue(vm.paletteFiles("../private").matches.isEmpty())
+                assertTrue(calls.isEmpty())
+                val partial = vm.paletteFiles("Order") { early += it.single().path }
+                assertTrue(partial.incomplete)
+                assertEquals("Order.kt", partial.matches.single().path)
+                assertEquals(listOf("Order"), calls)
+            } finally {
+                vm.shutdown()
             }
         }
 

@@ -94,7 +94,11 @@ internal fun agentSessionTabLabel(session: AgentCheckoutSummary): String {
     if (session.checkout == AgentCheckout.MAIN) return session.label
     session.taskName?.takeIf { it.isNotBlank() }?.let { return it }
     val fromBranch = session.branch?.substringAfterLast(CREATED_WORKTREE_BRANCH_PREFIX)
-    val fromPath = session.path.substringAfterLast('/')
+    val fromPath =
+        session.path
+            .trimEnd('/', '\\')
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
     return fromBranch?.takeIf { it.isNotBlank() } ?: fromPath.takeIf { it.isNotBlank() } ?: session.label
 }
 
