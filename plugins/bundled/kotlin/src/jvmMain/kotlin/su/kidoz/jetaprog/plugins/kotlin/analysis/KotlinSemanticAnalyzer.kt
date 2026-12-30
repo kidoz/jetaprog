@@ -211,6 +211,7 @@ public class KotlinSemanticAnalyzer(
     ): KotlinCrossFileDefinition? =
         synchronized(lock) {
             withAnalysis(text, contextFiles, filePath) { file, context ->
+                val offsets = OriginalOffsets(file, text)
                 val reference =
                     PsiTreeUtil.getParentOfType(
                         file.findElementAt(offset.coerceIn(0, maxOf(0, file.textLength - 1))),
@@ -225,10 +226,20 @@ public class KotlinSemanticAnalyzer(
                 }
                 val range = (declaration as? KtNamedDeclaration)?.nameIdentifier?.textRange ?: declaration.textRange
                 if (declaration.containingFile == file) {
-                    KotlinCrossFileDefinition(null, range.startOffset, range.endOffset)
+                    KotlinCrossFileDefinition(
+                        null,
+                        offsets.map(file, range.startOffset),
+                        offsets.map(file, range.endOffset),
+                    )
                 } else {
-                    val path = declaration.containingFile?.virtualFile?.path ?: return@withAnalysis null
-                    KotlinCrossFileDefinition(path, range.startOffset, range.endOffset)
+                    val containingFile = declaration.containingFile ?: return@withAnalysis null
+                    val virtualPath = containingFile.virtualFile?.path
+                    val path = virtualPath?.let { File(it).path } ?: return@withAnalysis null
+                    KotlinCrossFileDefinition(
+                        path,
+                        offsets.map(containingFile, range.startOffset),
+                        offsets.map(containingFile, range.endOffset),
+                    )
                 }
             }
         }
@@ -257,6 +268,7 @@ public class KotlinSemanticAnalyzer(
     ): List<KotlinReference> =
         synchronized(lock) {
             withAnalysis(text, contextFiles, filePath, includeBuffer = true) { file, context ->
+                val offsets = OriginalOffsets(file, text)
                 val target = targetDeclarationAt(file, offset) ?: return@withAnalysis emptyList()
                 if (target.containingFile != file && target.containingFile !in context) return@withAnalysis emptyList()
                 val results = mutableListOf<KotlinReference>()
@@ -266,8 +278,8 @@ public class KotlinSemanticAnalyzer(
                 results +=
                     KotlinReference(
                         filePath = target.containingFile.pathRelativeTo(file),
-                        startOffset = targetRange.startOffset,
-                        endOffset = targetRange.endOffset,
+                        startOffset = offsets.map(target.containingFile ?: file, targetRange.startOffset),
+                        endOffset = offsets.map(target.containingFile ?: file, targetRange.endOffset),
                         isDeclaration = true,
                     )
 
@@ -281,8 +293,8 @@ public class KotlinSemanticAnalyzer(
                             results +=
                                 KotlinReference(
                                     filePath = analyzed.pathRelativeTo(file),
-                                    startOffset = range.startOffset,
-                                    endOffset = range.endOffset,
+                                    startOffset = offsets.map(analyzed, range.startOffset),
+                                    endOffset = offsets.map(analyzed, range.endOffset),
                                 )
                         }
                 }
@@ -299,16 +311,18 @@ public class KotlinSemanticAnalyzer(
     ): KotlinHierarchy? =
         synchronized(lock) {
             withAnalysis(text, contextFiles, filePath, includeBuffer = true) { file, context ->
+                val offsets = OriginalOffsets(file, text)
                 val root = targetDeclarationAt(file, offset) as? KtNamedDeclaration ?: return@withAnalysis null
                 val sources = listOf(file) + context
 
                 fun location(declaration: KtNamedDeclaration): KotlinCrossFileDefinition? {
                     if (declaration.containingFile !in sources) return null
                     val range = declaration.nameIdentifier?.textRange ?: return null
+                    val containingFile = declaration.containingFile ?: return null
                     return KotlinCrossFileDefinition(
-                        declaration.containingFile.pathRelativeTo(file),
-                        range.startOffset,
-                        range.endOffset,
+                        containingFile.pathRelativeTo(file),
+                        offsets.map(containingFile, range.startOffset),
+                        offsets.map(containingFile, range.endOffset),
                     )
                 }
 
@@ -376,8 +390,37 @@ public class KotlinSemanticAnalyzer(
     private fun PsiFile?.pathRelativeTo(main: KtFile): String? =
         when {
             this == null || this == main -> null
-            else -> virtualFile?.path
+            else -> virtualFile?.path?.let { File(it).path }
         }
+
+    /**
+     * Maps PSI offsets back to the original file text. Sources read from disk are
+     * normalized to LF by the compiler, while the in-memory editor file keeps its
+     * line endings.
+     */
+    private class OriginalOffsets(
+        private val main: KtFile,
+        private val mainText: String,
+    ) {
+        private val mainSource by lazy { KotlinSource(mainText) }
+        private val contextSources = mutableMapOf<String, KotlinSource?>()
+
+        fun map(
+            file: PsiFile,
+            offset: Int,
+        ): Int {
+            if (file == main) {
+                return if (file.textLength == mainText.length) offset else mainSource.originalOffset(offset)
+            }
+            val path = file.virtualFile?.path ?: return offset
+            val source =
+                contextSources.getOrPut(path) {
+                    val raw = File(path).takeIf { it.isFile }?.readText() ?: return@getOrPut null
+                    if (file.textLength == raw.length) null else KotlinSource(raw)
+                } ?: return offset
+            return source.originalOffset(offset)
+        }
+    }
 
     private fun <R> withAnalysis(
         text: String,

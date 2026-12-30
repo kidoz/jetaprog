@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.plugins.kotlin.server
 
 import kotlinx.coroutines.runBlocking
+import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.lsp.protocol.DidOpenTextDocumentParams
 import su.kidoz.jetaprog.lsp.protocol.DocumentSymbolParams
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
@@ -58,7 +59,7 @@ class KotlinEmbeddedServerTest {
         projectDir.deleteRecursively()
     }
 
-    private fun uriOf(fileName: String): String = "file://${File(projectDir, fileName).absolutePath}"
+    private fun uriOf(fileName: String): String = fileUri(File(projectDir, fileName).absolutePath)
 
     @Test
     fun `definition resolves reference across files`() =
