@@ -110,50 +110,61 @@ internal data class GridLayout(
             }
         val ordered =
             sort?.let { column ->
-                val values = data.rows.map { it.getOrNull(column) }
+                if (rows.size < 2) return@let rows
+                // Sort compact keys for matching rows, then restore source indices for edits and export.
+                val filtered = rows.size != data.rows.size
+                val values =
+                    if (filtered) {
+                        rows.map { row -> data.rows[row].getOrNull(column) }
+                    } else {
+                        data.rows.map { it.getOrNull(column) }
+                    }
                 val numeric =
                     data.columns[column]
                         .typeName
                         .lowercase()
                         .substringBefore('(') in numericTypes
                 val numbers = if (numeric) values.map { it?.toBigDecimalOrNull() } else emptyList()
-                rows.sortedWith { a, b ->
-                    val left = values[a]
-                    val right = values[b]
-                    when {
-                        left == null && right == null -> {
-                            0
-                        }
+                val indices = if (filtered) RowNumbers(rows.size) else rows
+                val sorted =
+                    indices.sortedWith { a, b ->
+                        val left = values[a]
+                        val right = values[b]
+                        when {
+                            left == null && right == null -> {
+                                0
+                            }
 
-                        left == null -> {
-                            1
-                        }
+                            left == null -> {
+                                1
+                            }
 
-                        right == null -> {
-                            -1
-                        }
+                            right == null -> {
+                                -1
+                            }
 
-                        else -> {
-                            val compare =
-                                if (numeric) {
-                                    val x = numbers[a]
-                                    val y = numbers[b]
-                                    if (x != null && y != null) {
-                                        x.compareTo(y)
-                                    } else if (x == null && y == null) {
-                                        left.compareTo(right)
-                                    } else if (x == null) {
-                                        1
+                            else -> {
+                                val compare =
+                                    if (numeric) {
+                                        val x = numbers[a]
+                                        val y = numbers[b]
+                                        if (x != null && y != null) {
+                                            x.compareTo(y)
+                                        } else if (x == null && y == null) {
+                                            left.compareTo(right)
+                                        } else if (x == null) {
+                                            1
+                                        } else {
+                                            -1
+                                        }
                                     } else {
-                                        -1
+                                        left.compareTo(right)
                                     }
-                                } else {
-                                    left.compareTo(right)
-                                }
-                            if (descending) -compare else compare
+                                if (descending) -compare else compare
+                            }
                         }
                     }
-                }
+                if (filtered) sorted.map { rows[it] } else sorted
             } ?: rows
         // Keep the entire logical projection available to export, but resolve only requested cells.
         val projected =

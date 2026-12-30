@@ -9,6 +9,58 @@ import kotlin.test.assertEquals
 /** Exercise the largest selectable result and the first visible cells after a column reorder. */
 internal class WorkspacePerformanceTest {
     @Test
+    fun onlyMatchingRowsSupplyNumericKeys() {
+        val fields = listOf(DatabaseResultColumn("bucket", "text"), DatabaseResultColumn("amount", "numeric"))
+        var reads = 0
+        val amounts = listOf("10", null, "2", "2", "invalid")
+        val data =
+            List(5000) { i ->
+                object : AbstractList<String?>() {
+                    override val size = 2
+
+                    override fun get(index: Int): String? {
+                        if (index == 0) return if (i % 1000 == 0) "match" else "other"
+                        reads++
+                        return amounts[i / 1000]
+                    }
+                }
+            }
+        val result = DatabaseQueryResult(fields, data, null, 1, false, emptyList())
+        val layout = GridLayout(listOf(0, 1), sort = 1)
+        val view = layout.project(result, "match", null)
+        // The text filter needs the amount of each rejected row. Only five remaining rows need a sort key.
+        assertEquals(data.size, reads)
+        assertEquals(listOf(2000, 3000, 0, 4000, 1000), view.rows)
+        assertEquals("2", view.result.rows.first()[1])
+        assertEquals(listOf(4000, 0, 2000, 3000, 1000), layout.cycle(1).project(result, "match", null).rows)
+        assertEquals(emptyList(), layout.project(result, "absent", null).rows)
+    }
+
+    @Test
+    fun filteredNumericSort() {
+        val fields = listOf(DatabaseResultColumn("bucket", "text"), DatabaseResultColumn("amount", "numeric"))
+        val data =
+            List(5000) { i ->
+                listOf(if (i % 100 == 0) "match" else "other", "${(i * 163) % 5000}.0000123456789")
+            }
+        val result = DatabaseQueryResult(fields, data, null, 1, false, emptyList())
+        val layout = GridLayout(listOf(0, 1), sort = 1)
+        for (filter in listOf("match", "")) {
+            val expected = data.indices.filter { filter.isEmpty() || it % 100 == 0 }.sortedBy { it * 163 % 5000 }
+            repeat(12) { assertEquals(expected, layout.project(result, filter, null).rows) }
+            val times =
+                List(41) {
+                    val start = System.nanoTime()
+                    val observed = layout.project(result, filter, null).rows
+                    val elapsed = System.nanoTime() - start
+                    assertEquals(expected, observed)
+                    elapsed
+                }.sorted()
+            println("SORT_GRID rows=${expected.size} median_ns=${times[20]} p95_ns=${times[38]}")
+        }
+    }
+
+    @Test
     fun projectingAndPagingOnlyTouchRequestedCells() {
         var reads = 0
         val row =
