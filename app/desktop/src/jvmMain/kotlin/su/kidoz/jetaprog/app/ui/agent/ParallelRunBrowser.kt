@@ -119,6 +119,7 @@ internal fun RunBrowser(
     close: () -> Unit,
     page: RunPage,
     back: () -> Unit,
+    openCurrent: () -> Unit = back,
 ) {
     if (page == RunPage.HISTORY) {
         val history by manager.history.collectAsState()
@@ -145,7 +146,7 @@ internal fun RunBrowser(
                 projectRun(session, labels[i]) {
                     if (target in window.workspaceWindows && target.app.session.value === session) {
                         if (target === window) {
-                            back()
+                            openCurrent()
                         } else {
                             close()
                             target.focus()

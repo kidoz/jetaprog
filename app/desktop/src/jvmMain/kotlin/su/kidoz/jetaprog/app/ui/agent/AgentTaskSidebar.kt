@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ForkRight
+import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -78,10 +79,22 @@ public class AgentTaskSidebarState internal constructor(
     internal var query: String by mutableStateOf("")
     internal var filter: ActivityFilter by mutableStateOf(ActivityFilter.ALL)
 
+    internal var inbox by mutableStateOf(false)
+    internal var inboxSearch by mutableStateOf("")
+    internal var focusInbox by mutableStateOf(false)
+
+    internal fun requestInbox() {
+        inbox = true
+        inboxSearch = ""
+        focusInbox = true
+    }
+
     internal var inspectingUnseen: String? by mutableStateOf(null)
 
     internal fun reset() {
         inspectingUnseen = null
+        inboxSearch = ""
+        inbox = false
         query = ""
         filter = ActivityFilter.ALL
     }
@@ -102,6 +115,7 @@ internal fun AgentTaskLayout(
     state: AgentTaskSidebarState?,
     switcher: AgentWorkspaceSwitcherState?,
     actions: AgentWorkspaceSwitcherActions?,
+    onDismissSearch: () -> Unit,
     content: @Composable BoxWithConstraintsScope.(Boolean, (() -> Unit)?) -> Unit,
 ) {
     if (state == null || switcher == null || actions == null) {
@@ -114,6 +128,11 @@ internal fun AgentTaskLayout(
             perspective && maxWidth - sidebarWidth >= Dimensions.agentInspectorBreakpoint.dp &&
                 maxHeight >= Dimensions.agentApprovalMinHeight.dp
         var dialog by remember(wide, state) { mutableStateOf(false) }
+        LaunchedEffect(state.focusInbox, wide) {
+            if (state.focusInbox) {
+                if (wide) state.pinned = true else dialog = true
+            }
+        }
         val hasTrees = switcher.allWorktrees.isNotEmpty() || switcher.kept.isNotEmpty()
         val pinned = wide && (state.pinned ?: hasTrees)
         val show: (() -> Unit)? =
@@ -138,14 +157,18 @@ internal fun AgentTaskLayout(
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) { content(pinned, show) }
         }
         if (dialog) {
-            DialogOverlay(true, { dialog = false }) {
+            val dismiss = {
+                dialog = false
+                onDismissSearch()
+            }
+            DialogOverlay(true, dismiss) {
                 DialogContainer(
                     Modifier
                         .width(Dimensions.popupCompletionWidth.dp)
                         .heightIn(max = Dimensions.popupSearchHeight.dp),
                     contentPadding = Spacing.xxs.dp,
                 ) {
-                    AgentTaskSidebar(state, switcher, actions, Modifier.fillMaxWidth(), true) { dialog = false }
+                    AgentTaskSidebar(state, switcher, actions, Modifier.fillMaxWidth(), true, dismiss)
                 }
             }
         }
@@ -171,20 +194,27 @@ internal fun AgentTaskSidebar(
     close: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
-    val query = state.query
+    val inbox = state.inbox
+    val notifications = switcher.sessions.inboxItems()
+    val query = if (inbox) state.inboxSearch else state.query
     val filter = state.filter
     val matches = switcher.sessions.filter { it.matches(query) }.map { SessionActivity(it) }
     // Marking the selected checkout seen should not move the row out from under the pointer.
     val retained = state.inspectingUnseen.takeIf { filter == ActivityFilter.UNSEEN && !temporary }
-    val visible = matches.filter { filter.matches(it) || (it.summary.active && it.summary.path == retained) }
+    val visible =
+        if (inbox) {
+            notifications.filter { it.matchesInbox(query) }
+        } else {
+            matches.filter { filter.matches(it) || (it.summary.active && it.summary.path == retained) }
+        }
     val reopen = actions.onReopenWorktree
     val matchingFolders = if (reopen == null) emptyList() else switcher.kept.filter { it.matchesTask(query) }
-    val kept = if (filter == ActivityFilter.ALL) matchingFolders else emptyList()
+    val kept = if (!inbox && filter == ActivityFilter.ALL) matchingFolders else emptyList()
     val targets = visible.map { TaskKey(it.summary.path) } + kept.map { TaskKey(it.tree.path, kept = true) }
     val list = rememberLazyListState()
     val search = remember { FocusRequester() }
     var searching by remember { mutableStateOf(false) }
-    var cursor by remember(query, filter) { mutableStateOf(targets.firstOrNull()) }
+    var cursor by remember(query, filter, inbox) { mutableStateOf(targets.firstOrNull()) }
 
     fun leave() {
         if (temporary) close()
@@ -197,7 +227,9 @@ internal fun AgentTaskSidebar(
 
     fun open(row: AgentCheckoutSummary) {
         inspect(row)
-        if (row.group() == SessionGroup.DECISION) {
+        if (inbox) {
+            state.open(row.path, SessionActivity(row).primaryTarget())
+        } else if (row.group() == SessionGroup.DECISION) {
             state.open(row.path, ActivityTarget.CHAT)
         } else {
             selectSession(actions, row)
@@ -214,7 +246,10 @@ internal fun AgentTaskSidebar(
         }
     }
 
-    LaunchedEffect(Unit) { if (temporary) search.requestFocus() }
+    LaunchedEffect(inbox, state.focusInbox) {
+        if (temporary || state.focusInbox) search.requestFocus()
+        state.focusInbox = false
+    }
     val focused = if (searching) cursor else TaskKey(switcher.active.path)
     LaunchedEffect(targets, focused) {
         val index = targets.indexOf(focused)
@@ -240,13 +275,27 @@ internal fun AgentTaskSidebar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs.dp),
         ) {
-            Text(
-                "Tasks",
-                Modifier.weight(1f),
-                color = colors.textPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val title = "Inbox (${notifications.size})"
+                val hint = listOfNotNull("Agent $title", actions.sessionShortcuts?.inbox).joinToString("  ")
+                val compact = maxWidth < Dimensions.popupRowHeightCompact.dp * 5
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    WorkspaceTab("Tasks", !inbox, "Browse tasks") { state.inbox = false }
+                    ToolWindowTooltip(hint) {
+                        if (compact) {
+                            IconActionButton(
+                                Icons.Default.Inbox,
+                                "Agent Inbox",
+                                state::requestInbox,
+                                selected = inbox,
+                                tint = if (inbox || notifications.isNotEmpty()) colors.accent else colors.textSecondary,
+                            )
+                        } else {
+                            WorkspaceTab(title, inbox, "Agent Inbox", select = state::requestInbox)
+                        }
+                    }
+                }
+            }
             if (switcher.backgrounds.isNotEmpty()) {
                 actions.onCompareTasks?.let { compare ->
                     ToolWindowTooltip("Compare tasks") {
@@ -286,16 +335,22 @@ internal fun AgentTaskSidebar(
         ) {
             TaskSearchField(
                 query,
-                { state.query = it },
-                "Search tasks",
+                { if (inbox) state.inboxSearch = it else state.query = it },
+                if (inbox) "Search inbox" else "Search tasks",
                 search,
+                placeholder = if (inbox) "Task, request or status" else "Task, branch or path",
                 inputModifier =
                     Modifier
                         .onFocusChanged { searching = it.isFocused }
                         .semantics {
                             stateDescription = cursor?.takeIf { it in targets }?.path ?: "No selection"
                         }.onPreviewKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown || targets.isEmpty()) return@onPreviewKeyEvent false
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            if (inbox && event.key == Key.Escape && !temporary) {
+                                if (query.isNotEmpty()) state.inboxSearch = "" else state.inbox = false
+                                return@onPreviewKeyEvent true
+                            }
+                            if (targets.isEmpty()) return@onPreviewKeyEvent false
                             val index = targets.indexOf(cursor)
                             when (event.key) {
                                 Key.DirectionDown -> cursor = targets[(index + 1) % targets.size]
@@ -306,20 +361,28 @@ internal fun AgentTaskSidebar(
                             true
                         },
             )
-            IntelliJDropdown(
-                selectedItem = filter,
-                items = ActivityFilter.entries,
-                onItemSelected = {
-                    state.inspectingUnseen = null
-                    state.filter = it
-                },
-                accessibleLabel = "Task activity filter",
-                itemToString = { group ->
-                    val folders = if (group == ActivityFilter.ALL) matchingFolders.size else 0
-                    "${group.label} (${matches.count(group::matches) + folders})"
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (inbox) {
+                Text(
+                    "Requests, failures, reviews and new results",
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                )
+            } else {
+                IntelliJDropdown(
+                    selectedItem = filter,
+                    items = ActivityFilter.entries,
+                    onItemSelected = {
+                        state.inspectingUnseen = null
+                        state.filter = it
+                    },
+                    accessibleLabel = "Task activity filter",
+                    itemToString = { group ->
+                        val folders = if (group == ActivityFilter.ALL) matchingFolders.size else 0
+                        "${group.label} (${matches.count(group::matches) + folders})"
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
         InlineDivider()
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
@@ -327,7 +390,8 @@ internal fun AgentTaskSidebar(
                 TaskRow(
                     item,
                     highlighted = searching && TaskKey(item.summary.path) == cursor,
-                    showSeen = filter == ActivityFilter.UNSEEN && !item.summary.unseen,
+                    inbox = inbox,
+                    showSeen = !inbox && filter == ActivityFilter.UNSEEN && !item.summary.unseen,
                     onClick = { open(item.summary) },
                 ) { target ->
                     if (target != ActivityTarget.GITHUB) inspect(item.summary) else leave()
@@ -349,10 +413,28 @@ internal fun AgentTaskSidebar(
             if (targets.isEmpty()) {
                 item {
                     Column(Modifier.padding(Spacing.md.dp)) {
-                        Text("No matching tasks", color = colors.textSecondary, fontSize = 12.sp)
-                        TaskLink("Clear search and filters") { state.reset() }
+                        if (inbox) {
+                            val empty = if (query.isBlank()) "You're all caught up" else "No matching updates"
+                            Text(empty, color = colors.textSecondary, fontSize = 12.sp)
+                            if (query.isNotBlank()) TaskLink("Clear inbox search") { state.inboxSearch = "" }
+                            TaskLink("View all tasks") { state.reset() }
+                        } else {
+                            Text("No matching tasks", color = colors.textSecondary, fontSize = 12.sp)
+                            TaskLink("Clear search and filters") { state.reset() }
+                        }
                     }
                 }
+            }
+        }
+        if (!temporary && (actions.onProjects != null || actions.onUsage != null)) {
+            InlineDivider()
+            Row(
+                Modifier.fillMaxWidth().padding(Spacing.sm.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                actions.onProjects?.let { TaskLink("Projects", it) }
+                actions.onParallelAgents?.let { TaskLink("Parallel runs", it) }
+                actions.onUsage?.let { TaskLink("All costs", it) }
             }
         }
     }
@@ -365,11 +447,12 @@ internal fun TaskSearchField(
     label: String,
     search: FocusRequester = remember { FocusRequester() },
     inputModifier: Modifier = Modifier,
+    placeholder: String = "Task, branch or path",
 ) {
     IntelliJTextField(
         query,
         update,
-        placeholder = "Task, branch or path",
+        placeholder = placeholder,
         modifier = Modifier.fillMaxWidth(),
         trailingContent = {
             if (query.isNotEmpty()) {
@@ -388,6 +471,7 @@ private fun TaskRow(
     item: SessionActivity,
     highlighted: Boolean,
     showSeen: Boolean,
+    inbox: Boolean,
     onClick: () -> Unit,
     navigate: (ActivityTarget) -> Unit,
 ) {
@@ -403,6 +487,7 @@ private fun TaskRow(
     TaskEntry(
         title = title,
         detail = context.joinToString(" · "),
+        preview = row.activitySummary.takeIf { inbox },
         status = item.statusText(),
         path = row.path,
         active = row.active,
@@ -412,13 +497,16 @@ private fun TaskRow(
         showSeen = showSeen,
         statusColor = item.statusColor(),
     ) {
-        if (row.pendingFiles > 0) {
+        if (inbox) {
+            TaskLink(item.inboxAction()) { navigate(item.primaryTarget()) }
+        }
+        if (row.pendingFiles > 0 && (!inbox || item.primaryTarget() != ActivityTarget.REVIEW)) {
             TaskLink("${row.pendingFiles} pending") { navigate(ActivityTarget.REVIEW) }
         }
-        if (row.failedCheck) {
+        if (row.failedCheck && (!inbox || item.primaryTarget() != ActivityTarget.CHECKS)) {
             TaskLink("Checks") { navigate(ActivityTarget.CHECKS) }
         }
-        row.pullLabel?.let { label ->
+        row.pullLabel?.takeUnless { inbox && item.primaryTarget() == ActivityTarget.GITHUB }?.let { label ->
             val link =
                 if (item.primaryTarget() ==
                     ActivityTarget.GITHUB
@@ -443,6 +531,7 @@ private fun TaskEntry(
     onClick: () -> Unit,
     unseen: Boolean = false,
     showSeen: Boolean = false,
+    preview: String? = null,
     statusColor: Color = LocalIntelliJColors.current.textSecondary,
     links: @Composable () -> Unit = {},
 ) {
@@ -491,6 +580,9 @@ private fun TaskEntry(
             if (showSeen) Text("Seen", color = colors.textSecondary, fontSize = 11.sp)
         }
         Text(detail, color = colors.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!preview.isNullOrBlank()) {
+            Text(preview, color = colors.textPrimary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
@@ -510,7 +602,7 @@ private fun TaskEntry(
 }
 
 @Composable
-private fun TaskLink(
+internal fun TaskLink(
     label: String,
     onClick: () -> Unit,
 ) {

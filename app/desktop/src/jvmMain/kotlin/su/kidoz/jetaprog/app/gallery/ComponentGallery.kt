@@ -200,7 +200,7 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
         GallerySection("Agent · Task panel and telemetry") {
             var activeCheckout by remember { mutableStateOf(su.kidoz.jetaprog.app.agent.AgentCheckout.MAIN) }
             Box(Modifier.size(width = Dimensions.popupCompletionWidth.dp, height = 520.dp)) {
-                su.kidoz.jetaprog.app.ui.agent.AgentTaskPanel(
+                su.kidoz.jetaprog.app.ui.agent.AgentInspector(
                     state =
                         AgentUiState(
                             connection = su.kidoz.jetaprog.app.ui.agent.AgentConnection.CONNECTED,
@@ -223,7 +223,7 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
                         ),
                     checks = emptyList(),
                     dispatch = {},
-                    workspaceSwitcher =
+                    switcher =
                         su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState(
                             main =
                                 su.kidoz.jetaprog.app.ui.agent.AgentCheckoutSummary(
@@ -249,7 +249,7 @@ public fun ComponentGallery(modifier: Modifier = Modifier) {
                                     bringablePaths = listOf("src/Reader.kt", "src/Parser.kt"),
                                 ),
                         ),
-                    workspaceSwitcherActions =
+                    actions =
                         su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions(
                             onSelectCheckout = { activeCheckout = it },
                         ),

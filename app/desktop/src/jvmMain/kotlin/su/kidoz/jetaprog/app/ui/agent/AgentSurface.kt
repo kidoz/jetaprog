@@ -346,15 +346,33 @@ internal fun AgentSurfaceContent(
     val switcher = workspaceSwitcher
     val switcherActions = workspaceSwitcherActions
     val listsSessions = switcher != null && switcherActions != null
-    AgentTaskLayout(modifier, showRail, taskSidebar, switcher, switcherActions) { sidebarVisible, showTasks ->
+    AgentTaskLayout(
+        modifier,
+        showRail,
+        taskSidebar,
+        switcher,
+        switcherActions,
+        onDismissSearch = { returnToPrompt = true },
+    ) { sidebarVisible, showTasks ->
         // Preserve actual evidence in short splits. The empty drawer can wait until there is room.
         val showEmpty = maxHeight >= Dimensions.agentBusyMinHeight.dp && attention.execution != AgentExecution.IDLE
         val checksRelevant = !reviewing && (checks.isNotEmpty() || showEmpty || expandedPanel == TaskPanel.CHECKS)
         val detailMaxHeight = maxHeight / 4
         val shortPanel = maxHeight < Dimensions.agentApprovalMinHeight.dp
         val compact = maxWidth < Dimensions.agentInspectorBreakpoint.dp
-        var compactPanel by remember(compact) { mutableStateOf(false) }
-        val panelVisible = if (compact) compactPanel else state.taskPanelVisible
+        val floating = compact || !showRail
+        var compactPanel by remember(floating, state.workspacePath, state.activeRecordId, reviewing) {
+            mutableStateOf(false)
+        }
+        val panelVisible = if (floating) compactPanel else state.taskPanelVisible
+        val workspaceActions: @Composable () -> Unit = {
+            if (showTasks != null) ShowTasksButton(showTasks)
+            if (!showRail && !reviewing && taskSidebar != null) {
+                ToolWindowTooltip("Inspect session") {
+                    IconActionButton(Icons.AutoMirrored.Filled.ViewSidebar, "Inspect session", { compactPanel = true })
+                }
+            }
+        }
         val canShowReviewChat =
             reviewing && showRail && maxWidth >= Dimensions.fullStatusWidth.dp &&
                 maxHeight >= Dimensions.agentApprovalMinHeight.dp && approval == null && state.questions.isEmpty()
@@ -399,7 +417,7 @@ internal fun AgentSurfaceContent(
             scroll = viewportScroll,
             pinnedWorkspace = state.workspacePath.takeIf { pinWorkspace },
             actions = {
-                if (showTasks != null) ShowTasksButton(showTasks)
+                workspaceActions()
                 overflow()
             },
         ) {
@@ -427,8 +445,13 @@ internal fun AgentSurfaceContent(
                 overflow = overflow.takeUnless { pinWorkspace },
             )
             if (!pinWorkspace) {
+                val showStatus = showRail && !compact && switcher != null && taskSidebar != null
+                val availableWidth = this@AgentTaskLayout.maxWidth
                 AgentWorkspaceContext(state.workspacePath) {
-                    if (showTasks != null) ShowTasksButton(showTasks)
+                    if (showStatus) {
+                        Box(Modifier.widthIn(max = availableWidth / 2)) { WorkspaceStatus(state, switcher.active) }
+                    }
+                    workspaceActions()
                 }
             }
             state.restoration?.let { restoration ->
@@ -544,14 +567,14 @@ internal fun AgentSurfaceContent(
                         )
                     }
                 }
-                if (showRail && !reviewing && panelVisible) {
-                    AgentTaskPanel(
+                if (!floating && !reviewing && panelVisible) {
+                    AgentInspector(
                         state = state,
                         checks = checks,
                         dispatch = dispatch,
-                        workspaceSwitcher = workspaceSwitcher.takeUnless { sidebarVisible },
-                        workspaceSwitcherActions = workspaceSwitcherActions,
-                        onRequestEnableFullAccess = { confirmFullAccess = true },
+                        switcher = workspaceSwitcher.takeUnless { sidebarVisible },
+                        actions = workspaceSwitcherActions,
+                        confirmAccess = { confirmFullAccess = true },
                     )
                 }
             }
@@ -575,11 +598,8 @@ internal fun AgentSurfaceContent(
                     AgentQuestionSection(it, state.agentName ?: state.agent?.name ?: "Agent", dispatch, detailMaxHeight)
                 }
             }
-            if (workspaceSwitcher != null && workspaceSwitcherActions != null) {
-                AgentBackgroundCheckoutBanner(
-                    switcher = workspaceSwitcher,
-                    actions = workspaceSwitcherActions,
-                )
+            if (workspaceSwitcher != null && workspaceSwitcherActions != null && !(shortPanel && blocking)) {
+                WorkspaceNotification(workspaceSwitcher, workspaceSwitcherActions, taskSidebar, sidebarVisible)
             }
             AgentAttentionSection(
                 attention,
@@ -632,6 +652,24 @@ internal fun AgentSurfaceContent(
                         }
                         ApprovalCard(approval, dispatch)
                     }
+                }
+            }
+        }
+        if (floating && compactPanel && !reviewing) {
+            val close = {
+                compactPanel = false
+                returnToPrompt = true
+            }
+            DialogOverlay(true, close) {
+                DialogContainer(
+                    Modifier
+                        .width(Dimensions.popupCompletionWidth.dp)
+                        .heightIn(max = Dimensions.popupSearchHeight.dp),
+                    contentPadding = Spacing.xxs.dp,
+                ) {
+                    AgentInspector(state, checks, dispatch, null, switcherActions, {
+                        confirmFullAccess = true
+                    }, close)
                 }
             }
         }
@@ -1041,7 +1079,7 @@ private fun connectionDotColor(connection: AgentConnection): Color =
         AgentConnection.DISCONNECTED -> LocalIntelliJColors.current.textMuted
     }
 
-private fun connectionStatusWord(connection: AgentConnection): String =
+internal fun connectionStatusWord(connection: AgentConnection): String =
     when (connection) {
         AgentConnection.CONNECTED -> "connected"
         AgentConnection.CONNECTING -> "connecting…"

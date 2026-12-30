@@ -55,6 +55,55 @@ Select the task to visit its conversation. Select its pending count to review
 files, **Checks** for local command output or the pull request label to inspect
 GitHub. Opening a task leaves its draft intact and grants no permissions.
 
+### Triage the Agent Inbox
+
+Choose **View → Agent Inbox** from anywhere in the IDE, or select **Inbox**
+beside **Tasks**. In a narrow panel choose **Show tasks**, then the Inbox
+icon. To change the shortcut, find **Agent Inbox** in **Settings → Keymap**.
+The menu shows the current binding.
+
+The Inbox lists each open checkout once. Approvals and questions come
+first, followed by failures, files awaiting review and unseen completed
+turns. Search by task, branch, path, status or request text. Use the arrow
+keys to choose a row, then Enter to open its primary action. Opening a
+request never approves it. Use the secondary links on the same row for
+pending files, checks or GitHub.
+
+Escape clears an expanded Inbox search, then returns to **Tasks** with
+your earlier task filter and query. In a dock, Escape closes the temporary
+list. To find a completed result you already viewed, use **Tasks → Finished**.
+For earlier conversations, use the **History** button in the chat header.
+
+A background update can appear above the composer without taking focus.
+Use its action to go directly to the affected session, or select **+1 more**
+(the number varies) to open the Inbox. Dismissing an update only hides
+that notice. It leaves the task unread. Pending requests stay available
+until you answer them. In a short dock the current approval or question
+takes priority over background notices.
+
+### Inspect a session alongside chat
+
+In the expanded Agent view choose **Toggle task panel** to show or hide
+the inspector. Narrow views open it temporarily. In the dock use
+**Inspect session** beside the workspace path. Closing the inspector
+preserves the prompt. When an inspector tab has focus, use the left and
+right arrow keys to switch tabs.
+
+- **Session** shows changes, usage notices and permissions.
+- **Files** previews the latest recorded hunk for a selected path. An
+  agent-reported edit may be a fragment. **Open review** takes you to
+  the full review for that file.
+- **Checks** shows read-only terminal output and exit-code evidence.
+  Check the status before relying on output from an earlier revision.
+  **Open all checks** opens the command history and follow-up actions.
+- **Usage** shows reported context and cost. **Inspect prompt context**
+  shows what will be sent. **Compare session costs** opens project usage.
+  Missing reports remain unknown.
+
+At the bottom of the expanded task list, **Projects** opens the parallel
+run dashboard, **Parallel runs** opens the current group or its setup,
+and **All costs** compares usage across project sessions.
+
 ### Monitor open sessions
 
 Open **View → Agent Activity Center**, or right-click an agent tab and choose

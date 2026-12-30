@@ -390,7 +390,7 @@ private fun ActivityBarBadgePreview() {
 @Composable
 private fun AgentTaskPanelPreview() {
     JetaProgTheme {
-        su.kidoz.jetaprog.app.ui.agent.AgentTaskPanel(
+        su.kidoz.jetaprog.app.ui.agent.AgentInspector(
             state =
                 su.kidoz.jetaprog.app.ui.agent.AgentUiState(
                     connection = su.kidoz.jetaprog.app.ui.agent.AgentConnection.CONNECTED,

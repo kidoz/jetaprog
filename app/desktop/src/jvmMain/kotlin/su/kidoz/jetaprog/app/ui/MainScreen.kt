@@ -147,6 +147,8 @@ import su.kidoz.jetaprog.app.ui.agent.NewWorktreeDialog
 import su.kidoz.jetaprog.app.ui.agent.ParallelAgentsDialog
 import su.kidoz.jetaprog.app.ui.agent.ProjectTemplates
 import su.kidoz.jetaprog.app.ui.agent.ReviewTaskComparison
+import su.kidoz.jetaprog.app.ui.agent.RunBrowser
+import su.kidoz.jetaprog.app.ui.agent.RunPage
 import su.kidoz.jetaprog.app.ui.agent.WorkspaceAutomationDialog
 import su.kidoz.jetaprog.app.ui.agent.WorktreeCloseDialog
 import su.kidoz.jetaprog.app.ui.agent.appendPullEvidence
@@ -1056,6 +1058,7 @@ private fun MainScreenContent(
             remoteProject = copies.saved().find { copies.directory(it).path == session.projectPath }
         }
     }
+    var showingProjects by remember(session) { mutableStateOf(false) }
     var showingParallel by remember(session) { mutableStateOf(false) }
     LaunchedEffect(window, session) {
         for (requested in window.parallelRequests) {
@@ -1076,6 +1079,10 @@ private fun MainScreenContent(
                 session.agentSessionHost.openActivity(path, target) { pullPath = it }
             }
         }
+    val openAgentInbox: () -> Unit = {
+        onSelectedActivityItemChange(ActivityBarItem.AGENT)
+        taskSidebar.requestInbox()
+    }
     var findingSession by remember(session) { mutableStateOf(false) }
     val agentUnseen by agentAttention.unseen.collectAsState()
     val agentWindowShown =
@@ -1712,6 +1719,10 @@ private fun MainScreenContent(
                 showingUsage = true
             }
 
+            AgentActions.INBOX -> {
+                openAgentInbox()
+            }
+
             AgentActions.ACTIVITY -> {
                 showingActivity = true
             }
@@ -1897,6 +1908,7 @@ private fun MainScreenContent(
                 onSettings = openSettings,
                 onCycleAgentSession = cycleAgentSession,
                 onLayouts = { layoutDialog = true },
+                onAgentInbox = openAgentInbox,
                 onAgentActivity = { showingActivity = true },
                 onAgentUsage = { showingUsage = true },
                 onAutomation = { automationRuns = false },
@@ -2112,6 +2124,8 @@ private fun MainScreenContent(
                             onPullRequest = { pullPath = it },
                             onCompareTasks = { comparePath = it },
                             onParallelAgents = { showingParallel = true },
+                            onProjects = { showingProjects = true },
+                            onUsage = { showingUsage = true },
                             parallelActive = parallelBatch?.busy == true,
                             onCreateWorktree = { creatingWorktree = true },
                             onQuickCreate = {
@@ -2163,6 +2177,7 @@ private fun MainScreenContent(
                             onCycleSession = cycleAgentSession,
                             sessionShortcuts =
                                 AgentSessionShortcutHints(
+                                    inbox = shortcutLabel(AgentActions.INBOX),
                                     activity = shortcutLabel(AgentActions.ACTIVITY),
                                     pullRequest = shortcutLabel(AgentActions.PULL_REQUEST),
                                     find = shortcutLabel(AgentActions.FIND_SESSION),
@@ -3842,6 +3857,14 @@ private fun MainScreenContent(
                 },
             )
         }
+        if (showingProjects) {
+            RunBrowser(window, session.parallelAgents, { showingProjects = false }, RunPage.PROJECTS, {
+                showingProjects = false
+            }, openCurrent = {
+                showingProjects = false
+                showingParallel = true
+            })
+        }
         if (showingParallel) {
             ParallelAgentsDialog(
                 window,
@@ -4365,6 +4388,7 @@ private fun IntelliJMenuBar(
     onSettings: () -> Unit,
     onCycleAgentSession: (Boolean) -> Unit,
     onLayouts: () -> Unit,
+    onAgentInbox: () -> Unit,
     onAgentActivity: () -> Unit,
     onAgentUsage: () -> Unit,
     onAutomation: () -> Unit,
@@ -4500,6 +4524,11 @@ private fun IntelliJMenuBar(
                         "Workspace Layouts…",
                         keymapShortcut(ToolWindowActions.LAYOUTS),
                         onClick = onLayouts,
+                    ),
+                    MenuEntry(
+                        "Agent Inbox",
+                        keymapShortcut(AgentActions.INBOX),
+                        onClick = onAgentInbox,
                     ),
                     MenuEntry(
                         "Agent Activity Center",

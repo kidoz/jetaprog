@@ -82,6 +82,7 @@ internal fun AgentTaskPanel(
     workspaceSwitcher: AgentWorkspaceSwitcherState? = null,
     workspaceSwitcherActions: AgentWorkspaceSwitcherActions? = null,
     onRequestEnableFullAccess: () -> Unit = { dispatch(AgentIntent.SetFullAccess(true)) },
+    showDivider: Boolean = true,
 ) {
     val colors = LocalIntelliJColors.current
     var workspacesOpen by remember { mutableStateOf(true) }
@@ -90,7 +91,9 @@ internal fun AgentTaskPanel(
     var permissionsOpen by remember { mutableStateOf(true) }
 
     Row(modifier = modifier.fillMaxHeight()) {
-        Box(modifier = Modifier.width(Dimensions.dividerThickness.dp).fillMaxHeight().background(colors.divider))
+        if (showDivider) {
+            Box(modifier = Modifier.width(Dimensions.dividerThickness.dp).fillMaxHeight().background(colors.divider))
+        }
         Column(
             modifier =
                 Modifier

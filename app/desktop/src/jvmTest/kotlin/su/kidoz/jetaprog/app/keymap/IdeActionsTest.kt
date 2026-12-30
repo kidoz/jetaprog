@@ -93,6 +93,21 @@ class IdeActionsTest {
     }
 
     @Test
+    fun inboxShortcutUsesTheEffectiveKeymapAndLeavesTypingAlone() {
+        for (mac in listOf(true, false)) {
+            val manager = KeymapManager(mac)
+            val actions = IdeActions(manager)
+
+            fun inboxKey() = actions.tap(Key.I, isCtrlPressed = !mac, isMetaPressed = mac, isAltPressed = true)
+            assertEquals(AgentActions.INBOX, inboxKey())
+            assertNull(actions.tap(Key.I))
+            manager.setShortcut(AgentActions.INBOX, KeyboardShortcut(Key.F9, alt = true, shift = true))
+            assertNull(inboxKey())
+            assertEquals(AgentActions.INBOX, actions.tap(Key.F9, isShiftPressed = true, isAltPressed = true))
+        }
+    }
+
+    @Test
     fun classicToolWindowsTakeAltDigitsAndCtrlDigits() {
         val actions = classicResolvers().last().second
 

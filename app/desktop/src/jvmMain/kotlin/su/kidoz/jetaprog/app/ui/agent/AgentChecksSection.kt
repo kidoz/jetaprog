@@ -252,7 +252,7 @@ internal fun AgentChecksSection(
 }
 
 @Composable
-private fun CheckEvidence(check: AgentCheck) {
+internal fun CheckEvidence(check: AgentCheck) {
     val colors = LocalIntelliJColors.current
     val tone =
         when (check.status) {

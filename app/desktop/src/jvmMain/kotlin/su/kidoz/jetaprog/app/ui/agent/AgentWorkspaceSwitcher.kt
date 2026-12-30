@@ -190,6 +190,8 @@ public data class AgentSessionShortcutHints(
     val activity: String? = null,
     /** Resolved GitHub Pull Requests shortcut. */
     val pullRequest: String? = null,
+    /** Effective shortcut for the project inbox. */
+    val inbox: String? = null,
 )
 
 /**
@@ -234,6 +236,10 @@ public data class AgentWorkspaceSwitcherActions(
     val onParallelAgents: (() -> Unit)? = null,
     /** Highlight the monitor while a task is running. */
     val parallelActive: Boolean = false,
+    /** Open the project dashboard without preparing a new worktree. */
+    val onProjects: (() -> Unit)? = null,
+    /** Show session costs across the current project. */
+    val onUsage: (() -> Unit)? = null,
 )
 
 /**
