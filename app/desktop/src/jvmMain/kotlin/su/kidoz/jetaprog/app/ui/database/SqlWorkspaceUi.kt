@@ -640,7 +640,17 @@ internal fun ResultTabs(
                 .padding(horizontal = Spacing.sm.dp, vertical = Spacing.xs.dp),
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
         ) {
-            if (current.context.production) Text("PROD", color = colors.warning, fontSize = 12.sp)
+            if (current.context.production) {
+                Text("PROD", color = colors.error, fontSize = 12.sp)
+            } else if (current.context.environment.badge
+                    .isNotEmpty()
+            ) {
+                Text(
+                    current.context.environment.badge,
+                    color = environmentColor(current.context.environment),
+                    fontSize = 12.sp,
+                )
+            }
             Text(
                 origin,
                 color = colors.textPrimary,

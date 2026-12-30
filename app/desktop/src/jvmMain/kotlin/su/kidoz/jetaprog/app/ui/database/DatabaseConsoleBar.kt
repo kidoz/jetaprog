@@ -330,7 +330,12 @@ public fun DatabaseConsoleBar(
 }
 
 internal val DatabaseConnectionProfile.workspaceName: String
-    get() = if (production) "PROD · $name" else name
+    get() =
+        when {
+            production -> "PROD · $name"
+            environment.badge.isNotEmpty() -> "${environment.badge} · $name"
+            else -> name
+        }
 
 internal fun DatabaseConnectionProfile.accessLabel(): String =
     when {

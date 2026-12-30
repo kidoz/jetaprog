@@ -89,6 +89,7 @@ internal class DatabaseWorkspace(
     val goToOwner: ((String) -> Unit)? = null,
 ) {
     val grid = GridMemory()
+    val connections = ConnectionNavigation()
     private val explorers = mutableMapOf<String?, ExplorerNavigation>()
     private var pages by mutableStateOf(emptyMap<Long?, ResultView>())
     var historySearch by mutableStateOf("")
@@ -129,6 +130,7 @@ internal class DatabaseWorkspace(
         grid.retain(ids)
         pages = pages.filterKeys { it in ids }
         explorers.keys.retainAll(profiles)
+        connections.retain(profiles)
     }
 }
 

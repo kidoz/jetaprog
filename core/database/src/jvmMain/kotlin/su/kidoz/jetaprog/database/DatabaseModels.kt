@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.database
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
 import java.util.UUID
@@ -292,6 +294,7 @@ public enum class DatabaseProfileField {
 /**
  * Persistable connection settings. Passwords are deliberately absent and must be supplied separately.
  */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 public data class DatabaseConnectionProfile(
     /** Stable profile identifier. */
@@ -324,6 +327,15 @@ public data class DatabaseConnectionProfile(
     val authSource: String = "admin",
     /** User-designated production target. Console runs require explicit review. */
     val production: Boolean = false,
+    /** Optional label for a non-production connection. Production review always takes precedence. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val environment: DatabaseEnvironment = DatabaseEnvironment.UNSPECIFIED,
+    /** Optional folder in the connection manager. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val group: String = "",
+    /** Show this connection in the manager's favorites. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val favorite: Boolean = false,
 ) {
     /** Returns field-keyed validation errors, or an empty map when the profile is usable. */
     public fun fieldValidationErrors(): Map<DatabaseProfileField, String> =
@@ -482,6 +494,30 @@ public data class DatabaseConnectionProfile(
         private const val MIN_TIMEOUT_SECONDS = 1
         private const val MAX_TIMEOUT_SECONDS = 300
     }
+}
+
+/** Display groups for non-production connections. */
+@Serializable
+public enum class DatabaseEnvironment(
+    /** Full name in the connection manager. */
+    public val title: String,
+    /** Compact environment label for editors and results. */
+    public val badge: String,
+) {
+    /** No environment assigned. */
+    UNSPECIFIED("Unassigned", ""),
+
+    /** Local development server. */
+    LOCAL("Local", "LOCAL"),
+
+    /** Shared development environment. */
+    DEVELOPMENT("Development", "DEV"),
+
+    /** Automated or manual test environment. */
+    TESTING("Testing", "TEST"),
+
+    /** Pre-production environment. */
+    STAGING("Staging", "STAGE"),
 }
 
 /** A password value whose string representation never exposes the secret. */

@@ -36,7 +36,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.ChevronRight
@@ -154,6 +156,7 @@ public fun DatabaseToolWindow(
 ) {
     var dialogRequest by remember { mutableStateOf<ConnectionDialogRequest?>(null) }
     val workspace = LocalDatabaseWorkspace.current ?: remember { DatabaseWorkspace() }
+    val browseAll = workspace.connections.showAll && state.profiles.isNotEmpty()
     var customize by remember(state.selectedProfile) { mutableStateOf(false) }
     if (customize) DatabaseLayoutDialog(state, dispatch, workspace) { customize = false }
     var tools by remember(state.selectedProfile) { mutableStateOf(false) }
@@ -186,6 +189,13 @@ public fun DatabaseToolWindow(
         modifier = modifier,
         icon = Icons.Default.Storage,
         actions = {
+            if (state.profiles.isNotEmpty()) {
+                ToolWindowButton(
+                    icon = if (browseAll) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.AccountTree,
+                    onClick = { workspace.connections.showAll = !browseAll },
+                    contentDescription = if (browseAll) "Back to selected connection" else "Browse all connections",
+                )
+            }
             ToolWindowButton(
                 icon = Icons.Default.Add,
                 onClick = addConnection,
@@ -194,6 +204,7 @@ public fun DatabaseToolWindow(
             )
             state.selectedProfile?.let { profile ->
                 DatabaseActions("Connection actions") {
+                    add(IdeContextMenuItem("Manage connections…", { edit(profile) }, enabled = canEdit))
                     add(IdeContextMenuItem("Workspace layout…", { customize = true }))
                     if (profile.dialect.isSql) {
                         add(IdeContextMenuItem("Database tools…", { tools = true }))
@@ -260,6 +271,8 @@ public fun DatabaseToolWindow(
                     )
                     IntelliJButton("Add connection", onClick = addConnection, style = ButtonStyle.PRIMARY)
                 }
+            } else if (browseAll) {
+                ConnectionExplorer(state, workspace.connections, dispatch, Modifier.weight(1f))
             } else {
                 ConnectionList(
                     state = state,
@@ -331,6 +344,10 @@ public fun DatabaseToolWindow(
 
     dialogRequest?.let { request ->
         DatabaseConnectionDialog(
+            manager = state,
+            onChoose = { chosen ->
+                if (chosen == null) addConnection() else edit(chosen)
+            },
             initialProfile = request.profile,
             isNew = request.isNew,
             hasStoredCredential = state.hasSessionCredential(request.profile.id),
@@ -455,7 +472,14 @@ private fun ConnectionRow(
                 Modifier
                     .width(Dimensions.databaseConnectionAccentWidth.dp)
                     .fillMaxHeight()
-                    .background(if (selected) colors.treeSelectionAccent else Color.Transparent),
+                    .background(
+                        when {
+                            profile.production -> colors.error
+                            profile.environment.badge.isNotEmpty() -> environmentColor(profile.environment)
+                            selected -> colors.treeSelectionAccent
+                            else -> Color.Transparent
+                        },
+                    ),
         )
         Row(
             modifier = Modifier.weight(1f).padding(horizontal = Spacing.sm.dp),
@@ -539,6 +563,7 @@ private fun ConnectionRow(
 
 @Composable
 internal fun DialectBadge(dialect: DatabaseDialect) {
+    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     val colors = LocalIntelliJColors.current
     val (bg, fg) =
         when (dialect) {
@@ -556,8 +581,8 @@ internal fun DialectBadge(dialect: DatabaseDialect) {
     Box(
         modifier =
             Modifier
-                .width(Dimensions.databaseDialectBadgeWidth.dp)
-                .height(Dimensions.databaseDialectBadgeHeight.dp)
+                .width(Dimensions.databaseDialectBadgeWidth.dp * scale)
+                .height(Dimensions.databaseDialectBadgeHeight.dp * scale)
                 .clip(RoundedCornerShape(Dimensions.cornerRadiusSmall.dp))
                 .background(bg),
         contentAlignment = Alignment.Center,
@@ -932,9 +957,22 @@ private fun ConnectionToolbar(
             )
         }
     }
+    if (profile != null) {
+        val status =
+            when {
+                state.testingProfile == profile.id -> "Testing connection…"
+                state.transaction?.profileId == profile.id -> "Connected · manual transaction"
+                state.pendingPasswordPrompt?.profileId == profile.id -> "Authentication required"
+                profile.id in state.failedTests -> "Last test failed · check connection settings"
+                else -> null
+            }
+        if (status != null) InlineStatus(status, LocalIntelliJColors.current.textSecondary)
+    }
     state.connectionInfo?.let { info ->
         InlineStatus(
-            text = "Last test passed · ${info.productName} ${info.productVersion}",
+            text =
+                "Last test passed · ${info.productName} ${info.productVersion}" +
+                    state.testDurations[profile?.id]?.let { " · $it ms" }.orEmpty(),
             color = LocalIntelliJColors.current.success,
         )
     }
@@ -1828,7 +1866,7 @@ internal fun InlineStatus(
     )
 }
 
-private sealed interface SchemaTreeNode {
+internal sealed interface SchemaTreeNode {
     val key: String
     val label: String
     val depth: Int
@@ -1933,7 +1971,7 @@ internal fun filterSchemas(
 }
 
 /** Only store schema and table offsets. Column labels are built as they scroll into view. */
-private class SchemaRows(
+internal class SchemaRows(
     schemas: List<DatabaseSchema>,
     private val toggles: Set<String>,
     private val searching: Boolean,

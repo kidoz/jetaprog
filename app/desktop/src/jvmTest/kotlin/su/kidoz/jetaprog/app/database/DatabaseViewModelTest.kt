@@ -925,6 +925,81 @@ internal class DatabaseViewModelTest {
             }
         }
 
+    @Test
+    fun credentialAndDiagnosticsFollowTheExactSavedTarget() =
+        runBlocking {
+            val profile = DatabaseConnectionProfile.create().copy(username = "analyst")
+            val edited = profile.copy(host = "new.example.org")
+            val secrets = SessionDatabaseCredentialStore()
+            secrets.put(profile.id, DatabaseCredential.fromPassword("fixture"))
+            val sent = mutableListOf<Boolean>()
+            val service =
+                FakeExecutionService(onTest = { _, secret ->
+                    sent.add(secret.hasPassword)
+                    DatabaseConnectionInfo("PostgreSQL", "17", "JDBC")
+                })
+            val vm = DatabaseViewModel(InMemoryProfileStore(listOf(profile)), secrets, service)
+            try {
+                vm.perform(DatabaseIntent.TestProfileDraft(edited, null))
+                awaitCondition { !vm.state.value.isBusy }
+                assertNotNull(assertIs<ConnectionTestState.Success>(vm.state.value.dialogTestState).elapsedMillis)
+                vm.perform(DatabaseIntent.TestConnection)
+                awaitCondition { !vm.state.value.isBusy }
+                assertEquals(listOf(false, true), sent)
+                assertNotNull(vm.state.value.testDurations[profile.id])
+                vm.perform(DatabaseIntent.SaveProfile(edited, null))
+                assertNull(secrets.get(profile.id))
+                assertTrue(
+                    vm.state.value.testDurations
+                        .isEmpty(),
+                )
+                assertEquals(edited, vm.perform(BrowseConnection(profile, filter = "ignored")).selectedProfile)
+                assertEquals("", vm.state.value.schemaFilter)
+                assertEquals("orders", vm.perform(BrowseConnection(edited, filter = "orders")).schemaFilter)
+                assertEquals(listOf(edited.id), vm.state.value.recentConnections)
+            } finally {
+                vm.dispose()
+                secrets.dispose()
+            }
+        }
+
+    @Test
+    fun failedTestIsScopedToItsConnectionAndClearedOnRetry() =
+        runBlocking {
+            val profile = DatabaseConnectionProfile.create().copy(username = "analyst")
+            val other = profile.copy(name = "Other", id = "other")
+            var fail = true
+            val vm =
+                DatabaseViewModel(
+                    InMemoryProfileStore(listOf(profile, other)),
+                    SessionDatabaseCredentialStore(),
+                    FakeExecutionService(onTest = { _, _ ->
+                        if (fail) error("Timed out")
+                        DatabaseConnectionInfo("PostgreSQL", "17", "JDBC")
+                    }),
+                )
+            try {
+                vm.perform(DatabaseIntent.SelectProfile(profile.id))
+                vm.perform(DatabaseIntent.TestConnection)
+                awaitCondition { !vm.state.value.isBusy }
+                assertEquals(setOf(profile.id), vm.state.value.failedTests)
+                vm.perform(DatabaseIntent.SelectProfile(other.id))
+                assertNull(vm.state.value.connectionInfo)
+                vm.perform(DatabaseIntent.SelectProfile(profile.id))
+                fail = false
+                vm.perform(DatabaseIntent.TestConnection)
+                awaitCondition { !vm.state.value.isBusy }
+                assertTrue(
+                    vm.state.value.failedTests
+                        .isEmpty(),
+                )
+                assertNull(vm.state.value.testingProfile)
+                assertNotNull(vm.state.value.connectionInfo)
+            } finally {
+                vm.dispose()
+            }
+        }
+
     private suspend fun awaitCondition(
         timeoutMs: Long = 3_000L,
         predicate: () -> Boolean,

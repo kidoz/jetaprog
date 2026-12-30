@@ -27,6 +27,7 @@ internal data class PortForward(
     val listening: Boolean = false,
     val clients: Int = 0,
     val error: String? = null,
+    val host: String = "",
 )
 
 /** Only the local machine can reach a listener. Each client gets one OpenSSH stdio channel. */
@@ -49,7 +50,7 @@ internal class PortForwards(
     ) {
         require(local in 1024..65535 && remote in 1..65535 && target.problem == null)
         if (closed || jobs[local]?.isCompleted == false) return
-        mutable.update { it + (local to PortForward(local, remote)) }
+        mutable.update { it + (local to PortForward(local, remote, host = target.host)) }
         val job =
             scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
                 var failure: String? = null

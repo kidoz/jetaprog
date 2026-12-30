@@ -97,6 +97,8 @@ public sealed interface ConnectionTestState {
         val info: DatabaseConnectionInfo,
         /** Destination of the completed test. */
         val target: String = "",
+        /** Time spent testing after credential approval, including the driver handshake. */
+        val elapsedMillis: Long? = null,
     ) : ConnectionTestState
 
     /** Draft connection test failed. */
@@ -147,6 +149,9 @@ public data class QueryContext(
     val explain: Boolean,
     /** Whether the target was marked as production when the request was issued. */
     val production: Boolean = false,
+    /** Environment label captured at execution, independent of subsequent profile edits. */
+    val environment: su.kidoz.jetaprog.database.DatabaseEnvironment =
+        su.kidoz.jetaprog.database.DatabaseEnvironment.UNSPECIFIED,
 )
 
 /** Permissions for all embedded MCP clients of this open project. */
@@ -185,6 +190,14 @@ public data class DatabaseState(
     val schemasByProfileId: Map<String, List<DatabaseSchema>> = emptyMap(),
     /** Last successful connection-test information keyed by connection profile identifier. */
     val connectionInfoByProfileId: Map<String, DatabaseConnectionInfo> = emptyMap(),
+    /** Most recently selected and used saved connections in this project session. */
+    val recentConnections: List<String> = emptyList(),
+    /** Elapsed time of the last successful explicit test for each saved connection. */
+    val testDurations: Map<String, Long> = emptyMap(),
+    /** Profiles for which the last saved-connection test failed. */
+    val failedTests: Set<String> = emptySet(),
+    /** Profile with a running saved-connection test, independent of explorer selection. */
+    val testingProfile: String? = null,
     /** Profile identifiers that currently have a password cached in memory for this session. */
     val profilesWithCredential: Set<String> = emptySet(),
     /** Whether system schemas (`pg_catalog`, `information_schema`, etc.) are included on schema load. */
@@ -752,6 +765,17 @@ public class DatabaseViewModel(
                 loadProfiles()
             }
 
+            is BrowseConnection -> {
+                if (intent.profile !in currentState.profiles || (intent.load && currentState.isBusy)) return
+                selectProfile(intent.profile.id)
+                intent.filter?.let { text ->
+                    updateState {
+                        copy(schemaFilter = text, explorerFilters = explorerFilters + (intent.profile.id to text))
+                    }
+                }
+                if (intent.load) refreshSchema()
+            }
+
             is DatabaseIntent.SelectProfile -> {
                 selectProfile(intent.profileId)
             }
@@ -939,11 +963,14 @@ public class DatabaseViewModel(
             }.onFailure(::fail)
     }
 
+    private fun DatabaseState.recent(id: String): List<String> = (listOf(id) + (recentConnections - id)).take(12)
+
     private fun selectProfile(profileId: String) {
         if (currentState.profiles.none { it.id == profileId }) return
         updateState {
             copy(
                 selectedProfileId = profileId,
+                recentConnections = recent(profileId),
                 migrationBoard = null,
                 migrationStatus = null,
                 admin = null,
@@ -960,6 +987,7 @@ public class DatabaseViewModel(
         credential: DatabaseCredential?,
         clearCredential: Boolean,
     ) {
+        val changedLogin = currentState.profiles.any { it.id == profile.id && !it.sameLogin(profile) }
         val validationErrors = profile.validationErrors()
         if (validationErrors.isNotEmpty()) {
             updateState { copy(error = validationErrors.joinToString(". "), isAuthError = false) }
@@ -976,18 +1004,21 @@ public class DatabaseViewModel(
                 forgetSharing(profile.id)
                 when {
                     credential != null -> credentialStore.put(profile.id, credential)
-                    clearCredential -> credentialStore.remove(profile.id)
+                    clearCredential || changedLogin -> credentialStore.remove(profile.id)
                 }
                 val updatedCredentials =
                     when {
                         credential != null -> currentState.profilesWithCredential + profile.id
-                        clearCredential -> currentState.profilesWithCredential - profile.id
+                        clearCredential || changedLogin -> currentState.profilesWithCredential - profile.id
                         else -> currentState.profilesWithCredential
                     }
                 updateState {
                     copy(
                         profiles = profiles,
                         selectedProfileId = profile.id,
+                        recentConnections = recent(profile.id),
+                        failedTests = failedTests - profile.id,
+                        testDurations = testDurations - profile.id,
                         profilesWithCredential = updatedCredentials,
                         schemasByProfileId = schemasByProfileId - profile.id,
                         loads = loads - profile.id,
@@ -1022,6 +1053,9 @@ public class DatabaseViewModel(
                         layouts = layouts - profileId,
                         explorerFilters = explorerFilters - profileId,
                         selectedProfileId = nextSelected,
+                        recentConnections = recentConnections - profileId,
+                        failedTests = failedTests - profileId,
+                        testDurations = testDurations - profileId,
                         profilesWithCredential = profilesWithCredential - profileId,
                         schemasByProfileId = schemasByProfileId - profileId,
                         loads = loads - profileId,
@@ -1040,16 +1074,29 @@ public class DatabaseViewModel(
     private fun testConnection() {
         val profile = selectedProfileOrFail() ?: return
         if (currentState.isBusy) return
-        updateState { copy(connectionInfoByProfileId = connectionInfoByProfileId - profile.id) }
+        updateState {
+            copy(
+                connectionInfoByProfileId = connectionInfoByProfileId - profile.id,
+                testDurations = testDurations - profile.id,
+                failedTests = failedTests - profile.id,
+                testingProfile = profile.id,
+            )
+        }
         startOperation(
             operation = DatabaseOperation.TESTING,
             profile = profile,
             retryAction = PendingDatabaseAction.TEST,
         ) {
-            val info = executionService.testConnection(profile, approvedCredential(profile))
+            val credential = approvedCredential(profile)
+            val started = System.nanoTime()
+            val info = executionService.testConnection(profile, credential)
+            val elapsed = (System.nanoTime() - started) / 1_000_000
             currentCoroutineContext().ensureActive()
             updateState {
-                copy(connectionInfoByProfileId = connectionInfoByProfileId + (profile.id to info))
+                copy(
+                    connectionInfoByProfileId = connectionInfoByProfileId + (profile.id to info),
+                    testDurations = testDurations + (profile.id to elapsed),
+                )
             }
             emitEffect(
                 DatabaseEffect
@@ -1072,9 +1119,17 @@ public class DatabaseViewModel(
         }
         val effectiveCredential =
             when {
-                credential != null -> credential
-                useEmptyCredential -> DatabaseCredential.Empty
-                else -> credentialFor(profile.id)
+                credential != null -> {
+                    credential
+                }
+
+                useEmptyCredential || currentState.profiles.any { it.id == profile.id && !it.sameLogin(profile) } -> {
+                    DatabaseCredential.Empty
+                }
+
+                else -> {
+                    credentialFor(profile.id)
+                }
             }
         if (currentState.isBusy) return
         val generation = operationGeneration
@@ -1087,16 +1142,22 @@ public class DatabaseViewModel(
         operationJob =
             viewModelScope.launch {
                 try {
-                    val info =
-                        executionService.testConnection(
-                            profile,
-                            approvedCredential(profile, effectiveCredential),
-                        )
+                    val approved = approvedCredential(profile, effectiveCredential)
+                    val started = System.nanoTime()
+                    val info = executionService.testConnection(profile, approved)
+                    val elapsed = (System.nanoTime() - started) / 1_000_000
                     currentCoroutineContext().ensureActive()
                     if (generation == operationGeneration) {
                         updateState {
                             if (dialogTestState == ConnectionTestState.Testing) {
-                                copy(dialogTestState = ConnectionTestState.Success(info, profile.targetSummary()))
+                                copy(
+                                    dialogTestState =
+                                        ConnectionTestState.Success(
+                                            info,
+                                            profile.targetSummary(),
+                                            elapsed,
+                                        ),
+                                )
                             } else {
                                 this
                             }
@@ -2080,6 +2141,7 @@ public class DatabaseViewModel(
                 rowLimit,
                 explain = !recordInHistory,
                 production = profile.production,
+                environment = profile.environment,
             )
         val effective = if (tx == null) profile else currentState.profileForDocument(tx.uri) ?: return
         val scope = if (tx == null) schema else currentState.documentSchemas[tx.uri]
@@ -2282,7 +2344,7 @@ public class DatabaseViewModel(
             if (operation == DatabaseOperation.MONITORING) {
                 copy(operation = operation)
             } else {
-                copy(operation = operation, error = null, isAuthError = false)
+                copy(operation = operation, error = null, isAuthError = false, recentConnections = recent(profile.id))
             }
         }
         operationJob =
@@ -2295,7 +2357,7 @@ public class DatabaseViewModel(
                     if (operationGeneration == generation) handleOperationFailure(profile, retryAction, error)
                 } finally {
                     if (operationGeneration == generation) {
-                        updateState { copy(operation = DatabaseOperation.IDLE) }
+                        updateState { copy(operation = DatabaseOperation.IDLE, testingProfile = null) }
                     }
                 }
             }
@@ -2335,6 +2397,8 @@ public class DatabaseViewModel(
         updateState {
             copy(
                 operation = DatabaseOperation.IDLE,
+                failedTests = if (operation == DatabaseOperation.TESTING) failedTests + profile.id else failedTests,
+                testingProfile = null,
                 error =
                     when {
                         aborted && transactionStatus == TransactionAction.COMMIT -> {
@@ -2402,6 +2466,7 @@ public class DatabaseViewModel(
                 error = if (abort) "Manual session closed. Check transaction outcome." else error,
                 queryStopped = queryStopped || operation == DatabaseOperation.EXECUTING,
                 migrationStatus = if (migrationBoard == null) null else migrationStatus,
+                testingProfile = null,
                 dialogTestState =
                     if (dialogTestState is ConnectionTestState.Testing) {
                         ConnectionTestState.Idle

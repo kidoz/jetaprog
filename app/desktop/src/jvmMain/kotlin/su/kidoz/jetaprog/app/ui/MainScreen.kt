@@ -182,6 +182,7 @@ import su.kidoz.jetaprog.app.ui.database.DatabaseConsoleBar
 import su.kidoz.jetaprog.app.ui.database.DatabasePasswordPromptHost
 import su.kidoz.jetaprog.app.ui.database.DatabaseQueryResultsPanel
 import su.kidoz.jetaprog.app.ui.database.DatabaseToolWindow
+import su.kidoz.jetaprog.app.ui.database.LocalDatabaseForwards
 import su.kidoz.jetaprog.app.ui.database.LocalDatabaseWorkspace
 import su.kidoz.jetaprog.app.ui.database.ResultView
 import su.kidoz.jetaprog.app.ui.database.SqlContextBar
@@ -2316,7 +2317,10 @@ private fun MainScreenContent(
 
                                 ActivityBarItem.DATABASE -> {
                                     LaunchedEffect(session) { session.databaseViewModel.ensureProfiles() }
-                                    CompositionLocalProvider(LocalDatabaseWorkspace provides databaseWorkspace) {
+                                    CompositionLocalProvider(
+                                        LocalDatabaseWorkspace provides databaseWorkspace,
+                                        LocalDatabaseForwards provides session.portForwards,
+                                    ) {
                                         DatabaseToolWindow(
                                             state = databaseState,
                                             dispatch = { intent -> session.databaseViewModel.dispatch(intent) },

@@ -1,6 +1,6 @@
 # Run database commands and compare results
 
-Open **Database** and choose PostgreSQL, StarRocks, MySQL, MariaDB, SQLite,
+Open **Database → Add connection** and choose PostgreSQL, StarRocks, MySQL, MariaDB, SQLite,
 SQL Server, Oracle, ClickHouse, MongoDB or Redis. For SQLite enter the absolute path to an existing local file.
 SQLite starts read-only and uses the schema name `main`. MySQL and MariaDB
 use port 3306 by default and browse the database named in the profile.
@@ -9,6 +9,85 @@ you save it. Changing a field clears feedback for the previous settings.
 **Last test passed** records a successful check. Ordinary queries open a fresh
 connection. Console passwords stay in memory for the session. Use **Connection actions**
 to test, edit, delete or **Duplicate without password**.
+
+## Manage database connections
+
+Open **Database → Connection actions → Manage connections…**. Select a saved
+profile on the left. When space is tight, choose **Saved** to open the list
+and **Back** to return to the draft. Switching profiles with unsaved edits
+asks whether to discard the draft. **Cancel** closes the dialog without saving.
+
+- **General** sets the engine, destination and login. Use the magnifier to
+  find an engine by name or abbreviation. Choose an **Environment** to
+  label the connection. Set **Group** to put it in a named folder, or
+  leave the field blank to group by environment.
+- **Favorite** adds the saved profile to **Favorites**. **Recent** lists up
+  to 12 connections selected, saved or used in this project session.
+  Search by name, group, environment, engine, host or database.
+- **Security** includes the engine's TLS modes and project SSH forwarding.
+  **Discovery** sets the scope for the next metadata load on SQL servers
+  and explains the browsing limit for MongoDB and Redis. SQLite uses
+  a local file and omits these two tabs.
+- **Advanced** shows the destination and connection timeout. Changing
+  the timeout here leaves statement execution limits unchanged.
+
+**Test connection** tries the draft without saving it. Check the target,
+server version and elapsed time. The timer starts after credential approval.
+With **Keep password for this session** cleared, the draft can still be
+tested. Saving then clears the profile's cached password. Changing the engine,
+host, port, user, authentication source or TLS mode also prevents reuse
+of a cached login. Enter a new password if needed.
+
+**Save** stores the profile without a console password. Saving an existing
+profile also clears its loaded metadata and revokes its MCP sharing, even
+when you only change a group or favorite. Load the objects again and review
+sharing permissions before granting access.
+
+### Import a connection URL
+
+Choose **Import URL**, enter an address without credentials and choose
+**Apply URL**. For example, try `postgresql://localhost:5432/orders?currentSchema=store`.
+Check the new destination in **General** and enter the login again. Applying
+replaces the draft destination and resets the login and discovery scope.
+It makes no network request. Use **New connection** first to keep the current
+saved profile when saving the imported settings.
+
+Only recognized formats and fields are accepted. Examples include
+`jdbc:mysql://localhost/shop`, `rediss://cache/4` and `jdbc:sqlite:/tmp/orders.db`.
+For PostgreSQL, `sslmode` and `currentSchema` are supported. MongoDB accepts
+`authSource`. Remove credentials, fragments and unsupported driver options.
+
+### Use a project SSH forward
+
+In a trusted project, open **Security**. Enter an OpenSSH host alias or
+`user@host`, a free local port from 1024 through 65535 and the database port
+on the remote host's loopback interface. Choose **Start**. The project
+uses OpenSSH keys and known hosts. **Listening** confirms the local port
+is bound. The first client triggers SSH and the remote connection.
+
+Choose **Use port** to set the draft to `127.0.0.1` and the selected local
+port. Verify the destination and TLS settings, then test. A certificate
+for the original hostname may fail verification against the loopback address.
+Only the local database address is saved. Check the forward before each use
+and restart it after reopening the project. **Stop** ends the project listener.
+Closing the connection dialog leaves it running.
+
+### Browse several connections
+
+Choose **Browse all connections** in the Database toolbar. Expand folders
+and connections independently. **Load** or **Refresh** fetches metadata for
+one connection. Expanding and searching use only saved profiles and loaded
+objects. Search includes schema, table and column names. A missing match
+can mean the connection has not been loaded or the object lies outside the
+loaded scope. **Partial** indicates a limited load. **Stale** warns that a
+refresh failed and the previous snapshot is still visible.
+
+Choose a connection name to return to its explorer, or use **Reveal** on a
+table to filter that explorer by name. Check the schema for duplicate table
+names. Clearing search restores the unfiltered tree's expansion and scroll
+position within the project session. Existing SQL editors keep their bindings.
+
+### Share a connection with MCP
 
 Use **MCP** on a selected connection to [share it with this project's MCP
 clients](mcp.md#share-a-database-connection). Access starts disabled.
@@ -21,6 +100,8 @@ this project opens** to [restore permissions](mcp.md#restore-sharing-when-a-proj
 Use **MCP paused** to resume with a session password or **Revoke** to remove
 the saved preference. On macOS, you can also [save a password in Keychain](mcp.md#save-the-mcp-password-in-macos-keychain)
 for the project's MCP grant. This option is off by default.
+
+### Engine and login settings
 
 SQL Server, Oracle and ClickHouse profiles start read-only. Use an account
 with matching database permissions. MCP accepts generated queries for all
@@ -119,7 +200,7 @@ is unavailable during database operations and manual transactions.
 1. Select the connection and choose **Load** to fetch metadata. Use **Refresh**
    for later loads. On PostgreSQL and StarRocks, **Connection actions** →
    **Include system schemas** reveals system objects. To limit the load, edit the connection and enter
-   exact comma-separated names in **Schemas to load** or **Databases to load**.
+   exact comma-separated names under **Discovery** in **Schemas to load** or **Databases to load**.
    Leave the field empty to load all eligible names within the metadata limits.
 2. **Filter loaded objects** searches the cache. A partial load means a
    metadata limit was reached. Narrow the scope before concluding an object is
@@ -228,7 +309,7 @@ the target before running writes. A review prompt catches common write
 keywords. For read-only work use a database account with the appropriate
 permissions. The profile's read-only option requests driver support.
 
-When editing a connection, enable **Production · review every console run**
+When editing a connection, choose **General → Environment → Production**
 to require explicit review even for a normal read. Check the marked target,
 scope and transaction mode before continuing. A result keeps the production
 marker it had when it ran. The setting applies to console **Run**, including
