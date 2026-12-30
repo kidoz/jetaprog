@@ -47,6 +47,17 @@ internal class ScriptGraph(
         return memo(query) { listOfNotNull(it.bind(path, use)) }.singleOrNull()
     }
 
+    private fun callTarget(
+        path: String,
+        use: ScriptUse,
+    ): IndexedSymbol? {
+        val target = bind(path, use) ?: return null
+        if (target.kind != NavigationSymbolKind.VARIABLE) return target
+        val query = LinkQuery(path, "call", use.position.line, use.position.column)
+        // Rebind the first hop inside the dependency recorder as well.
+        return memo(query) { listOfNotNull(it.callTarget(path, use)) }.singleOrNull()
+    }
+
     private fun memo(
         query: LinkQuery,
         compute: (ScriptResolver) -> List<IndexedSymbol>,
@@ -89,22 +100,31 @@ internal class ScriptGraph(
         position: TextPosition,
     ): List<String> = resolver.dependencies(path, position)
 
-    private fun incoming(symbol: IndexedSymbol): Sequence<Reference> {
+    private fun incoming(
+        symbol: IndexedSymbol,
+        callsOnly: Boolean = false,
+    ): Sequence<Reference> {
         val (names, paths) = candidatesFor(symbol)
         return paths.asSequence().flatMap { path ->
             files
                 .getValue(path)
                 .uses
                 .asSequence()
-                .filter { (it.name in names || it.receiver != null) && bind(path, it) == symbol }
-                .map { Reference(path, it, symbol) }
+                .filter { it.name in names || it.receiver != null }
+                .filter {
+                    if (callsOnly) {
+                        it.kind == UsageKind.CALL && callTarget(path, it) == symbol
+                    } else {
+                        bind(path, it) == symbol
+                    }
+                }.map { Reference(path, it, symbol) }
         }
     }
 
     private fun outgoing(symbol: IndexedSymbol): List<Reference> =
         files[symbol.filePath]?.uses.orEmpty().mapNotNull { use ->
             if (use.owner != symbol.offset || use.kind != UsageKind.CALL) return@mapNotNull null
-            bind(symbol.filePath, use)?.let { Reference(symbol.filePath, use, it) }
+            callTarget(symbol.filePath, use)?.let { Reference(symbol.filePath, use, it) }
         }
 
     fun modules(
@@ -181,12 +201,22 @@ internal class ScriptGraph(
             ?: IndexedSymbol(File(ref.path).name, ref.path, NavigationSymbolKind.MODULE, ref.path, -1)
 
     fun calls(
+        path: String,
+        position: TextPosition,
+        callers: Boolean,
+    ): HierarchyNode? {
+        val use = files[path]?.useAt(position)
+        val root = if (use?.kind == UsageKind.CALL) callTarget(path, use) else definition(path, position)
+        return root?.let { calls(it, callers) }
+    }
+
+    fun calls(
         symbol: IndexedSymbol,
         callers: Boolean,
     ): HierarchyNode {
         val edges =
             if (callers) {
-                incoming(symbol).filter { it.use.kind == UsageKind.CALL }.toList()
+                incoming(symbol, callsOnly = true).toList()
             } else {
                 outgoing(symbol)
             }

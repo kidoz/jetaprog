@@ -231,6 +231,40 @@ class NavigationLinksTest {
         }
 
     @Test
+    fun savedCallbackFollowsEditedExportWithoutChangingAnOlderSnapshot() =
+        runTest {
+            val links = NavigationLinks(backgroundScope, { archive })
+            val index = ScriptIndex(backgroundScope, cache, links)
+            val client = "import { action } from './bridge'\nfunction use() { action() }"
+            val bridge = "import { first, second } from './library'\nexport const action = first"
+            index.add(library, "export function first() {}\nexport function second() {}")
+            index.add(barrel, bridge)
+            index.add(source, client)
+            links.prepare()
+
+            fun called(snapshot: ScriptGraph): String {
+                val caller = assertNotNull(snapshot.definition(source, TextPosition(1, 10)))
+                return snapshot
+                    .calls(caller, false)
+                    .children
+                    .single()
+                    .target.name
+            }
+            val original = index.snapshot(root.path)
+            assertEquals("first", called(original))
+            links.flush()
+            links.clear()
+            links.prepare()
+            assertEquals("first", called(original))
+            assertTrue(links.hits > 0)
+            index.add(barrel, bridge.replace("= first", "= second"), live = true)
+            assertEquals("second", called(index.snapshot(root.path)))
+            assertEquals("first", called(original))
+            index.add(barrel, bridge)
+            assertEquals("first", called(index.snapshot(root.path)))
+        }
+
+    @Test
     fun newPythonStubShadowsTheImplementationAfterAQuery() =
         runTest {
             val links = NavigationLinks(backgroundScope, { archive })

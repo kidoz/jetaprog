@@ -112,6 +112,7 @@ internal class ScriptPostings {
             if (declaration.symbol.kind == NavigationSymbolKind.METHOD) update(byName, declaration.symbol.name)
         }
         for (binding in file.imports) update(aliases, binding.original)
+        for (index in file.aliases.values) update(aliases, file.uses[index].name)
     }
 
     @Synchronized
@@ -133,7 +134,13 @@ internal class ScriptPostings {
             val name = pending.removeFirst()
             paths.addAll(byName[name].orEmpty())
             for (path in aliases[name].orEmpty()) {
-                for (binding in files[path]?.imports.orEmpty()) {
+                val file = files.getValue(path)
+                for ((offset, index) in file.aliases) {
+                    if (file.uses[index].name != name) continue
+                    val alias = file.byOffset[offset]?.symbol?.name ?: continue
+                    if (names.add(alias)) pending.addLast(alias)
+                }
+                for (binding in file.imports) {
                     if (binding.original == name && names.add(binding.local)) pending.addLast(binding.local)
                 }
             }

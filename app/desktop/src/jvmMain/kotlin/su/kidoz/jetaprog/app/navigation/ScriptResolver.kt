@@ -25,7 +25,7 @@ internal class ScriptResolver(
         val entry = access(symbol.filePath)?.byOffset?.get(symbol.offset) ?: return emptyList()
         return entry.bases
             .mapNotNull { name ->
-                resolve(symbol.filePath, entry.owner, name)?.takeIf { it.kind in types && it != symbol }
+                unalias(resolve(symbol.filePath, entry.owner, name))?.takeIf { it.kind in types && it != symbol }
             }.distinct()
     }
 
@@ -34,9 +34,9 @@ internal class ScriptResolver(
         val file = access(symbol.filePath) ?: return emptyList()
         val method = file.byOffset[symbol.offset]?.takeUnless { it.static } ?: return emptyList()
         val owner = file.byOffset[method.owner]?.symbol ?: return emptyList()
-        return parents(owner).mapNotNull { base ->
-            inherited(listOf(base), symbol.name)?.takeIf { it.kind == NavigationSymbolKind.METHOD }
-        }
+        return parents(owner)
+            .mapNotNull { base -> lookup(base, symbol.name)?.takeIf { it.kind == NavigationSymbolKind.METHOD } }
+            .distinct()
     }
 
     private fun member(
@@ -48,6 +48,49 @@ internal class ScriptResolver(
             ?.get(type.offset to name)
             ?.singleOrNull { !it.static }
             ?.symbol
+
+    private fun lookup(
+        type: IndexedSymbol,
+        name: String,
+        skipSelf: Boolean = false,
+    ): IndexedSymbol? {
+        if (!skipSelf) member(type, name)?.let { return it }
+        if (type.languageId != "python") return inherited(parents(type), name)
+        val order = pythonOrder(type) ?: return null
+        return order.drop(1).firstNotNullOfOrNull { member(it, name) }
+    }
+
+    /** C3 merge. Refuse incomplete, cyclic or inconsistent multiple inheritance. */
+    private fun pythonOrder(type: IndexedSymbol): List<IndexedSymbol>? {
+        val orders = mutableMapOf<IndexedSymbol, List<IndexedSymbol>?>()
+
+        fun order(current: IndexedSymbol): List<IndexedSymbol>? {
+            if (current in orders) return orders[current]
+            if (orders.size >= 64) return null
+            orders[current] = null
+            val bases = parents(current)
+            val declaration = access(current.filePath)?.byOffset?.get(current.offset) ?: return null
+            if (declaration.incompleteBases) return null
+            val implicitObject = declaration.bases.lastOrNull() == "object" && bases.none { it.name == "object" }
+            val expected = declaration.bases.size - if (implicitObject) 1 else 0
+            if (bases.size != expected) return null
+            val sequences = bases.map { ArrayDeque(order(it) ?: return null) } + listOf(ArrayDeque(bases))
+            val result = mutableListOf(current)
+            while (sequences.any { it.isNotEmpty() }) {
+                val next =
+                    sequences.firstNotNullOfOrNull { sequence ->
+                        sequence.firstOrNull()?.takeIf { candidate ->
+                            sequences.none { it.indexOf(candidate) > 0 }
+                        }
+                    } ?: return null
+                for (sequence in sequences) if (sequence.firstOrNull() == next) sequence.removeFirst()
+                result.add(next)
+            }
+            orders[current] = result
+            return result
+        }
+        return order(type)
+    }
 
     private fun inherited(
         bases: List<IndexedSymbol>,
@@ -81,6 +124,66 @@ internal class ScriptResolver(
         }
     }
 
+    private fun alias(symbol: IndexedSymbol): ScriptUse? {
+        val file = access(symbol.filePath) ?: return null
+        return file.uses[file.aliases[symbol.offset] ?: return null]
+    }
+
+    private fun unalias(
+        target: IndexedSymbol?,
+        members: Boolean = false,
+    ): IndexedSymbol? {
+        var current = target ?: return null
+        repeat(32) {
+            if (current.kind != NavigationSymbolKind.VARIABLE) return current
+            val source = alias(current) ?: return current
+            if (source.receiver != null && !members) return null
+            current = bind(current.filePath, source) ?: return null
+        }
+        return null
+    }
+
+    fun callTarget(
+        path: String,
+        use: ScriptUse,
+    ): IndexedSymbol? = unalias(bind(path, use), members = true)
+
+    private fun instance(
+        path: String,
+        scope: Int,
+        expression: String,
+        constructor: Boolean,
+    ): IndexedSymbol? {
+        val type = unalias(resolve(path, scope, expression.substringBefore('.'))) ?: return null
+        if ('.' !in expression) return resultOfCall(type, constructor)
+        val factory = classFactory(type, expression.substringAfter('.')) ?: return null
+        val file = access(factory.filePath) ?: return null
+        if (file.constructedResults[factory.offset] == "cls") return type
+        return resultOfCall(factory, false)
+    }
+
+    private fun classFactory(
+        type: IndexedSymbol,
+        name: String,
+    ): IndexedSymbol? {
+        if (type.languageId != "python" || type.kind != NavigationSymbolKind.CLASS) return null
+        val order = pythonOrder(type) ?: return null
+        for (base in order) {
+            val file = access(base.filePath) ?: return null
+            val candidates = file.byName[base.offset to name] ?: continue
+            val factory = candidates.singleOrNull()?.symbol ?: return null
+            val result = file.constructedResults[factory.offset] ?: return null
+            val decorator = if (result == "cls") "classmethod" else "staticmethod"
+            if (file.imports.any { it.local == decorator } ||
+                file.declarations.any { it.symbol.name == decorator }
+            ) {
+                return null
+            }
+            return factory
+        }
+        return null
+    }
+
     private fun resultOfCall(
         callee: IndexedSymbol,
         constructor: Boolean,
@@ -90,7 +193,7 @@ internal class ScriptResolver(
         }
         if (constructor) return null
         val name = access(callee.filePath)?.constructedResults?.get(callee.offset) ?: return null
-        return resolve(callee.filePath, callee.offset, name)?.takeIf { it.kind == NavigationSymbolKind.CLASS }
+        return unalias(resolve(callee.filePath, callee.offset, name))?.takeIf { it.kind == NavigationSymbolKind.CLASS }
     }
 
     private fun builtinGetattr(
@@ -217,17 +320,32 @@ internal class ScriptResolver(
         val file = access(path) ?: return null
         if (use.form == ReceiverForm.GETATTR && !builtinGetattr(file, use.owner)) return null
         if (use.form == ReceiverForm.NEW || use.form == ReceiverForm.CALL) {
-            val callee = resolve(path, use.owner, receiver) ?: return null
-            val instance = resultOfCall(callee, use.form == ReceiverForm.NEW) ?: return null
-            return inherited(listOf(instance), use.name)
+            val instance = instance(path, use.owner, receiver, use.form == ReceiverForm.NEW) ?: return null
+            return lookup(instance, use.name)
         }
         if (receiver !in setOf("self", "cls", "this", "super")) {
-            val declaration = receiverDeclaration(file, use.owner, receiver)
-            val inferred = declaration?.receiverTypes?.get(receiver)
-            if (inferred != null) {
-                val target = resolve(path, declaration.owner, inferred) ?: return null
-                val type = if (declaration.fromCall) resultOfCall(target, false) else target.takeIf { it.kind in types }
-                return inherited(listOf(type ?: return null), use.name)
+            var scope = use.owner
+            var variable = receiver
+            for (step in 0 until 32) {
+                val declaration = receiverDeclaration(file, scope, variable) ?: break
+                val inferred = declaration.receiverTypes[variable]
+                if (inferred != null) {
+                    val type =
+                        if (declaration.fromCall) {
+                            instance(path, declaration.owner, inferred, false)
+                        } else {
+                            unalias(resolve(path, declaration.owner, inferred))?.takeIf { it.kind in types }
+                        }
+                    return lookup(type ?: return null, use.name)
+                }
+                val source = alias(declaration.symbol) ?: break
+                if (source.receiver != null) return null
+                variable = source.name
+                scope = source.owner
+            }
+            if (path.substringAfterLast('.') in pythonSyntax.extensions) {
+                val type = resolve(path, scope, variable)
+                if (type?.kind == NavigationSymbolKind.CLASS) return classFactory(type, use.name)
             }
             val module = file.imports.singleOrNull { it.local == receiver && it.original == "*" } ?: return null
             var owner = use.owner
@@ -249,8 +367,7 @@ internal class ScriptResolver(
         val method = access(path)?.byOffset?.get(use.owner) ?: return null
         val type = access(path)?.byOffset?.get(method.owner)?.symbol ?: return null
         if (method.static || type.kind !in types) return null
-        if (receiver != "super") member(type, use.name)?.let { return it }
-        return inherited(parents(type), use.name)
+        return lookup(type, use.name, skipSelf = receiver == "super")
     }
 }
 

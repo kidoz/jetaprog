@@ -49,7 +49,7 @@ remain untested.
   Each worker caches the grammar's symbol names and field IDs. The syntax
   visitor reads callees and arguments directly. Highlighting is unchanged.
 - [ScriptIndex] caches **saved** declarations, occurrences, import and
-  re-export records, base types and receiver information in `syntax-v4.zip`
+  re-export records, base types and receiver information in `syntax-v5.zip`
   in per-project user data. Reads verify a SHA-256 key for path and content,
   record size, checksum and declaration paths. Bump the archive version when
   grammar or extraction semantics change. The archive budgets 16 MiB for
@@ -90,7 +90,7 @@ can redirect a binding, and adding a second JavaScript or TypeScript match
 can make one ambiguous. Directory changes refresh affected imports. A
 change to the root alias configuration rebuilds those tables on demand.
 
-[NavigationLinks] saves successful lookups in `navigation-v2.bin` under
+[NavigationLinks] saves successful lookups in `navigation-v3.bin` under
 per-project user data. It retains up to 4,096 recent queries within a 4 MiB
 archive, with at most 96 inputs and 500 targets per query. Writes start
 after 1.5 seconds and replace the file atomically. A failed checksum causes
@@ -110,7 +110,7 @@ version when resolution rules or the interpretation of saved facts change.
 
 | Source | Relationships and limits |
 | --- | --- |
-| Python | Local names, relative imports, aliases, named re-exports, simple annotated parameters, constructors, direct bases and simple `super()` calls. Decorators can replace a function, and runtime imports and multiple inheritance can change the target. |
+| Python | Local names, relative imports, aliases, named re-exports, simple annotated parameters, constructors, direct bases, mixins and simple `super()` calls. Runtime imports, custom decorators and metaclasses can change the target. |
 | JavaScript and TypeScript | Named imports and re-exports, namespace and destructured CommonJS imports, simple typed receivers, `extends` and `implements`. [ScriptPaths] accepts exact or single-wildcard `paths` with one in-project destination in a root `tsconfig.json` or `jsconfig.json`. Inherited configs, package exports and nested workspaces need a provider. |
 | Shared script fallback | Up to 500 usages, grouped call sites, project imports and dependents, and same-name instance methods on related owners, including inherited methods through an intermediate class. Simple factories returning a single constructor can supply a receiver type. Dynamic dispatch, overload compatibility and structural subtyping remain uncertain. |
 | Kotlin | [KotlinIndexNavigationService] can use compiler analysis for direct type and override relationships with up to 24 additional saved sources. It prioritizes name hits and adds small-project sources or files named after identifiers in the active file. Excessive matches or conflicting unsaved siblings can prevent analysis. Calls still require a provider. |
@@ -139,6 +139,32 @@ JavaScript reassignment can suppress inference for that variable name
 throughout the file. This can omit valid calls. Writes through aliases,
 descriptors and runtime patches can still change the target.
 
+### Aliases, mixins and callbacks
+
+For a simple assignment such as `callback = item.load`, Go to Definition
+on `callback()` goes to the variable. The assignment counts as a read of
+`load`. Both directions of the call hierarchy attribute the invocation to
+`load` at the location of `callback()`. Opening the hierarchy on that
+invocation starts at `load`. This also works for literal member
+reads, receiver aliases and imported callbacks. Alias walks stop after 32
+steps. A JavaScript method stored in a variable can lose its `this` binding.
+The graph identifies the function without predicting whether it runs
+successfully.
+
+Python inherited member lookup uses [C3 method resolution](https://docs.python.org/3/howto/mro.html)
+for up to 64 classes. For `Both(Left, Right)`, if both inherit from `Base`
+and only `Right` overrides `Base.load`, the call on `Both` resolves to
+`Right.load`. The type graph retains both direct parents. Missing or
+inconsistent base orders prevent inherited inference. A zero-argument
+`super()` uses the enclosing class as the starting point. Further
+subclassing can change the runtime order.
+
+For a single [classmethod](https://docs.python.org/3/library/functions.html#classmethod)
+returning `cls()`, a call on a subclass produces that subclass. The
+fallback requires the first parameter to be named `cls`. A single
+`@staticmethod` can return a named constructor. Stacked or unrecognized
+decorators and async factories do not supply a result type.
+
 ### Exploring the graph
 
 The [navigation controls] preserve multiple prepared roots and call-site
@@ -158,7 +184,7 @@ MCP queries continue to return a single level and counts for known call sites.
 Run these commands from the repository root with JDK 25.
 
 ```sh
-./gradlew :app:desktop:jvmTest --tests '*DynamicScriptTest' --tests '*NavigationLinksTest'
+./gradlew :app:desktop:jvmTest --tests '*DynamicScriptTest' --tests '*ScriptInferenceTest' --tests '*NavigationLinksTest'
 ./gradlew :app:desktop:scriptIndexBenchmark
 ```
 
@@ -170,7 +196,11 @@ ordinary call, one literal lookup followed by a call and one literal read.
 With providers inactive, the navigation service loaded just those four
 files for the definition and file-scoped usages. The project query found
 four locations including the declaration, with two call sites. Reopening
-reused all three definition links in each language.
+reused all three definition links in each language. Adding `callback()`
+as a final line produced a third call site and kept the four usage
+locations of `load`. After reopening, the callback invocation still
+selected `load` for call hierarchy and `callback` for Go to Definition.
+
 TypeScript 6.0.3 via typescript-language-server 6.1.0
 agreed on all locations for JavaScript and TypeScript. Pyright 1.1.414
 returned the declaration and ordinary call. It returned no definition
@@ -188,41 +218,90 @@ symbol retrieval and assertions. Scan times exclude queries and delayed
 writes. The `SCRIPT_INDEX` output includes battery status and process CPU
 time. Run the same command on AC and battery when comparing devices.
 
-The comparison used an M4 Max on AC, two baseline processes at `49431af9`
-and three with the new resolver. The baseline fixture checked only direct
-lookups. Both versions scanned the same source text.
+The comparison used an M4 Max on AC and three fresh JVMs per version.
+Each column includes three empty scans and nine cached scans. The
+baseline at `f89f713b` ran the same checks.
 
 | Measurement | Previous median | Updated median |
 | --- | ---: | ---: |
-| Empty scan | 1.33 s | 1.25 s |
-| Empty scan CPU | 1,368 ms | 1,460 ms |
-| Cached scan | 66.9 ms | 66.0 ms |
-| Cached scan CPU | 137 ms | 136 ms |
-| Archive size | 1.04 MB | 1.07 MB |
-| 2,000 direct lookups after cached scan | 4.45 ms | 3.96 ms |
-| 2,000 literal lookups after cached scan | Unavailable | 3.62 ms |
+| Empty scan | 1.27 s | 1.21 s |
+| Empty scan CPU | 1,465 ms | 1,369 ms |
+| Cached scan | 77.7 ms | 69.3 ms |
+| Cached scan CPU | 159 ms | 142 ms |
+| Archive size | 1.067 MB | 1.070 MB |
+| 2,000 direct lookups after cached scan | 4.27 ms | 3.45 ms |
+| 2,000 literal lookups after cached scan | 3.74 ms | 3.26 ms |
 
-Updated cached scans ranged from 64.6 to 77.3 ms. Baseline scans ranged
-from 60.5 to 73.3 ms. The times overlap and cold CPU use rose by 6.7%.
-These runs do not establish a speedup or measure power consumption.
+Cold CPU time fell by 6.6% in this fixture. Cached times overlapped at
+65.8–96.4 ms before and 65.5–76.7 ms after. CPU time does not measure
+energy consumption.
 
-With the version 4 archive, the TypeScript corpus described below returned
-19,682 files and 138,760 declarations on all seven walks. An empty 3 GiB
-run took 15.32 s and wrote 19,669 entries in 13.10 MB. Six fresh processes
-alternated heap sizes using that archive. The 3 GiB cached walks
-took 2.95–3.02 s, median 2.95 s. The two-processor 256 MiB walks took
-3.27–3.30 s, median 3.28 s. Desktop tests ran concurrently. One of the
-three larger runs exceeded the three-second goal, as did all smaller runs.
+### Incremental graph checks
 
-A separate 256 MiB run injected the busy and battery states directly into
-[SessionIndex]. On simulated battery the idle scan stayed unstarted.
-After switching to AC, simulated typing paused it at 416 files. With no
-input during a three-second sample the process used 0.38% of one core.
-Then 250 foreground file requests spaced 3 ms apart took 0.210 / 0.379 /
-0.467 ms at p50 / p95 / p99 while the background count stayed fixed.
-After typing stopped, the walk resumed and then paused on simulated battery.
-A project request completed that same walk with all 138,760 declarations.
-This checks scheduling independently of the 30-second system power probe.
+[ScriptInferenceTest] verifies callback call sites, lexical definitions,
+diamond inheritance, decorated factories, uncertain targets and invalidation
+after a previously missing file appears. In a separate fixture Pyright
+agreed on all five Python lookups through the diamond. The TypeScript
+language server agreed on a bracket read and a direct read through an
+alias in both JavaScript and TypeScript. Python and Node executed the
+fixtures and confirmed the selected methods.
+
+A separate check compared the current snapshot with a fresh parse after
+180 changes per language in Python, JavaScript and TypeScript. Switch
+between two base classes through an imported factory, rename methods,
+edit and discard a callback alias, remove and restore the factory and
+its dependency. Reload saved links every 30 changes. Definitions,
+callers, callees, direct parents, implementations and reverse imports
+matched on all 540 changes. The original snapshot kept its answers.
+
+To isolate snapshot cost, publish 19,999 unchanged empty scripts and
+alternate two pre-parsed versions of one more file. After 50 warmups,
+measure 500 live publications, each followed by a snapshot and a local
+definition lookup. Check the original snapshot on each pass. On the
+256 MiB profile the p95 time fell from 690 to 8 microseconds.
+Thread allocations per iteration fell from 2,398,689 to 1,239 bytes.
+This excludes parsing, disk access, project-wide queries and UI work.
+
+### TypeScript corpus and editor checks
+
+The [TypeScript v5.8.3](https://github.com/microsoft/TypeScript/tree/v5.8.3)
+corpus described under “Memory and responsiveness” returned 19,682 files
+and 138,760 declarations on all 16 walks. The new archive held 19,669
+entries in 13.17 MB. Comparing the decompressed records found 3,536 new
+alias mappings. All earlier fields matched byte for byte.
+
+Alternate the baseline and updated builds in fresh JVMs on AC. The table
+gives medians per version over two cold walks with 3 GiB and three
+cached walks at each heap size. Desktop verification ran concurrently. Heap usage was sampled
+after requesting garbage collection. RSS is the process high-water mark.
+
+| Profile | Walk (s) | CPU (s) | Live heap (MiB) | Peak RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| 3 GiB, empty | 14.77 → 14.39 | 39.48 → 38.61 | 85.6 → 84.7 | 659.9 → 659.6 |
+| 3 GiB, cached | 3.03 → 3.03 | 7.36 → 7.24 | 86.4 → 85.6 | 548.0 → 556.9 |
+| 256 MiB, cached | 3.33 → 3.32 | 4.91 → 4.88 | 86.2 → 85.3 | 329.4 → 331.5 |
+
+Only one updated cached walk finished under three seconds. Retained
+heap fell slightly while peak RSS rose on cached walks. Single-file
+requests sampled every 50 ms during the updated cached walks had p95
+times of 0.47–0.91 ms. Some p99 values exceeded 10 ms.
+
+With simulated battery and busy states, [SessionIndex] stayed unstarted
+on battery, started on AC and paused at 416 files during editing. Over
+three seconds without input the paused process used 0.39% of one core
+on the smaller profile and 0.38% on the larger one. For 250 foreground
+file requests spaced 3 ms apart, p95 was 0.42 ms and 0.30 ms respectively.
+The same walk resumed, paused again on simulated battery and completed
+on demand with all declarations. These checks bypass the system power probe.
+
+Six fresh 256 MiB headless Compose processes compared a paused walk
+with an unstarted index in the order on, off, off, on, on, off. After
+180 warmup edits in a 250-line editor and a 200 ms settling interval,
+insert one character at a time and wait for Compose to become idle.
+Median per-run p95 for the first 250 edits was 6.68 ms unstarted and
+6.29 ms paused. For the next 750 edits it was 6.08 ms and 5.69 ms.
+Publication stayed paused throughout. The sample showed no typing slowdown.
+It excludes the first 200 ms, physical display latency and battery drain.
 
 ### Scheduling and link reuse
 
@@ -770,5 +849,6 @@ JetaProg's accuracy.
 [ScriptModules]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptModules.kt
 [KotlinLinks]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/KotlinLinks.kt
 [ScriptResolver]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptResolver.kt
+[ScriptInferenceTest]: ../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/navigation/ScriptInferenceTest.kt
 [DynamicScriptTest]: ../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/navigation/DynamicScriptTest.kt
 [ScriptIndexBenchmark]: ../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/navigation/ScriptIndexBenchmark.kt

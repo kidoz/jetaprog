@@ -93,6 +93,11 @@ private fun DataOutputStream.writeRecord(file: ScriptFile) {
         writeInt(offset)
         writeUTF(type)
     }
+    writeInt(file.aliases.size)
+    for ((offset, use) in file.aliases) {
+        writeInt(offset)
+        writeInt(use)
+    }
 }
 
 private fun DataOutputStream.writeOptional(value: String?) {
@@ -131,6 +136,9 @@ private fun DataOutputStream.writeDeclaration(declaration: ScriptDeclaration) {
         writeUTF(type)
     }
     writeBoolean(declaration.fromCall)
+    if (symbol.languageId == "python" && symbol.kind == NavigationSymbolKind.CLASS) {
+        writeBoolean(declaration.incompleteBases)
+    }
 }
 
 /** Input is one size- and CRC-checked ZIP entry. Bound collection lengths before allocating. */
@@ -182,8 +190,15 @@ internal class ScriptRecordReader(
                 )
             }
         val results = mapping<Int, String>(6) { put(readInt(), name()) }
+        val aliases =
+            mapping<Int, Int>(8) {
+                val offset = readInt()
+                val index = readInt()
+                require(offset >= 0 && index in uses.indices)
+                put(offset, index)
+            }
         require(available() == 0)
-        return ScriptFile(declarations, imports, uses, results)
+        return ScriptFile(declarations, imports, uses, results, aliases)
     }
 
     private fun declaration(path: String): ScriptDeclaration {
@@ -215,6 +230,7 @@ internal class ScriptRecordReader(
             readBoolean(),
             mapping<String, String>(4) { put(name(), name()) },
             readBoolean(),
+            symbol.languageId == "python" && symbol.kind == NavigationSymbolKind.CLASS && readBoolean(),
         )
     }
 }

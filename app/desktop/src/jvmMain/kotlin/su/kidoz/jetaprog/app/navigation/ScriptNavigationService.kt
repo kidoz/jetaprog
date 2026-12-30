@@ -120,7 +120,7 @@ internal class ScriptNavigationService(
         if (!supports(filePath)) return null
         val snapshot = graph(null)
         return withContext(Dispatchers.Default) {
-            snapshot.definition(filePath, position)?.let { snapshot.calls(it, incoming) }
+            snapshot.calls(filePath, position, incoming)
         }
     }
 

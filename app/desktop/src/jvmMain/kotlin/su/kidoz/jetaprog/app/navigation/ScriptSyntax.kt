@@ -29,6 +29,7 @@ internal data class ScriptDeclaration(
     val static: Boolean = false,
     val receiverTypes: Map<String, String> = emptyMap(),
     val fromCall: Boolean = false,
+    val incompleteBases: Boolean = false,
 ) {
     fun parameter(name: String): IndexedSymbol? {
         val parameter = parameters[name] ?: return null
@@ -72,6 +73,8 @@ internal data class ScriptFile(
     val imports: List<ScriptImport>,
     val uses: List<ScriptUse>,
     val constructedResults: Map<Int, String> = emptyMap(),
+    /** Variable declaration offset to the use on the right side of a simple assignment. */
+    val aliases: Map<Int, Int> = emptyMap(),
 ) {
     // Reuse the unchanged files' lookup tables when a later session snapshot replaces one file.
     // Most files never receive a query. Allocate tables on demand and publish only completed maps.
@@ -195,6 +198,7 @@ private class SyntaxVisitor(
         return getChildByFieldId(id)?.takeUnless { it.isNull }
     }
 
+    private val aliases = mutableMapOf<Int, Int>()
     private val declarations = mutableListOf<ScriptDeclaration>()
     private val imports = mutableListOf<ScriptImport>()
     private val uses = mutableListOf<ScriptUse>()
@@ -219,7 +223,10 @@ private class SyntaxVisitor(
         // Without flow analysis, a later write can invalidate even an earlier use inside a closure.
         if (reassigned.isNotEmpty()) {
             for ((i, declaration) in declarations.withIndex()) {
-                if (declaration.symbol.name in reassigned) constructedResults.remove(declaration.symbol.offset)
+                if (declaration.symbol.name in reassigned) {
+                    constructedResults.remove(declaration.symbol.offset)
+                    aliases.remove(declaration.symbol.offset)
+                }
                 if (declaration.receiverTypes.keys.any { it in reassigned }) {
                     declarations[i] = declaration.copy(receiverTypes = declaration.receiverTypes - reassigned)
                 }
@@ -231,9 +238,18 @@ private class SyntaxVisitor(
                 imports.ifEmpty { emptyList() },
                 uses.ifEmpty { emptyList() },
                 constructedResults.ifEmpty { emptyMap() },
+                aliases.ifEmpty { emptyMap() },
             )
         if (replacements.isNotEmpty() || localGetattrImports.isNotEmpty()) {
-            uses.removeAll { replaced(file, it) }
+            val offsets = aliases.entries.associate { it.value to it.key }
+            var next = 0
+            var index = 0
+            uses.removeAll { use ->
+                val discard = replaced(file, use)
+                offsets[index++]?.let { if (discard) aliases.remove(it) else aliases[it] = next }
+                if (!discard) next++
+                discard
+            }
         }
         return file.withLocalEdges()
     }
@@ -297,13 +313,6 @@ private class SyntaxVisitor(
                         return
                     }
                     if (readExports(node)) return
-                }
-            }
-
-            "return_statement" -> {
-                if (owner?.kind == NavigationSymbolKind.FUNCTION && node.namedChildCount == 1) {
-                    val body = node.parent
-                    if (body.namedChildCount == 1) recordConstructor(body.parent, node.getNamedChild(0), owner)
                 }
             }
 
@@ -383,12 +392,41 @@ private class SyntaxVisitor(
                     else -> null
                 }
             if (body != null) {
-                if (valueType == "arrow_function" && body.kindName == "new_expression") {
-                    recordConstructor(value, body, declaration)
+                if (kind == NavigationSymbolKind.FUNCTION || (python && kind == NavigationSymbolKind.METHOD)) {
+                    recordConstructor(value ?: node, body, declaration)
                 }
                 visit(body, declaration, depth + 1)
             } else if (value != null) {
+                val index = uses.size
                 visit(value, owner, depth + 1)
+                if (kind == NavigationSymbolKind.VARIABLE && index < uses.size) {
+                    val source = uses[index]
+                    val direct =
+                        when (valueType) {
+                            "identifier" -> {
+                                true
+                            }
+
+                            "attribute", "member_expression" -> {
+                                source.position ==
+                                    value.field(if (python) "attribute" else "property")?.position()
+                            }
+
+                            "subscript_expression" -> {
+                                source.receiver != null &&
+                                    source.position == value.field("index")?.position()?.offset(columnDelta = 1)
+                            }
+
+                            "call" -> {
+                                source.form == ReceiverForm.GETATTR && source.kind == UsageKind.READ
+                            }
+
+                            else -> {
+                                false
+                            }
+                        }
+                    if (direct) aliases[declaration.offset] = index
+                }
             }
             return
         }
@@ -440,6 +478,13 @@ private class SyntaxVisitor(
         )
     }
 
+    private fun callee(node: TSNode): String? {
+        if (node.kindName == "identifier") return node.value()
+        if (!python || node.kindName != "attribute") return null
+        val receiver = node.field("object")?.takeIf { it.kindName == "identifier" } ?: return null
+        return receiver.value() + "." + (node.field("attribute")?.value() ?: return null)
+    }
+
     private fun member(
         receiver: TSNode,
         name: String,
@@ -462,7 +507,7 @@ private class SyntaxVisitor(
                 }
 
                 ReceiverForm.CALL -> {
-                    receiver.field("function")?.takeIf { it.kindName == "identifier" }?.value()
+                    receiver.field("function")?.let(::callee)
                 }
 
                 else -> {
@@ -479,15 +524,53 @@ private class SyntaxVisitor(
     /** Infer a receiver only from an unconditional, single constructor return. */
     private fun recordConstructor(
         function: TSNode,
-        result: TSNode,
+        body: TSNode,
         owner: IndexedSymbol,
     ) {
+        val result =
+            if (body.kindName == "new_expression") {
+                body
+            } else {
+                if (body.namedChildCount != 1) return
+                val statement = body.getNamedChild(0)
+                if (statement.kindName != "return_statement" || statement.namedChildCount != 1) return
+                statement.getNamedChild(0)
+            }
         if (result.kindName != (if (python) "call" else "new_expression")) return
         val constructor = result.field(if (python) "function" else "constructor") ?: return
         if (constructor.kindName != "identifier") return
         if (function.kindName !in factoryFunctions) return
-        if (function.getChild(0).kindName == "async" || function.parent.kindName == "decorated_definition") return
-        constructedResults[owner.offset] = constructor.value()
+        if (function.getChild(0).kindName == "async") return
+        val name = constructor.value()
+        if (python) {
+            val parent = function.parent
+            if (owner.kind == NavigationSymbolKind.METHOD) {
+                if (parent.kindName != "decorated_definition" || parent.namedChildCount != 2) return
+                when (parent.getNamedChild(0).value()) {
+                    "@classmethod" -> {
+                        if (name != "cls" ||
+                            declarations
+                                .last()
+                                .parameters.keys
+                                .firstOrNull() != "cls"
+                        ) {
+                            return
+                        }
+                    }
+
+                    "@staticmethod" -> {
+                        if (name == "cls") return
+                    }
+
+                    else -> {
+                        return
+                    }
+                }
+            } else if (parent.kindName == "decorated_definition") {
+                return
+            }
+        }
+        constructedResults[owner.offset] = name
     }
 
     private fun kind(
@@ -592,19 +675,28 @@ private class SyntaxVisitor(
                     else -> null
                 }
             val explicit = annotation(node)
-            val initializer = constructed?.takeIf { it.kindName == "identifier" }?.value()
+            val initializer = constructed?.let(::callee)
             val inferred = explicit ?: initializer?.takeUnless { !python && it == "require" }
             fromCall = explicit == null && inferred != null && value?.kindName != "new_expression"
             if (inferred != null) receivers[simple] = inferred
         }
-        val bases =
-            if (kind == NavigationSymbolKind.CLASS ||
-                kind == NavigationSymbolKind.INTERFACE
-            ) {
-                bases(value ?: node, owner?.offset ?: -1)
-            } else {
-                emptyList()
+        val heritage =
+            when {
+                python && kind == NavigationSymbolKind.CLASS -> {
+                    node.field("superclasses")
+                }
+
+                kind == NavigationSymbolKind.CLASS || kind == NavigationSymbolKind.INTERFACE -> {
+                    (value ?: node).children().firstOrNull {
+                        it.kindName == "class_heritage" || it.kindName == "extends_type_clause"
+                    }
+                }
+
+                else -> {
+                    null
+                }
             }
+        val bases = heritage?.let { bases(it, owner?.offset ?: -1) }.orEmpty()
         declarations.add(
             ScriptDeclaration(
                 symbol,
@@ -616,6 +708,7 @@ private class SyntaxVisitor(
                 kind == NavigationSymbolKind.METHOD && isStatic(node, name),
                 receivers.ifEmpty { emptyMap() },
                 fromCall,
+                incompleteBases = python && heritage != null && heritage.namedChildCount != bases.size,
             ),
         )
         return symbol
@@ -652,13 +745,9 @@ private class SyntaxVisitor(
         }?.takeIf { it.kindName in names }
 
     private fun bases(
-        node: TSNode,
+        heritage: TSNode,
         owner: Int,
     ): List<String> {
-        val heritage =
-            node.field("superclasses") ?: node.children().firstOrNull {
-                it.kindName == "class_heritage" || it.kindName == "extends_type_clause"
-            } ?: return emptyList()
         val bases = mutableListOf<String>()
         for (clause in heritage.children()) {
             val implements = clause.kindName == "implements_clause"
