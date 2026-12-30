@@ -215,20 +215,23 @@ internal fun editorSourceSemantics(
     if (paragraphs == null && !showWhitespace) return Modifier
     if (paragraphs?.viewport == null) return Modifier.semantics { editableText = field.value.annotatedString }
     val wrapped = paragraphs.viewport.wraps != null
+    // Accessibility needs every row. Measure CRLF-heavy text in the same bounded sections
+    // as wrapping, then expose the original characters at the section boundaries.
+    val measureSections = wrapped || lines.crlfCount >= CRLF_PAGING_PAIRS
     val measurer = rememberTextMeasurer(cacheSize = 1)
     val source =
-        remember(lines, highlighted, showWhitespace, wrapped) {
+        remember(lines, highlighted, showWhitespace, measureSections) {
             lazy {
                 if (showWhitespace) return@lazy highlighted.withVisibleWhitespace()
-                if (wrapped) return@lazy highlighted
+                if (measureSections) return@lazy highlighted
                 editorParagraphs(lines, listOf(0 until lines.lineCount))?.highlight(highlighted.spanStyles)
                     ?: highlighted
             }
         }
     val geometry =
-        remember(lines, highlighted, showWhitespace, wrapped) {
+        remember(lines, highlighted, showWhitespace, measureSections) {
             lazy {
-                if (!wrapped) return@lazy source.value
+                if (!measureSections) return@lazy source.value
                 editorParagraphs(lines, showWhitespace = showWhitespace, measureWrap = true)
                     ?.highlight(highlighted.spanStyles) ?: source.value
             }
@@ -244,7 +247,7 @@ internal fun editorSourceSemantics(
                     constraints = input.constraints,
                     softWrap = wrapped,
                 )
-            results.add(if (wrapped) measured.withSource(source.value) else measured)
+            results.add(if (measureSections) measured.withSource(source.value) else measured)
         }
         setSelection { start, end, _ ->
             val value = field.value

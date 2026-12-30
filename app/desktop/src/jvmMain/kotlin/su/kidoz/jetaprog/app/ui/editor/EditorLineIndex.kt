@@ -33,6 +33,7 @@ internal class EditorLineIndex(
 
     // The gutter follows String.lines(), while editor positions advance only on LF.
     val displayLineCount: Int
+    val crlfCount: Int
 
     /** Status bar label for the separators actually present, including mixed files. */
     val lineEnding: String?
@@ -60,6 +61,7 @@ internal class EditorLineIndex(
                 }
             }
             displayLineCount = previous.displayLineCount
+            crlfCount = previous.crlfCount
             lineEnding = previous.lineEnding
             val reused =
                 if (previous.widths.isInitialized()) {
@@ -83,6 +85,7 @@ internal class EditorLineIndex(
                 }
             }
             displayLineCount = newlines + bareReturns + 1
+            crlfCount = paired
             lineEnding =
                 when {
                     newlines == 0 -> "CR".takeIf { bareReturns > 0 }
@@ -107,7 +110,7 @@ internal class EditorLineIndex(
         next: String,
         caret: Int,
     ): Int? {
-        if (text.length < LARGE_DOCUMENT_CHARS || displayLineCount != lineCount) return null
+        if (!usesLargeFileLayout || displayLineCount != lineCount) return null
         val delta = next.length - text.length
         val row = lineOfOffset(caret - delta)
         val from = start(row)

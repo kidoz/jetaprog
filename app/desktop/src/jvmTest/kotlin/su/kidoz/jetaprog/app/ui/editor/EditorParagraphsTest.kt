@@ -16,6 +16,43 @@ class EditorParagraphsTest {
     private val line = "val target = 42\n"
 
     @Test
+    fun mediumWindowsDocumentsPageTheDisplayAndKeepSourceOffsets() {
+        val text = "    \"setting\": \"example value\",\r\n".repeat(1_220)
+        val lines = EditorLineIndex(text)
+        val rows = requiredEditorRows(900..960, 930, pageLines = 32)
+        val pages = assertNotNull(editorParagraphs(lines, rows, 21.sp))
+        val viewport = assertNotNull(pages.viewport)
+        val display = pages.highlight(emptyList()).text
+        assertTrue(display.length < text.length / 4)
+        assertTrue('\r' !in display)
+        for (row in listOf(0, 930, 960)) {
+            val end = lines.end(row)
+            val mapped = viewport.originalToTransformed(end)
+            assertEquals(mapped, viewport.originalToTransformed(end + 1))
+            assertEquals(end, viewport.transformedToOriginal(mapped))
+            assertEquals(end + 2, viewport.transformedToOriginal(mapped + 1))
+        }
+        assertEquals(text.length, viewport.transformedToOriginal(display.length))
+    }
+
+    @Test
+    fun pagingTracksWindowsLineEndingsAcrossEditsAndRespectsFallbacks() {
+        val cache = EditorLineIndexCache()
+        val windows = "x".repeat(30) + "\r\n"
+        val text = windows.repeat(1_024)
+        val rows = requiredEditorRows(0..64, 0)
+        val mixed = text + "extra\n"
+        for (source in listOf(text, mixed, "a$mixed")) {
+            val lines = cache.index(source, 1)
+            assertTrue(lines.usesLargeFileLayout)
+            assertNotNull(editorParagraphs(lines, rows, 21.sp)?.viewport)
+        }
+        for (source in listOf(mixed.replaceFirst("\r\n", "\n"), text.drop(1), mixed + "\r", mixed.replace("\r", ""))) {
+            assertNull(editorParagraphs(cache.index(source, 1), rows, 21.sp))
+        }
+    }
+
+    @Test
     fun onlyRetainedRowsCountTowardsTheLayoutLimitWithOrWithoutCollapsedIncludes() {
         val header = "#include <array>\n#include <vector>\n"
         val body = "    const auto value = items.at(index);\n"

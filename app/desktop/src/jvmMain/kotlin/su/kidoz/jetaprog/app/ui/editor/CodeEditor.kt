@@ -721,7 +721,7 @@ public fun CodeEditor(
     val editorPaddingTopPx = with(density) { Spacing.xs.dp.roundToPx() }
 
     // Move the highlight window in pages so small scrolls reuse the existing text layout.
-    val largeFile = documentLines.text.length >= LARGE_DOCUMENT_CHARS
+    val largeFile = documentLines.usesLargeFileLayout
     val syntaxRows by remember(verticalScrollState, lineHeightPxF, editorPaddingTopPx, largeFile, wraps) {
         derivedStateOf {
             val top = verticalScrollState.value - editorPaddingTopPx

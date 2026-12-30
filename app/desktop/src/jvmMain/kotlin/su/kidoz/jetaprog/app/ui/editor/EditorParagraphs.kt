@@ -9,6 +9,8 @@ import androidx.compose.ui.unit.sp
 internal const val LARGE_DOCUMENT_CHARS = 64 * 1024
 internal const val PARAGRAPH_CACHE_FACTOR = 4
 private const val PARAGRAPH_LINES = 2048
+private const val CRLF_PAGING_CHARS = 32 * 1024
+internal const val CRLF_PAGING_PAIRS = 1024
 private const val FIRST_SECTION = 32
 private const val OPENING_LINES = FIRST_SECTION * 2
 private const val MAX_PARAGRAPH_CHARS = 128 * 1024
@@ -53,9 +55,16 @@ internal fun requiredEditorRows(
     }
 }
 
-internal fun EditorLineIndex.supportsParagraphs(): Boolean =
-    text.length >= LARGE_DOCUMENT_CHARS && lineCount > PARAGRAPH_LINES &&
-        lineCount <= MAX_PARAGRAPHS * PARAGRAPH_LINES && displayLineCount == lineCount
+// Shaping a single paragraph with many CRLF pairs can stall Skia even below the usual
+// size threshold. Use the same small syntax pages and incremental edits for these buffers.
+internal val EditorLineIndex.usesLargeFileLayout: Boolean
+    get() = text.length >= LARGE_DOCUMENT_CHARS || supportsParagraphs()
+
+internal fun EditorLineIndex.supportsParagraphs(): Boolean {
+    if (lineCount > MAX_PARAGRAPHS * PARAGRAPH_LINES || displayLineCount != lineCount) return false
+    return (text.length >= LARGE_DOCUMENT_CHARS && lineCount > PARAGRAPH_LINES) ||
+        (text.length >= CRLF_PAGING_CHARS && crlfCount >= CRLF_PAGING_PAIRS)
+}
 
 /**
  * Compose starts a new row at each paragraph boundary. Keeping the LF there would add an
@@ -92,10 +101,13 @@ internal fun editorParagraphs(
                 emptyList()
             }
 
-            // Bound accumulated glyph-position rounding in a very long Skia paragraph.
+            // End each section on a nonempty row. Regularly spaced blank lines must not
+            // turn the full measurement back into a single CRLF-heavy Skia paragraph.
             measureWrap -> {
-                (OPENING_LINES until lines.lineCount - 1 step OPENING_LINES).filter {
-                    lines.end(it - 1) > lines.start(it - 1)
+                (OPENING_LINES until lines.lineCount - 1 step OPENING_LINES).mapNotNull { boundary ->
+                    (boundary downTo boundary - OPENING_LINES + 1).firstOrNull { row ->
+                        lines.end(row - 1) > lines.start(row - 1)
+                    }
                 }
             }
 
@@ -103,7 +115,7 @@ internal fun editorParagraphs(
                 paragraphBoundaries(lines, viewport) ?: return null
             }
         }
-    // Without an offset mapping (including full accessibility measurement), preserve CRLF verbatim.
+    // Only the viewport and sectioned measurements can replace CRLF while preserving source offsets.
     if (!measureWrap && viewport == null && '\r' in text) return null
     val display = viewport?.display() ?: text.toCharArray()
     // Mark only source characters. Paragraph separators and gap spacers below must stay invisible.

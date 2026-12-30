@@ -68,6 +68,36 @@ class CodeEditorRenderingUiTest {
     private val keyword = Token(TokenType.KEYWORD, 0, 3)
 
     @Test
+    fun switchingToAMediumWindowsDocumentKeepsTheCaretAndEditsWholeLineEndings() =
+        runComposeUiTest {
+            val line = "    \"setting\": \"example value\",\r\n"
+            val text = line.repeat(1_220)
+            val state = mutableStateOf(EditorState(activeDocumentUri = DocumentUri.file("/w/project.csproj")))
+            setContent {
+                JetaProgTheme {
+                    CodeEditor(state = state.value, onContentChange = { state.value = state.value.copy(content = it) })
+                }
+            }
+            runOnIdle {
+                state.value =
+                    EditorState(
+                        activeDocumentUri = DocumentUri.file("/w/settings.json"),
+                        content = text,
+                        cursor = Cursor(position = TextPosition(900, 0)),
+                    )
+            }
+            val field = onNode(hasSetTextAction())
+            field.requestFocus()
+            val start = 900 * line.length
+            assertEquals(text, field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            assertEquals(TextRange(start), field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+            field.performKeyInput { pressKey(Key.Backspace) }
+            runOnIdle { assertEquals(text.removeRange(start - 2, start), state.value.content) }
+            field.performTextInput("X")
+            runOnIdle { assertEquals(text.replaceRange(start - 2, start, "X"), state.value.content) }
+        }
+
+    @Test
     fun largeEditsRotateLayoutCachesWithoutChangingGlyphWidthsOrTheSelection() =
         runComposeUiTest {
             // Exercise the per-document cache with a large buffer below the paging row threshold.
@@ -292,6 +322,10 @@ class CodeEditorRenderingUiTest {
             val scales = listOf(1f, 1.25f, 2f)
             val layouts = mutableMapOf<Float, Pair<EditorViewport, TextLayoutResult>>()
             val references = mutableMapOf<Float, TextLayoutResult>()
+            // Compare row heights against an independent full layout. A single raw 12,000-line
+            // CRLF paragraph stalls Skia on Windows, so verify LF parity on a smaller sample.
+            val referenceText = AnnotatedString(text.replace("\r\n", "\n"))
+            val sample = AnnotatedString(text.substring(0, index.start(512)))
             val widest = 5000
             val wideText = AnnotatedString(text.substring(index.start(widest), index.end(widest)))
             val isolated = mutableMapOf<Float, TextLayoutResult>()
@@ -308,10 +342,12 @@ class CodeEditorRenderingUiTest {
                                     softWrap = false,
                                 )
                             val measurer = rememberTextMeasurer()
-                            // Raw CRLF can add width beyond the last glyph. Compare that line
-                            // in isolation for width and the entire source for vertical geometry.
+                            // Raw CRLF can add width beyond the last glyph.
                             isolated[scale] = measurer.measure(wideText, style, softWrap = false)
-                            references[scale] = measurer.measure(AnnotatedString(text), style, softWrap = false)
+                            val reference = measurer.measure(referenceText, style, softWrap = false)
+                            val windows = measurer.measure(sample, style, softWrap = false)
+                            assertEquals(reference.getLineTop(512), windows.getLineTop(512))
+                            references[scale] = reference
                             layouts[scale] = assertNotNull(paragraphs.viewport) to layout
                         }
                     }
@@ -567,6 +603,7 @@ class CodeEditorRenderingUiTest {
                             fun layout(paragraphs: EditorParagraphs) =
                                 measurer.measure(paragraphs.highlight(emptyList()), style, constraints = bounds)
                             val full = layout(assertNotNull(editorParagraphs(index, measureWrap = true)))
+                            assertTrue(full.layoutInput.text.paragraphStyles.size > 1)
                             val rows = WrappedRows.measure(index, full)
                             val paragraphs = assertNotNull(editorParagraphs(index, required, height, wraps = rows))
                             val viewport = assertNotNull(paragraphs.viewport)
