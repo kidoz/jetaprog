@@ -960,9 +960,33 @@ The optional Python integration tests use absolute executable paths in
   Oversized frames or notification backlogs disconnect explicitly; accepted text is
   batched for display without truncating the saved transcript.
 
-Normal verification includes Compose UI tests, but excludes real-provider agent recovery.
-Use `./gradlew :app:desktop:liveAgentRecoveryTest` explicitly for that integration test;
-external database/server/toolchain and cross-platform compatibility need separate validation.
+Normal verification includes Compose UI tests. External database, server, toolchain
+and cross-platform compatibility need separate validation.
+
+### Verify the Agent workspace
+
+These checks run separately from the default build. Each creates its own
+temporary project. Run them from the repository root.
+
+- `./gradlew :app:desktop:agentActivityLiveTest` checks a local Codex handshake,
+  linked Git checkout, change preview and unsent feedback draft.
+- `./gradlew :app:desktop:agentProviderLiveTest -PagentProbe=codex,claude`
+  sends one fixed echo prompt per selected installed provider. Choose from
+  `claude`, `codex`, `grok` and `kimi`. This uses the provider's existing
+  configuration and can consume quota. The probe disables IDE file and
+  command permissions, checks the exact reply and records elapsed times.
+  A connection alone does not count as a successful reply.
+- `./gradlew :app:desktop:agentWorkspaceBenchmark` compares repeated traversal
+  and a watched index for the same 20,000 files. It verifies each result,
+  checks a creation and deletion, then constructs a 5,000-turn timeline.
+  The first sample is separate. The median and 95th percentile use 20 warm
+  samples in microseconds. The measurements exclude UI debounce and rendering.
+- `./gradlew :app:desktop:agentDesktopFixture` opens a native window for five
+  minutes. Drag the **Order total.kt** file icon and the **src** folder icon
+  into the draft. Close the window to verify both paths, the unchanged draft
+  and that no message was sent.
+- `./gradlew :app:desktop:liveAgentRecoveryTest` exercises real provider
+  cancellation, restart and continuation in disposable Git checkouts.
 
 ## Roadmap
 

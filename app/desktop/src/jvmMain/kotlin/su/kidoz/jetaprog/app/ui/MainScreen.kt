@@ -133,6 +133,7 @@ import su.kidoz.jetaprog.app.replace
 import su.kidoz.jetaprog.app.ui.agent.AgentActivityCenter
 import su.kidoz.jetaprog.app.ui.agent.AgentCheckoutLoading
 import su.kidoz.jetaprog.app.ui.agent.AgentDesktopAlerts
+import su.kidoz.jetaprog.app.ui.agent.AgentFileDrag
 import su.kidoz.jetaprog.app.ui.agent.AgentIntent
 import su.kidoz.jetaprog.app.ui.agent.AgentPerspective
 import su.kidoz.jetaprog.app.ui.agent.AgentSessionPicker
@@ -143,6 +144,7 @@ import su.kidoz.jetaprog.app.ui.agent.AgentUsageDashboard
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherActions
 import su.kidoz.jetaprog.app.ui.agent.AgentWorkspaceSwitcherState
 import su.kidoz.jetaprog.app.ui.agent.GitHubPullDialog
+import su.kidoz.jetaprog.app.ui.agent.LocalAgentFileDrag
 import su.kidoz.jetaprog.app.ui.agent.NewWorktreeDialog
 import su.kidoz.jetaprog.app.ui.agent.ParallelAgentsDialog
 import su.kidoz.jetaprog.app.ui.agent.ProjectTemplates
@@ -576,7 +578,10 @@ internal fun MainScreen(window: ProjectWindow) {
                     },
                 )
             }
-        CompositionLocalProvider(LocalUriHandler provides projectUris) {
+        CompositionLocalProvider(
+            LocalUriHandler provides projectUris,
+            LocalAgentFileDrag provides remember(currentSession) { AgentFileDrag() },
+        ) {
             WorkspaceViewportHost(currentSession) {
                 MainScreenContent(
                     window = window,

@@ -1,6 +1,10 @@
 package su.kidoz.jetaprog.app.ui.agent
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -17,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -28,6 +33,7 @@ import su.kidoz.jetaprog.app.agent.CheckpointSkip
 import su.kidoz.jetaprog.app.agent.FileSnapshot
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -153,6 +159,53 @@ class AgentProductivityUiTest {
                         ),
                 ),
         )
+
+    @Test
+    fun projectDragOnlyAttachesInsideOriginalComposer() =
+        runDesktopComposeUiTest(1140, 750) {
+            val drag = AgentFileDrag()
+            val file = File("/store/Order total.kt")
+            val intents = mutableListOf<AgentIntent>()
+            val owner = mutableStateOf("one")
+            setContent {
+                JetaProgTheme {
+                    CompositionLocalProvider(LocalAgentFileDrag provides drag) {
+                        Row {
+                            Text("File source", Modifier.projectFileDrag(file))
+                            AgentSurfaceContent(session.copy(activeRecordId = owner.value), { intents += it }, true)
+                        }
+                    }
+                }
+            }
+            val source = onNodeWithText("File source")
+            val start = source.fetchSemanticsNode().boundsInRoot.center
+            val end = onNodeWithContentDescription("Agent prompt").fetchSemanticsNode().boundsInRoot.center
+
+            fun startDrag() {
+                source.performMouseInput {
+                    updatePointerTo(center)
+                    press()
+                    moveTo(center + (end - start))
+                }
+            }
+            startDrag()
+            source.performMouseInput {
+                moveTo(center)
+                release()
+            }
+            assertTrue(intents.none { it is AgentIntent.AttachPaths })
+            startDrag()
+            source.performMouseInput { release() }
+            assertEquals(
+                listOf(AgentIntent.AttachPaths(listOf(file.path), "one")),
+                intents.filterIsInstance<AgentIntent.AttachPaths>(),
+            )
+            startDrag()
+            runOnIdle { owner.value = "two" }
+            waitForIdle()
+            source.performMouseInput { release() }
+            assertEquals(1, intents.filterIsInstance<AgentIntent.AttachPaths>().size)
+        }
 
     @Test
     fun paletteRoutesCommandsFilesAgentsAndTasks() {

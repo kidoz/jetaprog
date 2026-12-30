@@ -92,6 +92,7 @@ import su.kidoz.jetaprog.app.navigation.KotlinIndexNavigationService
 import su.kidoz.jetaprog.app.navigation.KotlinLinks
 import su.kidoz.jetaprog.app.navigation.NavigationLinks
 import su.kidoz.jetaprog.app.navigation.ProjectSearchIndex
+import su.kidoz.jetaprog.app.navigation.ResidentIndex
 import su.kidoz.jetaprog.app.navigation.ScriptCache
 import su.kidoz.jetaprog.app.navigation.ScriptIndex
 import su.kidoz.jetaprog.app.navigation.ScriptNavigationService
@@ -2256,22 +2257,7 @@ public class ProjectSession(
         // Keep editor gutter VCS markers in sync with the active document and git state
         sessionScope.launch { observeGitLineMarkers() }
         sessionScope.launch { observeProjectFileEvents() }
-        sessionScope.launch {
-            performance
-                .map { policy ->
-                    val idle = if (policy.automaticUnloading) policy.indexIdleMinutes else 0
-                    idle to policy.indexHeapPercent
-                }.distinctUntilChanged()
-                .collectLatest { (idle, threshold) ->
-                    monitorIndexPressure(
-                        workspaceIndex,
-                        kotlinIndex,
-                        searchIndex,
-                        idleMinutes = idle,
-                        heapPercent = threshold,
-                    )
-                }
-        }
+        sessionScope.launch { monitorIndexes(workspaceIndex, kotlinIndex, searchIndex) }
         sessionScope.launch { observeAgentCheckEdits() }
         if (java.lang.Boolean.getBoolean("jetaprog.index.idle")) {
             sessionScope.launch {
@@ -2750,6 +2736,18 @@ public class ProjectSession(
         }
     }
 
+    private suspend fun monitorIndexes(vararg indexes: ResidentIndex) {
+        settingsService.settings
+            .map { settings ->
+                val policy = settings.performance
+                val idle = if (policy.automaticUnloading) policy.indexIdleMinutes else 0
+                idle to policy.indexHeapPercent
+            }.distinctUntilChanged()
+            .collectLatest { (idle, threshold) ->
+                monitorIndexPressure(*indexes, idleMinutes = idle, heapPercent = threshold)
+            }
+    }
+
     private fun agentFileSearch(service: NavigationService): suspend (String) -> List<MentionMatch> =
         { query ->
             service.searchFiles(query, SearchScope.PROJECT, MENTION_FILE_LIMIT).map { result ->
@@ -2767,6 +2765,8 @@ public class ProjectSession(
         val owner = SupervisorJob(sessionScope.coroutineContext[Job])
         val checkoutScope = CoroutineScope(sessionScope.coroutineContext + owner)
         val levels = SessionJavaLevels(checkoutScope, tree.path, PROJECT_WATCH_REFRESH_DEBOUNCE_MS)
+        val treeIndex = ProjectSearchIndex(fileSystem, tree.path)
+        checkoutScope.launch { monitorIndexes(treeIndex) }
         return AgentSessionViewModel(
             projectPath = tree.path,
             fileSystem = fileSystem,
@@ -2781,7 +2781,12 @@ public class ProjectSession(
             awaitJavaBuildLevel = { path -> levels.awaitLevels().buildLevelFor(path) },
             mentionSearch =
                 agentFileSearch(
-                    DefaultNavigationService(lspClient = null, fileSystem = fileSystem, workspacePath = tree.path),
+                    DefaultNavigationService(
+                        lspClient = null,
+                        fileSystem = fileSystem,
+                        workspacePath = tree.path,
+                        projectFiles = treeIndex::files,
+                    ),
                 ),
             openInIdeDiff = { absolutePath ->
                 editorViewModel.dispatch(EditorIntent.OpenFile(absolutePath))
@@ -2807,6 +2812,7 @@ public class ProjectSession(
             }
             checkoutScope.launch {
                 fileSystem.watchProject(tree.path).collect { event ->
+                    treeIndex.onEvent(event)
                     if (!event.isDirectory) {
                         levels.fileChanged(event.path)
                         if (isCheckInput(tree.path, event.path)) agent.invalidateCheckEvidence()

@@ -183,6 +183,9 @@ tasks.named<Test>("jvmTest") {
     exclude(
         "**/AgentRecoveryLiveTest*",
         "**/AgentActivityLiveTest*",
+        "**/AgentProviderLiveTest*",
+        "**/AgentWorkspaceBenchmark*",
+        "**/AgentDesktopFixture*",
         "**/McpClientsLiveTest*",
         "**/McpSemanticLiveTest*",
         "**/PluginStartupBenchmark*",
@@ -210,6 +213,9 @@ tasks.named<Test>("jvmTest") {
 val externalChecks =
     mapOf(
         "agentActivityLiveTest" to "AgentActivityLiveTest",
+        "agentProviderLiveTest" to "AgentProviderLiveTest",
+        "agentWorkspaceBenchmark" to "AgentWorkspaceBenchmark",
+        "agentDesktopFixture" to "AgentDesktopFixture",
         "mcpClientsTest" to "McpClientsLiveTest",
         "mcpSemanticTest" to "McpSemanticLiveTest",
         "pluginBenchmark" to "PluginStartupBenchmark",
@@ -235,6 +241,9 @@ externalChecks.forEach { (task, suite) ->
         group = "verification"
         description =
             when (task) {
+                "agentProviderLiveTest" -> "Sends one synthetic echo request per provider selected with -PagentProbe."
+                "agentWorkspaceBenchmark" -> "Measures Agent search and timeline performance."
+                "agentDesktopFixture" -> "Opens a disposable native window for Project to Agent drag and drop checks."
                 "agentActivityLiveTest" -> "Checks worktree creation, a local Codex connection and Git review."
                 "mcpSemanticTest" -> "Exercises MCP navigation and reviewed renaming with clangd."
                 "mcpClientsTest" -> "Checks MCP discovery with isolated Codex, Claude Code and optional Grok clients."
@@ -268,7 +277,10 @@ externalChecks.forEach { (task, suite) ->
         maxParallelForks = 1
         outputs.upToDateWhen { false }
         testLogging.showStandardStreams = true
-        systemProperty("java.awt.headless", "true")
+        if (task == "agentProviderLiveTest") {
+            systemProperty("jetaprog.agent.probe", providers.gradleProperty("agentProbe").orNull.orEmpty())
+        }
+        systemProperty("java.awt.headless", (task != "agentDesktopFixture").toString())
         systemProperty("user.home", temporaryDir.resolve("home").absolutePath)
     }
 }
