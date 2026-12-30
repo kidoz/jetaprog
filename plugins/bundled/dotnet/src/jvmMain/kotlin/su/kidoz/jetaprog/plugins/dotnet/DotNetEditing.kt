@@ -142,9 +142,7 @@ internal class DotNetEditing(
             withContext(Dispatchers.IO) {
                 val path = context.uri.filePath()
                 val state = workspace()
-                // LintContext indexes logical lines with one separator, even for Windows files.
-                val source = context.content.replace("\r\n", "\n")
-                val doc = DotNetDocument.analyze(path, source, root, state)
+                val doc = DotNetDocument.analyze(path, context.content, root, state)
                 val results =
                     doc.issues.map { issue ->
                         createResult(

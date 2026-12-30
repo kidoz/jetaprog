@@ -99,15 +99,13 @@ public class DefaultLintContext(
         content.lines()
     }
 
-    private val lineOffsets: List<Int> by lazy {
-        buildList {
-            add(0)
-            var offset = 0
-            for (line in lines) {
-                offset += line.length + 1 // +1 for newline
-                add(offset)
-            }
+    private val lineOffsets: IntArray by lazy {
+        val starts = IntArray(lines.size)
+        for (line in 1 until lines.size) {
+            val end = starts[line - 1] + lines[line - 1].length
+            starts[line] = end + if (content.startsWith("\r\n", end)) 2 else 1
         }
+        starts
     }
 
     override fun getText(range: TextRange): String {
@@ -124,8 +122,10 @@ public class DefaultLintContext(
             return TextPosition(lines.size - 1, lines.lastOrNull()?.length ?: 0)
         }
 
-        val lineIndex = lineOffsets.indexOfLast { it <= offset }.coerceAtLeast(0)
-        val column = offset - lineOffsets[lineIndex]
+        val index = lineOffsets.binarySearch(offset)
+        val lineIndex = if (index >= 0) index else -index - 2
+        // Both characters of CRLF belong to the preceding line's end position.
+        val column = (offset - lineOffsets[lineIndex]).coerceAtMost(lines[lineIndex].length)
         return TextPosition(lineIndex, column)
     }
 
@@ -133,9 +133,7 @@ public class DefaultLintContext(
         if (position.line < 0) return 0
         if (position.line >= lines.size) return content.length
 
-        val lineStart = lineOffsets.getOrElse(position.line) { 0 }
-        val lineLength = lines.getOrNull(position.line)?.length ?: 0
-        return lineStart + position.column.coerceIn(0, lineLength)
+        return lineOffsets[position.line] + position.column.coerceIn(0, lines[position.line].length)
     }
 
     override fun rangeFromOffsets(
