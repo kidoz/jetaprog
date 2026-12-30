@@ -80,6 +80,57 @@ internal class GridInteractionUiTest {
         )
 
     @Test
+    fun columnsFilterByTypeAndDensityPreservesHiddenFields() =
+        runComposeUiTest {
+            val layout = mutableStateOf(GridLayout(columns.indices.toList(), hidden = setOf(0)))
+            setContent {
+                JetaProgTheme(darkTheme = false) {
+                    GridColumnsDialog(data, layout.value, { layout.value = it }, {}, {})
+                }
+            }
+            val search = onNodeWithContentDescription("Find result columns")
+            search.performTextReplacement("INT4")
+            onNodeWithText("region").assertDoesNotExist()
+            onNodeWithText("units").assertIsDisplayed()
+            onNodeWithText("Workspace density").performClick()
+            onNodeWithText("Roomy").performClick()
+            assertEquals(true, layout.value.roomy)
+            assertEquals(setOf(0), layout.value.hidden)
+            onNodeWithText("Columns · 6 of 7 shown").onParent().saveUiArtifacts("database-columns-light")
+            onNodeWithText("Show all").performClick()
+            assertEquals(emptySet(), layout.value.hidden)
+            search.performTextReplacement("missing")
+            onNodeWithText("No matching columns").assertIsDisplayed()
+            onNodeWithText("Reset").performClick()
+            assertNull(layout.value.roomy)
+        }
+
+    @Test
+    fun inlineNullIsDistinctFromEmptyText() =
+        runComposeUiTest {
+            val stages = mutableListOf<SqlIntent.Stage>()
+            setContent {
+                JetaProgTheme(darkTheme = true) {
+                    DatabaseQueryResultsPanel(
+                        initial,
+                        { stages.add(it as SqlIntent.Stage) },
+                        Modifier.requiredSize(880.dp, 390.dp),
+                        focusResults = true,
+                    )
+                }
+            }
+            val grid = onNodeWithContentDescription("Query results")
+            grid.performKeyInput { pressKey(Key.DirectionRight) }
+            for (label in listOf("Stage NULL", "Stage empty string")) {
+                grid.performKeyInput { pressKey(Key.Enter) }
+                onNodeWithContentDescription("Stage a special value").performClick()
+                onNodeWithText(label).performClick()
+            }
+            assertEquals(mapOf<Int, String?>(1 to null), stages.first().draft.updates[0])
+            assertEquals(mapOf<Int, String?>(1 to ""), stages.last().draft.updates[0])
+        }
+
+    @Test
     fun keyboardRangePasteUndoAndInlineEditing() {
         for (dark in listOf(true, false)) {
             runComposeUiTest {

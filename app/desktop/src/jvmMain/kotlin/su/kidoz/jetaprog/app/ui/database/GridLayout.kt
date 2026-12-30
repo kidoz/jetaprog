@@ -9,8 +9,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.Serializable
@@ -19,6 +25,8 @@ import su.kidoz.jetaprog.app.database.GridChanges
 import su.kidoz.jetaprog.app.database.SqlRun
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJCheckbox
+import su.kidoz.jetaprog.app.ui.components.IntelliJDropdown
+import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
 import su.kidoz.jetaprog.app.ui.dialogs.IntelliJDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
 import su.kidoz.jetaprog.app.ui.theme.LocalIntelliJColors
@@ -35,6 +43,7 @@ internal data class GridLayout(
     val widths: Map<Int, Float> = emptyMap(),
     val sort: Int? = null,
     val descending: Boolean = false,
+    val roomy: Boolean? = null,
 ) {
     val visible: List<Int> get() = listOfNotNull(frozen) + order.filter { it != frozen && it !in hidden }
 
@@ -296,12 +305,48 @@ internal fun GridColumnsDialog(
     dismiss: () -> Unit,
 ) {
     val colors = LocalIntelliJColors.current
+    var query by remember { mutableStateOf("") }
+    val shown = layout.order.size - layout.hidden.size
+    val matching =
+        remember(layout.order, data.columns, query) {
+            layout.order.filter { index ->
+                val column = data.columns[index]
+                column.label.contains(query.trim(), true) || column.typeName.contains(query.trim(), true)
+            }
+        }
     IntelliJDialog(onDismissRequest = dismiss, minWidth = Dimensions.databaseConnectionDialogMinWidth.dp) {
         Column(Modifier.padding(Spacing.lg.dp), verticalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-            Text("Columns · ${layout.visible.size} of ${layout.order.size} shown", color = colors.textPrimary)
+            Text("Columns · $shown of ${layout.order.size} shown", color = colors.textPrimary)
             Text("Freeze a column to keep it on the left. Drag header edges to resize.", color = colors.textSecondary)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IntelliJTextField(
+                    query,
+                    { query = it },
+                    Modifier.weight(1f),
+                    placeholder = "Find by name or type",
+                    inputModifier = Modifier.semantics { contentDescription = "Find result columns" },
+                )
+                IntelliJDropdown(
+                    selectedItem =
+                        when (layout.roomy) {
+                            true -> "Roomy"
+                            false -> "Compact"
+                            null -> "Workspace density"
+                        },
+                    items = listOf("Workspace density", "Compact", "Roomy"),
+                    onItemSelected = { choice ->
+                        change(layout.copy(roomy = if (choice == "Workspace density") null else choice == "Roomy"))
+                    },
+                    accessibleLabel = "Row density",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (matching.isEmpty()) Text("No matching columns", color = colors.textSecondary)
             LazyColumn(Modifier.weight(1f, fill = false)) {
-                items(layout.order, key = { it }) { field ->
+                items(matching, key = { it }) { field ->
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = Spacing.xs.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -312,7 +357,16 @@ internal fun GridColumnsDialog(
                             checked = field !in layout.hidden,
                             onCheckedChange = { change(layout.toggle(field)) },
                             label = name,
+                            accessibleLabel = "Show $name, column ${field + 1}",
+                            enabled = field in layout.hidden || shown > 1,
                             modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            data.columns[field].typeName,
+                            modifier = Modifier.weight(0.5f),
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         val frozen = layout.frozen == field
                         IntelliJButton(
@@ -336,7 +390,15 @@ internal fun GridColumnsDialog(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm.dp)) {
-                IntelliJButton("Reset", { change(GridLayout(data.columns.indices.toList())) })
+                IntelliJButton(
+                    "Show all",
+                    { change(layout.copy(hidden = emptySet())) },
+                    enabled = layout.hidden.isNotEmpty(),
+                )
+                IntelliJButton("Reset", {
+                    query = ""
+                    change(GridLayout(data.columns.indices.toList()))
+                })
                 IntelliJButton("Save layout", save)
                 IntelliJButton("Done", dismiss)
             }

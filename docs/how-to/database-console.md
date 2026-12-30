@@ -659,11 +659,16 @@ table before fetching a page, use **Filter at source…**. The focused grid
 reports SQL NULL, the text “NULL” and an empty string separately to
 assistive technology.
 
-Drag a header edge to resize. In **Grid actions**,
-choose **Columns…** to move, hide or freeze one field on the left. The
-grid releases the frozen position temporarily when the window is too
-narrow. **Save layout** remembers widths, order, visibility and the frozen
-field for a matching connection and result shape on this computer.
+Drag a header edge to resize. Open **Grid actions → Columns…** or choose
+**Manage result columns** on a wide grid. Find a column by name or type.
+Move, hide or freeze one field on the left. **Show all** restores hidden
+fields while keeping the order and widths. The grid temporarily releases
+the frozen position if the window becomes too narrow.
+
+Choose **Compact** or **Roomy** for the result, or **Workspace density** to
+follow the connection's row spacing. **Save layout** remembers the density,
+widths, order, visibility and frozen field for a matching connection and
+result shape on this computer.
 **Reset** followed by **Save layout** restores the defaults.
 
 For an ordinary result with more than 500 loaded rows, use **Previous** and **Next** to change
@@ -928,8 +933,10 @@ and constraints before applying inserts.
 In an editable PostgreSQL preview, select a single-line cell and press
 Enter or click it again. The inline editor shows the original value below
 the grid. Press Enter to stage the change, or Escape to cancel. Stage the
-value before moving to another cell. Use **Edit…** for SQL NULL, an empty
-string in a null cell or multiline input.
+value before moving to another cell. The **Stage a special value** menu
+distinguishes **Stage NULL** from **Stage empty string**. Typing the word
+`NULL` stages text. Use **Edit…** for multiline input. Review the staged
+changes before applying them to the transaction.
 
 To paste spreadsheet data, select the starting cell or a rectangle of the
 same size and choose **Paste cells** in the inspector or **Grid actions**.

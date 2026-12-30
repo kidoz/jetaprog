@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -120,6 +121,7 @@ import su.kidoz.jetaprog.app.database.transferSource
 import su.kidoz.jetaprog.app.keymap.EditorActions
 import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
 import su.kidoz.jetaprog.app.keymap.primaryShortcut
+import su.kidoz.jetaprog.app.ui.components.ButtonStyle
 import su.kidoz.jetaprog.app.ui.components.IdeContextMenuItem
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.IntelliJTextField
@@ -228,7 +230,7 @@ internal fun QueryResultGrid(
 
     fun setLayout(next: GridLayout) {
         memory.layouts = memory.layouts + (id to next)
-        if (layout.copy(widths = next.widths) != next) {
+        if (layout.copy(widths = next.widths, roomy = next.roomy) != next) {
             if (layout.order == next.order && layout.hidden == next.hidden && layout.frozen == next.frozen) {
                 // Keep the focused header and horizontal position when cycling a local sort.
                 memory.pages = memory.pages - id
@@ -244,7 +246,7 @@ internal fun QueryResultGrid(
         run != null && identities && run.transaction != null && run.transaction == state.transaction?.token &&
             !state.showPinned && !state.isBusy
     val draft = state.transaction?.changes?.takeIf { editable && it.runId == id }
-    val view = layout.copy(widths = emptyMap())
+    val view = layout.copy(widths = emptyMap(), roomy = null)
     val background =
         (filter.isNotBlank() || layout.sort != null) &&
             visible.rows.size.toLong() * visible.columns.size >= 50_000
@@ -285,16 +287,23 @@ internal fun QueryResultGrid(
     val field = selectedCell?.let { projection.fields[it.columnIndex] }
     var input by remember(id, selectedCell, editable, draft) { mutableStateOf<TextFieldState?>(null) }
 
-    fun finishInline(accept: Boolean) {
-        val value = input?.text?.toString()
-        input = null
-        if (accept && editable && row != null && field != null && value != null &&
-            value != selectedCell.value && !(selectedCell.value == null && value.isEmpty())
-        ) {
+    fun stageValue(value: String?) {
+        if (editable && row != null && field != null && value != selectedCell.value) {
             val base = draft ?: GridChanges(run.id)
             dispatch(SqlIntent.Stage(base.change(row, field, original.rows[row][field], value)))
         }
+        input = null
         focus.requestFocus()
+    }
+
+    fun finishInline(accept: Boolean) {
+        val value = input?.text?.toString()
+        if (accept && value != null && !(selectedCell?.value == null && value.isEmpty())) {
+            stageValue(value)
+        } else {
+            input = null
+            focus.requestFocus()
+        }
     }
     val clipboard = LocalClipboard.current
     val currentTarget by rememberUpdatedState(Triple(selectedCell, projection, draft))
@@ -436,7 +445,8 @@ internal fun QueryResultGrid(
 
     Column(modifier = modifier.fillMaxWidth()) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val tight = maxWidth < Dimensions.databaseConsoleBarCompactWidth.dp
+            val available = maxWidth / LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val tight = available < Dimensions.databaseConsoleBarCompactWidth.dp
             val filterWidth = if (tight) maxWidth / 3 else Dimensions.databaseResultCellWidth.dp
             Row(
                 modifier =
@@ -552,6 +562,14 @@ internal fun QueryResultGrid(
                         !tight
                     ) {
                         IntelliJButton("Plan", { dialog = GridDialog.PLAN })
+                    }
+                    if (available >= Dimensions.databaseConsoleBarCompactWidth.dp) {
+                        ToolWindowButton(
+                            Icons.Default.ViewColumn,
+                            { dialog = GridDialog.COLUMNS },
+                            "Manage result columns",
+                            enabled = input == null,
+                        )
                     }
                     DatabaseActions("Grid actions") {
                         if (source != null) {
@@ -713,7 +731,7 @@ internal fun QueryResultGrid(
 
         if (result.columns.isNotEmpty()) {
             val position = memory.position(id)
-            val roomy = state.layouts[context?.profileId]?.roomy == true
+            val roomy = layout.roomy ?: (state.layouts[context?.profileId]?.roomy == true)
             val rowHeight = Dimensions.databaseResultRowHeight + if (roomy) Spacing.sm else 0
             key(id, position) {
                 CompositionLocalProvider(
@@ -756,14 +774,25 @@ internal fun QueryResultGrid(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "${cell.columnLabel} · Was ${cell.value?.let { "\"$it\"" } ?: "NULL"}",
+                            "Row ${pageStart + cell.rowIndex + 1} · ${cell.columnLabel} · " +
+                                "Was ${cell.value?.let { "\"$it\"" } ?: "NULL"}",
                             color = colors.textSecondary,
                             modifier = Modifier.weight(1f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        DatabaseActions("Stage a special value") {
+                            add(IdeContextMenuItem("Stage NULL", { stageValue(null) }, enabled = cell.value != null))
+                            add(
+                                IdeContextMenuItem(
+                                    "Stage empty string",
+                                    { stageValue("") },
+                                    enabled = cell.value != "",
+                                ),
+                            )
+                        }
                         IntelliJButton("Cancel", { finishInline(false) })
-                        IntelliJButton("Stage edit", { finishInline(true) })
+                        IntelliJButton("Stage edit", { finishInline(true) }, style = ButtonStyle.PRIMARY)
                     }
                     return@let
                 }
