@@ -67,7 +67,7 @@ internal fun DatabaseAdminDialog(
         maxWidth = Dimensions.dialogFilePickerWidth.dp,
     ) {
         Column(Modifier.fillMaxWidth().padding(Spacing.lg.dp), verticalArrangement = space) {
-            Text("Database tools · ${profile.name}", color = colors.textPrimary)
+            Text("Database tools · ${profile.workspaceName}", color = colors.textPrimary)
             Text("${profile.dialect.displayName} · ${profile.targetSummary()}", color = colors.textSecondary)
             FlowRow(horizontalArrangement = space, verticalArrangement = space) {
                 for (option in profile.dialect.adminPages) {
@@ -81,10 +81,10 @@ internal fun DatabaseAdminDialog(
                 }
             }
             key(profile, page) {
-                if (page == AdminPage.PROFILE) {
-                    QueryProfileView(state, profile.id, dispatch)
-                } else {
-                    AdminCatalog(state, page, dispatch, close)
+                when (page) {
+                    AdminPage.PROFILE -> QueryProfileView(state, profile.id, dispatch)
+                    AdminPage.MONITOR -> DatabaseMonitorView(state, profile, dispatch)
+                    else -> AdminCatalog(state, page, dispatch, close)
                 }
             }
             IntelliJButton("Close", close)

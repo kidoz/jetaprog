@@ -41,6 +41,7 @@ private enum class SortMetric(
     TOTAL("Total time"),
     SLOWEST("Peak time"),
     COUNT("Run count"),
+    SLOWDOWN("Slowdowns"),
 }
 
 @Composable
@@ -59,6 +60,7 @@ internal fun ColumnScope.QueryProfileView(
                 SortMetric.TOTAL -> groups
                 SortMetric.SLOWEST -> groups.sortedByDescending { it.peak }
                 SortMetric.COUNT -> groups.sortedByDescending { it.samples.size }
+                SortMetric.SLOWDOWN -> groups.sortedByDescending { it.slowdown }
             }
         }
     if (series.isEmpty()) {
@@ -66,7 +68,7 @@ internal fun ColumnScope.QueryProfileView(
         Text("The profiler uses recent successful runs. Opening it does not execute SQL.", color = colors.textSecondary)
         return
     }
-    var selected by remember(profileId) { mutableStateOf(series.first().latest.group) }
+    var selected by remember(profileId, metric) { mutableStateOf(series.first().latest.group) }
     val active = series.firstOrNull { it.latest.group == selected } ?: series.first()
     val maximum = series.maxOf { it.total }.coerceAtLeast(1)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = space, verticalAlignment = Alignment.CenterVertically) {
@@ -83,10 +85,15 @@ internal fun ColumnScope.QueryProfileView(
         )
         IntelliJButton("Clear timings", { dispatch(SqlIntent.ClearMeasurements(profileId)) })
     }
-    Text(
-        "Last 100 successful SQL runs across this project · grouped by text, scope, limit and transaction mode",
-        color = colors.textSecondary,
-    )
+    val compare = metric == SortMetric.SLOWDOWN
+    val scale = if (compare) series.maxOf { it.slowdown } else maximum
+    val caption =
+        if (compare) {
+            "Flagged when the latest three-run median doubles and rises by at least 100 ms versus the previous three."
+        } else {
+            "Last 100 successful SQL runs across this project · grouped by text, scope, limit and transaction mode"
+        }
+    Text(caption, color = colors.textSecondary)
     LazyColumn(Modifier.weight(1f, fill = false)) {
         items(series, key = { it.latest.group }) { group ->
             val sample = group.latest
@@ -116,14 +123,27 @@ internal fun ColumnScope.QueryProfileView(
                         fontFamily = JetaProgFonts.codeFont,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = colors.textSecondary,
+                        color = if (group == active) colors.textPrimary else colors.textSecondary,
                     )
+                    if (group.slowdown > 0) {
+                        Text(
+                            "+${group.slowdown} ms",
+                            color =
+                                if (group ==
+                                    active
+                                ) {
+                                    colors.textPrimary
+                                } else {
+                                    colors.warning
+                                },
+                        )
+                    }
                     Text("${group.samples.size}×  ·  ${group.total} ms", color = colors.textPrimary)
                 }
                 Box(
                     Modifier
                         .fillMaxWidth(
-                            group.total.toFloat() / maximum,
+                            (if (compare) group.slowdown else group.total).toFloat() / scale.coerceAtLeast(1),
                         ).height(Spacing.xs.dp)
                         .background(colors.accent),
                 )
@@ -136,6 +156,12 @@ internal fun ColumnScope.QueryProfileView(
         "Mean ${active.average.roundToLong()} ms     P95 ${active.p95} ms     Peak ${active.peak} ms",
         color = colors.textPrimary,
     )
+    if (active.previousMedian != null) {
+        val summary = "Median · previous 3  ${active.previousMedian} ms    latest 3  ${active.recentMedian} ms"
+        Text(summary, color = if (active.slowdown > 0) colors.warning else colors.textSecondary)
+    } else if (compare) {
+        Text("Six runs needed to compare medians.", color = colors.textSecondary)
+    }
     Text("Recent samples · driver time and rows returned or affected", color = colors.textSecondary)
     LazyColumn(Modifier.weight(1f, fill = false)) {
         items(active.samples.take(10), key = { it.sequence }) { sample ->

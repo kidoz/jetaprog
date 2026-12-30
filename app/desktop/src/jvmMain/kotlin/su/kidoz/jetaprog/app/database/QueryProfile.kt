@@ -60,6 +60,20 @@ internal class QuerySeries(
     val total = samples.sumOf { it.millis }
     val average = total.toDouble() / samples.size
     val peak = samples.maxOf { it.millis }
+    val recentMedian = medianAt(0)
+    val previousMedian = medianAt(3)
+    val slowdown =
+        if (recentMedian != null && previousMedian != null &&
+            recentMedian - previousMedian >= 100 && recentMedian / 2 >= previousMedian
+        ) {
+            recentMedian - previousMedian
+        } else {
+            0L
+        }
+
+    private fun medianAt(offset: Int): Long? =
+        if (samples.size < offset + 3) null else samples.subList(offset, offset + 3).map { it.millis }.sorted()[1]
+
     val p95 = samples.map { it.millis }.sorted()[(samples.size * 95 - 1) / 100]
 }
 

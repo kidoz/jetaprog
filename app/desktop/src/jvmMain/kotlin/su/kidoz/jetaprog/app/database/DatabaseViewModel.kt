@@ -24,7 +24,6 @@ import su.kidoz.jetaprog.database.DatabaseProfileStore
 import su.kidoz.jetaprog.database.DatabaseQueryResult
 import su.kidoz.jetaprog.database.DatabaseSchema
 import su.kidoz.jetaprog.database.DatabaseSessionService
-import su.kidoz.jetaprog.database.DatabaseSslMode
 import su.kidoz.jetaprog.database.DatabaseTable
 import su.kidoz.jetaprog.database.DatabaseTransferService
 import su.kidoz.jetaprog.database.JvmDatabaseExecutionService
@@ -62,6 +61,9 @@ public enum class DatabaseOperation {
 
     /** Object details are being fetched on request. */
     DESCRIBING,
+
+    /** A bounded read-only sample in the visible database monitor. */
+    MONITORING,
 
     /** An explicit transaction is opening or finishing. */
     TRANSACTION,
@@ -227,6 +229,8 @@ public data class DatabaseState(
     val layouts: Map<String, DatabaseLayout> = emptyMap(),
     /** Transient metadata for the active database tools dialog. */
     val admin: AdminSnapshot? = null,
+    /** Session activity for the open monitor. Cleared when the page closes. */
+    val monitor: DatabaseMonitor? = null,
     /** Explicitly loaded project migrations and live catalog for the selected schema. */
     val migrationBoard: MigrationBoard? = null,
     /** Local project root for explicit migration exports. */
@@ -698,6 +702,10 @@ public class DatabaseViewModel(
                 share(intent)
             }
 
+            is MonitorIntent -> {
+                handleMonitor(intent)
+            }
+
             is MigrationIntent -> {
                 handleMigration(intent)
             }
@@ -905,6 +913,7 @@ public class DatabaseViewModel(
                 migrationBoard = null,
                 migrationStatus = null,
                 admin = null,
+                monitor = null,
                 error = null,
                 isAuthError = false,
                 pendingPasswordPrompt = null,
@@ -949,6 +958,7 @@ public class DatabaseViewModel(
                         schemasByProfileId = schemasByProfileId - profile.id,
                         loads = loads - profile.id,
                         admin = null,
+                        monitor = null,
                         measurements = measurements.filterNot { it.profileId == profile.id },
                         connectionInfoByProfileId = connectionInfoByProfileId - profile.id,
                         dialogTestState = ConnectionTestState.Idle,
@@ -982,6 +992,7 @@ public class DatabaseViewModel(
                         schemasByProfileId = schemasByProfileId - profileId,
                         loads = loads - profileId,
                         admin = null,
+                        monitor = null,
                         measurements = measurements.filterNot { it.profileId == profileId },
                         connectionInfoByProfileId = connectionInfoByProfileId - profileId,
                         pendingPasswordPrompt = pendingPasswordPrompt?.takeUnless { it.profileId == profileId },
@@ -1216,12 +1227,55 @@ public class DatabaseViewModel(
         }
     }
 
+    private fun handleMonitor(intent: MonitorIntent) {
+        val state = currentState
+        if (intent is MonitorIntent.Clear) {
+            if (state.monitor?.profile != intent.profile) return
+            if (state.operation == DatabaseOperation.MONITORING) cancelOperation()
+            updateState { copy(monitor = null) }
+            return
+        }
+        if (intent !is MonitorIntent.Sample) return
+        val profile = intent.profile
+        val service = executionService as? JvmDatabaseExecutionService ?: return
+        if (state.isBusy || state.transaction != null || state.review != null || profile != state.selectedProfile ||
+            state.monitor !== intent.previous || AdminPage.MONITOR !in profile.dialect.adminPages
+        ) {
+            return
+        }
+        val pending = state.monitor?.takeIf { it.profile == profile } ?: DatabaseMonitor(profile)
+        val credential = credentialFor(profile.id)
+        if (intent.automatic && (
+                pending.timeline.isEmpty() || pending.issue != null ||
+                    profile.needsCredentialReview(credential.hasPassword)
+            )
+        ) {
+            return
+        }
+        updateState { copy(monitor = pending) }
+        startOperation(DatabaseOperation.MONITORING, profile, PendingDatabaseAction.TEST) {
+            val result =
+                try {
+                    pending.append(service.readActivity(profile, approvedCredential(profile, credential)))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    pending.failed(failure.message ?: "Activity unavailable. Check access and refresh.")
+                }
+            currentCoroutineContext().ensureActive()
+            updateState {
+                if (monitor === pending && selectedProfile == profile) copy(monitor = result) else this
+            }
+        }
+    }
+
     private fun readAdmin(request: AdminRequest) {
         val state = currentState
         val profile = request.profile
         val service = sessions ?: return
         if (state.isBusy || state.transaction != null || state.review != null || profile != state.selectedProfile ||
-            request.page !in profile.dialect.adminPages || request.page == AdminPage.PROFILE
+            request.page !in profile.dialect.adminPages || request.page == AdminPage.PROFILE ||
+            request.page == AdminPage.MONITOR
         ) {
             return
         }
@@ -2190,7 +2244,13 @@ public class DatabaseViewModel(
     ) {
         if (currentState.isBusy) return
         val generation = operationGeneration
-        updateState { copy(operation = operation, error = null, isAuthError = false) }
+        updateState {
+            if (operation == DatabaseOperation.MONITORING) {
+                copy(operation = operation)
+            } else {
+                copy(operation = operation, error = null, isAuthError = false)
+            }
+        }
         operationJob =
             viewModelScope.launch {
                 try {
@@ -2337,9 +2397,7 @@ public class DatabaseViewModel(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential = credentialFor(profile.id),
     ): DatabaseCredential {
-        if (credential.hasPassword && profile.sslMode != DatabaseSslMode.VERIFY_FULL &&
-            profile.host.lowercase() !in setOf("localhost", "127.0.0.1", "::1", "[::1]")
-        ) {
+        if (profile.needsCredentialReview(credential.hasPassword)) {
             check(confirmUnverified(profile)) { "Connection canceled before sending the password." }
         }
         return credential

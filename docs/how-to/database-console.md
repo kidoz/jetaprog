@@ -584,6 +584,13 @@ elapsed time. Choose a statement to inspect its mean, 95th percentile,
 peak and ten most recent samples. A plus sign marks a limited row count.
 These are driver timings. Use **Explain** to investigate the execution plan.
 
+Choose **Slowdowns** to rank groups by the increase in median driver time.
+A group needs at least six runs. The latest three runs must have a median
+at least twice the previous three-run median and at least 100 ms higher.
+For example, a rise from 112 ms to 320 ms shows **+208 ms**. Groups below
+the thresholds remain in the list without a flagged increase. Check the
+parameter values and result sizes before attributing a change to the plan.
+
 The project keeps timings for its last 100 successful SQL runs in memory,
 excluding Explain and grid edits. The view shows only the selected connection.
 It groups trimmed SQL by target, schema, row limit and transaction mode.
@@ -592,6 +599,46 @@ samples contain no statement text, parameter values or result cells. The
 first line comes from existing statement history when available. Opening
 the profile never runs SQL. **Clear timings** clears this connection’s
 samples and leaves history and results intact.
+
+## Monitor database activity
+
+For PostgreSQL, MySQL or MariaDB, open **Connection actions** →
+**Database tools…** → **Monitor**. Check the endpoint above the tabs.
+Finish any manual transaction or pending review before sampling.
+
+1. Choose **Sample now** for a snapshot of visible sessions. Take a second
+   sample to see rates and changes since the first. A dash means the metric
+   is unavailable, including when a counter resets or there are no cache
+   requests to measure.
+2. Select **Active**, **Lock waits**, the throughput metric or **Cache hit**
+   to change the chart. Choose **Sample history** for exact displayed values
+   by time. Changing the view sends no queries.
+3. Filter by **Slow activity** to see active sessions at or above the selected
+   threshold (30 seconds by default). For PostgreSQL, **Blocking chains**
+   follows each waiting session to its blocker. Read the arrows from left
+   to right. Check **Idle in transaction** for transactions still open while
+   their session is idle.
+4. For repeated sampling, choose **Start live**. Each refresh waits 5, 15,
+   30 or 60 seconds after the last sample, with 15 seconds as the default.
+   **Pause** stops future refreshes. If sampling fails, the last successful
+   snapshot stays visible. Retry with **Sample now** before restarting live
+   refresh. Connections requiring password approval each time are manual only.
+
+The monitor keeps up to 60 samples in memory and session details only for
+the latest one. **Clear samples** or leaving **Monitor** stops live refresh
+and clears the timeline. Sampling uses a separate read-only connection.
+It omits SQL text and the sampling session from the list. Its own requests
+can still affect the counters, especially on quiet systems.
+
+| Engine | Throughput and cache | Session interpretation |
+|---|---|---|
+| PostgreSQL | Commits plus rollbacks per second and shared buffer hits for the current database | Elapsed time covers the active query or time in the current state. Transaction age is separate. A chain stops at multiple blockers, a cycle, a prepared transaction or a missing session. |
+| MySQL and MariaDB | Server-wide Questions per second and InnoDB buffer pool hit ratio | Elapsed time comes from the process list. Lock waits are inferred from state text. Blocker IDs are unavailable. |
+
+Session counts cover up to 200 visible sessions on the current database.
+Permissions can hide sessions or details. Zero visible waits cannot rule out
+contention between samples or in other databases. Use **Query profile** to
+check your own timings and **Compare plans…** to investigate plan changes.
 
 ## Inspect sessions, routines and triggers
 

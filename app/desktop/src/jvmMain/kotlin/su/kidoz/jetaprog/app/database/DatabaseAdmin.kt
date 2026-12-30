@@ -12,6 +12,7 @@ internal enum class AdminPage(
     val title: String,
 ) {
     PROFILE("Query profile"),
+    MONITOR("Monitor"),
     SESSIONS("Sessions"),
     ROUTINES("Routines"),
     TRIGGERS("Triggers"),
@@ -43,7 +44,7 @@ internal class AdminRequest(
 ) {
     fun command(): SqlCommand {
         val dialect = profile.dialect
-        require(page in dialect.adminPages && page != AdminPage.PROFILE)
+        require(page in dialect.adminPages && page != AdminPage.PROFILE && page != AdminPage.MONITOR)
         val pg = dialect == DatabaseDialect.POSTGRESQL
         if (page == AdminPage.SESSIONS) {
             val text =

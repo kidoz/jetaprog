@@ -146,6 +146,38 @@ public class JvmDatabaseExecutionService public constructor(
         rowLimit: Int,
     ): DatabaseQueryResult = executeCommand(profile, credential, SqlCommand(sql), rowLimit)
 
+    /** Read counters and visible sessions without opening a manual transaction or reading other users' SQL. */
+    public suspend fun readActivity(
+        profile: DatabaseConnectionProfile,
+        credential: DatabaseCredential,
+    ): DatabaseActivity {
+        val postgres = profile.dialect == DatabaseDialect.POSTGRESQL
+        require(postgres || profile.dialect == DatabaseDialect.MYSQL || profile.dialect == DatabaseDialect.MARIADB)
+        return withConnection(profile.copy(readOnly = true), credential) { connection ->
+            suspend fun read(
+                sql: String,
+                limit: Int,
+            ): DatabaseQueryResult {
+                currentCoroutineContext().ensureActive()
+                val started = System.nanoTime()
+                return connection.createStatement().use { statement ->
+                    activeStatement.set(statement)
+                    try {
+                        statement.queryTimeout = 5
+                        statement.maxRows = limit + 1
+                        statement.executeQuery(sql).use { rows -> materializeResult(statement, rows, limit, started) }
+                    } finally {
+                        activeStatement.compareAndSet(statement, null)
+                    }
+                }
+            }
+
+            val counters = read(if (postgres) postgresCounters else mysqlCounters, 10)
+            val sessions = read(if (postgres) postgresSessions else mysqlSessions, SESSION_CAP)
+            DatabaseActivity(counters, sessions)
+        }
+    }
+
     override suspend fun begin(
         profile: DatabaseConnectionProfile,
         credential: DatabaseCredential,
