@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -47,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +88,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import su.kidoz.jetaprog.app.keymap.KeymapManager
 import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
@@ -100,6 +103,8 @@ import su.kidoz.jetaprog.app.ui.components.ToolWindowButton
 import su.kidoz.jetaprog.app.ui.components.ToolWindowHeader
 import su.kidoz.jetaprog.app.ui.components.focusOutline
 import su.kidoz.jetaprog.app.ui.components.opensContextMenu
+import su.kidoz.jetaprog.app.ui.dialogs.LocalModalFocus
+import su.kidoz.jetaprog.app.ui.dialogs.projectfile.DeleteTarget
 import su.kidoz.jetaprog.app.ui.dialogs.projectfile.ProjectFileDeleteDialog
 import su.kidoz.jetaprog.app.ui.dialogs.projectfile.ProjectFileNameDialog
 import su.kidoz.jetaprog.app.ui.theme.Dimensions
@@ -151,6 +156,7 @@ public fun ProjectPanel(
     revealRequest: Int = 0,
     onRevealHandled: () -> Unit = {},
     onInitializeRepository: ((String) -> Unit)? = null,
+    dialogHost: ProjectFileDialogHost? = null,
 ) {
     val ownedExpandedDirs = remember(projectPath) { mutableStateMapOf<String, Boolean>() }
     val expandedDirs = expandedDirs ?: ownedExpandedDirs
@@ -336,6 +342,7 @@ public fun ProjectPanel(
             relativePath = relativePath,
             isRoot = file == root,
             deleteSelection = deleteSelection,
+            trashName = fileActions?.trashName,
             isIgnored = isIgnored,
             gitStatus = gitStatus,
             hasChangedChild = hasChangedChild,
@@ -550,7 +557,8 @@ public fun ProjectPanel(
                                     val targets = rows.selectedRoots(paths)
                                     if (targets.isNotEmpty()) {
                                         if (selection == null) selection = ProjectTreeSelection(path)
-                                        pendingAction = ProjectFileAction.Delete(targets)
+                                        val trash = fileActions.trashName.takeUnless { event.isShiftPressed }
+                                        pendingAction = ProjectFileAction.Delete(targets, trash)
                                     }
                                 }
                                 true
@@ -583,44 +591,94 @@ public fun ProjectPanel(
         }
     }
 
-    ProjectFileActionDialogs(
-        action = pendingAction,
-        root = root,
-        onDismiss = { pendingAction = null },
-        onCreateFile = { parent, name ->
-            pendingAction = null
-            fileActions?.let { actions ->
-                runAction {
-                    actions.createFile(parent, name).also { result ->
-                        if (result is FileActionResult.Success) {
-                            onFileOpen(result.path)
-                            onFileCreated?.invoke(result.path)
+    if (pendingAction == null) return
+    ProjectDialog(dialogHost) {
+        ProjectFileActionDialogs(
+            action = pendingAction,
+            root = root,
+            onDismiss = {
+                pendingAction = null
+                focusPath = lastFocus
+            },
+            onCreateFile = { parent, name ->
+                pendingAction = null
+                fileActions?.let { actions ->
+                    runAction {
+                        actions.createFile(parent, name).also { result ->
+                            if (result is FileActionResult.Success) {
+                                onFileOpen(result.path)
+                                onFileCreated?.invoke(result.path)
+                            }
                         }
                     }
                 }
-            }
-        },
-        onCreateFolder = { parent, name ->
-            pendingAction = null
-            fileActions?.let { actions -> runAction { actions.createDirectory(parent, name) } }
-        },
-        onDelete = { files ->
-            pendingAction = null
-            fileActions?.let { actions ->
-                scope.launch {
-                    val failures = mutableListOf<String>()
-                    for (file in files) {
-                        when (val result = actions.delete(file.absolutePath)) {
-                            is FileActionResult.Success -> onPathRemoved(result.path)
-                            is FileActionResult.Failure -> failures.add(result.reason)
+            },
+            onCreateFolder = { parent, name ->
+                pendingAction = null
+                fileActions?.let { actions -> runAction { actions.createDirectory(parent, name) } }
+            },
+            onDelete = { deletion ->
+                pendingAction = null
+                focusPath = lastFocus
+                fileActions?.let { actions ->
+                    scope.launch {
+                        val failures = mutableListOf<String>()
+                        val removed = mutableSetOf<File>()
+                        for (entry in deletion.targets) {
+                            val result =
+                                if (deletion.trashName != null) {
+                                    actions.trash(entry.path)
+                                } else {
+                                    actions.delete(entry.path)
+                                }
+                            when (result) {
+                                is FileActionResult.Success -> {
+                                    removed.add(entry.file)
+                                    onPathRemoved(result.path)
+                                }
+
+                                is FileActionResult.Failure -> {
+                                    failures.add(result.reason)
+                                }
+                            }
                         }
+                        removed.mapNotNull { it.parent }.distinct().forEach(project::reload)
+                        lastFocus?.let { path ->
+                            removed.firstOrNull { File(path).startsWith(it) }?.let { focusPath = it.parent }
+                        }
+                        if (failures.isNotEmpty()) onMessage(failures.joinToString("\n"))
                     }
-                    files.mapNotNull { it.parent }.distinct().forEach(project::reload)
-                    if (failures.isNotEmpty()) onMessage(failures.joinToString("\n"))
                 }
-            }
-        },
-    )
+            },
+        )
+    }
+}
+
+/** Mount the tree's modal above the entire workspace, outside the sidebar layout. */
+public class ProjectFileDialogHost {
+    internal var content by mutableStateOf<(@Composable () -> Unit)?>(null)
+    internal val isOpen: Boolean get() = content != null
+
+    @Composable
+    public fun Render() {
+        content?.invoke()
+    }
+}
+
+@Composable
+private fun ProjectDialog(
+    host: ProjectFileDialogHost?,
+    content: @Composable () -> Unit,
+) {
+    if (host == null) {
+        content()
+    } else {
+        val current by rememberUpdatedState(content)
+        DisposableEffect(host) {
+            host.content = { current() }
+            onDispose { host.content = null }
+        }
+    }
 }
 
 /** Menu entries for a tree row; directories can also receive new children, and Git files/directories expose VCS actions. */
@@ -639,18 +697,33 @@ internal fun buildProjectTreeMenu(
     onAddToGitignore: ((String) -> Unit)?,
     onShowGitDiff: ((String) -> Unit)?,
     deleteSelection: ProjectFileAction.Delete? = null,
+    trashName: String? = null,
     onInitializeRepository: ((String) -> Unit)? = null,
     clipboardItems: List<ProjectTreeMenuItem> = emptyList(),
 ): List<ProjectTreeMenuItem> {
     if (!enabled) return emptyList()
     val path = file.absolutePath
-    val count = deleteSelection?.files?.size ?: 1
+    val targets = deleteSelection?.targets ?: listOf(ProjectEntry(file, file.isDirectory, depth = 1))
+    val count = targets.size
     val delete =
-        ProjectTreeMenuItem(
-            label = if (count > 1) "Delete $count items…" else "Delete…",
-            onClick = { onAction(deleteSelection ?: ProjectFileAction.Delete(listOf(file), file.isDirectory)) },
-            isDestructive = true,
-        )
+        buildList {
+            if (trashName != null) {
+                add(
+                    ProjectTreeMenuItem(
+                        label = "Move to $trashName…",
+                        onClick = { onAction(ProjectFileAction.Delete(targets, trashName)) },
+                    ),
+                )
+            }
+            val label = if (count > 1) "Delete $count items" else "Delete"
+            add(
+                ProjectTreeMenuItem(
+                    label = if (trashName == null) "$label…" else "$label permanently…",
+                    onClick = { onAction(ProjectFileAction.Delete(targets)) },
+                    isDestructive = true,
+                ),
+            )
+        }
     if (!isRoot && deleteSelection != null) return clipboardItems + delete
     return buildList {
         if (file.isDirectory) {
@@ -724,7 +797,7 @@ internal fun buildProjectTreeMenu(
                     startsGroup = true,
                 ),
             )
-            add(delete)
+            addAll(delete)
         }
     }
 }
@@ -740,11 +813,9 @@ internal sealed interface ProjectFileAction {
     ) : ProjectFileAction
 
     data class Delete(
-        val files: List<File>,
-        val hasDirectories: Boolean,
-    ) : ProjectFileAction {
-        constructor(targets: List<ProjectEntry>) : this(targets.map { it.file }, targets.any { it.directory })
-    }
+        val targets: List<ProjectEntry>,
+        val trashName: String? = null,
+    ) : ProjectFileAction
 }
 
 @Composable
@@ -754,7 +825,7 @@ private fun ProjectFileActionDialogs(
     onDismiss: () -> Unit,
     onCreateFile: (String, String) -> Unit,
     onCreateFolder: (String, String) -> Unit,
-    onDelete: (List<File>) -> Unit,
+    onDelete: (ProjectFileAction.Delete) -> Unit,
 ) {
     if (action == null) return
 
@@ -781,9 +852,14 @@ private fun ProjectFileActionDialogs(
 
         is ProjectFileAction.Delete -> {
             ProjectFileDeleteDialog(
-                names = remember(action) { action.files.map { it.relativeTo(root).invariantSeparatorsPath } },
-                hasDirectories = action.hasDirectories,
-                onConfirm = { onDelete(action.files) },
+                targets =
+                    remember(action, root) {
+                        action.targets.map {
+                            DeleteTarget(it.file.relativeTo(root).invariantSeparatorsPath, it.directory)
+                        }
+                    },
+                trashName = action.trashName,
+                onConfirm = { onDelete(action) },
                 onDismiss = onDismiss,
             )
         }
@@ -885,7 +961,10 @@ private fun ProjectTreeNode(
         }
 
     if (requestFocus) {
+        val modalFocus = LocalModalFocus.current
         LaunchedEffect(Unit) {
+            // The window restores its focus group first, then the tree can restore the exact row.
+            snapshotFlow { modalFocus?.returnTo }.first { it == null }
             if (focus.requestFocus()) onFocused()
         }
     }
@@ -931,6 +1010,7 @@ private fun ProjectTreeNode(
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
                                 if (event.type != PointerEventType.Press) continue
                                 if (event.buttons.isSecondaryPressed) {
+                                    focus.requestFocus()
                                     selectForMenu()
                                     val position = event.changes.first().position
                                     menuOffset = IntOffset(position.x.toInt(), position.y.toInt())

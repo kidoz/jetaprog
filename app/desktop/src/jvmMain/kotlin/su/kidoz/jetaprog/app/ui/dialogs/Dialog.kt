@@ -28,6 +28,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -108,7 +109,16 @@ public fun DialogOverlay(
     content: @Composable () -> Unit,
 ) {
     if (!isVisible) return
+    DialogOverlay(onDismiss, LocalIntelliJColors.current.dialogOverlay, modifier, content)
+}
 
+@Composable
+internal fun DialogOverlay(
+    onDismiss: () -> Unit,
+    scrim: Color,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
     val stack = LocalModalFocus.current
     val group = remember { FocusRequester() }
     val focused = remember { mutableStateOf(false) }
@@ -125,7 +135,7 @@ public fun DialogOverlay(
     Box(
         modifier
             .fillMaxSize()
-            .background(LocalIntelliJColors.current.dialogOverlay)
+            .background(scrim)
             .onKeyEvent { event ->
                 if (event.key == Key.Escape && event.type == KeyEventType.KeyDown) {
                     onDismiss()
@@ -166,20 +176,21 @@ public fun DialogContainer(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    DialogContainer(modifier, Spacing.lg.dp, content)
+    DialogContainer(modifier, Spacing.lg.dp, content = content)
 }
 
 @Composable
 internal fun DialogContainer(
     modifier: Modifier,
     contentPadding: Dp,
+    cornerRadius: Dp = Dimensions.cornerRadiusLarge.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier =
             modifier
-                .shadow(Elevation.dialog.dp, RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
-                .clip(RoundedCornerShape(Dimensions.cornerRadiusLarge.dp))
+                .shadow(Elevation.dialog.dp, RoundedCornerShape(cornerRadius))
+                .clip(RoundedCornerShape(cornerRadius))
                 .background(LocalIntelliJColors.current.toolWindowBackground)
                 .padding(contentPadding),
     ) {

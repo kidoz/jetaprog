@@ -12,10 +12,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
@@ -23,6 +25,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.app.ProjectWindows
@@ -217,6 +220,8 @@ class WorkspaceLayoutUiTest {
             val window = ProjectWindows().open.single()
             val root = Files.createTempDirectory("workspace-layout").toRealPath().toFile()
             val file = root.resolve("Entry.kt").apply { writeText("fun main() = Unit") }
+            val folder = root.resolve("ai-agents-standards-v3.25.1-update").apply { mkdir() }
+            root.resolve("ai-agents-standards-v3.26.0-update").mkdir()
             val width = mutableStateOf(1280)
             val height = mutableStateOf(770)
             val scale = mutableStateOf(1f)
@@ -261,6 +266,18 @@ class WorkspaceLayoutUiTest {
                 onNodeWithContentDescription("Version Control").assertIsSelected()
                 onNodeWithContentDescription("Project").performClick()
                 onNodeWithContentDescription("Project").assertIsSelected()
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(folder.name).fetchSemanticsNodes().isNotEmpty() }
+                val row = onNodeWithText(folder.name)
+                row.performSemanticsAction(SemanticsActions.RequestFocus)
+                row.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Delete) } }
+                val dialog = onNode(isDialog()).fetchSemanticsNode().boundsInRoot
+                val workspace = onNodeWithTag("workspace").fetchSemanticsNode().boundsInRoot
+                assertEquals(workspace.center.x, dialog.center.x, 1f)
+                assertEquals(workspace.center.y, dialog.center.y, 1f)
+                onNodeWithTag("workspace").saveUiArtifacts("workspace-delete-folder")
+                onNodeWithText("Cancel").assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+                row.assertIsFocused()
+                assertTrue(folder.exists())
                 onNodeWithText("No repository found").assertDoesNotExist()
                 onNodeWithText("Problems").assertIsSelected()
                 onNodeWithContentDescription("Version Control").performClick()

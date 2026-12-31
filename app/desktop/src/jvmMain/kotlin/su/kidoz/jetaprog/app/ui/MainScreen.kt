@@ -267,6 +267,7 @@ import su.kidoz.jetaprog.app.ui.panels.BreadcrumbDirectoryPopup
 import su.kidoz.jetaprog.app.ui.panels.BuildOutputPanel
 import su.kidoz.jetaprog.app.ui.panels.FindInFilesPanel
 import su.kidoz.jetaprog.app.ui.panels.ProblemsContent
+import su.kidoz.jetaprog.app.ui.panels.ProjectFileDialogHost
 import su.kidoz.jetaprog.app.ui.panels.ProjectPanel
 import su.kidoz.jetaprog.app.ui.panels.PushDialog
 import su.kidoz.jetaprog.app.ui.panels.RepositoryPicker
@@ -1857,6 +1858,7 @@ private fun MainScreenContent(
     }
 
     val modals = LocalModalFocus.current
+    val projectDialogs = remember(session) { ProjectFileDialogHost() }
     var managingRecents by remember(session) { mutableStateOf(false) }
     val recentActions =
         RecentProjectActions(
@@ -2423,6 +2425,7 @@ private fun MainScreenContent(
                                         modifier = panelModifier,
                                         fileSystem = app.fileSystem,
                                         fileActions = session.projectFileActions,
+                                        dialogHost = projectDialogs,
                                         onMessage = { message ->
                                             notificationCenter.warning(title = "Project", message = message)
                                         },
@@ -3546,6 +3549,8 @@ private fun MainScreenContent(
             }
         }
 
+        projectDialogs.Render()
+
         // New Project Dialog
         NewProjectDialog(
             viewModel = app.newProjectViewModel,
@@ -4069,7 +4074,7 @@ private fun MainScreenContent(
         FilePickerHost(viewModel = app.filePickerViewModel)
         NotificationOverlay(
             center = notificationCenter,
-            compact = agentWindowShown,
+            compact = agentWindowShown || projectDialogs.isOpen,
             showInbox = showNotifications,
             closeInbox = { showNotifications = false },
             modifier = Modifier.padding(bottom = Dimensions.statusBarHeight.dp),
