@@ -82,7 +82,11 @@ public class PtyTerminalBackend internal constructor(
     override val shellPid: Long? = null,
 ) : TerminalBackend {
     private val outputEvents = Channel<TerminalBackendOutput>(Channel.BUFFERED)
-    private val backendScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Each PTY can block in read and waitFor for its entire lifetime. An elastic IO view per
+    // session keeps those jobs out of the shared IO quota and leaves room for the serial writer.
+    private val terminalIo = Dispatchers.IO.limitedParallelism(3)
+    private val backendScope = CoroutineScope(SupervisorJob() + terminalIo)
     private val terminationRequested = AtomicBoolean()
     private val streamsClosed = AtomicBoolean()
     private val disposed = AtomicBoolean()
@@ -144,7 +148,7 @@ public class PtyTerminalBackend internal constructor(
     override suspend fun write(bytes: ByteArray) {
         if (!isAlive) return
         try {
-            withContext(Dispatchers.IO) {
+            withContext(terminalIo) {
                 process.outputStream.write(bytes)
                 process.outputStream.flush()
             }

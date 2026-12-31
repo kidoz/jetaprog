@@ -27,6 +27,34 @@ import kotlin.test.assertTrue
 
 class PtyTerminalBackendTest {
     @Test
+    fun idleTerminalsLeaveCapacityForTypingAndUnrelatedIo() =
+        runBlocking {
+            // Two blocking operations per shell would occupy all 64 default IO slots.
+            val terminals = mutableListOf<PtyTerminalBackend>()
+            try {
+                repeat(32) {
+                    val input = BlockingInputStream()
+                    val process = FakeTerminalProcess(input, waitForDestroy = true)
+                    terminals += PtyTerminalBackend(process)
+                    assertTrue(input.readStarted.await(5, TimeUnit.SECONDS))
+                    assertTrue(process.waitStarted.await(5, TimeUnit.SECONDS))
+                }
+                val written = CountDownLatch(1)
+                val unrelated = CountDownLatch(1)
+                val active = terminals.last()
+                launch(Dispatchers.Default) {
+                    active.write("x".encodeToByteArray())
+                    written.countDown()
+                }
+                launch(Dispatchers.IO) { unrelated.countDown() }
+                assertTrue(written.await(5, TimeUnit.SECONDS), "Terminal write stalled")
+                assertTrue(unrelated.await(5, TimeUnit.SECONDS), "Shared IO stalled")
+            } finally {
+                terminals.forEach { it.dispose() }
+            }
+        }
+
+    @Test
     fun closingTerminalStopsJobsInOtherProcessGroupsEvenWhenTheyIgnoreHangup(): Unit =
         runBlocking {
             if (!File("/bin/zsh").canExecute()) return@runBlocking
@@ -243,6 +271,7 @@ private class FakeTerminalProcess(
     private val alive = AtomicBoolean(true)
 
     val destroyCount = AtomicInteger()
+    val waitStarted = CountDownLatch(1)
 
     override val isAlive: Boolean
         get() = alive.get()
@@ -251,6 +280,7 @@ private class FakeTerminalProcess(
         get() = inputStream.closed && outputStream.closed && errorStream.closed
 
     override fun waitFor(): Int {
+        waitStarted.countDown()
         if (waitForDestroy) destroyed.await()
         alive.set(false)
         return exitCode
