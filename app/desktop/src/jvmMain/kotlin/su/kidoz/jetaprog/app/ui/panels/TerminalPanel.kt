@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -591,7 +592,8 @@ private fun TerminalTabItem(
             isHovered -> LocalIntelliJColors.current.surfaceHover
             else -> Color.Transparent
         }
-    val textColor = if (isActive) LocalIntelliJColors.current.textPrimary else LocalIntelliJColors.current.textSecondary
+    val colors = LocalIntelliJColors.current
+    val textColor = if (isActive) colors.textPrimary else colors.textSecondary
 
     Row(
         modifier =
@@ -606,7 +608,12 @@ private fun TerminalTabItem(
                         topEnd = Dimensions.cornerRadiusSmall.dp,
                     ),
                 ).background(backgroundColor)
-                .hoverable(interactionSource)
+                .drawBehind {
+                    if (isActive) {
+                        val thickness = 2.dp.toPx()
+                        drawRect(colors.tabUnderline, Offset(0f, size.height - thickness), Size(size.width, thickness))
+                    }
+                }.hoverable(interactionSource)
                 .clickable(onClick = onClick)
                 .padding(horizontal = Spacing.md.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -664,7 +671,7 @@ private fun TerminalTabItem(
             Icon(
                 imageVector = Icons.Default.Close,
                 contentDescription = "Close ${tab.displayName}",
-                tint = textColor.copy(alpha = 0.6f),
+                tint = colors.textSecondary,
                 modifier =
                     Modifier
                         .size(Dimensions.compactActionSize.dp)
