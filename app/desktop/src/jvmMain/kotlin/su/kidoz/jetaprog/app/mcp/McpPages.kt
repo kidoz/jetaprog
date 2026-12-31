@@ -102,11 +102,16 @@ internal class McpPage(
         if (location != null && preview == row) locations += location()
     }
 
+    fun addItem(item: JsonObject) {
+        add(item.toString()) { item }
+    }
+
     fun finish(
         empty: String,
         skipped: Int = 0,
         changes: Boolean = false,
         symbolLimitReached: Boolean? = null,
+        rowsKey: String? = null,
         checkpoint: (() -> String)? = null,
     ): ToolResult {
         revision(skipped.toString())
@@ -120,6 +125,10 @@ internal class McpPage(
         val result =
             buildJsonObject {
                 when {
+                    rowsKey != null -> {
+                        put(rowsKey, JsonArray(locations))
+                    }
+
                     changes -> {
                         putJsonArray("added") { lines.filter { it.startsWith("+ ") }.forEach { add(it.drop(2)) } }
                         putJsonArray("removed") { lines.filter { it.startsWith("- ") }.forEach { add(it.drop(2)) } }
@@ -134,7 +143,11 @@ internal class McpPage(
                     }
                 }
                 completed?.let { put("revision", it) }
-                if (locations.isNotEmpty() || symbolLimitReached != null) put("locations", JsonArray(locations))
+                if (rowsKey == null &&
+                    (locations.isNotEmpty() || symbolLimitReached != null)
+                ) {
+                    put("locations", JsonArray(locations))
+                }
                 symbolLimitReached?.let { put("truncated", it) }
                 put("total", total)
                 put("skippedFiles", skipped)

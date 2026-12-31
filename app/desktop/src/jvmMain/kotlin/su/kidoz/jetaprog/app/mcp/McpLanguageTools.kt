@@ -10,6 +10,7 @@ import su.kidoz.jetaprog.app.adapter.SnapshotTextDocument
 import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.MarkedString
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.LanguageId
 import su.kidoz.jetaprog.editor.navigation.StructureItem
 import su.kidoz.jetaprog.mcp.server.protocol.ToolAnnotations
@@ -25,13 +26,19 @@ import java.io.File
 
 internal val languageTools =
     mapOf(
+        "lsp_status" to "List servers and capabilities, optionally for a file. Starts nothing.",
+        "workspace_symbols" to "Search running language servers for symbols in project files.",
+        "code_actions" to "List fixes and refactorings. Optional exclusive endLine and endColumn.",
+        "get_completions" to "List completion suggestions at the caret without applying edits.",
+        "format_document" to "Preview formatting as line edits. Collect all pages before review.",
+        "inlay_hints" to "List type and parameter hints for the file or an inclusive startLine to endLine interval.",
         "get_hover" to "Get type, declaration and documentation at a symbol.",
         "signature_help" to "Show overloads inside a call. Active signature and parameter indices start at zero.",
         "document_symbols" to "List the file outline with nesting depth and project locations.",
         "go_to_type_definition" to "Find the declaration of a symbol's type in the project.",
     )
 
-private const val SOURCE_LIMIT = 4 * 1024 * 1024
+internal const val SOURCE_LIMIT = 4 * 1024 * 1024
 private const val STALE = "Source or language server changed. Reread the file and retry after synchronization."
 private const val UNAVAILABLE = "No result. Check the position, open the file and wait for language support."
 
@@ -42,8 +49,12 @@ internal fun languageTool(
     current: () -> ProjectSession?,
     compact: () -> Boolean,
 ): Tool {
-    val outline = name == "document_symbols"
-    val coordinates = if (outline) "" else " Use a one-based line and UTF-16 column."
+    if (name == "lsp_status" || name == "workspace_symbols") {
+        return workspaceLanguageTool(name, description, current, compact)
+    }
+    val whole = name in setOf("document_symbols", "format_document", "inlay_hints")
+    val paged = whole || name == "get_completions" || name == "code_actions"
+    val coordinates = if (whole) "" else " Use a one-based line and UTF-16 column."
     return Tool(
         name = name,
         description = "$description$coordinates Uses the open buffer when available, otherwise disk.",
@@ -52,11 +63,18 @@ internal fun languageTool(
             objectSchema(
                 "path" to "Project file",
                 "expectedSha256" to "Optional sourceSha256 from read_file for the same source",
-                required = if (outline) listOf("path") else listOf("path", "line", "column"),
+                required = if (whole) listOf("path") else listOf("path", "line", "column"),
             ) {
-                if (outline) {
-                    pageFields()
-                } else {
+                if (paged) pageFields()
+                if (name == "code_actions") {
+                    positiveField("endLine")
+                    positiveField("endColumn")
+                }
+                if (name == "inlay_hints") {
+                    positiveField("startLine")
+                    positiveField("endLine")
+                }
+                if (!whole) {
                     positiveField("line")
                     positiveField("column")
                 }
@@ -76,11 +94,11 @@ internal fun languageTool(
         if (content.length > SOURCE_LIMIT || '\u0000' in content) return@Tool ToolResult.Error("Unsupported source.")
         val hash = sourceSha256(content)
         if ("expectedSha256" in args && args.sourceString("expectedSha256") != hash) return@Tool ToolResult.Error(STALE)
-        if ("cursor" in args && (!outline || args.sourceString("cursor") == null)) {
-            return@Tool ToolResult.Error("Expected an outline cursor.")
+        if ("cursor" in args && (!paged || args.sourceString("cursor") == null)) {
+            return@Tool ToolResult.Error("Expected a page cursor.")
         }
         val position = args.symbolPosition()
-        if (!outline && (position == null || !content.containsPosition(position))) {
+        if (!whole && (position == null || !content.containsPosition(position))) {
             return@Tool ToolResult.Error("Expected a valid one-based line and UTF-16 column.")
         }
         val registry = session.languageRegistry
@@ -89,16 +107,47 @@ internal fun languageTool(
         val source = if (editor == null) "disk" else "editor"
         val small = compact()
         val limit = if (small) COMPACT_BYTES else PREVIEW_BYTES
+        val cursor = args.sourceString("cursor")
+        val scope = "$name:$path:$hash:$source:$small"
         val result =
             registry.querySnapshot(document) {
                 when (name) {
                     "document_symbols" -> {
-                        val page = McpPage("outline:$path:$hash:$source:$small", args.sourceString("cursor"), small)
+                        val page = McpPage(scope, cursor, small)
                         val items = session.navigationService.getFileStructure(path)
                         if (items.isEmpty()) {
                             return@querySnapshot ToolResult.Error("No outline. Check indexing and language support.")
                         }
                         page.outline(items, file, session.projectPath)
+                    }
+
+                    "get_completions" -> {
+                        registry
+                            .completions(document, requireNotNull(position), McpPage("$scope:$position", cursor, small))
+                    }
+
+                    "code_actions" -> {
+                        val start = requireNotNull(position)
+                        val end =
+                            if ("endLine" in args || "endColumn" in args) {
+                                val line = args.positiveInt("endLine")
+                                val column = args.positiveInt("endColumn")
+                                require(line != null && column != null) { "Supply both endLine and endColumn." }
+                                TextPosition(line - 1, column - 1)
+                            } else {
+                                start
+                            }
+                        require(end >= start && content.containsPosition(end)) { "Invalid code action range." }
+                        val range = TextRange(start, end)
+                        registry.actions(document, range, McpPage("$scope:$range", cursor, small))
+                    }
+
+                    "inlay_hints" -> {
+                        registry.hints(document, args, scope, small)
+                    }
+
+                    "format_document" -> {
+                        session.formatPreview(document, path, scope, cursor, small)
                     }
 
                     "go_to_type_definition" -> {
@@ -198,7 +247,7 @@ private val links =
     Regex("""(?i)(?:\b[a-z][\w+.-]{0,31}://|command:|file:|[a-z]:[\\/]|(?<![\w/])/)[^\s`]+""")
 private val markup = Regex("""(?i)\]\([^\n)]*\)|</?(?:a|img|script|iframe|object|style)\b[^>\n]*>""")
 
-private fun String.displayText(): String =
+internal fun String.displayText(): String =
     links.replace(markup.replace(this, " "), " ").filter { it == '\n' || it == '\t' || !it.isISOControl() }.trim()
 
 private fun Hover.result(limit: Int): ToolResult {

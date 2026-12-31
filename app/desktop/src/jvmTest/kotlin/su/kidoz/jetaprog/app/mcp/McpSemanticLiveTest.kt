@@ -35,7 +35,7 @@ class McpSemanticLiveTest {
             val app = JetaProgApplication(mcpPort = 0)
             val file = root.resolve("main.cpp")
             val line = "int main() { /* 😀 */ Box b; return twice(b.x); }"
-            val source = "struct Box { int x; };\nint twice(int x) { return x * 2; }\n$line"
+            val source = "struct Box { int x; };\nint twice(int x) { return x * 2; }\n$line\nauto more=twice(42);"
             try {
                 file.writeText(source)
                 root.resolve("other.cpp").writeText(source)
@@ -53,9 +53,21 @@ class McpSemanticLiveTest {
                 ): ToolResult {
                     val args =
                         buildJsonObject {
-                            put("path", path)
-                            if (tool != "document_symbols") {
-                                put("line", 3)
+                            if (tool == "workspace_symbols") {
+                                put("query", "twice")
+                            } else {
+                                put("path", path)
+                            }
+                            if (tool in
+                                setOf(
+                                    "get_hover",
+                                    "signature_help",
+                                    "go_to_type_definition",
+                                    "get_completions",
+                                    "code_actions",
+                                )
+                            ) {
+                                put("line", if (tool == "code_actions") 4 else 3)
                                 put("column", column)
                             }
                             hash?.let { put("expectedSha256", it) }
@@ -70,6 +82,7 @@ class McpSemanticLiveTest {
                     )
                 }
 
+                assertIs<ToolResult.Success>(query("lsp_status"))
                 assertIs<ToolResult.Error>(query("get_hover"))
                 assertFalse(session.languageRegistry.hasLspServer("cpp"))
                 val editor = session.editorViewModel
@@ -89,6 +102,35 @@ class McpSemanticLiveTest {
                     ) = assertNotNull(
                         assertIs<ToolResult.Success>(query(name, column, compact = compact)).structuredContent,
                     )
+                    val status = data("lsp_status").getValue("servers").jsonArray
+                    assertTrue(status.any { it.jsonObject["synchronized"].toString() == "true" })
+                    assertContains(status.toString(), "textDocument/completion")
+                    val items = data("get_completions", line.indexOf("b.x") + 3).getValue("items").jsonArray
+                    assertTrue(
+                        items.any {
+                            it.jsonObject
+                                .getValue("label")
+                                .jsonPrimitive.content == "x"
+                        },
+                    )
+                    val actions = data("code_actions", 1).getValue("actions").jsonArray
+                    assertTrue(actions.isNotEmpty())
+                    assertFalse("clangd.applyTweak" in actions.toString())
+                    val hints = data("inlay_hints").getValue("hints").jsonArray
+                    assertTrue(hints.any { it.jsonObject["line"].toString() == "4" })
+                    val matches = data("workspace_symbols").getValue("locations").jsonArray
+                    assertTrue(
+                        matches.any {
+                            it.jsonObject
+                                .getValue("name")
+                                .jsonPrimitive.content == "twice"
+                        },
+                    )
+                    val preview = data("format_document")
+                    val patch = buildJsonObject { put("edits", preview.getValue("edits")) }.filePatch(source)
+                    assertContains(patch.content, "auto more = twice(42);")
+                    assertEquals(sourceSha256(patch.content), preview.getValue("proposedSha256").jsonPrimitive.content)
+                    assertEquals(source, editor.openDocumentContent(file.path))
                     val hover = data("get_hover")
                     assertContains(hover.getValue("text").jsonPrimitive.content, "int twice(int x)")
                     assertEquals("37", hover.getValue("range").jsonObject["column"].toString())

@@ -912,6 +912,7 @@ private fun ProjectSession.suggestInspections(): List<String> =
             if (languageOf(path) == "java") add("validate_java")
             add("go_to_definition")
             add("find_references")
+            add("lsp_status")
             add("get_hover")
             add("document_symbols")
         }

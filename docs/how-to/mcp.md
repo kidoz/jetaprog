@@ -571,9 +571,9 @@ personal setting affects all clients of the embedded server. It defaults to
 off. Leave it off if your client needs separate permission rules for each
 read-only query or already loads tools on demand.
 
-With all tools enabled and no database shared, the catalog drops from 27 entries to 10.
+With all tools enabled and no database shared, the catalog drops from 33 entries to 10.
 `project_info`, `read_file`, `search_text` and the six action tools keep
-their own names. Use `inspect` for the other 18 read-only queries.
+their own names. Use `inspect` for the other 24 read-only queries.
 
 | What you need | Arguments to `inspect` |
 | --- | --- |
@@ -906,6 +906,11 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Create or replace a file | Send the complete new `content`, `path` and the disk read's `sourceSha256` as `expectedSha256` to `write_file`. Use `"missing"` to require creation. Unsaved buffers and stale bases block replacement. Without a base, an existing file requires explicit diff review, even with automatic edits. |
 | Follow a symbol | Pass `path`, one-based `line` and one-based UTF-16 `column` to `go_to_definition`, `find_references` or `find_implementations`. These use IDE navigation without moving the caret. |
 | Read a declaration or its documentation | Call `get_hover` on a symbol. Use `signature_help` inside the argument list for overloads and the current parameter. |
+| Check language support | Call `lsp_status` with a file path to see the registered servers and whether they have the current buffer. |
+| Find a symbol through a language server | Use `workspace_symbols` with a nonempty `query`. Use `search_symbol` for the IDE index. |
+| Discover suggestions | Call `get_completions` at the caret or `code_actions` at a point or over a selection. |
+| Read inferred types and parameter names | Use `inlay_hints` with a path and optional line bounds. |
+| Preview formatting | Use `format_document` to obtain line edits for review. |
 | Outline a file | Call `document_symbols` with `path`. Follow `nextCursor` for more symbols. |
 | Find the type of a value | Call `go_to_type_definition` on a variable to find its type declaration in the project. |
 | Find a declaration | Pass a name or camel-case pattern as `query` to `search_symbol`. Use a returned [symbol location](#explore-and-rename-symbols) for navigation. |
@@ -1145,6 +1150,19 @@ had more than 200 hits. Narrow the query to find additional declarations.
 
 ### Inspect a file with language support
 
+Call `lsp_status` with `{}` to list registered language servers. To check a
+file, pass `{"path":"main.cpp"}`. The response includes the language,
+whether the file is open, and matching servers with their running state,
+synchronization state and advertised LSP methods. This check leaves idle
+servers stopped. An empty list can mean a server has yet to start or that
+the IDE uses native language support. An advertised capability does not
+guarantee a result for a particular position.
+
+Use `workspace_symbols` with `{"query":"twice"}` to search running
+servers. The IDE checks up to 200 hits for existing project files and
+returns one-based `locations`. Narrow the query when `truncated` is true.
+Confirm the location against the current source before editing.
+
 Start with `document_symbols` and `{"path":"main.cpp"}`. Each entry in
 `locations` has a name, kind, position and nesting `depth` starting at zero.
 An index can provide an outline for a closed file. For language server
@@ -1167,12 +1185,30 @@ The `clipped` flag indicates a shortened result. For a variable,
 `go_to_type_definition` returns one project location for its type.
 In compact mode use the same arguments through `inspect`.
 
-All four queries use the open editor buffer, including unsaved edits, or
+### Inspect suggestions and preview formatting
+
+| Tool | Example arguments | Result |
+| --- | --- | --- |
+| `get_completions` | `{"path":"main.cpp","line":2,"column":25}` | `items` with labels, kinds and optional details. If `isIncomplete` is true, refine the prefix in the editor and query again. |
+| `code_actions` | `{"path":"main.cpp","line":2,"column":23,"endLine":2,"endColumn":32}` | `actions` with titles, optional kinds and preferred flags. Omit both end fields to query a point. The selection end is exclusive. No action runs. |
+| `inlay_hints` | `{"path":"main.cpp","startLine":2,"endLine":2}` | `hints` with labels and positions. Line bounds are inclusive and default to the entire file. |
+| `format_document` | `{"path":"main.cpp"}` | A read-only preview with line `edits` and `proposedSha256`. A `no_edits` response can also mean no formatter was available. |
+
+For paged results, pass `nextCursor` as `cursor` with the original arguments
+until it is absent. If a formatting edit has `continued: true`, concatenate
+its text with the continuation on the next page and remove the flag.
+Review the complete patch before using it. For a clean file, verify that
+the disk hash matches `sourceSha256`, then pass the path, that hash as
+`expectedSha256` and the collected edits to `edit_files` for preview and
+review. Its normal size and edit limits apply. For unsaved changes, save
+in the editor and request a fresh preview first.
+
+Document queries use the open editor buffer, including unsaved edits, or
 disk for a closed file. Check `source`, `dirty` and `sourceSha256`. To
 require a particular revision, pass its hash as `expectedSha256`. When
 reading an open file with `read_file`, specify `"source":"editor"` to get
 the matching hash. If the source or server changes during a query, reread
-the source and retry. Restart outline pagination after changes. A missing
+the source and retry. Restart pagination after changes. A missing
 result can mean the provider is unavailable or still indexing.
 
 ### Explore hierarchies and rename symbols

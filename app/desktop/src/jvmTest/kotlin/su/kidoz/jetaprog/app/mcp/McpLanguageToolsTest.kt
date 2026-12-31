@@ -18,18 +18,30 @@ import su.kidoz.jetaprog.app.newProjectMcpServer
 import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.MarkedString
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 import su.kidoz.jetaprog.editor.navigation.StructureItem
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.lsp.client.LspClient
 import su.kidoz.jetaprog.lsp.protocol.LspHover
+import su.kidoz.jetaprog.lsp.protocol.LspLocation
+import su.kidoz.jetaprog.lsp.protocol.LspPosition
+import su.kidoz.jetaprog.lsp.protocol.LspRange
+import su.kidoz.jetaprog.lsp.protocol.LspSymbolInformation
+import su.kidoz.jetaprog.lsp.protocol.LspSymbolKind
 import su.kidoz.jetaprog.lsp.protocol.MarkupContent
+import su.kidoz.jetaprog.lsp.protocol.ServerCapabilities
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
+import su.kidoz.jetaprog.plugins.api.language.CompletionItem
+import su.kidoz.jetaprog.plugins.api.language.CompletionList
 import su.kidoz.jetaprog.plugins.api.language.Hover
 import su.kidoz.jetaprog.plugins.api.language.SignatureHelp
 import su.kidoz.jetaprog.plugins.api.language.SignatureInformation
+import su.kidoz.jetaprog.plugins.api.services.CodeAction
+import su.kidoz.jetaprog.plugins.api.services.InlayHint
+import su.kidoz.jetaprog.plugins.api.services.TextEdit
 import su.kidoz.jetaprog.plugins.support.LanguageRegistry
 import su.kidoz.jetaprog.plugins.support.LanguageServerManager
 import su.kidoz.jetaprog.plugins.support.LspLanguageServer
@@ -83,7 +95,7 @@ class McpLanguageToolsTest {
         name,
         buildJsonObject {
             put("path", path)
-            if (name != "document_symbols") {
+            if (name !in setOf("document_symbols", "lsp_status", "format_document", "inlay_hints")) {
                 put("line", 1)
                 put("column", column)
             }
@@ -163,6 +175,200 @@ class McpLanguageToolsTest {
             onRequest = { throw CancellationException("stopped") }
             assertFailsWith<CancellationException> { call() }
             Unit
+        }
+
+    @Test
+    fun serverReportIsPassiveAndFiltersRoutingAndPrivateSettings() =
+        runBlocking {
+            val empty = call("lsp_status").data()
+            assertEquals("cpp", empty.getValue("language").jsonPrimitive.content)
+            assertEquals("[]", empty["servers"].toString())
+            coVerify(exactly = 0) { manager.startServer(any(), any()) }
+            val client = mockk<LspClient>(relaxed = true)
+            every { client.isInitialized } returns true
+            every { client.serverCapabilities } returns
+                ServerCapabilities(hoverProvider = true, codeActionProvider = false, typeDefinitionProvider = true)
+            val config = LspServerConfig("test", "cpp", listOf("private-command"), documentScope = root.path)
+            coEvery { manager.startServer(config, any()) } returns LspLanguageServer(config, client)
+            registry.registerLspServer(config, fileUri(root.path))
+            assertEquals("[]", call("lsp_status").data()["servers"].toString())
+            val report = server.tools.execute("lsp_status", buildJsonObject {}).data()
+            assertContains(report.toString(), "textDocument/typeDefinition")
+            assertFalse("private-command" in report.toString() || "textDocument/codeAction" in report.toString())
+            registry.routeDocuments("cpp", mapOf(uri to root.path))
+            editor = file.readText()
+            registry.notifyDocumentOpened(uri, "cpp", file.readText())
+
+            suspend fun synced() =
+                call("lsp_status")
+                    .data()
+                    .getValue("servers")
+                    .jsonArray
+                    .single()
+                    .jsonObject["synchronized"]
+            assertEquals("true", synced().toString())
+            editor = "newer"
+            assertEquals("false", synced().toString())
+            assertIs<ToolResult.Error>(call("lsp_status", path = "../outside"))
+            Unit
+        }
+
+    @Test
+    fun closedFileQueriesDoNotReachAnUnsynchronizedServer() =
+        runBlocking {
+            val client = mockk<LspClient>(relaxed = true)
+            every { client.isInitialized } returns true
+            every { client.serverCapabilities } returns ServerCapabilities(inlayHintProvider = true)
+            val config = LspServerConfig("test", "cpp", emptyList())
+            coEvery { manager.startServer(config, any()) } returns LspLanguageServer(config, client)
+            registry.registerLspServer(config, fileUri(root.path))
+            for (name in listOf("get_completions", "code_actions", "format_document", "inlay_hints")) {
+                assertEquals("0", call(name).data()["total"].toString())
+            }
+            coVerify(exactly = 0) {
+                client.completion(any())
+                client.codeActions(any())
+                client.formatting(any())
+                client.inlayHint(any())
+            }
+        }
+
+    @Test
+    fun suggestionsPageWithoutResolvingCommandsOrMovingTheCaret() =
+        runBlocking {
+            registry.registerCompletionProvider("cpp", { _, _, _ ->
+                CompletionList(List(30) { CompletionItem("box$it", detail = "command:secret") }, true)
+            })
+            assertIs<ToolResult.Error>(call("get_completions", column = 2))
+            val data = call("get_completions").data()
+            assertEquals(COMPACT_ROWS, data.getValue("items").jsonArray.size)
+            assertEquals("true", data["isIncomplete"].toString())
+            assertFalse("secret" in data.toString())
+            val cursor = data.getValue("nextCursor").jsonPrimitive.content
+            assertContains(call("get_completions", cursor = cursor).data().toString(), "box29")
+            assertIs<ToolResult.Error>(call("get_completions", column = 4, cursor = cursor))
+            var resolved = false
+            registry.registerCodeActionProvider("cpp", { _, range, _ ->
+                assertEquals(TextPosition(0, 2), range.start)
+                assertEquals(TextPosition(0, 5), range.end)
+                listOf(
+                    CodeAction("Extract box", isPreferred = true, resolveEdit = {
+                        resolved = true
+                        null
+                    }),
+                )
+            })
+
+            suspend fun selection(end: Int) =
+                server.tools.execute(
+                    "code_actions",
+                    buildJsonObject {
+                        put("path", file.name)
+                        put("line", 1)
+                        put("column", 3)
+                        put("endLine", 1)
+                        put("endColumn", end)
+                    },
+                )
+            for (end in listOf(1, 2, 7)) assertIs<ToolResult.Error>(selection(end))
+            val actions = selection(6).data().getValue("actions").jsonArray
+            assertContains(actions.single().toString(), "Extract box")
+            assertEquals("true", actions.single().jsonObject["isPreferred"].toString())
+            assertFalse(resolved)
+        }
+
+    @Test
+    fun hintRangesAreOneBasedAndRejectInvalidServerPositions() =
+        runBlocking {
+            registry.registerInlayHintProvider("cpp") { _, _ ->
+                listOf(
+                    InlayHint(TextPosition(0, 1), "split"),
+                    InlayHint(TextPosition(0, 2), "value:", 2),
+                    InlayHint(TextPosition(1, 0), "next"),
+                    InlayHint(TextPosition(0, 6), "long"),
+                )
+            }
+
+            suspend fun hints(end: Int) =
+                server.tools.execute(
+                    "inlay_hints",
+                    buildJsonObject {
+                        put("path", file.name)
+                        put("endLine", end)
+                    },
+                )
+            val hint =
+                hints(1)
+                    .data()
+                    .getValue("hints")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            assertEquals("3", hint["column"].toString())
+            assertEquals("parameter", hint.getValue("kind").jsonPrimitive.content)
+            assertEquals("2", hints(2).data()["total"].toString())
+            assertIs<ToolResult.Error>(hints(3))
+            Unit
+        }
+
+    @Test
+    fun formattingReturnsExactReviewableLineEditsAndRejectsBadRanges() =
+        runBlocking {
+            val original = file.readText()
+
+            fun edit(
+                start: Int,
+                end: Int,
+                replacement: String,
+            ) = TextEdit(TextRange(TextPosition(0, start), TextPosition(0, end)), replacement)
+            var edits = listOf(edit(5, 5, "!"), edit(2, 5, "Box"))
+            registry.registerFormattingProvider("cpp", { _, _ -> edits })
+            val preview = call("format_document").data()
+            val patch = buildJsonObject { put("edits", preview.getValue("edits")) }.filePatch(original)
+            assertEquals("😀Box!\r\n", patch.content)
+            assertEquals(sourceSha256(patch.content), preview.getValue("proposedSha256").jsonPrimitive.content)
+            for (invalid in listOf(edit(1, 2, "x"), edit(5, 6, "x"), edit(3, 5, "x"))) {
+                edits = listOf(edit(2, 4, "a"), invalid)
+                assertIs<ToolResult.Error>(call("format_document"))
+            }
+            edits = listOf(edit(2, 5, "🌲".repeat(COMPACT_BYTES)))
+            val first = call("format_document").data()
+            val cursor = first.getValue("nextCursor").jsonPrimitive.content
+            assertContains(first.toString(), "continued")
+            assertIs<ToolResult.Success>(call("format_document", cursor = cursor))
+            edits = emptyList()
+            assertIs<ToolResult.Error>(call("format_document", cursor = cursor))
+            assertEquals(original, file.readText())
+        }
+
+    @Test
+    fun workspaceSearchRejectsExternalAndMalformedUris() =
+        runBlocking {
+            val client = mockk<LspClient>(relaxed = true)
+            every { client.isInitialized } returns true
+            val config = LspServerConfig("test", "cpp", emptyList())
+            coEvery { manager.startServer(config, any()) } returns LspLanguageServer(config, client)
+            registry.registerLspServer(config, fileUri(root.path))
+            val range = LspRange(LspPosition(0, 2), LspPosition(0, 5))
+            coEvery { client.workspaceSymbols(any()) } returns
+                listOf(uri, "file:///outside", "file:///bad%xx", "jar:private").map {
+                    LspSymbolInformation("box", LspSymbolKind.Class, location = LspLocation(it, range))
+                }
+
+            suspend fun search(query: String) =
+                server.tools.execute("workspace_symbols", buildJsonObject { put("query", query) })
+            assertIs<ToolResult.Error>(search("  "))
+            val data = search("box").data()
+            assertEquals("3", data["skippedFiles"].toString())
+            val row =
+                data
+                    .getValue("locations")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            assertEquals("3", row["column"].toString())
+            assertEquals(file.name, row.getValue("path").jsonPrimitive.content)
+            assertFalse(root.path in data.toString())
         }
 
     @Test
