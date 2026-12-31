@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.lsp.protocol
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -137,6 +139,23 @@ public data class TextDocumentClientCapabilities(
     val inlayHint: InlayHintClientCapabilities? = null,
     @SerialName("inactiveRegionsCapabilities")
     val inactiveRegionsCapabilities: InactiveRegionsClientCapabilities? = null,
+    /** Signature help requests can include invocation context. */
+    val signatureHelp: SignatureHelpClientCapabilities? = null,
+    /** Type declarations can be returned as location links. */
+    val typeDefinition: DefinitionClientCapabilities? = null,
+)
+
+/** Signature help features supported by the client. */
+@Serializable
+public data class SignatureHelpClientCapabilities(
+    val contextSupport: Boolean,
+    val signatureInformation: SignatureInformationCapabilities,
+)
+
+/** Support for a parameter selection specific to each overload. */
+@Serializable
+public data class SignatureInformationCapabilities(
+    val activeParameterSupport: Boolean,
 )
 
 /** Static hierarchy registration for editor navigation. */
@@ -547,6 +566,8 @@ public data class SignatureHelpContext(
     /**
      * Whether this is a retrigger.
      */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault
     val isRetrigger: Boolean = false,
     /**
      * The currently active signature help (for retriggers).

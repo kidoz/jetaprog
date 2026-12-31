@@ -9,10 +9,28 @@ import su.kidoz.jetaprog.lsp.protocol.LspCompletionItemLabelDetails
 import su.kidoz.jetaprog.lsp.protocol.LspDiagnostic
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
 import su.kidoz.jetaprog.lsp.protocol.LspRange
+import su.kidoz.jetaprog.lsp.protocol.LspSignatureHelp
+import su.kidoz.jetaprog.lsp.protocol.LspSignatureInformation
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class LspTypeConvertersTest {
+    @Test
+    fun selectedOverloadCanOverrideTheSharedParameterIndex() {
+        val help =
+            LspSignatureHelp(
+                signatures =
+                    listOf(
+                        LspSignatureInformation("f(x)"),
+                        LspSignatureInformation("f(x, y)", activeParameter = 1),
+                    ),
+                activeSignature = 1,
+                activeParameter = 0,
+            )
+        assertEquals(1, help.toSignatureHelp().activeParameter)
+        assertEquals(0, help.copy(activeSignature = 0).toSignatureHelp().activeParameter)
+    }
+
     @Test
     fun lspPositionKeepsItsZeroBasedLineAndCharacter() {
         assertEquals(TextPosition(18, 9), LspPosition(line = 18, character = 9).toTextPosition())

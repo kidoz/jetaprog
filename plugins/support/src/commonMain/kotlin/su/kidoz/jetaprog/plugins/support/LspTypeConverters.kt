@@ -245,7 +245,7 @@ public fun LspSignatureHelp.toSignatureHelp(): SignatureHelp =
     SignatureHelp(
         signatures = signatures.map { it.toSignatureInformation() },
         activeSignature = activeSignature ?: 0,
-        activeParameter = activeParameter ?: 0,
+        activeParameter = signatures.getOrNull(activeSignature ?: 0)?.activeParameter ?: activeParameter ?: 0,
     )
 
 /**

@@ -105,7 +105,9 @@ import su.kidoz.jetaprog.lsp.protocol.SemanticTokensParams
 import su.kidoz.jetaprog.lsp.protocol.SemanticTokensRangeParams
 import su.kidoz.jetaprog.lsp.protocol.SemanticTokensRequests
 import su.kidoz.jetaprog.lsp.protocol.ServerCapabilities
+import su.kidoz.jetaprog.lsp.protocol.SignatureHelpClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.SignatureHelpParams
+import su.kidoz.jetaprog.lsp.protocol.SignatureInformationCapabilities
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentContentClientCapabilities
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentContentResult
@@ -343,6 +345,12 @@ public class LspClient(
                     definition =
                         DefinitionClientCapabilities(
                             linkSupport = true,
+                        ),
+                    typeDefinition = DefinitionClientCapabilities(linkSupport = true),
+                    signatureHelp =
+                        SignatureHelpClientCapabilities(
+                            contextSupport = true,
+                            signatureInformation = SignatureInformationCapabilities(activeParameterSupport = true),
                         ),
                     implementation = DefinitionClientCapabilities(linkSupport = true),
                     inlayHint = InlayHintClientCapabilities(),
