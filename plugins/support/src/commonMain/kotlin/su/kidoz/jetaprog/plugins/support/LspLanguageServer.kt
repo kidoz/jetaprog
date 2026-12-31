@@ -122,6 +122,8 @@ public class LspLanguageServer(
         return client.takeIf { isRunning && supported == true }
     }
 
+    internal val capabilities get() = client.serverCapabilities
+
     internal val supportsImplementation: Boolean get() = client.serverCapabilities?.implementationProvider == true
 
     internal val supportsRename: Boolean get() = client.serverCapabilities?.renameProvider == true
@@ -161,7 +163,7 @@ public class LspLanguageServer(
         uri: String,
         range: LspRange,
     ): List<LspInlayHint> {
-        if (!isRunning || !supportsInlayHints) return emptyList()
+        if (!isRunning || !supportsInlayHints || !allowedForQuery(uri)) return emptyList()
         return client.inlayHint(InlayHintParams(TextDocumentIdentifier(uri), range)).orEmpty()
     }
 
@@ -357,6 +359,7 @@ public class LspLanguageServer(
      */
     public fun createCompletionProvider(): CompletionProvider =
         CompletionProvider { document, position, context ->
+            if (!allowedForQuery(document.uri.value)) return@CompletionProvider null
             val params =
                 CompletionParams(
                     textDocument = TextDocumentIdentifier(document.uri.value),
@@ -571,6 +574,7 @@ public class LspLanguageServer(
      */
     public fun createFormattingProvider(): FormattingProvider =
         FormattingProvider { document, options ->
+            if (!allowedForQuery(document.uri.value)) return@FormattingProvider emptyList()
             val params =
                 DocumentFormattingParams(
                     textDocument = TextDocumentIdentifier(document.uri.value),
@@ -591,6 +595,7 @@ public class LspLanguageServer(
      */
     public fun createCodeActionProvider(): CodeActionProvider =
         CodeActionProvider { document, range, context ->
+            if (!allowedForQuery(document.uri.value)) return@CodeActionProvider emptyList()
             val diagnosticsInRange = getDiagnosticsInRange(document.uri.value, range)
             val requestedOnly =
                 context.only?.map { kind ->

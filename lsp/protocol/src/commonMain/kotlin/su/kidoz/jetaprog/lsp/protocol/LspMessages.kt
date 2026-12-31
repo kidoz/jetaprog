@@ -406,6 +406,9 @@ public data class ServerCapabilities(
     val inlayHintProvider: Boolean? = null,
     /** Workspace capabilities negotiated at initialization. */
     val workspace: WorkspaceServerCapabilities? = null,
+    /** Whether the server offers navigation to a symbol's type. */
+    @Serializable(with = LspCapabilitySerializer::class)
+    val typeDefinitionProvider: Boolean? = null,
 )
 
 /**

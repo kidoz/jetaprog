@@ -28,6 +28,7 @@ import su.kidoz.jetaprog.lsp.protocol.LspInlayHint
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolInformation
 import su.kidoz.jetaprog.lsp.protocol.LspWorkspaceEdit
+import su.kidoz.jetaprog.lsp.protocol.ServerCapabilities
 import su.kidoz.jetaprog.lsp.protocol.WorkspaceFolder
 import su.kidoz.jetaprog.plugins.api.language.CompletionItem
 import su.kidoz.jetaprog.plugins.api.language.CompletionList
@@ -63,6 +64,15 @@ import kotlin.coroutines.CoroutineContext
  */
 
 private val logger = KotlinLogging.logger {}
+
+/** Passive snapshot of one registered server. No launch settings or process arguments. */
+public data class LanguageServerStatus(
+    val name: String,
+    val languages: List<String>,
+    val running: Boolean,
+    val capabilities: ServerCapabilities?,
+    val synchronizedWithEditor: Boolean?,
+)
 
 public class LanguageRegistry(
     private val serverManager: LanguageServerManager,
@@ -530,6 +540,31 @@ public class LanguageRegistry(
      */
     public fun hasLspServer(languageId: String): Boolean = lspServers.values.any { languageId in it.config.languageIds }
 
+    /** Inspect registered servers without activating providers or sending requests. */
+    public suspend fun serverStatus(
+        language: String? = null,
+        uri: String? = null,
+        editorText: String? = null,
+    ): List<LanguageServerStatus> =
+        sync.withLock {
+            lspServers.values.sortedBy { it.config.name }.mapNotNull { server ->
+                val config = server.config
+                if (language != null && language !in config.languageIds) return@mapNotNull null
+                if (uri != null && !config.accepts(uri)) return@mapNotNull null
+                val running = server.isRunning
+                LanguageServerStatus(
+                    config.name,
+                    config.languageIds,
+                    running,
+                    if (running) server.capabilities else null,
+                    uri?.let {
+                        running && editorText != null && contents[it] == editorText &&
+                            server.sentDocument(it)?.content == editorText
+                    },
+                )
+            }
+        }
+
     /** Whether a running server advertises implementation lookup for this document. */
     public fun supportsImplementation(
         languageId: String,
@@ -599,7 +634,7 @@ public class LanguageRegistry(
             .mapNotNull { it.hierarchyProvider(calls) }
 
     /**
-     * Run a hover, signature, outline or type lookup against one immutable source.
+     * Run a language query against one immutable source.
      * Restrict external providers to the servers already synchronized with that
      * source. Native and index providers can also serve closed documents.
      * Returns null if the document or server routing changes during the lookup.
