@@ -1,5 +1,6 @@
 package su.kidoz.jetaprog.app.mcp
 
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -26,6 +27,7 @@ import java.io.File
 
 internal val languageTools =
     mapOf(
+        "get_file_diagnostics" to "Pull diagnostics or wait for a versioned report for the current open file.",
         "lsp_status" to "List servers and capabilities, optionally for a file. Starts nothing.",
         "workspace_symbols" to "Search running language servers for symbols in project files.",
         "code_actions" to "List fixes and refactorings. Optional exclusive endLine and endColumn.",
@@ -52,13 +54,21 @@ internal fun languageTool(
     if (name == "lsp_status" || name == "workspace_symbols") {
         return workspaceLanguageTool(name, description, current, compact)
     }
-    val whole = name in setOf("document_symbols", "format_document", "inlay_hints")
+    val whole = name in setOf("document_symbols", "format_document", "inlay_hints", "get_file_diagnostics")
     val paged = whole || name == "get_completions" || name == "code_actions"
     val coordinates = if (whole) "" else " Use a one-based line and UTF-16 column."
+    val sourceHint = if (name == "get_file_diagnostics") "" else " Uses the open buffer when available, otherwise disk."
     return Tool(
         name = name,
-        description = "$description$coordinates Uses the open buffer when available, otherwise disk.",
+        description = "$description$coordinates$sourceHint",
         annotations = ToolAnnotations(readOnlyHint = true),
+        followUps =
+            when (name) {
+                "code_actions" -> mapOf("apply_code_action" to "Preview a returned actionId with apply_code_action.")
+                "format_document" -> mapOf("apply_formatting" to "Use apply_formatting for a reviewed edit.")
+                "get_file_diagnostics" -> mapOf("code_actions" to "Check code_actions at the reported position.")
+                else -> emptyMap()
+            },
         inputSchema =
             objectSchema(
                 "path" to "Project file",
@@ -127,19 +137,12 @@ internal fun languageTool(
                     }
 
                     "code_actions" -> {
-                        val start = requireNotNull(position)
-                        val end =
-                            if ("endLine" in args || "endColumn" in args) {
-                                val line = args.positiveInt("endLine")
-                                val column = args.positiveInt("endColumn")
-                                require(line != null && column != null) { "Supply both endLine and endColumn." }
-                                TextPosition(line - 1, column - 1)
-                            } else {
-                                start
-                            }
-                        require(end >= start && content.containsPosition(end)) { "Invalid code action range." }
-                        val range = TextRange(start, end)
-                        registry.actions(document, range, McpPage("$scope:$range", cursor, small))
+                        val range = args.actionRange(content)
+                        registry.actions(document, range, hash, McpPage("$scope:$range", cursor, small))
+                    }
+
+                    "get_file_diagnostics" -> {
+                        registry.fileDiagnostics(content, McpPage(scope, cursor, small))
                     }
 
                     "inlay_hints" -> {
@@ -205,6 +208,18 @@ private suspend fun ProjectSession.typeLocation(
     val page = McpPage("type:$path", null, small)
     page.add(target.location(relative)) { buildJsonObject { target.writeLocation(this, relative) } }
     return page.finish("No project location.")
+}
+
+internal fun JsonObject.actionRange(content: String): TextRange {
+    val start = symbolPosition()
+    require(start != null && content.containsPosition(start)) { "Invalid code action position." }
+    if ("endLine" !in this && "endColumn" !in this) return TextRange(start, start)
+    val line = positiveInt("endLine")
+    val column = positiveInt("endColumn")
+    require(line != null && column != null) { "Supply both endLine and endColumn." }
+    val end = TextPosition(line - 1, column - 1)
+    require(end >= start && content.containsPosition(end)) { "Invalid code action range." }
+    return TextRange(start, end)
 }
 
 private fun String.containsPosition(position: TextPosition): Boolean {

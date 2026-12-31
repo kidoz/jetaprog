@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -173,6 +174,100 @@ class McpSemanticLiveTest {
                 assertContains(updated.toString(), "long scale(int x)")
                 assertEquals("true", assertIs<ToolResult.Success>(updated).structuredContent?.get("dirty").toString())
                 assertEquals(source, file.readText())
+            } finally {
+                app.shutdown()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun currentDiagnosticsLeadToReviewedFixAndFormatting() =
+        runBlocking {
+            val root = Files.createTempDirectory("mcp-cpp-fix").toRealPath().toFile()
+            val app = JetaProgApplication(mcpPort = 0)
+            val file = root.resolve("main.cpp")
+            val original = "int main(){ int value = 42 return value; }"
+            try {
+                file.writeText(original)
+                assertTrue(WorkspaceTrust(root.path, { true }).allow())
+                app.openProject(root.path)
+                val session = assertNotNull(app.session.value)
+                val tools = app.mcpServer.tools
+                val path = buildJsonObject { put("path", file.name) }
+                assertIs<ToolResult.Error>(tools.execute("get_file_diagnostics", path))
+                assertFalse(session.languageRegistry.hasLspServer("cpp"))
+                session.editorViewModel.perform(EditorIntent.OpenFile(file.path))
+
+                suspend fun diagnostics(): JsonObject =
+                    withTimeout(30_000) {
+                        var result = tools.execute("get_file_diagnostics", path)
+                        while (result is ToolResult.Error) {
+                            delay(100)
+                            result = tools.execute("get_file_diagnostics", path)
+                        }
+                        assertNotNull(assertIs<ToolResult.Success>(result).structuredContent)
+                    }
+
+                suspend fun reviewed(
+                    name: String,
+                    args: JsonObject,
+                ) {
+                    val before = file.readText()
+                    val preview =
+                        assertNotNull(assertIs<ToolResult.Success>(tools.execute(name, args)).structuredContent)
+                    assertEquals(before, file.readText())
+                    val apply =
+                        buildJsonObject {
+                            put("action", "apply")
+                            put("previewId", preview.sourceString("previewId"))
+                        }
+                    val result = async { tools.execute(name, apply) }
+                    val request =
+                        withTimeout(5000) {
+                            app.mcpApprovals.requests
+                                .filterNotNull()
+                                .first()
+                        }
+                    assertEquals(preview.sourceString("diff"), request.message)
+                    request.allow()
+                    val data = assertNotNull(assertIs<ToolResult.Success>(result.await()).structuredContent)
+                    assertEquals("applied", data.sourceString("status"))
+                    assertIs<ToolResult.Error>(tools.execute(name, apply))
+                    assertEquals(file.readText(), session.editorViewModel.state.value.content)
+                }
+
+                val findings = diagnostics()
+                assertEquals(sourceSha256(original), findings.sourceString("sourceSha256"))
+                val issue =
+                    findings
+                        .getValue("diagnostics")
+                        .jsonArray
+                        .first()
+                        .jsonObject
+                assertEquals("Error", issue.sourceString("severity"))
+                assertEquals("publish", issue.sourceString("mode"))
+                val position =
+                    buildJsonObject {
+                        put("path", file.name)
+                        put("line", issue.getValue("line"))
+                        put("column", issue.getValue("column"))
+                    }
+                val actions = assertIs<ToolResult.Success>(tools.execute("code_actions", position))
+                val fix =
+                    assertNotNull(actions.structuredContent)
+                        .getValue("actions")
+                        .jsonArray
+                        .first { it.jsonObject.sourceString("actionId") != null }
+                        .jsonObject
+                reviewed("apply_code_action", JsonObject(position + ("actionId" to fix.getValue("actionId"))))
+                assertEquals(original.replace("42 ", "42; "), file.readText())
+                val clean = diagnostics()
+                assertEquals("0", clean["total"].toString())
+                assertEquals("true", clean["complete"].toString())
+                assertEquals(sourceSha256(file.readText()), clean.sourceString("sourceSha256"))
+                reviewed("apply_formatting", path)
+                assertContains(file.readText(), "int main() {")
+                assertEquals("0", diagnostics()["total"].toString())
             } finally {
                 app.shutdown()
                 root.deleteRecursively()

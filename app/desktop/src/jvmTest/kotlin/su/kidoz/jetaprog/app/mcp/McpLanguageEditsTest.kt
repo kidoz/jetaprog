@@ -1,0 +1,239 @@
+package su.kidoz.jetaprog.app.mcp
+
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.newProjectMcpServer
+import su.kidoz.jetaprog.common.fileUri
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.common.text.TextRange
+import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.mcp.server.tools.ToolResult
+import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
+import su.kidoz.jetaprog.plugins.api.services.CodeAction
+import su.kidoz.jetaprog.plugins.api.services.CodeActionKind
+import su.kidoz.jetaprog.plugins.api.services.Command
+import su.kidoz.jetaprog.plugins.api.services.TextEdit
+import su.kidoz.jetaprog.plugins.api.services.WorkspaceEdit
+import su.kidoz.jetaprog.plugins.support.LanguageRegistry
+import su.kidoz.jetaprog.settings.SettingsService
+import su.kidoz.jetaprog.settings.model.AllSettings
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class McpLanguageEditsTest {
+    private val root = Files.createTempDirectory("mcp-actions").toRealPath().toFile()
+    private val file = root.resolve("main.cpp").apply { writeText("old\r\n") }
+    private val uri = fileUri(file.path)
+    private val session = mockk<ProjectSession>()
+    private val settings = mockk<SettingsService>()
+    private val registry = LanguageRegistry(mockk(), settings)
+    private val files = JvmFileSystem()
+    private val history = McpEditHistory(files, { session }, {})
+    private var disabled = emptySet<String>()
+    private val server = newProjectMcpServer(0) { it !in disabled }
+    private var editor: String? = null
+    private var review: () -> Boolean = { true }
+    private val reviews = mutableListOf<String>()
+    private val path = buildJsonObject { put("path", file.name) }
+    private val range = TextRange(TextPosition(0, 0), TextPosition(0, 3))
+    private val edits = listOf(TextEdit(range, "new"))
+    private val change = WorkspaceEdit(mapOf(uri to edits))
+
+    init {
+        every { settings.getCurrentSettings() } returns AllSettings.DEFAULT
+        every { session.projectPath } returns root.path
+        every { session.languageRegistry } returns registry
+        every { session.editorViewModel.state } returns MutableStateFlow(EditorState())
+        every { session.editorViewModel.openDocumentContent(any()) } answers { editor }
+        every { session.reindexFile(any()) } returns Unit
+        coEvery { session.editorViewModel.commitReviewedFiles(any(), any()) } coAnswers {
+            secondArg<suspend () -> Unit>().invoke()
+        }
+        registerIdeTools(server, files, { session }, editHistory = history, approve = { action, message ->
+            assertEquals(McpSensitiveAction.REVIEW, action)
+            reviews.add(message)
+            review()
+        })
+    }
+
+    @AfterTest
+    fun cleanup() {
+        root.deleteRecursively()
+    }
+
+    private fun ToolResult.data() = assertNotNull(assertIs<ToolResult.Success>(this).structuredContent)
+
+    private suspend fun call(
+        name: String,
+        args: JsonObject = path,
+    ) = server.tools.execute(name, args)
+
+    private fun position(
+        id: String? = null,
+        column: Int = 1,
+    ) = buildJsonObject {
+        put("path", file.name)
+        put("line", 1)
+        put("column", column)
+        if (id != null) put("actionId", id)
+    }
+
+    private suspend fun apply(
+        name: String,
+        preview: JsonObject,
+    ) = call(
+        name,
+        buildJsonObject {
+            put("action", "apply")
+            put("previewId", preview.sourceString("previewId"))
+        },
+    )
+
+    @Test
+    fun deferredImportsRequireAUniqueProviderEditAndReview() =
+        runBlocking {
+            var resolved = 0
+            registry.registerCodeActionProvider("cpp", { _, _, context ->
+                assertEquals(listOf(CodeActionKind.SourceOrganizeImports), context.only)
+                listOf(
+                    CodeAction("Unrelated fix", CodeActionKind.QuickFix, edit = change),
+                    CodeAction("Sort", CodeActionKind.SourceOrganizeImports, resolveEdit = {
+                        resolved++
+                        change
+                    }),
+                )
+            })
+            val plan = call("organize_imports").data()
+            assertEquals("old\r\n", file.readText())
+            assertTrue(reviews.isEmpty())
+            assertIs<ToolResult.Error>(apply("apply_formatting", plan))
+            assertEquals("applied", apply("organize_imports", plan).data().sourceString("status"))
+            assertEquals("new\r\n", file.readText())
+            assertEquals(
+                "organize_imports",
+                history.history.value
+                    .single()
+                    .tool,
+            )
+            assertEquals(plan.sourceString("diff"), reviews.single())
+            assertEquals(3, resolved)
+            assertIs<ToolResult.Error>(apply("organize_imports", plan))
+            assertEquals(
+                null,
+                history.undo(
+                    history.history.value
+                        .single()
+                        .id,
+                ),
+            )
+            assertEquals("old\r\n", file.readText())
+        }
+
+    @Test
+    fun actionIdsBindSelectionAndSourceAndExcludeCommands() =
+        runBlocking {
+            val other = root.resolve("other.cpp").apply { writeText("old") }
+            val both = WorkspaceEdit(mapOf(uri to edits, fileUri(other.path) to edits))
+            registry.registerCodeActionProvider("cpp", { _, _, _ ->
+                listOf(
+                    CodeAction("Command", edit = change, command = Command("Title", "server.run")),
+                    CodeAction("Fix both", edit = both),
+                )
+            })
+            val actions = call("code_actions", position()).data().getValue("actions").jsonArray
+            assertFalse("actionId" in actions.first().jsonObject)
+            assertFalse("server.run" in actions.toString())
+            val id = assertNotNull(actions.last().jsonObject.sourceString("actionId"))
+            assertIs<ToolResult.Error>(call("apply_code_action", position(id, 2)))
+            file.writeText("old changed")
+            assertIs<ToolResult.Error>(call("apply_code_action", position(id)))
+            file.writeText("old\r\n")
+            val plan = call("apply_code_action", position(id)).data()
+            assertEquals(2, plan.getValue("files").jsonArray.size)
+            assertContains(plan.sourceString("diff").orEmpty(), "--- other.cpp")
+            assertEquals("applied", apply("apply_code_action", plan).data().sourceString("status"))
+            assertEquals("new\r\n", file.readText())
+            assertEquals("new", other.readText())
+        }
+
+    @Test
+    fun formatRechecksProviderSourceAndPolicyAcrossReview() =
+        runBlocking {
+            var result = edits
+            registry.registerFormattingProvider("cpp", { _, _ -> result })
+            val tool = "apply_formatting"
+            for (name in listOf("read_file", "write_file", "format_document", tool)) {
+                disabled = setOf(name)
+                assertIs<ToolResult.Error>(call(tool))
+            }
+            disabled = emptySet()
+            editor = "unsaved"
+            assertIs<ToolResult.Error>(call(tool))
+            editor = null
+            val preview = call(tool).data()
+            review = { false }
+            assertIs<ToolResult.Error>(apply(tool, preview))
+            review = {
+                result = listOf(TextEdit(range, "other"))
+                true
+            }
+            assertIs<ToolResult.Error>(apply(tool, call(tool).data()))
+            review = {
+                disabled = setOf("write_file")
+                true
+            }
+            assertIs<ToolResult.Error>(apply(tool, call(tool).data()))
+            disabled = emptySet()
+            val stale = call(tool).data()
+            file.writeText("alt\r\n")
+            assertIs<ToolResult.Error>(apply(tool, stale))
+            assertEquals(3, reviews.size)
+            assertEquals("alt\r\n", file.readText())
+            assertTrue(history.history.value.isEmpty())
+        }
+
+    @Test
+    fun rejectsExternalVersionedOrAmbiguousImports() =
+        runBlocking {
+            var proposed = change.copy(versions = mapOf(uri to 2))
+            registry.registerCodeActionProvider("cpp", { _, _, _ ->
+                listOf(CodeAction("Sort", CodeActionKind.SourceOrganizeImports, edit = proposed))
+            })
+            assertIs<ToolResult.Error>(call("organize_imports"))
+            proposed = WorkspaceEdit(mapOf(uri to edits, "file:///outside" to edits))
+            val action =
+                call("code_actions", position())
+                    .data()
+                    .getValue("actions")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            assertIs<ToolResult.Error>(
+                call("apply_code_action", position(assertNotNull(action.sourceString("actionId")))),
+            )
+            assertIs<ToolResult.Error>(call("organize_imports"))
+            proposed = change
+            registry.registerCodeActionProvider("cpp", { _, _, _ ->
+                listOf(CodeAction("Sort another way", CodeActionKind.SourceOrganizeImports, edit = change))
+            })
+            assertIs<ToolResult.Error>(call("organize_imports"))
+            assertEquals("old\r\n", file.readText())
+            assertTrue(reviews.isEmpty())
+        }
+}

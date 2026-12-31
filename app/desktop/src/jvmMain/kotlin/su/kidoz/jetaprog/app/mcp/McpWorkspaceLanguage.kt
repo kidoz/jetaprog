@@ -1,5 +1,7 @@
 package su.kidoz.jetaprog.app.mcp
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -87,6 +89,11 @@ private suspend fun ProjectSession.serverReport(
 
 private fun ServerCapabilities.methods(): List<String> =
     buildList {
+        if (diagnosticProvider is JsonObject ||
+            diagnosticProvider == JsonPrimitive(true)
+        ) {
+            add("textDocument/diagnostic")
+        }
         if (completionProvider != null) add("textDocument/completion")
         if (signatureHelpProvider != null) add("textDocument/signatureHelp")
         if (hoverProvider == true) add("textDocument/hover")

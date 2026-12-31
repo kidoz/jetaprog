@@ -21,22 +21,9 @@ internal suspend fun ProjectSession.formatPreview(
     cursor: String?,
     small: Boolean,
 ): ToolResult {
-    val config = EditorConfigResolver(projectPath).resolveForPath(path)
-    val options =
-        FormattingOptions(
-            tabSize = (config.indentSize ?: config.tabWidth ?: 4).coerceIn(1, 32),
-            insertSpaces = config.indentStyle?.lowercase() != "tab",
-            trimTrailingWhitespace = config.trimTrailingWhitespace ?: true,
-            insertFinalNewline = config.insertFinalNewline ?: true,
-            documentUri = document.uri.value,
-        )
     val before = document.getText()
-    val changes = languageRegistry.provideFormatting(document, options)
-    val after = before.formatted(changes)
-    val original = before.terminatedLines() ?: return ToolResult.Error("Too many lines to preview.")
-    val formatted = after.terminatedLines() ?: return ToolResult.Error("Too many formatted lines to preview.")
-    val context = currentCoroutineContext()
-    val edits = fileEdits(original, formatted, formatted) { context.ensureActive() }
+    val after = before.formatted(formattingChanges(document, path))
+    val edits = lineChanges(before, after)
     val hash = sourceSha256(after)
     val page =
         editPage(edits, cursor, "$scope:$hash", small)
@@ -52,7 +39,33 @@ internal suspend fun ProjectSession.formatPreview(
     )
 }
 
-private fun String.formatted(changes: List<TextEdit>): String {
+internal suspend fun ProjectSession.formattingChanges(
+    document: TextDocument,
+    path: String,
+): List<TextEdit> {
+    val config = EditorConfigResolver(projectPath).resolveForPath(path)
+    val options =
+        FormattingOptions(
+            tabSize = (config.indentSize ?: config.tabWidth ?: 4).coerceIn(1, 32),
+            insertSpaces = config.indentStyle?.lowercase() != "tab",
+            trimTrailingWhitespace = config.trimTrailingWhitespace ?: true,
+            insertFinalNewline = config.insertFinalNewline ?: true,
+            documentUri = document.uri.value,
+        )
+    return languageRegistry.provideFormatting(document, options)
+}
+
+internal suspend fun lineChanges(
+    before: String,
+    after: String,
+): List<FileEdit> {
+    val original = before.terminatedLines() ?: error("Too many lines to preview.")
+    val formatted = after.terminatedLines() ?: error("Too many formatted lines to preview.")
+    val context = currentCoroutineContext()
+    return fileEdits(original, formatted, formatted) { context.ensureActive() }
+}
+
+internal fun String.formatted(changes: List<TextEdit>): String {
     val index = TextLineIndex(this)
     val output = StringBuilder()
     var offset = 0

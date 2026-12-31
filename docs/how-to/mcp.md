@@ -571,9 +571,9 @@ personal setting affects all clients of the embedded server. It defaults to
 off. Leave it off if your client needs separate permission rules for each
 read-only query or already loads tools on demand.
 
-With all tools enabled and no database shared, the catalog drops from 33 entries to 10.
-`project_info`, `read_file`, `search_text` and the six action tools keep
-their own names. Use `inspect` for the other 24 read-only queries.
+With all tools enabled and no database shared, the catalog drops from 37 entries to 13.
+`project_info`, `read_file`, `search_text` and the nine action tools keep
+their own names. Use `inspect` for the other 25 read-only queries.
 
 | What you need | Arguments to `inspect` |
 | --- | --- |
@@ -655,7 +655,8 @@ project without requiring either CLI.
 
 Open **Settings → Tools → Embedded MCP server → Edit history**. Choose
 **Review** to see the paths and the changes made by a successful
-`write_file`, `edit_files` or `rename_symbol` call. Previews, failed calls
+`write_file`, `edit_files`, `rename_symbol`, `apply_code_action`,
+`organize_imports` or `apply_formatting` call. Previews, failed calls
 and changes made by external programs such as builds are excluded.
 
 The first review selects all changes. To restore only part of an edit, click
@@ -907,10 +908,13 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Follow a symbol | Pass `path`, one-based `line` and one-based UTF-16 `column` to `go_to_definition`, `find_references` or `find_implementations`. These use IDE navigation without moving the caret. |
 | Read a declaration or its documentation | Call `get_hover` on a symbol. Use `signature_help` inside the argument list for overloads and the current parameter. |
 | Check language support | Call `lsp_status` with a file path to see the registered servers and whether they have the current buffer. |
+| Check one open file | Call `get_file_diagnostics` with its path. Check `complete` before treating an empty report as clean. |
 | Find a symbol through a language server | Use `workspace_symbols` with a nonempty `query`. Use `search_symbol` for the IDE index. |
 | Discover suggestions | Call `get_completions` at the caret or `code_actions` at a point or over a selection. |
 | Read inferred types and parameter names | Use `inlay_hints` with a path and optional line bounds. |
-| Preview formatting | Use `format_document` to obtain line edits for review. |
+| Apply a fix | Repeat the original selection with an `actionId` in [`apply_code_action`](#review-and-apply-language-edits). |
+| Organize imports | Preview `organize_imports` with the saved file's path. |
+| Format a file | Use `format_document` to inspect line edits or `apply_formatting` to review and apply them. |
 | Outline a file | Call `document_symbols` with `path`. Follow `nextCursor` for more symbols. |
 | Find the type of a value | Call `go_to_type_definition` on a variable to find its type declaration in the project. |
 | Find a declaration | Pass a name or camel-case pattern as `query` to `search_symbol`. Use a returned [symbol location](#explore-and-rename-symbols) for navigation. |
@@ -1197,11 +1201,10 @@ In compact mode use the same arguments through `inspect`.
 For paged results, pass `nextCursor` as `cursor` with the original arguments
 until it is absent. If a formatting edit has `continued: true`, concatenate
 its text with the continuation on the next page and remove the flag.
-Review the complete patch before using it. For a clean file, verify that
-the disk hash matches `sourceSha256`, then pass the path, that hash as
-`expectedSha256` and the collected edits to `edit_files` for preview and
-review. Its normal size and edit limits apply. For unsaved changes, save
-in the editor and request a fresh preview first.
+To format a saved file in one review, use [`apply_formatting`](#review-and-apply-language-edits).
+To include the formatting in a larger batch, verify that the disk hash
+matches `sourceSha256`, then pass the path, that hash as `expectedSha256`
+and the collected edits to `edit_files`.
 
 Document queries use the open editor buffer, including unsaved edits, or
 disk for a closed file. Check `source`, `dirty` and `sourceSha256`. To
@@ -1210,6 +1213,67 @@ reading an open file with `read_file`, specify `"source":"editor"` to get
 the matching hash. If the source or server changes during a query, reread
 the source and retry. Restart pagination after changes. A missing
 result can mean the provider is unavailable or still indexing.
+
+### Check an open file for diagnostics
+
+Use `get_diagnostics` for the IDE's workspace snapshot. For a report on a
+specific editor revision, open the file, check synchronization with
+`lsp_status` and call `get_file_diagnostics` with `{"path":"main.cpp"}`.
+Optionally supply the editor's `sourceSha256` as `expectedSha256`.
+
+JetaProg requests a fresh report from servers that support diagnostic
+pulls. For push servers it uses a report matching the current document
+version or waits up to two seconds for one. If no server supplies a current
+report, the call returns an error. When `complete` is false, check
+`missingReports` and `invalidRanges` and retry after synchronization.
+Only a complete report with `total: 0` means the reporting servers found
+no problems. Follow `nextCursor` for additional pages.
+
+Each diagnostic includes its server, version, mode (`pull` or `publish`),
+message and one-based range with UTF-16 columns and an exclusive end.
+For example, save this line as `main.cpp` and open it with clangd.
+
+```cpp
+int main(){ int value = 42 return value; }
+```
+
+In the tested clangd version the missing semicolon is reported at line 1,
+column 28. Use the actual diagnostic's position to query `code_actions`
+with `{"path":"main.cpp","line":1,"column":28}`. In compact mode, send
+both read queries through `inspect`.
+
+### Review and apply language edits
+
+Save all affected files first. Enable `read_file`, `write_file`, the desired
+edit tool and its provider tool. Call the edit tool directly in either
+catalog mode. The default action is `preview`. You can add `expectedSha256`
+to require a particular disk revision.
+
+| Edit tool | Provider tool | Preview arguments |
+| --- | --- | --- |
+| `apply_code_action` | `code_actions` | `{"path":"main.cpp","line":1,"column":28,"actionId":"<returned actionId>"}` |
+| `organize_imports` | `code_actions` | `{"path":"main.py"}` |
+| `apply_formatting` | `format_document` | `{"path":"main.cpp"}` |
+
+For a fix, repeat the original selection, including `endLine` and
+`endColumn` if used. Only candidates for text edits receive an `actionId`.
+JetaProg can resolve a deferred edit and will refuse actions that require
+a command. Import organization requires a single or uniquely preferred
+`source.organizeImports` edit affecting only the selected file. The
+provider determines which imports change. Formatting uses project settings.
+
+Inspect the preview's `diff` and each file's `proposedSha256`. Call the
+**same edit tool** again with only these fields.
+
+```json
+{"action":"apply","previewId":"<single-use ID from the preview>"}
+```
+
+JetaProg regenerates the edit before and after the required IDE review,
+even with full access. If the source or proposed changes differ, start
+again with a new preview. The [batch limits and best-effort rollback](#review-a-multi-file-edit)
+apply. On success, use the file's new `sourceSha256` as `expectedSha256`
+in `get_file_diagnostics` to verify the result after synchronization.
 
 ### Explore hierarchies and rename symbols
 

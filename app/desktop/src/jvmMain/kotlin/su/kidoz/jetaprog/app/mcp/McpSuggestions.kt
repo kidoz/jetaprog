@@ -43,6 +43,7 @@ internal suspend fun LanguageRegistry.completions(
 internal suspend fun LanguageRegistry.actions(
     document: TextDocument,
     range: TextRange,
+    hash: String,
     page: McpPage,
 ): ToolResult {
     // The LSP adapter attaches its own diagnostics. Never resolve a deferred action or dispatch a command.
@@ -52,6 +53,7 @@ internal suspend fun LanguageRegistry.actions(
                 put("title", action.title.bytePreview(512).displayText())
                 action.kind?.let { put("kind", it.name) }
                 put("isPreferred", action.isPreferred)
+                action.reviewId(document, range, hash)?.let { put("actionId", it) }
             },
         )
     }

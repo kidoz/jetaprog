@@ -650,6 +650,24 @@ public fun registerIdeTools(
             editHistory,
         ) { message -> authorize("edit_files", McpSensitiveAction.REVIEW, message) }
     server.tools.register(batches.tool())
+    languageEdits.forEach { (name, description) ->
+        val provider = if (name == "apply_formatting") "format_document" else "code_actions"
+        val edits =
+            McpBatchEdits(
+                fileSystem,
+                currentSession,
+                {
+                    listOf(name, provider, "read_file", "write_file").all { server.tools.get(it) != null }
+                },
+                onDestructiveTool,
+                editHistory,
+            ) { message -> authorize(name, McpSensitiveAction.REVIEW, message) }
+        server.tools.register(
+            edits.tool(name, description, languageEditSchema(name)) { session, input ->
+                session.languagePatch(name, input, fileSystem)
+            },
+        )
+    }
     server.tools.register(
         renameTool(
             fileSystem,
