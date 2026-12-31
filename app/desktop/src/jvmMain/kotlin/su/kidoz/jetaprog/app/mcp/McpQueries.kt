@@ -1,6 +1,7 @@
 package su.kidoz.jetaprog.app.mcp
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -95,15 +96,7 @@ internal fun navigationTool(
             val path = relative.invariantSeparatorsPath
             page.add(relation + target.location(path)) {
                 buildJsonObject {
-                    put("path", path)
-                    put("name", target.name)
-                    put("kind", target.kind.name)
-                    put("line", target.position.line + 1)
-                    put("column", target.position.column + 1)
-                    target.endPosition?.let {
-                        put("endLine", it.line + 1)
-                        put("endColumn", it.column + 1)
-                    }
+                    target.writeLocation(this, path)
                     if (relation.isNotEmpty()) put("relation", relation.trim())
                     if (approximate) put("approximate", true)
                     if (sites > 0) put("callSites", sites)
@@ -168,7 +161,22 @@ internal fun JsonObject.symbolPosition(): TextPosition? {
     return TextPosition(line - 1, column - 1)
 }
 
-private fun NavigationTarget.location(relative: String): String {
+internal fun NavigationTarget.writeLocation(
+    output: JsonObjectBuilder,
+    path: String,
+) {
+    output.put("path", path)
+    output.put("name", name)
+    output.put("kind", kind.name)
+    output.put("line", position.line + 1)
+    output.put("column", position.column + 1)
+    endPosition?.let {
+        output.put("endLine", it.line + 1)
+        output.put("endColumn", it.column + 1)
+    }
+}
+
+internal fun NavigationTarget.location(relative: String): String {
     val end = endPosition ?: position
     val start = "$relative:${position.line + 1}:${position.column + 1}"
     return "$start-${end.line + 1}:${end.column + 1} $name [IDE navigation]"

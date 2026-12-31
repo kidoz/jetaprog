@@ -12,6 +12,8 @@ internal fun agentInstructions(names: Set<String>): String? {
     return buildList {
         val queries =
             listOfNotNull(
+                "hover".takeIf { "get_hover" in names },
+                "file outlines".takeIf { "document_symbols" in names },
                 "indexed symbols".takeIf { "search_symbol" in names },
                 "references".takeIf { "find_references" in names },
                 "callers and callees".takeIf { "call_hierarchy" in names },

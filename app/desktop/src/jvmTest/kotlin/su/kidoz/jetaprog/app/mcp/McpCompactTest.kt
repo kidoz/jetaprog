@@ -118,6 +118,12 @@ class McpCompactTest {
             assertFalse("get_diagnostics" in request().toString())
             assertTrue("error" in inspect("get_diagnostics", buildJsonObject {}))
             assertTrue("error" in request("get_diagnostics"))
+            disabled = languageTools.keys
+            for (name in languageTools.keys) {
+                assertFalse(name in request().toString())
+                assertTrue("error" in inspect(name, buildJsonObject {}))
+                assertTrue("error" in request(name))
+            }
             disabled = mcpEntries
             assertTrue(request().catalog().isEmpty())
         }

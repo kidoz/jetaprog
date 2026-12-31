@@ -634,6 +634,9 @@ public fun registerIdeTools(
     navigationTools.forEach { (name, description) ->
         server.tools.register(navigationTool(name, description, currentSession, compact))
     }
+    languageTools.forEach { (name, description) ->
+        server.tools.register(languageTool(name, description, fileSystem, currentSession, compact))
+    }
     val batches =
         McpBatchEdits(
             fileSystem,
@@ -909,6 +912,8 @@ private fun ProjectSession.suggestInspections(): List<String> =
             if (languageOf(path) == "java") add("validate_java")
             add("go_to_definition")
             add("find_references")
+            add("get_hover")
+            add("document_symbols")
         }
         add("search_symbol")
         add("git_status")

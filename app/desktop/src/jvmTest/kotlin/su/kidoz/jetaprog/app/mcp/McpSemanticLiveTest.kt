@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import su.kidoz.jetaprog.app.JetaProgApplication
@@ -19,12 +21,122 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Real external language server on an isolated project, with no model or network access required. */
 class McpSemanticLiveTest {
+    @Test
+    fun languageQueriesFollowTheEditorAndLeaveClosedFilesAlone() =
+        runBlocking {
+            val root = Files.createTempDirectory("mcp-language").toRealPath().toFile()
+            val app = JetaProgApplication(mcpPort = 0)
+            val file = root.resolve("main.cpp")
+            val line = "int main() { /* 😀 */ Box b; return twice(b.x); }"
+            val source = "struct Box { int x; };\nint twice(int x) { return x * 2; }\n$line"
+            try {
+                file.writeText(source)
+                root.resolve("other.cpp").writeText(source)
+                assertTrue(WorkspaceTrust(root.path, { true }).allow())
+                app.openProject(root.path)
+                val session = assertNotNull(app.session.value)
+                val tools = app.mcpServer.tools
+
+                suspend fun query(
+                    tool: String,
+                    column: Int = 37,
+                    path: String = file.name,
+                    compact: Boolean = false,
+                    hash: String? = null,
+                ): ToolResult {
+                    val args =
+                        buildJsonObject {
+                            put("path", path)
+                            if (tool != "document_symbols") {
+                                put("line", 3)
+                                put("column", column)
+                            }
+                            hash?.let { put("expectedSha256", it) }
+                        }
+                    if (!compact) return tools.execute(tool, args)
+                    return tools.execute(
+                        "inspect",
+                        buildJsonObject {
+                            put("tool", tool)
+                            put("arguments", args)
+                        },
+                    )
+                }
+
+                assertIs<ToolResult.Error>(query("get_hover"))
+                assertFalse(session.languageRegistry.hasLspServer("cpp"))
+                val editor = session.editorViewModel
+                editor.perform(EditorIntent.OpenFile(file.path))
+                withTimeout(30_000) {
+                    while (!session.languageRegistry.hasLspServer("cpp")) delay(100)
+                }
+                val cursor = editor.state.value.cursor
+                val settings = app.settingsViewModel
+                settings.perform(SettingsIntent.Show)
+                settings.perform(SettingsIntent.CompactMcp(true))
+                settings.perform(SettingsIntent.Apply)
+                for (compact in listOf(false, true)) {
+                    suspend fun data(
+                        name: String,
+                        column: Int = 37,
+                    ) = assertNotNull(
+                        assertIs<ToolResult.Success>(query(name, column, compact = compact)).structuredContent,
+                    )
+                    val hover = data("get_hover")
+                    assertContains(hover.getValue("text").jsonPrimitive.content, "int twice(int x)")
+                    assertEquals("37", hover.getValue("range").jsonObject["column"].toString())
+                    assertEquals("editor", hover.getValue("source").jsonPrimitive.content)
+                    assertEquals(sourceSha256(source), hover.getValue("sourceSha256").jsonPrimitive.content)
+                    val help = data("signature_help", line.indexOf("b.x") + 1)
+                    assertContains(help.getValue("signatures").toString(), "twice(int x)")
+                    assertEquals("0", help["activeParameter"].toString())
+                    val type = data("go_to_type_definition", line.indexOf("b;") + 1)
+                    val target =
+                        type
+                            .getValue("locations")
+                            .jsonArray
+                            .single()
+                            .jsonObject
+                    assertEquals("1", target["line"].toString())
+                    assertEquals("8", target["column"].toString())
+                    val symbols = data("document_symbols").getValue("locations").jsonArray
+                    assertTrue(
+                        symbols.any {
+                            it.jsonObject["depth"].toString() == "1" &&
+                                it.jsonObject["name"]?.jsonPrimitive?.content == "x"
+                        },
+                    )
+                }
+                assertIs<ToolResult.Error>(query("get_hover", path = "other.cpp"))
+                assertEquals(cursor, editor.state.value.cursor)
+                val dirty = source.replace("twice", "scale").replace("int scale", "long scale")
+                editor.perform(EditorIntent.UpdateContent(dirty))
+                assertIs<ToolResult.Error>(query("get_hover", hash = sourceSha256(source)))
+                val updated =
+                    withTimeout(5000) {
+                        var answer = query("get_hover", hash = sourceSha256(dirty))
+                        while (answer is ToolResult.Error) {
+                            delay(50)
+                            answer = query("get_hover", hash = sourceSha256(dirty))
+                        }
+                        answer
+                    }
+                assertContains(updated.toString(), "long scale(int x)")
+                assertEquals("true", assertIs<ToolResult.Success>(updated).structuredContent?.get("dirty").toString())
+                assertEquals(source, file.readText())
+            } finally {
+                app.shutdown()
+                root.deleteRecursively()
+            }
+        }
+
     @Test
     fun projectNavigationAndReviewedRename() =
         runBlocking {
