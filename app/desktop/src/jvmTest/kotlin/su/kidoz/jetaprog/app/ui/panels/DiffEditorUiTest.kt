@@ -27,6 +27,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.waitUntilExactlyOneExists
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.mockk.every
@@ -257,6 +258,7 @@ class DiffEditorUiTest {
             action("Working tree line 2").performTextReplacement("mine")
             file.writeText("external")
             action("Save diff edits").performClick()
+            waitUntilExactlyOneExists(hasText("File changed on disk", substring = true), timeoutMillis = 5000)
             onNodeWithText("File changed on disk", substring = true).assertIsDisplayed()
             onNodeWithText("mine").assertIsDisplayed()
             assertEquals("external", file.readText())
