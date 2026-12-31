@@ -235,7 +235,6 @@ import su.kidoz.jetaprog.editor.quickfix.AutoImportProvider
 import su.kidoz.jetaprog.editor.quickfix.QuickFixProvider
 import su.kidoz.jetaprog.editor.search.ProjectTextSearcher
 import su.kidoz.jetaprog.editor.state.EditorIntent
-import su.kidoz.jetaprog.editor.state.LineChangeMarker
 import su.kidoz.jetaprog.lint.JvmLintConfigurationStorage
 import su.kidoz.jetaprog.lint.engine.DefaultLintEngine
 import su.kidoz.jetaprog.lint.provider.LintProviderRegistry
@@ -308,7 +307,7 @@ import su.kidoz.jetaprog.project.state.WorkspaceState
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.PerformanceSettings
 import su.kidoz.jetaprog.settings.storage.ideHomeDirectory
-import su.kidoz.jetaprog.vcs.GitLineChangeType
+import su.kidoz.jetaprog.vcs.GitLineHistory
 import su.kidoz.jetaprog.vcs.MercurialService
 import su.kidoz.jetaprog.vcs.RepositoryInitializer
 import su.kidoz.jetaprog.vcs.VcsSystem
@@ -2261,8 +2260,6 @@ public class ProjectSession(
             }
         }
 
-        // Keep editor gutter VCS markers in sync with the active document and git state
-        sessionScope.launch { observeGitLineMarkers() }
         sessionScope.launch { observeProjectFileEvents() }
         sessionScope.launch { monitorIndexes(workspaceIndex, kotlinIndex, searchIndex) }
         sessionScope.launch { observeAgentCheckEdits() }
@@ -2594,48 +2591,8 @@ public class ProjectSession(
         }
     }
 
-    private suspend fun observeGitLineMarkers() {
-        val activeDocument =
-            editorViewModel.state
-                .map { state ->
-                    val isDirty = state.tabs.getOrNull(state.activeTabIndex)?.isDirty ?: false
-                    state.activeDocumentUri?.value to isDirty
-                }.distinctUntilChanged()
-        val gitChanges =
-            gitViewModel.state
-                .map { it.staged to it.unstaged }
-                .distinctUntilChanged()
-
-        combine(activeDocument, gitChanges) { document, _ -> document }
-            .collect { (uri, isDirty) -> refreshGitLineMarkers(uri, isDirty) }
-    }
-
-    private suspend fun refreshGitLineMarkers(
-        uri: String?,
-        isDirty: Boolean,
-    ) {
-        if (uri == null || !uri.startsWith("file://")) {
-            editorViewModel.dispatch(EditorIntent.SetLineChangeMarkers(emptyMap()))
-            return
-        }
-        // While the document has unsaved edits the disk-based diff is stale;
-        // keep the last markers until the next save.
-        if (isDirty) return
-
-        val path = uri.filePath().removePrefix("$projectPath/")
-        val markers =
-            gitViewModel
-                .lineChanges(path)
-                .associate { change -> change.line to change.type.toLineChangeMarker() }
-        editorViewModel.dispatch(EditorIntent.SetLineChangeMarkers(markers))
-    }
-
-    private fun GitLineChangeType.toLineChangeMarker(): LineChangeMarker =
-        when (this) {
-            GitLineChangeType.ADDED -> LineChangeMarker.ADDED
-            GitLineChangeType.MODIFIED -> LineChangeMarker.MODIFIED
-            GitLineChangeType.DELETED -> LineChangeMarker.DELETED
-        }
+    internal fun editorGitHistory(uri: String): Flow<Result<GitLineHistory>> =
+        GitLineHistory.observe(processes, File(uri.filePath()))
 
     private suspend fun restoreWorkspaceState() {
         val state = projectDirectoryService.loadWorkspaceState().getOrNull() ?: return

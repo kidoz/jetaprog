@@ -21,6 +21,8 @@ internal object EditorActions {
     const val DELETE = "editor.deleteLine"
     const val COMMENT = "editor.toggleLineComment"
     const val FORMAT = "editor.format"
+    const val INSPECT_LINES = "editor.inspectGitLines"
+    const val BLAME = "editor.toggleGitBlame"
     const val QUICK_FIX = "editor.quickFix"
     const val COMPLETION = "editor.completion"
     const val SMART_COMPLETION = "editor.smartCompletion"
@@ -56,6 +58,8 @@ internal fun KeymapPreset.bindings(mac: Boolean): Map<String, KeyboardShortcut> 
         put(EditorActions.DUPLICATE, primaryShortcut(Key.D, mac = mac))
         put(EditorActions.DELETE, primaryShortcut(Key.Y, mac = mac))
         put(EditorActions.COMMENT, primaryShortcut(Key.Slash, mac = mac))
+        put(EditorActions.INSPECT_LINES, primaryShortcut(Key.I, shift = true, alt = true, mac = mac))
+        put(EditorActions.BLAME, primaryShortcut(Key.B, shift = true, alt = true, mac = mac))
         put(EditorActions.FORMAT, primaryShortcut(Key.L, alt = true, mac = mac))
         put(EditorActions.QUICK_FIX, KeyboardShortcut(Key.Enter, alt = true))
         put(EditorActions.COMPLETION, KeyboardShortcut(Key.Spacebar, ctrl = true))

@@ -363,6 +363,8 @@ public val ACTION_DISPLAY_NAMES: Map<String, String> =
         EditorActions.DELETE to "Delete Line",
         EditorActions.COMMENT to "Toggle Line Comment",
         EditorActions.FORMAT to "Format Document",
+        EditorActions.INSPECT_LINES to "Git: Inspect Line or Selection",
+        EditorActions.BLAME to "Toggle Git Blame",
         EditorActions.QUICK_FIX to "Show Quick Fixes",
         EditorActions.COMPLETION to "Code Completion",
         EditorActions.SMART_COMPLETION to "Smart Completion",

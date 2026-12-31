@@ -19,6 +19,30 @@ initialization, review and changes. Mercurial (`hg`) supports initialization
 and local review. Use
 **Refresh changes** after an external Mercurial operation.
 
+## Inspect Git changes in the editor
+
+Open a tracked text file and click the colored mark beside a line number.
+The popup compares the last commit (`HEAD`) with your current text, including
+unsaved edits. Green marks additions, blue marks replacements and a short red
+bar marks a deletion. A deletion at the start appears above the first line.
+Choose **Blame previous lines** to see who last changed the replaced or
+deleted text. **Copy previous text** leaves the editor and index untouched.
+
+To investigate committed code, right-click a line and choose **Inspect Line**.
+For several lines, select them and choose **Inspect Selection**. You can also
+use **Code → Inspect Line or Selection**. **Previous** and **Next** step through
+the selected changes. Each committed change shows its author, date, commit
+ID and subject, with the relevant old and new lines. Press Escape to return
+to the editor.
+
+Choose **Code → Toggle Git Blame** to display dates and authors in the gutter.
+Click an annotation to inspect it. Locally changed rows say **Uncommitted**.
+To see only what will go into the next commit, open **Staged Changes** in
+Version Control.
+
+Inspection supports local UTF-8 text files with a committed version. Select
+up to 2,000 lines at once. Large files over 2 MB or 100,000 lines are skipped.
+
 ## Edit a file in the diff
 
 Select an unstaged text file. Click a line on the working-tree side or choose

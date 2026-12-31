@@ -37,6 +37,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -80,6 +82,9 @@ public fun LineNumbers(
     showNumbers: Boolean = true,
     breakpoints: EditorBreakpoints? = null,
     onBreakpointMenu: ((Int) -> Unit)? = null,
+    onInspectChange: ((Int) -> Unit)? = null,
+    leadingDeletion: Boolean = false,
+    annotation: (@Composable (Int) -> Unit)? = null,
 ) {
     // Calculate width based on number of digits
     val digits = lineCount.toString().length.coerceAtLeast(3)
@@ -94,7 +99,10 @@ public fun LineNumbers(
             else -> Dimensions.iconMd.dp + Dimensions.dividerThickness.dp
         }
     val debugWidth = if (hasDebugger) baseWidth + Dimensions.iconMd.dp else baseWidth
-    val gutterWidth = if (runTargets.isEmpty()) debugWidth else debugWidth + Dimensions.iconMd.dp
+    val controlsWidth = if (runTargets.isEmpty()) debugWidth else debugWidth + Dimensions.iconMd.dp
+    val changeWidth = if (onInspectChange == null) Spacing.none.dp else Dimensions.iconSm.dp
+    val gutterWidth =
+        controlsWidth + changeWidth + if (annotation == null) Spacing.none.dp else Dimensions.toolWindowMinWidth.dp
     val widthPx = with(LocalDensity.current) { gutterWidth.roundToPx() }
     val tooltipPosition = remember(widthPx) { BreakpointTooltipPosition(widthPx) }
 
@@ -120,11 +128,43 @@ public fun LineNumbers(
             val foldRegion = foldRegions.find { it.startLine == lineNumber }
             val background = if (isCurrentLine) LocalIntelliJColors.current.editorCaretRow else Color.Transparent
             Row(Modifier.fillMaxWidth().height(rowHeight).background(background)) {
+                val source = lineNumber - 1
+                val marker = lineChangeMarkers[source]
+                annotation?.invoke(source)
+                if (onInspectChange != null) {
+                    if (marker == null) {
+                        Spacer(Modifier.width(changeWidth))
+                    } else {
+                        val deleted = marker == LineChangeMarker.DELETED
+                        val alignment =
+                            when {
+                                !deleted -> Alignment.Center
+                                source == 0 && leadingDeletion -> Alignment.TopCenter
+                                else -> Alignment.BottomCenter
+                            }
+                        Box(
+                            Modifier
+                                .width(changeWidth)
+                                .fillMaxHeight()
+                                .clickable(onClickLabel = "Inspect change at line $lineNumber") {
+                                    onInspectChange(source)
+                                }.semantics { contentDescription = "Inspect change at line $lineNumber" },
+                            contentAlignment = alignment,
+                        ) {
+                            Box(
+                                Modifier
+                                    .width(Dimensions.gutterChangeWidth.dp)
+                                    .height(if (deleted) Dimensions.gutterDeletionHeight.dp else rowHeight)
+                                    .background(marker.toGutterColor(LocalIntelliJColors.current)),
+                            )
+                        }
+                    }
+                }
                 Box(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
-                    lineChangeMarkers[lineNumber - 1]?.let { marker ->
+                    marker?.takeIf { onInspectChange == null }?.let { marker ->
                         val deleted = marker == LineChangeMarker.DELETED
                         Box(
                             modifier =

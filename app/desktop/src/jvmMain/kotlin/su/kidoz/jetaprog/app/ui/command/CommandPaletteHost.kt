@@ -12,6 +12,7 @@ import su.kidoz.jetaprog.app.command.CommandPaletteViewModel
 import su.kidoz.jetaprog.app.command.PaletteCommand
 import su.kidoz.jetaprog.app.keymap.ACTION_DISPLAY_NAMES
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
+import su.kidoz.jetaprog.app.keymap.EditorActions
 import su.kidoz.jetaprog.app.keymap.FileActions
 import su.kidoz.jetaprog.app.keymap.IdeActions
 import su.kidoz.jetaprog.app.keymap.KeyboardShortcut
@@ -35,6 +36,7 @@ public fun CommandPaletteHost(
     performIdeAction: (String) -> Unit,
     canToggleBreakpoint: Boolean = false,
     canRunToCursor: Boolean = false,
+    canInspectLines: Boolean = false,
 ) {
     val state by viewModel.state.collectAsState()
 
@@ -70,12 +72,16 @@ public fun CommandPaletteHost(
 
     // Keep plugin commands separate, even when a plugin uses a built-in action ID.
     val actions =
-        remember(canToggleBreakpoint, canRunToCursor) {
+        remember(canToggleBreakpoint, canRunToCursor, canInspectLines) {
             val editorCommands =
                 buildSet {
                     add(NavigationActions.GOTO_SUPER)
                     add(NavigationActions.CALL_HIERARCHY)
                     add(NavigationActions.TYPE_HIERARCHY)
+                    if (canInspectLines) {
+                        add(EditorActions.INSPECT_LINES)
+                        add(EditorActions.BLAME)
+                    }
                     if (canToggleBreakpoint) add(RunActions.TOGGLE_BREAKPOINT)
                     if (canRunToCursor) add(RunActions.RUN_TO_CURSOR)
                 }

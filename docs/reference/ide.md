@@ -78,7 +78,8 @@
 - DAP-based debugger with a bundled JVM/JDI adapter: breakpoints, stepping,
   stack frames, variables, watches, and inline value hints
 - Git integration: status, staging, commit, push/pull, branches, diffs,
-  merge, interactive rebase, three-way text conflict resolution and gutter markers
+  merge, interactive rebase, three-way text conflict resolution and
+  [Git blame and line changes in the editor](../how-to/git-history.md#inspect-git-changes-in-the-editor)
 - [Version Control workspace](../how-to/git-history.md) with Git and Mercurial
   initialization, repository selection, a branch graph and history filters.
   Mercurial supports read-only review after setup.

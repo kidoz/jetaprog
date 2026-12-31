@@ -1586,7 +1586,7 @@ private fun MainScreenContent(
     // ProjectSession.handleKeyEvent) and run through the same callbacks as their
     // menu items. rememberUpdatedState keeps the collector on the latest callbacks,
     // which close over the layout state of the current composition.
-    val lineCommands = remember(session, workspace.activeDocumentUri) { EditorLineCommands() }
+    val lineCommands = remember(session, workspace.activeDocumentUri) { EditorLineCommands(session::editorGitHistory) }
     var projectReveal by remember(session) { mutableStateOf(0) }
     var barFocus by remember(session, workspace.activeTabUri) { mutableStateOf(0) }
     var selectIn by remember(session, workspace.activeTabUri) { mutableStateOf(false) }
@@ -1678,6 +1678,14 @@ private fun MainScreenContent(
 
             RunActions.RUN_TO_CURSOR -> {
                 lineCommands.runToCursor?.invoke()
+            }
+
+            EditorActions.INSPECT_LINES -> {
+                lineCommands.inspect?.invoke()
+            }
+
+            EditorActions.BLAME -> {
+                lineCommands.toggleBlame?.invoke()
             }
 
             RunActions.TOGGLE_BREAKPOINT -> {
@@ -4030,6 +4038,7 @@ private fun MainScreenContent(
                 CommandPaletteHost(
                     shortcuts = shortcuts,
                     performIdeAction = performIdeAction,
+                    canInspectLines = lineCommands.inspect != null,
                     canToggleBreakpoint = lineCommands.toggleBreakpoint != null,
                     canRunToCursor = lineCommands.runToCursor != null,
                     viewModel = model,
@@ -4665,6 +4674,18 @@ private fun IntelliJMenuBar(
                     if (lineCommands.entries.isNotEmpty()) {
                         add(null)
                         addAll(lineCommands.entries)
+                        lineCommands.inspect?.let { inspect ->
+                            add(
+                                MenuEntry("Inspect Line or Selection", keymapShortcut(EditorActions.INSPECT_LINES)) {
+                                    inspect()
+                                },
+                            )
+                            add(
+                                MenuEntry("Toggle Git Blame", keymapShortcut(EditorActions.BLAME)) {
+                                    lineCommands.toggleBlame?.invoke()
+                                },
+                            )
+                        }
                     }
                 },
         )

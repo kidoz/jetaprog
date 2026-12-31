@@ -23,6 +23,7 @@ import androidx.compose.ui.test.waitUntilDoesNotExist
 import androidx.compose.ui.test.waitUntilExactlyOneExists
 import kotlinx.coroutines.runBlocking
 import su.kidoz.jetaprog.app.ProjectWindows
+import su.kidoz.jetaprog.app.WorkspaceTrust
 import su.kidoz.jetaprog.app.ui.MainScreen
 import su.kidoz.jetaprog.app.ui.saveUiArtifacts
 import su.kidoz.jetaprog.app.ui.theme.JetaProgTheme
@@ -30,6 +31,7 @@ import su.kidoz.jetaprog.editor.state.EditorIntent
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
@@ -55,14 +57,14 @@ class SvgEditorUiTest {
             try {
                 runBlocking {
                     window.initialize()
+                    // A plain folder has no Git process to trigger a trust decision on file open.
+                    assertFalse(WorkspaceTrust(root.path, { false }).allow())
                     window.requestOpen(root.path)
                 }
                 val editor = checkNotNull(window.app.session.value).editorViewModel
                 setContent { JetaProgTheme(darkTheme = dark.value) { MainScreen(window) } }
                 waitUntilExactlyOneExists(hasText(file.name), 10_000)
                 onNodeWithText(file.name).performClick()
-                waitUntilExactlyOneExists(hasText("Stay restricted"), 10_000)
-                onNodeWithText("Stay restricted").performClick()
                 waitUntilDoesNotExist(hasText("Stay restricted"), 5_000)
                 val code = onNode(hasText("Code") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
                 val dimensions = hasText("SVG  ·  240 × 160")

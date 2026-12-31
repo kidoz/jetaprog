@@ -986,6 +986,11 @@ public fun CodeEditor(
             if (inspectLocals) mutableStateOf<TextPosition?>(null) else null
         }
     val liveLines by rememberUpdatedState(documentLines)
+    val git =
+        rememberGitGutter(documentKey, documentLines, preview == null && library == null) { textFieldValue.selection }
+    val commands = LocalEditorLineCommands.current
+    val annotations = git != null && commands?.annotate == true
+    val markers = if (git == null) state.lineChangeMarkers else git.comparison?.markers.orEmpty()
     val liveViewport by rememberUpdatedState(viewport)
     // An edited line can keep its old wrap table until the first layout measures the new breaks.
     val navigationReady = {
@@ -1072,7 +1077,9 @@ public fun CodeEditor(
 
             Row(modifier = Modifier.fillMaxSize()) {
                 // Line numbers gutter
-                if (settings.showLineNumbers || debug != null || runTargets.isNotEmpty()) {
+                if (settings.showLineNumbers || debug != null || runTargets.isNotEmpty() || annotations ||
+                    markers.isNotEmpty()
+                ) {
                     LineNumbers(
                         lineCount = documentLines.displayLineCount,
                         currentLine = state.currentLine,
@@ -1085,7 +1092,10 @@ public fun CodeEditor(
                         breakpoints = controls,
                         showNumbers = settings.showLineNumbers,
                         onBreakpointMenu = controls?.let { ::openMarkerMenu },
-                        lineChangeMarkers = state.lineChangeMarkers,
+                        lineChangeMarkers = markers,
+                        onInspectChange = git?.let { it::marker },
+                        leadingDeletion = git?.comparison?.deletedBefore(0) != null,
+                        annotation = if (annotations) { line -> GitAnnotation(git, line) } else null,
                         visibleSourceLines =
                             if (wrappedLayout == null) {
                                 projection.visibleSourceLines
@@ -1295,6 +1305,14 @@ public fun CodeEditor(
                         )
                     }
 
+                    git?.request?.let { target ->
+                        val anchor = anchorPopup(TextPosition(target.lines.first, 0), true)
+                        GitLinePopup(git, target, IntOffset(0, anchor.y)) {
+                            git.request = null
+                            focusRequester.requestFocus()
+                        }
+                    }
+
                     val menuLine = markerMenu
                     if (menuLine != null && controls != null) {
                         val anchor = anchorPopup(TextPosition(menuLine - 1, 0), markerEdit != null)
@@ -1498,6 +1516,7 @@ public fun CodeEditor(
                     val currentMenuActions by rememberUpdatedState(
                         EditorMenuActions(
                             bindings = bindings,
+                            gitCommands = commands.takeIf { git != null },
                             clipboardCommand = clipboardCommand,
                             saveSelection =
                                 onSaveSelection?.let { save ->
@@ -1872,6 +1891,14 @@ public fun CodeEditor(
                                             onIntent(EditorIntent.RequestQuickFixes)
                                             return@onPreviewKeyEvent true
                                         }
+                                        if (action == EditorActions.INSPECT_LINES && commands?.inspect != null) {
+                                            commands.inspect?.invoke()
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        if (action == EditorActions.BLAME && commands?.toggleBlame != null) {
+                                            commands.toggleBlame?.invoke()
+                                            return@onPreviewKeyEvent true
+                                        }
                                         if (action == EditorActions.FORMAT) {
                                             formatDocument()
                                             return@onPreviewKeyEvent true
@@ -2200,7 +2227,7 @@ public fun CodeEditor(
                     projection = projection,
                     viewport = viewport,
                     diagnostics = state.diagnostics,
-                    changes = state.lineChangeMarkers,
+                    changes = markers,
                     matches = findMatches,
                 )
             }
@@ -2288,6 +2315,7 @@ private fun ProvideEditorTextField(
  */
 @OptIn(ExperimentalFoundationApi::class)
 private class EditorMenuActions(
+    private val gitCommands: EditorLineCommands?,
     private val bindings: ResolvedKeymap,
     private val clipboardCommand: (Key) -> Unit,
     private val saveSelection: (() -> Unit)?,
@@ -2370,6 +2398,14 @@ private class EditorMenuActions(
             },
             findUsages?.let { action ->
                 actionItem("Find Usages", findUsagesShortcut, onClick = { action(caretPosition()) })
+            },
+            gitCommands?.inspect?.let {
+                val label = if (selectedText().contains('\n')) "Inspect Selection" else "Inspect Line"
+                actionItem(label, bindings.label(EditorActions.INSPECT_LINES), it, startsGroup = true)
+            },
+            gitCommands?.toggleBlame?.let {
+                val label = if (gitCommands.annotate) "Hide Git Blame" else "Show Git Blame"
+                actionItem(label, bindings.label(EditorActions.BLAME), it)
             },
             formatDocument?.let { action ->
                 actionItem("Format Document", bindings.label(EditorActions.FORMAT), action)

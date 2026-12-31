@@ -8,12 +8,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.flow.Flow
 import su.kidoz.jetaprog.app.keymap.DefaultKeymap
 import su.kidoz.jetaprog.app.keymap.EditorActions
 import su.kidoz.jetaprog.app.keymap.LocalKeymapManager
 import su.kidoz.jetaprog.app.keymap.ResolvedKeymap
 import su.kidoz.jetaprog.app.ui.components.MenuEntry
 import su.kidoz.jetaprog.settings.model.KeymapPreset
+import su.kidoz.jetaprog.vcs.GitLineHistory
 
 // Standalone editor hosts without an IDE keymap retain the original editor controls.
 private val standaloneBindings by lazy { ResolvedKeymap(KeymapPreset.CLASSIC, emptyMap(), DefaultKeymap.isMac) }
@@ -26,7 +28,12 @@ internal fun editorBindings(): ResolvedKeymap =
         ?.value ?: standaloneBindings
 
 /** The Code menu uses the active editor's handlers, including its current fold projection. */
-internal class EditorLineCommands {
+internal class EditorLineCommands(
+    val history: ((String) -> Flow<Result<GitLineHistory>>)? = null,
+) {
+    var inspect: (() -> Unit)? by mutableStateOf(null)
+    var toggleBlame: (() -> Unit)? by mutableStateOf(null)
+    var annotate by mutableStateOf(false)
     var runToCursor: (() -> Unit)? by mutableStateOf(null)
     var toggleBreakpoint: (() -> Unit)? by mutableStateOf(null)
     var entries: List<MenuEntry> by mutableStateOf(emptyList())
