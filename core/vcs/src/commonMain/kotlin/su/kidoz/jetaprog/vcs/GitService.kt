@@ -564,6 +564,9 @@ private fun gitCommand(args: List<String>): List<String> {
                 "rev-parse",
                 "show-ref",
                 "ls-files",
+                "ls-tree",
+                "cat-file",
+                "blame",
                 "diff-tree",
             ) ||
             (args.firstOrNull() == "branch" && args.getOrNull(1)?.startsWith("--format") == true)
