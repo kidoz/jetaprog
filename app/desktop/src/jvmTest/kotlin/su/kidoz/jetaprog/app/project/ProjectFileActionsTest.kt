@@ -32,6 +32,18 @@ class ProjectFileActionsTest {
     }
 
     @Test
+    fun unsupportedOrRejectedTrashNeverDeletesTheOriginal() =
+        runTest {
+            val folder = projectDir.resolve("src").apply { mkdir() }
+            val child = folder.resolve("file").apply { writeText("keep") }
+            assertIs<FileActionResult.Failure>(actions.trash(folder.path))
+            val rejected = ProjectFileActions(JvmFileSystem()) { false }
+            val failure = assertIs<FileActionResult.Failure>(rejected.trash(folder.path))
+            assertTrue(failure.reason.contains(folder.name))
+            assertEquals("keep", child.readText())
+        }
+
+    @Test
     fun pasteCopiesNestedAndEmptyFoldersAndNeverMergesExistingItems() =
         runTest {
             val source = projectDir.resolve("source").apply { mkdir() }

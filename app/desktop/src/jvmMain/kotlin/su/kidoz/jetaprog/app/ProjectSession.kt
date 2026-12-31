@@ -852,7 +852,7 @@ public class ProjectSession(
         if (isKotlinSource(path)) kotlinQuickFixes.value else null
 
     /** Create/rename/delete operations offered by the project tree. */
-    public val projectFileActions: ProjectFileActions = ProjectFileActions(fileSystem)
+    public val projectFileActions: ProjectFileActions = ProjectFileActions(fileSystem, desktopTrash())
 
     private val renameDelegate =
         lazy {
@@ -1628,7 +1628,7 @@ public class ProjectSession(
             processExecutor = processes,
             projectPath = path,
             onError = { message -> notificationCenter.error(title = "Git", message = message) },
-            moveToTrash = ::moveFileToTrash,
+            moveToTrash = desktopTrash(),
         )
 
     // ========================================================================
@@ -3122,10 +3122,10 @@ public class ProjectSession(
     }
 }
 
-/** Moves [path] to the OS Trash when supported by the desktop environment. */
-private fun moveFileToTrash(path: String): Boolean {
-    if (!java.awt.Desktop.isDesktopSupported()) return false
-    val desktop = java.awt.Desktop.getDesktop()
-    if (!desktop.isSupported(java.awt.Desktop.Action.MOVE_TO_TRASH)) return false
-    return runCatching { desktop.moveToTrash(File(path)) }.getOrDefault(false)
+/** Expose a recoverable operation only when the current desktop provides one. */
+private fun desktopTrash(): ((String) -> Boolean)? {
+    if (!java.awt.Desktop.isDesktopSupported()) return null
+    val desktop = runCatching { java.awt.Desktop.getDesktop() }.getOrNull() ?: return null
+    if (!desktop.isSupported(java.awt.Desktop.Action.MOVE_TO_TRASH)) return null
+    return { path -> runCatching { desktop.moveToTrash(File(path)) }.getOrDefault(false) }
 }

@@ -37,7 +37,26 @@ public sealed interface FileActionResult {
  */
 public class ProjectFileActions(
     private val fileSystem: FileSystem,
+    private val moveToTrash: ((String) -> Boolean)? = null,
 ) {
+    internal val trashName: String? =
+        when {
+            moveToTrash == null -> null
+            File.separatorChar == '\\' -> "Recycle Bin"
+            else -> "Trash"
+        }
+
+    /** Never substitute permanent deletion for an unavailable or failed trash operation. */
+    internal suspend fun trash(path: String): FileActionResult =
+        withContext(Dispatchers.IO) {
+            val move = moveToTrash ?: return@withContext FileActionResult.Failure("Trash is unavailable.")
+            if (move(path)) {
+                FileActionResult.Success(path)
+            } else {
+                FileActionResult.Failure("Could not move \"${fileSystem.fileName(path)}\" to $trashName.")
+            }
+        }
+
     /** Copy one native clipboard entry without merging directories or following nested links. */
     @OptIn(ExperimentalPathApi::class)
     internal suspend fun paste(
@@ -125,9 +144,9 @@ public class ProjectFileActions(
         newName: String,
     ): FileActionResult {
         if (!fileSystem.exists(path)) {
-            return FileActionResult.Failure("\"${path.fileName()}\" no longer exists.")
+            return FileActionResult.Failure("\"${fileSystem.fileName(path)}\" no longer exists.")
         }
-        val parent = path.parentPath() ?: return FileActionResult.Failure("Cannot rename the project root.")
+        val parent = fileSystem.parent(path) ?: return FileActionResult.Failure("Cannot rename the project root.")
         val target = validateNewChild(parent, newName) ?: return invalidName(newName)
         if (target == path) return FileActionResult.Failure("The new name matches the current one.")
         if (fileSystem.exists(target)) return FileActionResult.Failure("\"$newName\" already exists.")
@@ -142,15 +161,16 @@ public class ProjectFileActions(
 
     /** Deletes [path], including directory contents. */
     public suspend fun delete(path: String): FileActionResult {
+        val name = fileSystem.fileName(path)
         if (!fileSystem.exists(path)) {
-            return FileActionResult.Failure("\"${path.fileName()}\" no longer exists.")
+            return FileActionResult.Failure("\"$name\" no longer exists.")
         }
 
         return fileSystem
             .deleteRecursively(path)
             .fold(
                 onSuccess = { FileActionResult.Success(path) },
-                onFailure = { FileActionResult.Failure("Could not delete \"${path.fileName()}\": ${it.message}") },
+                onFailure = { FileActionResult.Failure("Could not delete \"$name\": ${it.message}") },
             )
     }
 
@@ -166,17 +186,13 @@ public class ProjectFileActions(
         if (trimmed.isEmpty()) return null
         if (trimmed == "." || trimmed == "..") return null
         if (trimmed.any { it in INVALID_NAME_CHARS || it.isISOControl() }) return null
-        return "${parentDirectory.trimEnd('/')}/$trimmed"
+        return fileSystem.resolve(parentDirectory, trimmed)
     }
 
     private fun invalidName(name: String): FileActionResult =
         FileActionResult.Failure(
             if (name.isBlank()) "Enter a name." else "\"$name\" is not a valid file name.",
         )
-
-    private fun String.fileName(): String = substringAfterLast('/')
-
-    private fun String.parentPath(): String? = substringBeforeLast('/', "").takeIf { it.isNotEmpty() }
 
     private companion object {
         /** Path separators; a name must be a single segment. Spaces are allowed. */
