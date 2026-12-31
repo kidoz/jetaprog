@@ -21,6 +21,7 @@ import su.kidoz.jetaprog.lsp.protocol.DocumentSymbolParams
 import su.kidoz.jetaprog.lsp.protocol.HierarchyProvider
 import su.kidoz.jetaprog.lsp.protocol.IncrementalTextChange
 import su.kidoz.jetaprog.lsp.protocol.InlayHintParams
+import su.kidoz.jetaprog.lsp.protocol.LspDiagnostic
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentSymbol
 import su.kidoz.jetaprog.lsp.protocol.LspFormattingOptions
@@ -29,6 +30,7 @@ import su.kidoz.jetaprog.lsp.protocol.LspLocation
 import su.kidoz.jetaprog.lsp.protocol.LspRange
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolInformation
 import su.kidoz.jetaprog.lsp.protocol.LspWorkspaceEdit
+import su.kidoz.jetaprog.lsp.protocol.PublishDiagnosticsParams
 import su.kidoz.jetaprog.lsp.protocol.ReferenceContext
 import su.kidoz.jetaprog.lsp.protocol.ReferenceParams
 import su.kidoz.jetaprog.lsp.protocol.RenameParams
@@ -53,6 +55,7 @@ import su.kidoz.jetaprog.plugins.api.services.ReferencesProvider
 import su.kidoz.jetaprog.plugins.api.services.SignatureHelpProvider
 import su.kidoz.jetaprog.plugins.api.services.SignatureHelpTriggerKind
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -206,7 +209,15 @@ public class LspLanguageServer(
     private suspend fun allowedForQuery(uri: String): Boolean =
         coroutineContext[DocumentQuery]?.allows(this, uri) ?: true
 
-    private val documentDiagnostics = mutableMapOf<String, List<su.kidoz.jetaprog.lsp.protocol.LspDiagnostic>>()
+    internal suspend fun diagnosticsFor(
+        uri: String,
+        version: Int,
+    ): DocumentDiagnosticReport {
+        val report = client.currentDiagnostics(uri, version)
+        return DocumentDiagnosticReport(config.name, version, client.supportsDiagnosticPull, report?.diagnostics)
+    }
+
+    private val documentDiagnostics = ConcurrentHashMap<String, PublishDiagnosticsParams>()
     private var diagnosticsListener: DiagnosticsListener? = null
 
     /**
@@ -222,7 +233,7 @@ public class LspLanguageServer(
         diagnosticsListener = listener
         client.onDiagnostics { params ->
             // Store raw LSP diagnostics for code action context
-            documentDiagnostics[params.uri] = params.diagnostics
+            documentDiagnostics[params.uri] = params
             val diagnostics = params.diagnostics.map { it.toLanguageDiagnostic() }
             diagnosticsListener?.invoke(params.uri, diagnostics)
         }
@@ -237,27 +248,22 @@ public class LspLanguageServer(
      * Get stored diagnostics for a document.
      */
     public fun getDiagnostics(uri: String): List<LanguageDiagnostic> =
-        documentDiagnostics[uri]?.map { it.toLanguageDiagnostic() } ?: emptyList()
+        documentDiagnostics[uri]?.diagnostics?.map { it.toLanguageDiagnostic() } ?: emptyList()
 
-    /**
-     * Get raw LSP diagnostics for a document (for code action context).
-     */
-    private fun getLspDiagnostics(uri: String): List<su.kidoz.jetaprog.lsp.protocol.LspDiagnostic> =
-        documentDiagnostics[uri] ?: emptyList()
-
-    /**
-     * Get diagnostics that overlap with a given range.
-     */
-    private fun getDiagnosticsInRange(
+    /** Include only the current server revision in snapshot code action requests. */
+    private suspend fun getDiagnosticsInRange(
         uri: String,
         range: su.kidoz.jetaprog.common.text.TextRange,
-    ): List<su.kidoz.jetaprog.lsp.protocol.LspDiagnostic> =
-        getLspDiagnostics(uri).filter { diag ->
+        version: Int?,
+    ): List<LspDiagnostic> {
+        val report = if (version == null) documentDiagnostics[uri] else client.cachedDiagnostics(uri, version)
+        return report?.diagnostics.orEmpty().filter { diag ->
             val diagRange = diag.range.toTextRange()
             // Check if ranges overlap
             diagRange.start.line <= range.end.line &&
                 diagRange.end.line >= range.start.line
         }
+    }
 
     // ========================================================================
     // Document Synchronization
@@ -596,7 +602,9 @@ public class LspLanguageServer(
     public fun createCodeActionProvider(): CodeActionProvider =
         CodeActionProvider { document, range, context ->
             if (!allowedForQuery(document.uri.value)) return@CodeActionProvider emptyList()
-            val diagnosticsInRange = getDiagnosticsInRange(document.uri.value, range)
+            val snapshot = coroutineContext[DocumentQuery]
+            val version = snapshot?.servers?.get(this)?.version
+            val diagnosticsInRange = getDiagnosticsInRange(document.uri.value, range, version)
             val requestedOnly =
                 context.only?.map { kind ->
                     when (kind) {
@@ -653,7 +661,10 @@ public class LspLanguageServer(
                         action.command?.command?.startsWith("roslyn.client.") != true
                 }.map { action ->
                     val converted = action.toCodeAction()
-                    if (action.edit == null && action.data != null && action.command == null) {
+                    if (snapshot != null && action.command != null) {
+                        // A command and edit form one action. Never offer just the edit for review.
+                        converted.copy(edit = null)
+                    } else if (action.edit == null && action.data != null && action.command == null) {
                         converted.copy(
                             kind =
                                 if (action.data.toString().contains("OrganizeImports")) {
@@ -662,7 +673,12 @@ public class LspLanguageServer(
                                     converted.kind
                                 },
                             resolveEdit = {
-                                client.resolveCodeAction(action)?.edit?.toWorkspaceEdit()
+                                val resolved = client.resolveCodeAction(action)
+                                resolved
+                                    ?.takeIf {
+                                        it.disabled == null && (snapshot == null || it.command == null)
+                                    }?.edit
+                                    ?.toWorkspaceEdit()
                             },
                         )
                     } else {

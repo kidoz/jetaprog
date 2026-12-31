@@ -342,6 +342,7 @@ public fun LspCodeAction.toCodeAction(): CodeAction =
                 "refactor.rewrite" -> CodeActionKind.RefactorRewrite
                 "source" -> CodeActionKind.Source
                 "source.organizeImports" -> CodeActionKind.SourceOrganizeImports
+                "source.fixAll" -> CodeActionKind.SourceFixAll
                 else -> CodeActionKind.QuickFix
             },
         diagnostics = diagnostics?.map { it.toLanguageDiagnostic() } ?: emptyList(),

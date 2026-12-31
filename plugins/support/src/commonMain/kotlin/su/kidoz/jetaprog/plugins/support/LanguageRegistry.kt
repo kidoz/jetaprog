@@ -22,6 +22,7 @@ import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.document.LibraryDocument
 import su.kidoz.jetaprog.lsp.client.LspClientConfig
 import su.kidoz.jetaprog.lsp.protocol.HierarchyProvider
+import su.kidoz.jetaprog.lsp.protocol.LspDiagnostic
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentSymbol
 import su.kidoz.jetaprog.lsp.protocol.LspInlayHint
@@ -58,6 +59,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 
 /**
  * Central registry for language features.
@@ -72,6 +74,14 @@ public data class LanguageServerStatus(
     val running: Boolean,
     val capabilities: ServerCapabilities?,
     val synchronizedWithEditor: Boolean?,
+)
+
+/** A missing report means the server could not establish diagnostics for [version]. */
+public data class DocumentDiagnosticReport(
+    val server: String,
+    val version: Int,
+    val pulled: Boolean,
+    val diagnostics: List<LspDiagnostic>?,
 )
 
 public class LanguageRegistry(
@@ -663,8 +673,27 @@ public class LanguageRegistry(
 
         val before = sync.withLock { snapshot() } ?: return null
         // Never hold the synchronization lock while waiting for a provider.
-        val result = withContext(DocumentQuery(uri, before.keys)) { query() }
+        val result = withContext(DocumentQuery(uri, before)) { query() }
         return result.takeIf { sync.withLock { snapshot() == before } }
+    }
+
+    /** Check an edit against the single synchronized owner of the source document. */
+    public suspend fun snapshotVersionMatches(
+        uri: String,
+        version: Int,
+    ): Boolean {
+        val query = coroutineContext[DocumentQuery] ?: return false
+        return query.uri == uri && query.servers.values
+            .singleOrNull()
+            ?.version == version
+    }
+
+    /** Collect reports from the exact servers captured by [querySnapshot] without holding the registry lock. */
+    public suspend fun snapshotDiagnostics(): List<DocumentDiagnosticReport> {
+        val query = requireNotNull(coroutineContext[DocumentQuery])
+        return query.servers.entries.sortedBy { it.key.config.name }.map { (server, sent) ->
+            server.diagnosticsFor(query.uri, sent.version)
+        }
     }
 
     /** Check a versioned workspace edit against the version sent to this server. */
@@ -1105,8 +1134,8 @@ private fun Any?.toJsonElement(): JsonElement =
 
 /** Keep the snapshot constraint through navigation and hybrid provider dispatch. */
 internal class DocumentQuery(
-    private val uri: String,
-    private val servers: Set<LspLanguageServer>,
+    val uri: String,
+    val servers: Map<LspLanguageServer, LspLanguageServer.SentDocument>,
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<DocumentQuery>
 
