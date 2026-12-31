@@ -19,6 +19,7 @@ import su.kidoz.jetaprog.lsp.protocol.JsonRpcMessage
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcNotification
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcRequest
 import su.kidoz.jetaprog.lsp.protocol.JsonRpcResponse
+import su.kidoz.jetaprog.lsp.protocol.LspDiagnostic
 import su.kidoz.jetaprog.lsp.protocol.LspMethod
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
 import su.kidoz.jetaprog.lsp.protocol.PublishDiagnosticsParams
@@ -41,6 +42,7 @@ class LspClientTransportFailureTest {
     /** Answers the handshake; its input ends for good once the channel is closed with a cause. */
     private class DroppingTransport(
         private val answerShutdown: Boolean = true,
+        private val diagnosticId: String? = null,
     ) : LspTransport {
         val incomingChannel = Channel<JsonRpcMessage>(Channel.UNLIMITED)
         val sent = mutableListOf<JsonRpcMessage>()
@@ -55,7 +57,12 @@ class LspClientTransportFailureTest {
         override suspend fun send(message: JsonRpcMessage) {
             sent += message
             if (message is JsonRpcRequest && message.method == LspMethod.INITIALIZE) {
-                val capabilities = JsonObject(mapOf("capabilities" to JsonObject(emptyMap())))
+                val provider =
+                    diagnosticId
+                        ?.let {
+                            mapOf("diagnosticProvider" to JsonObject(mapOf("identifier" to JsonPrimitive(it))))
+                        }.orEmpty()
+                val capabilities = JsonObject(mapOf("capabilities" to JsonObject(provider)))
                 incomingChannel.send(JsonRpcResponse(message.id, capabilities, null))
             } else if (message is JsonRpcRequest && message.method == "textDocument/diagnostic") {
                 diagnosticRequests.send(message)
@@ -139,6 +146,98 @@ class LspClientTransportFailureTest {
                 val error = withTimeout(5_000) { received.receive() }.diagnostics.single()
                 assertEquals("CS0029", error.code)
                 assertEquals("Error", error.severity?.name)
+            } finally {
+                client.stop()
+            }
+        }
+
+    @Test
+    fun explicitPullUsesAdvertisedIdentifierAndDiscardsAnEditedRevision() =
+        runBlocking {
+            val transport = DroppingTransport(diagnosticId = "compiler")
+            val client = LspClient(transport, LspClientConfig("pull", "file:///tmp"))
+            val uri = "file:///tmp/a.cpp"
+            client.start()
+            try {
+                client.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, "cpp", 1, "broken")))
+                val response = async { client.currentDiagnostics(uri, 1) }
+                val request = withTimeout(5000) { transport.diagnosticRequests.receive() }
+                assertEquals(JsonPrimitive("compiler"), (request.params as JsonObject)["identifier"])
+                client.didChange(
+                    DidChangeTextDocumentParams(
+                        VersionedTextDocumentIdentifier(uri, 2),
+                        listOf(TextDocumentContentChangeEvent(text = "fixed")),
+                    ),
+                )
+                val clean = Json.parseToJsonElement("""{"kind":"full","items":[]}""")
+                transport.incomingChannel.send(JsonRpcResponse(request.id, clean))
+                assertNull(response.await())
+                assertNull(client.currentDiagnostics(uri, 1))
+                val next = async { client.currentDiagnostics(uri, 2) }
+                val second = withTimeout(5000) { transport.diagnosticRequests.receive() }
+                transport.incomingChannel.send(JsonRpcResponse(second.id, clean))
+                assertEquals(PublishDiagnosticsParams(uri, 2, emptyList()), next.await())
+            } finally {
+                client.stop()
+            }
+        }
+
+    @Test
+    fun pullPreservesNumericCodesAndOpaqueDataForTheSameRevision() =
+        runBlocking {
+            val transport = DroppingTransport(diagnosticId = "compiler")
+            val client = LspClient(transport, LspClientConfig("pull", "file:///tmp"))
+            val uri = "file:///tmp/a.ts"
+            client.start()
+            try {
+                client.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, "typescript", 1, "x")))
+                val response = async { client.currentDiagnostics(uri, 1) }
+                val request = withTimeout(5000) { transport.diagnosticRequests.receive() }
+                val item =
+                    Json.parseToJsonElement(
+                        """{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},
+                        "code":2304,"message":"Unknown name","data":{"fix":7}}""",
+                    )
+                val report = JsonObject(mapOf("items" to JsonArray(listOf(item))))
+                transport.incomingChannel.send(JsonRpcResponse(request.id, report))
+                assertEquals(
+                    "2304",
+                    response
+                        .await()
+                        ?.diagnostics
+                        ?.single()
+                        ?.code,
+                )
+                val cached = requireNotNull(client.cachedDiagnostics(uri, 1)).diagnostics.single()
+                assertEquals(item, Json.encodeToJsonElement(LspDiagnostic.serializer(), cached))
+                client.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, "typescript", 1, "y")))
+                assertNull(client.cachedDiagnostics(uri, 1))
+            } finally {
+                client.stop()
+            }
+        }
+
+    @Test
+    fun pushOnlyQueriesIgnoreUnversionedAndStaleReports() =
+        runBlocking {
+            val transport = DroppingTransport()
+            val client = LspClient(transport, LspClientConfig("push", "file:///tmp"))
+            val uri = "file:///tmp/a.cpp"
+            client.start()
+            try {
+                client.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, "cpp", 2, "text")))
+                val wait = async { client.currentDiagnostics(uri, 2) }
+
+                suspend fun publish(version: Int?) {
+                    val params = PublishDiagnosticsParams(uri, version, emptyList())
+                    val data = Json.encodeToJsonElement(PublishDiagnosticsParams.serializer(), params)
+                    transport.incomingChannel.send(JsonRpcNotification(LspMethod.PUBLISH_DIAGNOSTICS, data))
+                }
+                publish(null)
+                publish(1)
+                publish(2)
+                assertEquals(PublishDiagnosticsParams(uri, 2, emptyList()), wait.await())
+                assertTrue(transport.diagnosticRequests.tryReceive().isFailure)
             } finally {
                 client.stop()
             }

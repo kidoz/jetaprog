@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.lsp.protocol
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * LSP Position - zero-based line and character.
@@ -113,10 +114,24 @@ public data class LspDiagnostic(
     val range: LspRange,
     val message: String,
     val severity: LspDiagnosticSeverity? = null,
-    val code: String? = null,
+    @SerialName("code") val wireCode: JsonPrimitive? = null,
     val source: String? = null,
     val relatedInformation: List<DiagnosticRelatedInformation>? = null,
-)
+    val data: JsonElement? = null,
+) {
+    /** Display the code as text while preserving its original JSON type for code action requests. */
+    public val code: String? get() = wireCode?.content
+
+    /** Create a diagnostic with a string code. */
+    public constructor(
+        range: LspRange,
+        message: String,
+        severity: LspDiagnosticSeverity? = null,
+        code: String,
+        source: String? = null,
+        relatedInformation: List<DiagnosticRelatedInformation>? = null,
+    ) : this(range, message, severity, JsonPrimitive(code), source, relatedInformation)
+}
 
 /**
  * LSP Diagnostic Related Information.

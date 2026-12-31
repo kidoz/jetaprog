@@ -10,7 +10,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -25,7 +28,10 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.lsp.client.transport.LspTransport
 import su.kidoz.jetaprog.lsp.protocol.ApplyWorkspaceEditParams
 import su.kidoz.jetaprog.lsp.protocol.ApplyWorkspaceEditResult
@@ -186,6 +192,7 @@ public class LspClient(
 
     // Accessed by both the editor and the transport reader under mutex.
     private val openVersions = mutableMapOf<String, Int>()
+    private val diagnosticReports = mutableMapOf<String, MutableStateFlow<PublishDiagnosticsParams?>>()
     private val pendingDiagnostics = mutableMapOf<String, Job>()
     private var requestId = 0
     private val logger = KotlinLogging.logger {}
@@ -393,6 +400,7 @@ public class LspClient(
                         PublishDiagnosticsClientCapabilities(
                             relatedInformation = true,
                             versionSupport = true,
+                            dataSupport = true,
                         ),
                     semanticTokens =
                         SemanticTokensClientCapabilities(
@@ -582,9 +590,10 @@ public class LspClient(
                     // Unversioned reports and workspace diagnostics for unopened files are valid.
                     // An older version must never erase the current squiggles or code action context.
                     val version = diagnostics.version
-                    if (version != null) {
-                        val current = mutex.withLock { openVersions[diagnostics.uri] }
-                        if (current != null && version != current) return
+                    mutex.withLock {
+                        val current = openVersions[diagnostics.uri]
+                        if (version != null && current != null && version != current) return
+                        diagnosticReports[diagnostics.uri]?.value = diagnostics.takeIf { version != null }
                     }
                     diagnosticsCallback?.invoke(diagnostics)
                 }
@@ -598,6 +607,59 @@ public class LspClient(
         }
     }
 
+    /** True when a full diagnostic report can be requested directly. */
+    public val supportsDiagnosticPull: Boolean
+        get() =
+            config.pullDiagnostics ||
+                serverCapabilities?.diagnosticProvider.let {
+                    it is JsonObject || it == JsonPrimitive(true)
+                }
+
+    /** Pull a full report or await a versioned publication for this exact open revision. */
+    public suspend fun currentDiagnostics(
+        uri: String,
+        version: Int,
+    ): PublishDiagnosticsParams? {
+        val reports = mutex.withLock { diagnosticReports[uri]?.takeIf { openVersions[uri] == version } } ?: return null
+        if (supportsDiagnosticPull) {
+            reports.value = pullReport(uri, version)
+        } else {
+            withTimeoutOrNull(2000) { reports.filterNotNull().first() } ?: return null
+        }
+        // Each revision owns a different flow, even after reopening at the same version.
+        return mutex.withLock { reports.value.takeIf { isInitialized && diagnosticReports[uri] === reports } }
+    }
+
+    /** Return the last versioned report for code action context without making a server request. */
+    public suspend fun cachedDiagnostics(
+        uri: String,
+        version: Int,
+    ): PublishDiagnosticsParams? = mutex.withLock { diagnosticReports[uri]?.value?.takeIf { it.version == version } }
+
+    private suspend fun pullReport(
+        uri: String,
+        version: Int,
+    ): PublishDiagnosticsParams? {
+        val params =
+            buildJsonObject {
+                putJsonObject("textDocument") { put("uri", uri) }
+                val id = (serverCapabilities?.diagnosticProvider as? JsonObject)?.get("identifier") as? JsonPrimitive
+                if (id?.isString == true) put("identifier", id)
+            }
+        return try {
+            val report =
+                sendRequest("textDocument/diagnostic", params, JsonObject.serializer(), JsonObject.serializer())
+            val items = report?.get("items") as? JsonArray ?: return null
+            val result = JsonObject(mapOf("uri" to JsonPrimitive(uri), "diagnostics" to items))
+            json.decodeFromJsonElement(PublishDiagnosticsParams.serializer(), result).copy(version = version)
+        } catch (_: LspException) {
+            // A loading project can reject a pull. Never treat a missing report as a clean file.
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
     private suspend fun scheduleDiagnostics(uri: String) {
         if (!config.pullDiagnostics) return
         mutex.withLock {
@@ -606,33 +668,8 @@ public class LspClient(
             pendingDiagnostics[uri] =
                 scope.launch {
                     delay(DIAGNOSTIC_DELAY_MS)
-                    val document = JsonObject(mapOf("uri" to JsonPrimitive(uri)))
-                    val params = JsonObject(mapOf("textDocument" to document))
-                    val report =
-                        try {
-                            sendRequest(
-                                "textDocument/diagnostic",
-                                params,
-                                JsonObject.serializer(),
-                                JsonObject.serializer(),
-                            )
-                        } catch (_: LspException) {
-                            // Servers can reject a pull while a project is still loading.
-                            null
-                        } catch (_: IllegalArgumentException) {
-                            null
-                        }
-                    val items = report?.get("items") as? JsonArray ?: return@launch
-                    val result = JsonObject(mapOf("uri" to JsonPrimitive(uri), "diagnostics" to items))
-                    val diagnostics =
-                        try {
-                            json.decodeFromJsonElement(PublishDiagnosticsParams.serializer(), result)
-                        } catch (_: IllegalArgumentException) {
-                            return@launch
-                        }
-                    if (mutex.withLock { openVersions[uri] == version }) {
-                        diagnosticsCallback?.invoke(diagnostics.copy(version = version))
-                    }
+                    val diagnostics = currentDiagnostics(uri, version) ?: return@launch
+                    if (mutex.withLock { openVersions[uri] == version }) diagnosticsCallback?.invoke(diagnostics)
                 }
         }
     }
@@ -726,7 +763,10 @@ public class LspClient(
      * Notify the server that a document was opened.
      */
     public suspend fun didOpen(params: DidOpenTextDocumentParams) {
-        mutex.withLock { openVersions[params.textDocument.uri] = params.textDocument.version }
+        mutex.withLock {
+            openVersions[params.textDocument.uri] = params.textDocument.version
+            diagnosticReports[params.textDocument.uri] = MutableStateFlow(null)
+        }
         sendNotification(LspMethod.DID_OPEN, params, DidOpenTextDocumentParams.serializer())
         scheduleDiagnostics(params.textDocument.uri)
     }
@@ -735,7 +775,10 @@ public class LspClient(
      * Notify the server that a document was changed.
      */
     public suspend fun didChange(params: DidChangeTextDocumentParams) {
-        mutex.withLock { openVersions[params.textDocument.uri] = params.textDocument.version }
+        mutex.withLock {
+            openVersions[params.textDocument.uri] = params.textDocument.version
+            diagnosticReports[params.textDocument.uri] = MutableStateFlow(null)
+        }
         sendNotification(LspMethod.DID_CHANGE, params, DidChangeTextDocumentParams.serializer())
         scheduleDiagnostics(params.textDocument.uri)
     }
@@ -754,6 +797,7 @@ public class LspClient(
     public suspend fun didClose(params: DidCloseTextDocumentParams) {
         mutex.withLock {
             openVersions.remove(params.textDocument.uri)
+            diagnosticReports.remove(params.textDocument.uri)
             pendingDiagnostics.remove(params.textDocument.uri)?.cancel()
         }
         sendNotification(LspMethod.DID_CLOSE, params, DidCloseTextDocumentParams.serializer())

@@ -269,6 +269,7 @@ public data class DocumentFormattingClientCapabilities(
 public data class PublishDiagnosticsClientCapabilities(
     val relatedInformation: Boolean? = null,
     val versionSupport: Boolean? = null,
+    val dataSupport: Boolean? = null,
 )
 
 /**
@@ -409,6 +410,8 @@ public data class ServerCapabilities(
     /** Whether the server offers navigation to a symbol's type. */
     @Serializable(with = LspCapabilitySerializer::class)
     val typeDefinitionProvider: Boolean? = null,
+    /** Pull diagnostic registration, including the optional provider identifier. */
+    val diagnosticProvider: JsonElement? = null,
 )
 
 /**
