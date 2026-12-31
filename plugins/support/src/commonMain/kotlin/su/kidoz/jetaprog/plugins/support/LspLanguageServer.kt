@@ -53,6 +53,7 @@ import su.kidoz.jetaprog.plugins.api.services.ReferencesProvider
 import su.kidoz.jetaprog.plugins.api.services.SignatureHelpProvider
 import su.kidoz.jetaprog.plugins.api.services.SignatureHelpTriggerKind
 import java.util.UUID
+import kotlin.coroutines.coroutineContext
 
 /**
  * Configuration for an LSP language server.
@@ -188,12 +189,21 @@ public class LspLanguageServer(
         client.onFileStatus { params -> listener(params.uri, params.state) }
     }
 
-    internal fun versionOf(uri: String): Int? = documentVersions[uri]
+    internal fun versionOf(uri: String): Int? = documents[uri]?.version
 
-    private val documentVersions = mutableMapOf<String, Int>()
+    // Identity distinguishes a close/reopen even when the version restarts at one.
+    internal class SentDocument(
+        val version: Int,
+        val content: String,
+    )
 
-    /** Last text sent per document, so a change can be sent as the edited span only. */
-    private val documentContents = mutableMapOf<String, String>()
+    private val documents = mutableMapOf<String, SentDocument>()
+
+    internal fun sentDocument(uri: String): SentDocument? = documents[uri]
+
+    private suspend fun allowedForQuery(uri: String): Boolean =
+        coroutineContext[DocumentQuery]?.allows(this, uri) ?: true
+
     private val documentDiagnostics = mutableMapOf<String, List<su.kidoz.jetaprog.lsp.protocol.LspDiagnostic>>()
     private var diagnosticsListener: DiagnosticsListener? = null
 
@@ -260,8 +270,6 @@ public class LspLanguageServer(
         content: String,
     ) {
         val version = 1
-        documentVersions[uri] = version
-        documentContents[uri] = content
 
         client.didOpen(
             DidOpenTextDocumentParams(
@@ -274,6 +282,7 @@ public class LspLanguageServer(
                     ),
             ),
         )
+        documents[uri] = SentDocument(version, content)
     }
 
     /**
@@ -283,9 +292,9 @@ public class LspLanguageServer(
         uri: String,
         content: String,
     ) {
-        val version = (documentVersions[uri] ?: 0) + 1
-        documentVersions[uri] = version
-        val previous = documentContents.put(uri, content)
+        val sent = documents[uri]
+        val version = (sent?.version ?: 0) + 1
+        val previous = sent?.content
 
         // Servers that negotiated incremental sync get the edited span only; the whole
         // document was sent on every keystroke before, which large files made costly.
@@ -308,6 +317,7 @@ public class LspLanguageServer(
                 contentChanges = listOf(change),
             ),
         )
+        documents[uri] = SentDocument(version, content)
     }
 
     /**
@@ -329,8 +339,7 @@ public class LspLanguageServer(
      * Notify server that a document was closed.
      */
     public suspend fun closeDocument(uri: String) {
-        documentVersions.remove(uri)
-        documentContents.remove(uri)
+        documents.remove(uri)
         documentDiagnostics.remove(uri)
         client.didClose(
             DidCloseTextDocumentParams(
@@ -386,6 +395,7 @@ public class LspLanguageServer(
      */
     public fun createHoverProvider(): HoverProvider =
         HoverProvider { document, position ->
+            if (!allowedForQuery(document.uri.value)) return@HoverProvider null
             val params =
                 TextDocumentPositionParams(
                     textDocument = TextDocumentIdentifier(document.uri.value),
@@ -400,6 +410,7 @@ public class LspLanguageServer(
      */
     public fun createSignatureHelpProvider(): SignatureHelpProvider =
         SignatureHelpProvider { document, position, context ->
+            if (!allowedForQuery(document.uri.value)) return@SignatureHelpProvider null
             val params =
                 SignatureHelpParams(
                     textDocument = TextDocumentIdentifier(document.uri.value),
@@ -501,7 +512,7 @@ public class LspLanguageServer(
         uri: String,
         position: TextPosition,
     ): List<LspLocation> {
-        if (!isRunning) return emptyList()
+        if (!isRunning || !allowedForQuery(uri)) return emptyList()
         return client.typeDefinition(positionParams(uri, position)).orEmpty()
     }
 
@@ -530,7 +541,7 @@ public class LspLanguageServer(
 
     /** Structure of the open document at [uri] as the server sees it; empty when it has none. */
     public suspend fun documentSymbols(uri: String): List<LspDocumentSymbol> {
-        if (!isRunning) return emptyList()
+        if (!isRunning || !allowedForQuery(uri)) return emptyList()
         return client.documentSymbols(DocumentSymbolParams(TextDocumentIdentifier(uri))) ?: emptyList()
     }
 

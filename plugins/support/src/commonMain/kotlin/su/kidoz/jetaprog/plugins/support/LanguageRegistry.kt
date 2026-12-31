@@ -55,6 +55,8 @@ import su.kidoz.jetaprog.plugins.support.formatters.FormatterRegistry
 import su.kidoz.jetaprog.settings.SettingsService
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Central registry for language features.
@@ -596,6 +598,40 @@ public class LanguageRegistry(
             .filter { languageId in it.config.languageIds && it.config.accepts(uri) }
             .mapNotNull { it.hierarchyProvider(calls) }
 
+    /**
+     * Run a hover, signature, outline or type lookup against one immutable source.
+     * Restrict external providers to the servers already synchronized with that
+     * source. Native and index providers can also serve closed documents.
+     * Returns null if the document or server routing changes during the lookup.
+     */
+    public suspend fun <T : Any> querySnapshot(
+        document: TextDocument,
+        query: suspend () -> T,
+    ): T? {
+        val uri = document.uri.value
+        val language = document.languageId.value
+        val text = document.getText()
+
+        fun snapshot(): Map<LspLanguageServer, LspLanguageServer.SentDocument>? {
+            if (uri !in contents) return emptyMap()
+            if (contents[uri] != text || languages.value[uri] != language) return null
+            return buildMap {
+                for (server in lspServers.values) {
+                    if (!server.isRunning || language !in server.config.languageIds) continue
+                    if (!server.config.accepts(uri)) continue
+                    val sent = server.sentDocument(uri) ?: return null
+                    if (sent.content != text) return null
+                    put(server, sent)
+                }
+            }
+        }
+
+        val before = sync.withLock { snapshot() } ?: return null
+        // Never hold the synchronization lock while waiting for a provider.
+        val result = withContext(DocumentQuery(uri, before.keys)) { query() }
+        return result.takeIf { sync.withLock { snapshot() == before } }
+    }
+
     /** Check a versioned workspace edit against the version sent to this server. */
     public suspend fun matchesVersion(
         server: LspLanguageServer,
@@ -1031,3 +1067,16 @@ private fun Any?.toJsonElement(): JsonElement =
         is Map<*, *> -> JsonObject(entries.associate { (key, value) -> key.toString() to value.toJsonElement() })
         else -> JsonPrimitive(toString())
     }
+
+/** Keep the snapshot constraint through navigation and hybrid provider dispatch. */
+internal class DocumentQuery(
+    private val uri: String,
+    private val servers: Set<LspLanguageServer>,
+) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<DocumentQuery>
+
+    fun allows(
+        server: LspLanguageServer,
+        requested: String,
+    ): Boolean = requested == uri && server in servers
+}
