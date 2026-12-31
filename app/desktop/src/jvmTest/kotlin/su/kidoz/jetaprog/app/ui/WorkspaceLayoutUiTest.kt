@@ -43,7 +43,7 @@ import kotlin.test.assertTrue
 class WorkspaceLayoutUiTest {
     @Test
     fun overflowKeepsTheSelectedToolVisibleAndFindsHiddenToolsByKeyboard() =
-        runDesktopComposeUiTest(900, 600) {
+        runDesktopComposeUiTest(1500, 600) {
             val width = mutableStateOf(300)
             val active = mutableStateOf(BottomTab.TERMINAL)
             setContent {
@@ -68,6 +68,17 @@ class WorkspaceLayoutUiTest {
             runOnIdle { width.value = 860 }
             onNodeWithText("Query Results").assertIsSelected().assertIsDisplayed()
             onNodeWithText("37").assertIsDisplayed()
+            runOnIdle { width.value = 1480 }
+            onNodeWithText("Python").assertDoesNotExist()
+            onNodeWithText("Query Results").assertIsSelected().assertIsDisplayed()
+            onNodeWithText("Terminal").performClick()
+            onNodeWithText("Query Results").assertDoesNotExist()
+            onRoot().saveUiArtifacts("bottom-tools-wide")
+            onNodeWithContentDescription("More tools").performClick()
+            onNodeWithText("Scratches & Notes").assertIsDisplayed()
+            onNodeWithText(".NET").assertIsDisplayed()
+            onNodeWithText("Python").performClick()
+            onNodeWithText("Python").assertIsSelected().assertIsDisplayed()
             onNodeWithText("Terminal").performClick()
             onNodeWithText("Terminal").assertIsSelected().assertIsDisplayed()
         }

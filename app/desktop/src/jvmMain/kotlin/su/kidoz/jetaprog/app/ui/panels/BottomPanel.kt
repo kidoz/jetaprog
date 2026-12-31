@@ -222,7 +222,7 @@ public fun BottomPanel(
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Close panel",
-                        tint = LocalIntelliJColors.current.textMuted,
+                        tint = LocalIntelliJColors.current.textSecondary,
                         modifier = Modifier.size(Dimensions.iconMd.dp),
                     )
                 }
@@ -242,6 +242,8 @@ private data class BottomTool(
     val icon: ImageVector,
     val count: Int = 0,
 )
+
+private val overflowTools = setOf(BottomTab.PYTHON, BottomTab.DOTNET, BottomTab.LIBRARY, BottomTab.DATABASE)
 
 @Composable
 private fun BottomTools(
@@ -288,10 +290,10 @@ private fun BottomTools(
                     }
                 val total = problems + failed
                 val overflow = Dimensions.tabHeight.dp.roundToPx() + if (total > 0) numberWidth(total) + gap else 0
-                var free = available - if (widths.values.sum() > available) overflow else 0
+                // Keep specialized tools in More, promoting the current one while it is active.
                 val selected = tools.first { it.tab == active }
-                free -= widths.getValue(selected)
-                tools.filter {
+                var free = available - overflow - widths.getValue(selected)
+                tools.filter { it.tab !in overflowTools || it == selected }.filter {
                     val width = widths.getValue(it)
                     if (it != selected && free >= width) {
                         free -= width
