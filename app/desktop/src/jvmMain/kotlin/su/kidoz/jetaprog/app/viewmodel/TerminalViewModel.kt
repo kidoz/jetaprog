@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import su.kidoz.jetaprog.app.TerminalLocations
 import su.kidoz.jetaprog.app.remote.SSH_PROFILE
 import su.kidoz.jetaprog.app.terminal.PersistentShell
@@ -42,6 +43,7 @@ private const val MIN_TERMINAL_COLUMNS = 1
 private const val MIN_TERMINAL_ROWS = 5
 private const val MIN_PANEL_HEIGHT = 100
 private const val MAX_PANEL_HEIGHT = 600
+private const val OUTPUT_SLICE_NANOS = 2_000_000L
 
 /**
  * Represents a single terminal tab.
@@ -584,6 +586,7 @@ public class TerminalViewModel(
                         }
                     }
                 try {
+                    var sliceStart = System.nanoTime()
                     val exit =
                         backend.output.firstOrNull { output ->
                             when (output) {
@@ -598,6 +601,12 @@ public class TerminalViewModel(
                                 is TerminalBackendOutput.Exited -> {
                                     return@firstOrNull true
                                 }
+                            }
+                            // A continuously full channel never suspends the collector. Give input
+                            // and painting in every window a turn on the shared UI thread.
+                            if (System.nanoTime() - sliceStart >= OUTPUT_SLICE_NANOS) {
+                                yield()
+                                sliceStart = System.nanoTime()
                             }
                             false
                         }

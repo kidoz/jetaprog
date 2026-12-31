@@ -292,6 +292,41 @@ class TerminalViewModelTest {
         }
 
     @Test
+    fun busyTerminalLetsAnotherProjectWriteBeforeTheOutputDrains() =
+        runTest {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val producer = FakeTerminalBackend()
+            val background = viewModelWith(producer)
+            var revisionAtWrite = 0L
+            val shell =
+                FakeTerminalBackend {
+                    revisionAtWrite = checkNotNull(background.state.value.activeTab).revision
+                }
+            val foreground = viewModelWith(shell)
+            try {
+                background.dispatch(TerminalIntent.CreateTerminal())
+                foreground.dispatch(TerminalIntent.CreateTerminal())
+                runCurrent()
+                val initial = checkNotNull(background.state.value.activeTab).revision
+                val lines = List(2_048) { "line $it" }
+                lines.forEach { producer.emit(TerminalBackendOutput.Text("$it\r\n")) }
+                producer.emit(TerminalBackendOutput.Exited(0))
+                foreground.dispatch(TerminalIntent.SendInput("x"))
+                runCurrent()
+
+                assertEquals(listOf("x"), shell.writes)
+                assertTrue(revisionAtWrite in (initial + 1) until (initial + lines.size))
+                val completed = checkNotNull(background.state.value.activeTab)
+                assertEquals(lines + "", completed.lines)
+                assertEquals(0, completed.exitCode)
+            } finally {
+                background.dispose()
+                foreground.dispose()
+                runCurrent()
+            }
+        }
+
+    @Test
     fun outputChunksRemainOrderedAcrossExit() =
         runTest {
             val backend = FakeTerminalBackend()
