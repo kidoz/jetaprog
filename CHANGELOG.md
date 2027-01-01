@@ -4,6 +4,8 @@
 
 ### Added
 
+- [Review compiler-checked Java and Kotlin edits](docs/how-to/mcp.md#compile-a-java-or-kotlin-refactoring)
+  with optional caller files and overload resolution.
 - Poll MCP file diagnostics, unused-symbol findings and semantic tokens for
   [changes since a revision](docs/how-to/mcp.md#track-changes-in-language-reports).
   Compact discovery suggests queries for the active selection and caret.

@@ -120,6 +120,7 @@ internal fun languageTool(
                     pageFields()
                 }
                 if (name == "code_actions") {
+                    contextField()
                     positiveField("endLine")
                     positiveField("endColumn")
                 }
@@ -202,7 +203,13 @@ internal fun languageTool(
 
                     "code_actions" -> {
                         val range = args.actionRange(content)
-                        registry.actions(document, range, hash, McpPage("$scope:$range", cursor, small)) {
+                        require("contextPaths" !in args || tools.get("read_file") != null) {
+                            "Enable read_file for context."
+                        }
+                        val choices = session.reviewableActions(document, range, hash, args, files)
+                        check("contextPaths" !in args || tools.get("read_file") != null) { "Context read disabled." }
+                        val key = if ("contextPaths" in args) "$scope:$range:${choices.hash}" else "$scope:$range"
+                        choices.actions(document, range, McpPage(key, cursor, small)) {
                             tools.get(it) != null
                         }
                     }

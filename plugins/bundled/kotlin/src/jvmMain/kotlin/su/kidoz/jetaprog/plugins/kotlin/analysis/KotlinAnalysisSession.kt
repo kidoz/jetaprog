@@ -26,6 +26,7 @@ internal class KotlinAnalysisSession(
     classpath: List<String>,
     context: List<File>,
     mainSource: String? = null,
+    buffers: Map<String, String> = emptyMap(),
 ) : AutoCloseable {
     private val disposable = Disposer.newDisposable("KotlinSemanticSession")
     private val main = mainSource?.let { LightVirtualFile("Editor.kt", KotlinLanguage.INSTANCE, it) }
@@ -64,6 +65,9 @@ internal class KotlinAnalysisSession(
                             addRegularDependency(libraries)
                             addSourceRoots(context.map(File::toPath))
                             main?.let { addSourceVirtualFile(it) }
+                            buffers.forEach { (name, text) ->
+                                addSourceVirtualFile(LightVirtualFile(name, KotlinLanguage.INSTANCE, text))
+                            }
                         },
                     )
                 }

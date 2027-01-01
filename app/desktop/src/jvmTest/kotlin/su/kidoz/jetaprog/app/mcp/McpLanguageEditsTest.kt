@@ -6,6 +6,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -324,6 +325,127 @@ class McpLanguageEditsTest {
                 edit("change_signature", "return answer(5);", "skip", "return answer();", "$helper { return 42; }")
             }
             assertEquals(10, reviews.size)
+        }
+
+    @Test
+    fun signatureChangeResolvesOverloadsAcrossSavedFilesAndRejectsStaleContext() =
+        runBlocking {
+            coEvery { session.awaitJavaLevels() } returns JavaLevels(root.path)
+            for (kotlin in listOf(false, true)) {
+                val target = root.resolve(if (kotlin) "Demo.kt" else "Demo.java")
+                val caller = root.resolve(if (kotlin) "Use.kt" else "Use.java")
+                val declaration =
+                    if (kotlin) {
+                        "internal fun answer(skip: Int): Int { return 6 * (5 + 2) }\nfun answer(s: String) = s"
+                    } else {
+                        "class Demo { static int answer(int skip) { return 6 * (5 + 2); } " +
+                            "static String answer(String s) { return s; } }"
+                    }
+                val usage =
+                    if (kotlin) {
+                        """fun use() = answer(1 + 2).toString() + answer("ok")"""
+                    } else {
+                        """class Use { String use() { return Demo.answer(1 + 2) + Demo.answer("ok"); } }"""
+                    }
+                target.writeText(declaration)
+                caller.writeText(usage)
+                val args =
+                    buildJsonObject {
+                        put("path", target.name)
+                        put("line", 1)
+                        put("column", declaration.indexOf("skip") + 1)
+                        putJsonArray("contextPaths") { add(JsonPrimitive(caller.name)) }
+                    }
+                disabled = setOf("read_file")
+                assertIs<ToolResult.Error>(call("code_actions", args))
+                disabled = emptySet()
+                val choice =
+                    call("code_actions", args)
+                        .data()
+                        .getValue("actions")
+                        .jsonArray
+                        .single()
+                        .jsonObject
+                val input = JsonObject(args + ("actionId" to choice.getValue("actionId")))
+                val plan = call("change_signature", input).data()
+                assertEquals(2, plan.getValue("files").jsonArray.size)
+                caller.writeText("$usage ")
+                assertIs<ToolResult.Error>(apply("change_signature", plan))
+                assertEquals(declaration, target.readText())
+                caller.writeText(usage)
+                val fresh = call("change_signature", input).data()
+                assertEquals("applied", apply("change_signature", fresh).data().sourceString("status"))
+                assertEquals(usage.replace("answer(1 + 2)", "answer()"), caller.readText())
+                assertFalse("skip" in target.readText())
+                assertEquals(
+                    null,
+                    history.undo(
+                        history.history.value
+                            .first()
+                            .id,
+                    ),
+                )
+                assertEquals(declaration, target.readText())
+                assertEquals(usage, caller.readText())
+            }
+        }
+
+    @Test
+    fun explicitContextCompilesProviderEditsAndBindsTheChosenMode() =
+        runBlocking {
+            coEvery { session.awaitJavaLevels() } returns JavaLevels(root.path)
+            val target = root.resolve("Demo.java").apply { writeText("class Demo {}") }
+            val replacement = WorkspaceEdit(mapOf(fileUri(target.path) to edits))
+            registry.registerCodeActionProvider("java", { _, _, _ ->
+                listOf(CodeAction("Extract method", CodeActionKind.ExtractMethod, resolveEdit = { replacement }))
+            })
+            val args =
+                buildJsonObject {
+                    put("path", target.name)
+                    put("line", 1)
+                    put("column", 1)
+                    putJsonArray("contextPaths") {}
+                }
+            val action =
+                call("code_actions", args)
+                    .data()
+                    .getValue("actions")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            val preview = JsonObject(args + ("actionId" to action.getValue("actionId")))
+            val failure = call("extract_method", preview)
+            assertContains(assertIs<ToolResult.Error>(failure).message, "compilation")
+            assertIs<ToolResult.Error>(call("extract_method", JsonObject(preview - "contextPaths")))
+            assertTrue(reviews.isEmpty())
+        }
+
+    @Test
+    fun uncompilableNativeSignatureNeverReachesReview() =
+        runBlocking {
+            coEvery { session.awaitJavaLevels() } returns JavaLevels(root.path)
+            val target = root.resolve("Demo.java")
+            val source =
+                "class Demo { private int hashCode(int unused) { return 5; } " +
+                    "int use() { return hashCode(1); } }"
+            target.writeText(source)
+            val args =
+                buildJsonObject {
+                    put("path", target.name)
+                    put("line", 1)
+                    put("column", source.indexOf("unused") + 1)
+                }
+            val row =
+                call("code_actions", args)
+                    .data()
+                    .getValue("actions")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            val result = call("change_signature", JsonObject(args + ("actionId" to row.getValue("actionId"))))
+            assertContains(assertIs<ToolResult.Error>(result).message, "compilation")
+            assertEquals(source, target.readText())
+            assertTrue(reviews.isEmpty())
         }
 
     @Test

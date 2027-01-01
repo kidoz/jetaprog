@@ -41,15 +41,14 @@ internal suspend fun LanguageRegistry.completions(
     )
 }
 
-internal suspend fun LanguageRegistry.actions(
+internal fun ReviewableActions.actions(
     document: TextDocument,
     range: TextRange,
-    hash: String,
     page: McpPage,
     enabled: (String) -> Boolean,
 ): ToolResult {
     // The LSP adapter attaches its own diagnostics. Never resolve a deferred action or dispatch a command.
-    for (action in reviewableActions(document, range)) {
+    for (action in actions) {
         page.addItem(
             buildJsonObject {
                 put("title", action.title.bytePreview(512).displayText())

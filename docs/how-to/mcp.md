@@ -1389,21 +1389,52 @@ English, Russian, German, Spanish, French, Chinese and Japanese. Other
 text edits can still be previewed through `apply_code_action`. A server
 action that needs a command or an interactive dialog cannot be previewed.
 
-When the provider lacks a matching edit, JetaProg can offer these local
-actions on simple Java and Kotlin sources up to 262,144 UTF-16 code units.
-Select the named identifier or literal and look for the action in `code_actions`.
+### Compile a Java or Kotlin refactoring
 
-| Selection | Supported local edit |
+When a provider lacks a matching edit, JetaProg can use javac or Kotlin K2
+to analyze self-contained integer functions. Select a name or a complete
+returned expression. Supported expressions include integer literals,
+parentheses, addition, subtraction and multiplication.
+
+| Selection | Local edit |
 | --- | --- |
-| Local initialized with a decimal integer, immediately followed by a return | Inline the local when returned directly, or remove it when the function returns a separate literal. |
-| Decimal literal returned by a parameterless integer function | Extract `extractedValue` or, in a plain class, `extractedMethod` if the name is free. |
-| Private constant-returning method or its only integer parameter | Remove the unused parameter and literal arguments at direct return calls in the same plain class. |
+| Local integer immediately followed by a return | Inline the local when returned directly, or remove it when the function returns another constant expression. |
+| Constant expression returned by a parameterless integer function | Extract `extractedValue` or a helper named `extractedMethod` where allowed. |
+| Constant-returning function or its only integer parameter | Remove an unused parameter and side-effect-free arguments from resolved calls. |
 
-These patterns deliberately exclude complex bodies, overloads and
-arguments with side effects. In Kotlin, method extraction skips files that
-contain `inline`, and signature changes skip getter-like names when the
-file declares properties or locals. An unused diagnostic alone never
-authorizes removal. All local actions use the same preview, review and undo path.
+For a signature change across files, include **all callers** in
+`contextPaths` when you request `code_actions`. For example, given
+`internal fun answer(skip: Int): Int { return 6 * 7 }` in `Answer.kt`
+and a call in `Use.kt`, send this request.
+
+```json
+{"path":"Answer.kt","contextPaths":["Use.kt"],"line":1,"column":21}
+```
+
+Repeat the same arguments with the returned `actionId` when previewing
+`change_signature`. The selection and context hashes bind the preview to
+the saved sources. A change to a caller requires fresh discovery. As with
+other edits, apply by preview ID, review the diff and use undo if necessary.
+
+Use up to seven additional saved project files of the same language with
+`read_file` enabled. The combined limit is 262,144 UTF-16 code units.
+Signature changes support private methods and, with explicit context,
+Java package-private static methods and Kotlin internal top-level functions.
+The compiler resolves overloads within these files. References outside
+the supplied files are **not checked**. Find references before selecting
+files and run the project's build after applying changes.
+
+JetaProg compiles the proposed local edit before preview and again during
+review in a temporary directory. It uses the JDK and Kotlin standard
+library without project dependencies, build scripts or annotation
+processors. Java uses the file's build level and preview flag. A stale
+level disables the fallback. Without a known level, the isolated check
+uses Java 8. Functions with effectful arguments or unsupported references
+are excluded. Include `contextPaths` to compile provider-supplied actions
+too. Use `[]` for one file. Every affected file must be included. Omit
+the field to use the provider's existing review path without this check.
+
+### Review completions and fixes
 
 For a completion, pass the same path, position and `completionId` to
 `resolve_completion` to inspect documentation and edits. The first edit

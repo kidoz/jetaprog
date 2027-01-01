@@ -128,6 +128,7 @@ internal fun languageEditSchema(name: String): JsonObject =
             positiveField("column")
         }
         if (name == "apply_code_action" || name in refactorings) {
+            contextField()
             putJsonObject("actionId") {
                 put("type", "string")
                 put("description", "Repeat the original one-based UTF-16 position and optional exclusive end.")
@@ -160,6 +161,7 @@ internal suspend fun ProjectSession.languagePatch(
     val language = languageRegistry.openDocuments.value[fileUri(path)] ?: sourceLanguage(path, source)
     val document = SnapshotTextDocument.of(path, LanguageId(language), source)
     return languageRegistry.querySnapshot(document) {
+        var sources = emptyMap<String, String>()
         val edit =
             when (name) {
                 "apply_completion" -> {
@@ -176,7 +178,9 @@ internal suspend fun ProjectSession.languagePatch(
                 }
 
                 "apply_code_action", in refactorings -> {
-                    resolveAction(document, args, hash, name)
+                    val choices = reviewableActions(document, args.actionRange(source), hash, args, files)
+                    sources = choices.sources
+                    choices.resolveAction(document, args, name)
                 }
 
                 else -> {
@@ -205,6 +209,7 @@ internal suspend fun ProjectSession.languagePatch(
                     } else {
                         savedSource(files, target, remaining)
                     }
+                require(uri !in sources || before == sources[uri]) { "Context changed during analysis." }
                 remaining -= before.encodeToByteArray().size
                 require(remaining >= 0) { "Language edit exceeds 4 MiB." }
                 val after = before.formatted(edits)
@@ -224,7 +229,7 @@ internal suspend fun ProjectSession.languagePatch(
     } ?: error("The document or language server changed. Preview again.")
 }
 
-private suspend fun ProjectSession.savedSource(
+internal suspend fun ProjectSession.savedSource(
     files: FileSystem,
     path: String,
     remaining: Long,
@@ -236,15 +241,13 @@ private suspend fun ProjectSession.savedSource(
     return text
 }
 
-private suspend fun ProjectSession.resolveAction(
+private suspend fun ReviewableActions.resolveAction(
     document: TextDocument,
     args: JsonObject,
-    hash: String,
     name: String,
 ): WorkspaceEdit {
     val id = args.sourceString("actionId") ?: error("Choose an actionId from code_actions.")
     val range = args.actionRange(document.getText())
-    val actions = languageRegistry.reviewableActions(document, range)
     val selected = actions.singleOrNull { it.reviewId(document, range, hash) == id }
     require(name == "apply_code_action" || selected?.refactoring() == name) {
         "No matching provider edit for this selection. Query code_actions again."
