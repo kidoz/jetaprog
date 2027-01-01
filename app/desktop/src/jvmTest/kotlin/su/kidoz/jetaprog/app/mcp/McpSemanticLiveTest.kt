@@ -173,6 +173,30 @@ class McpSemanticLiveTest {
                     }
                 assertContains(updated.toString(), "long scale(int x)")
                 assertEquals("true", assertIs<ToolResult.Success>(updated).structuredContent?.get("dirty").toString())
+                val health = assertNotNull(assertIs<ToolResult.Success>(query("lsp_health")).structuredContent)
+                val id =
+                    health
+                        .getValue("servers")
+                        .jsonArray
+                        .single()
+                        .jsonObject
+                        .sourceString("serverId")
+                val restart = buildJsonObject { put("serverId", id) }
+                val result = async { tools.execute(RESTART, restart) }
+                val request =
+                    withTimeout(5000) {
+                        app.mcpApprovals.requests
+                            .filterNotNull()
+                            .first()
+                    }
+                assertContains(request.message, "clangd")
+                request.allow()
+                val restarted = assertNotNull(assertIs<ToolResult.Success>(result.await()).structuredContent)
+                assertFalse(id == restarted.sourceString("serverId"))
+                assertIs<ToolResult.Error>(tools.execute(RESTART, restart))
+                val after = assertIs<ToolResult.Success>(query("get_hover", hash = sourceSha256(dirty)))
+                assertContains(after.toString(), "long scale(int x)")
+                assertEquals(dirty, editor.openDocumentContent(file.path))
                 assertEquals(source, file.readText())
             } finally {
                 app.shutdown()

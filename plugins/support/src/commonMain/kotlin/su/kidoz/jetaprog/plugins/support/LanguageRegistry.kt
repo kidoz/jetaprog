@@ -91,6 +91,7 @@ public class LanguageRegistry(
     /** Formatters are scoped to this editor session. */
     public val formatters: FormatterRegistry = FormatterRegistry()
 
+    private val registrations = ServerRegistrations(serverManager)
     private val sync = Mutex()
     private val contents = mutableMapOf<String, String>()
     private val languages = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -384,6 +385,27 @@ public class LanguageRegistry(
         config: LspServerConfig,
         rootUri: String,
         workspaceFolders: List<String> = emptyList(),
+    ): Disposable = registrations.register(config) { attachServer(config, rootUri, workspaceFolders) }
+
+    /** Inspect process state and initialization failures without activating providers. */
+    public fun serverHealth(
+        language: String? = null,
+        uri: String? = null,
+    ): List<LanguageServerHealth> =
+        registrations.health(lspServers) {
+            (language == null || language in it.languageIds) && (uri == null || it.accepts(uri))
+        }
+
+    /** Reattach the same configured server and replay the latest open documents. */
+    public suspend fun restartServer(
+        id: String,
+        allowed: () -> Boolean,
+    ): String = registrations.restart(id, allowed)
+
+    private suspend fun attachServer(
+        config: LspServerConfig,
+        rootUri: String,
+        workspaceFolders: List<String>,
     ): Disposable {
         val clientConfig =
             LspClientConfig(
@@ -541,6 +563,7 @@ public class LanguageRegistry(
      * Stop an LSP server.
      */
     public suspend fun stopLspServer(name: String) {
+        registrations.release(name)
         serverManager.stopServer(name)
         lspServers.remove(name)
     }
@@ -1086,6 +1109,7 @@ public class LanguageRegistry(
             owners.clear()
             languages.value = emptyMap()
         }
+        registrations.clear()
         serverManager.stopAll()
         lspServers.clear()
         providers.clear()

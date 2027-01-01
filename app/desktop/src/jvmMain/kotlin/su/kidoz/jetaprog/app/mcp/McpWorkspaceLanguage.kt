@@ -25,11 +25,17 @@ internal fun workspaceLanguageTool(
     current: () -> ProjectSession?,
     compact: () -> Boolean,
 ): Tool {
-    val status = name == "lsp_status"
+    val status = name != "workspace_symbols"
     return Tool(
         name = name,
         description = description,
         annotations = ToolAnnotations(readOnlyHint = true),
+        followUps =
+            when (name) {
+                "lsp_health" -> mapOf(RESTART to "Request recovery with restart_language_server.")
+                "lsp_status" -> mapOf("lsp_health" to "See lsp_health for failures and timeouts.")
+                else -> emptyMap()
+            },
         inputSchema =
             if (status) {
                 objectSchema("path" to "Optional project file", required = emptyList()) { pageFields() }
@@ -46,8 +52,8 @@ internal fun workspaceLanguageTool(
             if (status) {
                 val path = args.sourceString("path")?.let { guard.resolve(it) }
                 require("path" !in args || (path != null && File(path).isFile)) { "Expected a project file." }
-                val page = McpPage("status:${session.projectPath}:$path:$small", cursor, small)
-                session.serverReport(path, page)
+                val page = McpPage("$name:${session.projectPath}:$path:$small", cursor, small)
+                if (name == "lsp_health") session.healthReport(path, page) else session.serverReport(path, page)
             } else {
                 val query = args.sourceString("query")?.trim()
                 require(!query.isNullOrEmpty() && query.length <= 256) { "Supply a query of 1 to 256 characters." }
@@ -151,4 +157,74 @@ private fun WorkspacePathGuard.symbolFile(uri: String): File? =
         null
     } catch (_: IOException) {
         null
+    }
+
+internal const val RESTART = "restart_language_server"
+
+private fun ProjectSession.healthReport(
+    path: String?,
+    page: McpPage,
+): ToolResult {
+    val uri = path?.let { fileUri(it) }
+    val language = path?.let { languageRegistry.openDocuments.value[uri] ?: languageOf(it) }
+    for (server in languageRegistry.serverHealth(language, uri)) {
+        page.addItem(
+            buildJsonObject {
+                put(
+                    "name",
+                    server.name
+                        .substringBefore(" · ")
+                        .bytePreview(128)
+                        .displayText(),
+                )
+                put("state", server.state)
+                put("timeouts", server.timeouts)
+                server.serverId?.let { put("serverId", it) }
+                server.failure?.let { put("errorType", it.bytePreview(128).displayText()) }
+                putJsonArray("languages") { server.languages.forEach { add(it) } }
+            },
+        )
+    }
+    return page.finish("No server activity.", rowsKey = "servers")
+}
+
+internal fun restartLanguageServer(
+    current: () -> ProjectSession?,
+    enabled: () -> Boolean,
+    approve: suspend (String) -> Boolean,
+): Tool =
+    Tool(
+        name = RESTART,
+        description = "Request approval to restart one registered server by serverId and resynchronize open files.",
+        annotations = ToolAnnotations(readOnlyHint = false, destructiveHint = true),
+        inputSchema = objectSchema("serverId" to "Current server ID", required = listOf("serverId")),
+    ) { args ->
+        val session = current() ?: return@Tool ToolResult.Error("No project is open.")
+
+        fun allowed() = current() === session && enabled() && session.workspaceTrust.trusted
+        require(allowed()) { "Requires workspace trust and enabled health and restart tools." }
+        val id = args.sourceString("serverId")
+        require(id != null && args.size == 1) { "Supply only serverId." }
+        val registry = session.languageRegistry
+        val target =
+            registry.serverHealth().singleOrNull { it.serverId == id }
+                ?: return@Tool ToolResult.Error("Unknown or expired server ID.")
+        val name = target.name.removeSuffix(" · ${session.projectPath}").replace(session.projectPath, ".")
+        if (!approve("Restart language server ${name.displayText()} and resynchronize open files?")) {
+            return@Tool ToolResult.Error("Restart denied.")
+        }
+        val next =
+            try {
+                registry.restartServer(id, ::allowed)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@Tool ToolResult.Error("Restart failed or registration changed. Check server health.")
+            }
+        structured(
+            buildJsonObject {
+                put("status", "restarted")
+                put("serverId", next)
+            },
+        )
     }

@@ -79,6 +79,21 @@ class LspClientTransportFailureTest {
     private val params = CompletionParams(TextDocumentIdentifier("file:///tmp/a.cpp"), LspPosition(0, 0))
 
     @Test
+    fun timeoutsAreCountedPerProcess() =
+        runBlocking {
+            val client =
+                LspClient(DroppingTransport(), LspClientConfig("slow", "file:///tmp", requestTimeoutMillis = 500))
+            client.start()
+            try {
+                assertEquals(0, client.requestTimeouts)
+                assertNull(client.completion(params))
+                assertEquals(1, client.requestTimeouts)
+            } finally {
+                client.stop()
+            }
+        }
+
+    @Test
     fun unansweredShutdownStillSendsExitAndClosesTheTransport() =
         runBlocking {
             val transport = DroppingTransport(answerShutdown = false)

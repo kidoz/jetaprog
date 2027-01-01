@@ -27,6 +27,7 @@ import java.io.File
 
 internal val languageTools =
     mapOf(
+        "lsp_health" to "Inspect server state, startup failures and timeouts without starting anything.",
         "get_file_diagnostics" to "Pull diagnostics or wait for a versioned report for the current open file.",
         "lsp_status" to "List servers and capabilities, optionally for a file. Starts nothing.",
         "workspace_symbols" to "Search running language servers for symbols in project files.",
@@ -51,7 +52,7 @@ internal fun languageTool(
     current: () -> ProjectSession?,
     compact: () -> Boolean,
 ): Tool {
-    if (name == "lsp_status" || name == "workspace_symbols") {
+    if (name in setOf("lsp_status", "lsp_health", "workspace_symbols")) {
         return workspaceLanguageTool(name, description, current, compact)
     }
     val whole = name in setOf("document_symbols", "format_document", "inlay_hints", "get_file_diagnostics")

@@ -125,6 +125,8 @@ public class LspLanguageServer(
         return client.takeIf { isRunning && supported == true }
     }
 
+    internal val timeouts get() = client.requestTimeouts
+
     internal val capabilities get() = client.serverCapabilities
 
     internal val supportsImplementation: Boolean get() = client.serverCapabilities?.implementationProvider == true

@@ -194,6 +194,10 @@ public class LspClient(
     private val openVersions = mutableMapOf<String, Int>()
     private val diagnosticReports = mutableMapOf<String, MutableStateFlow<PublishDiagnosticsParams?>>()
     private val pendingDiagnostics = mutableMapOf<String, Job>()
+
+    /** Number of requests that reached the client timeout for this process. */
+    public val requestTimeouts: Int get() = timeoutCount.value
+    private val timeoutCount = MutableStateFlow(0)
     private var requestId = 0
     private val logger = KotlinLogging.logger {}
     private val pendingRequests = mutableMapOf<Int, CompletableDeferred<JsonElement?>>()
@@ -710,6 +714,7 @@ public class LspClient(
                 throw e
             }
         if (result == null && !deferred.isCompleted) {
+            mutex.withLock { timeoutCount.value++ }
             abandonRequest(id)
             return null
         }

@@ -106,6 +106,43 @@ class McpLanguageToolsTest {
     private fun ToolResult.data(): JsonObject = assertNotNull(assertIs<ToolResult.Success>(this).structuredContent)
 
     @Test
+    fun healthTracksFailuresAndRestartDoesNotResurrectReleasedProviders() =
+        runBlocking {
+            val config = LspServerConfig("test", "cpp", listOf("private-command"))
+            coEvery { manager.startServer(config, any()) } throws IllegalStateException("private-details")
+            assertFailsWith<IllegalStateException> { registry.registerLspServer(config, fileUri(root.path)) }
+            val failed =
+                call("lsp_health")
+                    .data()
+                    .getValue("servers")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            assertEquals("initialization_failed", failed.sourceString("state"))
+            assertFalse("private" in failed.toString() || "serverId" in failed)
+            val client = mockk<LspClient>(relaxed = true)
+            every { client.isInitialized } returns true
+            every { client.requestTimeouts } returns 3
+            coEvery { manager.startServer(config, any()) } answers { LspLanguageServer(config, client) }
+            coEvery { manager.stopServer(config.name) } returns Unit
+            val owner = registry.registerLspServer(config, fileUri(root.path))
+            val active = registry.serverHealth().single()
+            assertEquals(3, active.timeouts)
+            val id = assertNotNull(active.serverId)
+            assertFailsWith<IllegalStateException> { registry.restartServer(id) { false } }
+            coVerify(exactly = 0) { manager.stopServer(any()) }
+            val replacement = registry.restartServer(id) { true }
+            assertTrue(replacement != id)
+            assertFailsWith<IllegalStateException> { registry.restartServer(id) { true } }
+            owner.dispose()
+            assertTrue(registry.serverHealth().isEmpty())
+            assertFalse(registry.hasLspServer("cpp"))
+            assertFailsWith<IllegalStateException> { registry.restartServer(replacement) { true } }
+            coVerify(exactly = 1) { manager.stopServer(any()) }
+            Unit
+        }
+
+    @Test
     fun nativeQueriesValidateCoordinatesAndBoundUntrustedDocumentation() =
         runBlocking {
             var requests = 0

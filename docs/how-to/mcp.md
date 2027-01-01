@@ -908,6 +908,7 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Follow a symbol | Pass `path`, one-based `line` and one-based UTF-16 `column` to `go_to_definition`, `find_references` or `find_implementations`. These use IDE navigation without moving the caret. |
 | Read a declaration or its documentation | Call `get_hover` on a symbol. Use `signature_help` inside the argument list for overloads and the current parameter. |
 | Check language support | Call `lsp_status` with a file path to see the registered servers and whether they have the current buffer. |
+| Recover a disconnected server | Read [`lsp_health`](#inspect-and-restart-a-language-server) and request a reviewed `restart_language_server` by ID. |
 | Check one open file | Call `get_file_diagnostics` with its path. Check `complete` before treating an empty report as clean. |
 | Find a symbol through a language server | Use `workspace_symbols` with a nonempty `query`. Use `search_symbol` for the IDE index. |
 | Discover suggestions | Call `get_completions` at the caret or `code_actions` at a point or over a selection. |
@@ -1213,6 +1214,22 @@ reading an open file with `read_file`, specify `"source":"editor"` to get
 the matching hash. If the source or server changes during a query, reread
 the source and retry. Restart pagination after changes. A missing
 result can mean the provider is unavailable or still indexing.
+
+### Inspect and restart a language server
+
+Call `lsp_health` with `{}` or a project-relative `path`. It reports startup
+state, initialization error type and the current process's request timeout
+count without launching a server. Use `lsp_status` to check capabilities
+and document synchronization. A timeout count records past requests and
+can remain positive after a server recovers.
+
+For a registered server in a trusted project, call `restart_language_server`
+directly with `{"serverId":"<ID from lsp_health>"}`. Enable both tools.
+The IDE requires approval and reuses the existing launch configuration.
+Open buffers, including unsaved edits, are sent to the replacement process.
+The old ID expires. Recheck health and synchronization before retrying a
+query. A startup failure without an ID requires fixing the provider setup
+and reopening the file.
 
 ### Check an open file for diagnostics
 

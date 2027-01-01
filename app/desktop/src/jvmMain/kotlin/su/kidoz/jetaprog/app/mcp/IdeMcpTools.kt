@@ -123,7 +123,7 @@ public fun registerIdeTools(
         val review = requireReview(name)
         val requested =
             when {
-                !review -> action
+                !review || action == McpSensitiveAction.REVIEW_RUN -> action
                 action == McpSensitiveAction.RUN -> McpSensitiveAction.REVIEW_RUN
                 else -> McpSensitiveAction.REVIEW
             }
@@ -634,6 +634,14 @@ public fun registerIdeTools(
     navigationTools.forEach { (name, description) ->
         server.tools.register(navigationTool(name, description, currentSession, compact))
     }
+    server.tools.register(
+        restartLanguageServer(
+            currentSession,
+            { server.tools.get("lsp_health") != null && server.tools.get(RESTART) != null },
+        ) {
+            authorize(RESTART, McpSensitiveAction.REVIEW_RUN, it)
+        },
+    )
     languageTools.forEach { (name, description) ->
         server.tools.register(languageTool(name, description, fileSystem, currentSession, compact))
     }
