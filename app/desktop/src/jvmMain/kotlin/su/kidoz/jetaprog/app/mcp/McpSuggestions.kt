@@ -7,7 +7,6 @@ import su.kidoz.jetaprog.common.text.TextLineIndex
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
-import su.kidoz.jetaprog.plugins.api.services.CodeActionContext
 import su.kidoz.jetaprog.plugins.api.services.CompletionContext
 import su.kidoz.jetaprog.plugins.api.services.CompletionTriggerKind
 import su.kidoz.jetaprog.plugins.api.services.TextDocument
@@ -50,7 +49,7 @@ internal suspend fun LanguageRegistry.actions(
     enabled: (String) -> Boolean,
 ): ToolResult {
     // The LSP adapter attaches its own diagnostics. Never resolve a deferred action or dispatch a command.
-    for (action in provideCodeActions(document, range, CodeActionContext(emptyList()))) {
+    for (action in reviewableActions(document, range)) {
         page.addItem(
             buildJsonObject {
                 put("title", action.title.bytePreview(512).displayText())

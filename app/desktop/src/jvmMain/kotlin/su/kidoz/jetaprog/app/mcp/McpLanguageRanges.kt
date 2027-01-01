@@ -97,12 +97,11 @@ internal suspend fun LanguageRegistry.highlights(
 internal suspend fun LanguageRegistry.tokens(
     text: String,
     args: JsonObject,
-    scope: String,
-    small: Boolean,
+    page: LanguageReport,
 ): ToolResult {
     val index = TextLineIndex(text)
     val lines = args.selectedLines(index, text.length)
-    val page = McpPage("$scope:$lines", args.sourceString("cursor"), small)
+    page.revision(lines.toString())
     val (data, legend) = snapshotTokens() ?: return ToolResult.Error("No full tokens from a synchronized server.")
     require(data.size % 5 == 0) { "Incomplete semantic token stream." }
     var line = 0

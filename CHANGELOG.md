@@ -4,6 +4,12 @@
 
 ### Added
 
+- Poll MCP file diagnostics, unused-symbol findings and semantic tokens for
+  [changes since a revision](docs/how-to/mcp.md#track-changes-in-language-reports).
+  Compact discovery suggests queries for the active selection and caret.
+- Preview typed and localized refactorings through MCP. For simple Java and Kotlin
+  integer functions, JetaProg can also offer local edits when the language server
+  has no matching edit. See [review and apply language edits](docs/how-to/mcp.md#review-and-apply-language-edits).
 - Connect to Claude Code and Codex through built-in Kotlin ACP adapters
   with streaming, tool approvals, model selection and session recovery.
   See [adapter setup](docs/how-to/acp-adapters.md).

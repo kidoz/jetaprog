@@ -942,7 +942,21 @@ private fun ProjectSession.suggestInspections(): List<String> =
         if (path == null) {
             add("list_directory")
         } else {
-            if (languageOf(path) == "java") add("validate_java")
+            val caret = editor.cursor
+            val language = languageOf(path)
+            val diagnostic =
+                editor.workspaceDiagnostics.any {
+                    it.uri == editor.activeDocumentUri &&
+                        caret.position in it.diagnostic.range.start..it.diagnostic.range.end
+                }
+            if (diagnostic || caret.hasSelection) add("code_actions")
+            if (diagnostic) add("get_file_diagnostics")
+            if (language == "java") add("validate_java")
+            if (caret.hasSelection && language in setOf("java", "kotlin")) add("prepare_rename")
+            if (caret.position.line > 0 || caret.position.column > 0) {
+                add("get_hover")
+                add("document_highlights")
+            }
             add("go_to_definition")
             add("find_references")
             add("lsp_status")

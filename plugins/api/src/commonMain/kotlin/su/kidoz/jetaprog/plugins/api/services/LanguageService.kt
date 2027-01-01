@@ -292,6 +292,21 @@ public enum class CodeActionKind {
     Source,
     SourceOrganizeImports,
     SourceFixAll,
+
+    /** Explicit function or method extraction, independent of the display title. */
+    ExtractMethod,
+
+    /** Explicit local variable extraction. */
+    ExtractVariable,
+
+    /** Inline a local variable, never a method. */
+    InlineVariable,
+
+    /** A provider-proposed signature change. */
+    ChangeSignature,
+
+    /** An explicit safe deletion proposed by the provider. */
+    SafeDelete,
 }
 
 /**

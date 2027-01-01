@@ -571,9 +571,9 @@ personal setting affects all clients of the embedded server. It defaults to
 off. Leave it off if your client needs separate permission rules for each
 read-only query or already loads tools on demand.
 
-With all tools enabled and no database shared, the catalog drops from 45 entries to 15.
-`project_info`, `read_file`, `search_text` and the eleven action tools keep
-their own names. Use `inspect` for the other 31 read-only queries.
+With all tools enabled and no database shared, the catalog drops from 51 entries to 20.
+`project_info`, `read_file`, `search_text` and the 16 action tools keep
+their own names. Use `inspect` for the other 32 read-only queries.
 
 | What you need | Arguments to `inspect` |
 | --- | --- |
@@ -583,7 +583,10 @@ their own names. Use `inspect` for the other 31 read-only queries.
 | A navigation query | `{"tool":"find_references","arguments":{"path":"Main.kt","line":4,"column":5}}` |
 
 Suggestions reflect workspace problems, the latest build and the active
-editor. Opening a Java file prioritizes validation. The advertised catalog
+editor. Java files prioritize validation. A selection promotes `code_actions`,
+and Java and Kotlin selections also promote `prepare_rename`. A diagnostic at
+the caret promotes fixes and file diagnostics. Moving the caret into the file
+promotes hover and document highlights. The advertised catalog
 stays stable as you work. Disabled tools remain unavailable through both
 `inspect` and direct calls. Enabled native calls still work for cached clients.
 Actions such as writing files and starting Gradle tasks cannot run through
@@ -1271,6 +1274,32 @@ server's legend. Token queries require full-document semantic token support.
 `prepare_rename` returns the old name and range. The subsequent rename
 preview checks the proposed name and affected files separately.
 
+### Track changes in language reports
+
+Use `since` on `semantic_tokens`, `get_file_diagnostics` or `find_unused_symbols`
+to reduce repeated MCP responses for an open file. JetaProg compares current
+reports locally. The underlying server can still send a full report.
+
+1. Request `{"path":"main.cpp","since":"start"}`. For tokens you can also
+   restrict the inclusive line range. Collect all `entries` arrays. Keep
+   the `revision` from the last page.
+2. On the next poll, use that revision as `since` with the same tool, file
+   and line bounds. Collect `added` and `removed`. Each item is an object.
+   Remove one matching occurrence per removal, then insert the additions.
+   Sort by line and column if display order matters.
+3. For each continuation, keep the same arguments and pass `nextCursor`
+   as `cursor`. Only advance the saved revision after the final page. If a
+   cursor goes stale, restart the poll from the previous revision.
+
+An unchanged report has empty change arrays. Diagnostic rows omit the
+document version so an edit elsewhere does not repeat every finding.
+Check `sourceSha256` for the current text. Incomplete diagnostics cannot
+advance a snapshot. Wait for synchronization and retry. Each tool retains
+up to eight snapshots across files in the project, limited to 50,000 rows
+and two million UTF-16 code units in total. Restart with `"since":"start"`
+if a revision expires. For oversized reports, narrow the token range or
+omit `since` and `cursor`. Brief batches preserve incremental rows as objects.
+
 ### Inspect and restart a language server
 
 Call `lsp_health` with `{}` or a project-relative `path`. It reports startup
@@ -1353,12 +1382,28 @@ to require a particular disk revision.
 For example, select an expression with `code_actions`. If the result has
 `"refactoring":"extract_variable"`, send the same path, start and exclusive
 end plus the returned `actionId` to `extract_variable`. The provider chooses
-the edit, including names and any signature changes. These tools recognize
-specific English titles and matching refactor kinds. Other text edits can
-still be previewed through `apply_code_action`. A server that supplies only
-a command or requires an interactive dialog cannot provide this preview.
-`safe_delete` requires an explicit provider action. An unused diagnostic
-alone never authorizes removal.
+the edit, including names and any signature changes. JetaProg recognizes
+specific provider kinds such as `refactor.extract.function` regardless of
+the display language. For broad kinds, it recognizes selected titles in
+English, Russian, German, Spanish, French, Chinese and Japanese. Other
+text edits can still be previewed through `apply_code_action`. A server
+action that needs a command or an interactive dialog cannot be previewed.
+
+When the provider lacks a matching edit, JetaProg can offer these local
+actions on simple Java and Kotlin sources up to 262,144 UTF-16 code units.
+Select the named identifier or literal and look for the action in `code_actions`.
+
+| Selection | Supported local edit |
+| --- | --- |
+| Local initialized with a decimal integer, immediately followed by a return | Inline the local when returned directly, or remove it when the function returns a separate literal. |
+| Decimal literal returned by a parameterless integer function | Extract `extractedValue` or, in a plain class, `extractedMethod` if the name is free. |
+| Private constant-returning method or its only integer parameter | Remove the unused parameter and literal arguments at direct return calls in the same plain class. |
+
+These patterns deliberately exclude complex bodies, overloads and
+arguments with side effects. In Kotlin, method extraction skips files that
+contain `inline`, and signature changes skip getter-like names when the
+file declares properties or locals. An unused diagnostic alone never
+authorizes removal. All local actions use the same preview, review and undo path.
 
 For a completion, pass the same path, position and `completionId` to
 `resolve_completion` to inspect documentation and edits. The first edit

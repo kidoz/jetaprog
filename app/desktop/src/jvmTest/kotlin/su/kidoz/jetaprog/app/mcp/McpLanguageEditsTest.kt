@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.build.java.JavaLevels
 import su.kidoz.jetaprog.app.newProjectMcpServer
 import su.kidoz.jetaprog.common.completion.CompletionItem
 import su.kidoz.jetaprog.common.completion.CompletionList
@@ -21,6 +22,7 @@ import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.state.EditorState
+import su.kidoz.jetaprog.lsp.protocol.LspCodeAction
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 import su.kidoz.jetaprog.platform.filesystem.JvmFileSystem
 import su.kidoz.jetaprog.plugins.api.services.CodeAction
@@ -29,6 +31,7 @@ import su.kidoz.jetaprog.plugins.api.services.Command
 import su.kidoz.jetaprog.plugins.api.services.TextEdit
 import su.kidoz.jetaprog.plugins.api.services.WorkspaceEdit
 import su.kidoz.jetaprog.plugins.support.LanguageRegistry
+import su.kidoz.jetaprog.plugins.support.toCodeAction
 import su.kidoz.jetaprog.settings.SettingsService
 import su.kidoz.jetaprog.settings.model.AllSettings
 import java.nio.file.Files
@@ -247,6 +250,121 @@ class McpLanguageEditsTest {
                 ),
             )
             assertEquals("old\r\n", file.readText())
+        }
+
+    @Test
+    fun providerKindsSurviveLocalizationAndNeverInferDeletionFromAQuickFix() {
+        val kinds =
+            mapOf(
+                "refactor.extract.method" to "extract_method",
+                "refactor.extract.function.local" to "extract_method",
+                "refactor.extract.variable" to "extract_variable",
+                "refactor.inline.variable" to "inline_variable",
+                "refactor.rewrite.changeSignature" to "change_signature",
+                "refactor.safeDelete" to "safe_delete",
+            )
+        for ((kind, name) in kinds) {
+            assertEquals(name, LspCodeAction("Localized", kind).toCodeAction().refactoring())
+        }
+        val russian = LspCodeAction("Выделить метод…", "refactor.extract")
+        assertEquals("extract_method", russian.toCodeAction().refactoring())
+        assertEquals("inline_variable", LspCodeAction("内联变量", "refactor.inline").toCodeAction().refactoring())
+        assertEquals(null, LspCodeAction("Safe delete", "quickfix").toCodeAction().refactoring())
+        assertEquals(null, LspCodeAction("Delete symbol", "refactor").toCodeAction().refactoring())
+    }
+
+    @Test
+    fun nativeJvmActionsPreviewReviewAndRestoreSavedFiles() =
+        runBlocking {
+            coEvery { session.awaitJavaLevels() } returns JavaLevels(root.path)
+            for (kotlin in listOf(false, true)) {
+                val target = root.resolve(if (kotlin) "Demo.kt" else "Demo.java")
+                every { session.editorViewModel.openDocumentContent(target.path) } returns null
+                val method = if (kotlin) "fun run(): Int" else "int run()"
+                val local = if (kotlin) "val" else "final int"
+                val helper = if (kotlin) "private fun answer(skip: Int): Int" else "private int answer(int skip)"
+
+                suspend fun edit(
+                    tool: String,
+                    body: String,
+                    selection: String,
+                    expected: String,
+                    extra: String = "",
+                ) {
+                    val text = "class Demo { $method { $body } $extra }"
+                    target.writeText(text)
+                    val args =
+                        buildJsonObject {
+                            put("path", target.name)
+                            put("line", 1)
+                            put("column", text.indexOf(selection) + 1)
+                        }
+                    val rows = call("code_actions", args).data().getValue("actions").jsonArray
+                    val row = rows.single { it.jsonObject.sourceString("refactoring") == tool }.jsonObject
+                    val input = JsonObject(args + ("actionId" to row.getValue("actionId")))
+                    val plan = call(tool, input).data()
+                    assertEquals(text, target.readText())
+                    assertEquals("applied", apply(tool, plan).data().sourceString("status"))
+                    assertContains(target.readText(), expected)
+                    if (tool == "change_signature") assertFalse("skip" in target.readText())
+                    assertEquals(
+                        null,
+                        history.undo(
+                            history.history.value
+                                .first()
+                                .id,
+                        ),
+                    )
+                    assertEquals(text, target.readText())
+                }
+                edit("inline_variable", "$local value = 42; return value;", "value", "return 42;")
+                edit("safe_delete", "$local unused = 42; return 3;", "unused", "{ return 3; }")
+                edit("extract_variable", "return 42;", "42", "return extractedValue;")
+                edit("extract_method", "return 42;", "42", "return extractedMethod();")
+                edit("change_signature", "return answer(5);", "skip", "return answer();", "$helper { return 42; }")
+            }
+            assertEquals(10, reviews.size)
+        }
+
+    @Test
+    fun nativeActionsRejectAmbiguousAndEffectfulCases() =
+        runBlocking {
+            val target = root.resolve("Demo.kt")
+            every { session.editorViewModel.openDocumentContent(target.path) } returns null
+
+            suspend fun checkUnavailable(
+                text: String,
+                at: String,
+                excluded: String? = null,
+            ) {
+                target.writeText(text)
+                val args =
+                    buildJsonObject {
+                        put("path", target.name)
+                        put("line", 1)
+                        put("column", text.indexOf(at) + 1)
+                    }
+                val rows = call("code_actions", args).data().getValue("actions").jsonArray
+                if (excluded == null) {
+                    assertTrue(rows.isEmpty(), rows.toString())
+                } else {
+                    val tools = rows.map { it.jsonObject.sourceString("refactoring") }
+                    assertContains(tools, "extract_variable")
+                    assertFalse(excluded in tools)
+                }
+            }
+            checkUnavailable("fun f(): Int { val x = sideEffect(); return 2 }", "x")
+            checkUnavailable("// fun f(): Int { val x = 1; return 2 }", "x")
+            checkUnavailable("fun f(): Int { val x = 1; return x + x }", "x")
+            checkUnavailable("class Demo { inline fun f(): Int { return 42 } }", "42", "extract_method")
+            checkUnavailable(
+                "class Demo { val count = 0; private fun getCount(skip: Int): Int { return 2 } " +
+                    "fun f(): Int { return getCount(1) } }",
+                "skip",
+            )
+            val prefix = "class Demo { private fun answer(skip: Int): Int { return 2 } "
+            checkUnavailable(prefix + "fun f(): Int { return answer(next()) } }", "skip")
+            checkUnavailable(prefix + "fun f(): Int { return answer(1) } fun answer(): Int = 0 }", "skip")
         }
 
     @Test

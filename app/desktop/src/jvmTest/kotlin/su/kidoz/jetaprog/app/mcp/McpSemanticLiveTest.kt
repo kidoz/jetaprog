@@ -7,11 +7,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.app.JetaProgApplication
 import su.kidoz.jetaprog.app.WorkspaceTrust
 import su.kidoz.jetaprog.app.ui.dialogs.settings.SettingsIntent
@@ -333,6 +336,60 @@ class McpSemanticLiveTest {
                     assertContains(report.getValue("findings").toString(), "unused")
                     assertEquals("1", report["total"].toString())
                     assertEquals(sourceSha256(file.readText()), report.sourceString("sourceSha256"))
+
+                    suspend fun poll(
+                        name: String,
+                        since: String,
+                        source: String,
+                    ): JsonObject {
+                        val input =
+                            buildJsonObject {
+                                put("path", file.name)
+                                put("expectedSha256", sourceSha256(source))
+                                put("since", since)
+                            }
+                        var answer = tools.execute(name, input)
+                        while (answer is ToolResult.Error) {
+                            delay(100)
+                            answer = tools.execute(name, input)
+                        }
+                        return assertNotNull(assertIs<ToolResult.Success>(answer).structuredContent)
+                    }
+
+                    val original = file.readText()
+                    val diagnostic = poll("get_file_diagnostics", "start", original)
+                    val tokens = poll("semantic_tokens", "start", original)
+                    val revision = assertNotNull(tokens.sourceString("revision"))
+                    val batch =
+                        buildJsonObject {
+                            put("path", file.name)
+                            put("brief", true)
+                            putJsonArray("queries") {
+                                addJsonObject {
+                                    put("tool", "semantic_tokens")
+                                    putJsonObject("arguments") { put("since", revision) }
+                                }
+                            }
+                        }
+                    val resultBatch = assertIs<ToolResult.Success>(tools.execute("language_batch", batch))
+                    val stable = assertNotNull(resultBatch.structuredContent).getValue("results").jsonArray.single()
+                    assertEquals("0", stable.jsonObject["total"].toString())
+                    val edited = "int main() { return 0; }"
+                    session.editorViewModel.perform(EditorIntent.UpdateContent(edited))
+                    val base = assertNotNull(diagnostic.sourceString("revision"))
+                    val cleared = poll("get_file_diagnostics", base, edited)
+                    assertEquals(diagnostic["entries"], cleared["removed"])
+                    assertTrue(cleared.getValue("added").jsonArray.isEmpty())
+                    val update = poll("semantic_tokens", revision, edited)
+                    val remaining = tokens.getValue("entries").jsonArray.toMutableList()
+                    val removed = update.getValue("removed").jsonArray
+                    assertTrue(removed.isNotEmpty())
+                    removed.forEach { assertTrue(remaining.remove(it)) }
+                    remaining.addAll(update.getValue("added").jsonArray)
+                    val now = poll("semantic_tokens", "start", edited)
+                    val expected = now.getValue("entries").jsonArray.sortedBy { it.toString() }
+                    assertEquals(expected, remaining.sortedBy { it.toString() })
+                    assertEquals(original, file.readText())
                 }
             } finally {
                 app.shutdown()

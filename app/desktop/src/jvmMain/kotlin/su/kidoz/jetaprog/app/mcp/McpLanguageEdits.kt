@@ -30,8 +30,7 @@ internal val refactorings =
         "safe_delete" to "Preview an explicit safe delete proposed by the provider.",
     )
 
-// A broad refactor kind alone does not distinguish a local variable from a method.
-// Require an explicit action ID even when only one action matches the requested category.
+// Prefer a specific type. For broad kinds accept only explicit, unambiguous labels.
 internal fun CodeAction.refactoring(): String? {
     val label =
         title
@@ -39,26 +38,64 @@ internal fun CodeAction.refactoring(): String? {
             .lowercase()
             .removeSuffix("...")
             .removeSuffix("…")
+            .trim()
     return when (kind) {
+        CodeActionKind.ExtractMethod -> {
+            "extract_method"
+        }
+
+        CodeActionKind.ExtractVariable -> {
+            "extract_variable"
+        }
+
+        CodeActionKind.InlineVariable -> {
+            "inline_variable"
+        }
+
+        CodeActionKind.ChangeSignature -> {
+            "change_signature"
+        }
+
+        CodeActionKind.SafeDelete -> {
+            "safe_delete"
+        }
+
         CodeActionKind.RefactorExtract -> {
             when (label) {
-                "extract method", "extract into method", "extract function", "extract into function" -> "extract_method"
-                "extract variable", "extract into variable", "extract local variable" -> "extract_variable"
+                "extract method", "extract into method", "extract function", "extract into function",
+                "выделить метод", "извлечь метод", "выделить функцию", "methode extrahieren", "extraer método",
+                "extraire la méthode", "提取方法", "メソッドの抽出",
+                -> "extract_method"
+
+                "extract variable", "extract into variable", "extract local variable", "introduce variable",
+                "выделить переменную", "извлечь переменную", "ввести переменную", "variable extrahieren",
+                "extraer variable", "extraire la variable", "提取变量", "変数の抽出",
+                -> "extract_variable"
+
                 else -> null
             }
         }
 
         CodeActionKind.RefactorInline -> {
             when (label) {
-                "inline variable", "inline local variable" -> "inline_variable"
+                "inline variable", "inline local variable", "встроить переменную", "variable einbetten",
+                "insertar variable en línea", "内联变量", "変数のインライン化",
+                -> "inline_variable"
+
                 else -> null
             }
         }
 
         CodeActionKind.RefactorRewrite, CodeActionKind.Refactor -> {
             when (label) {
-                "change signature", "change method signature", "change function signature" -> "change_signature"
-                "safe delete", "safe delete symbol" -> "safe_delete"
+                "change signature", "change method signature", "change function signature", "изменить сигнатуру",
+                "signatur ändern", "cambiar firma", "modifier la signature", "更改签名", "シグネチャーの変更",
+                -> "change_signature"
+
+                "safe delete", "safe delete symbol", "безопасное удаление", "безопасно удалить", "sicher löschen",
+                "eliminación segura", "suppression sécurisée", "安全删除", "安全な削除",
+                -> "safe_delete"
+
                 else -> null
             }
         }
@@ -207,7 +244,7 @@ private suspend fun ProjectSession.resolveAction(
 ): WorkspaceEdit {
     val id = args.sourceString("actionId") ?: error("Choose an actionId from code_actions.")
     val range = args.actionRange(document.getText())
-    val actions = languageRegistry.provideCodeActions(document, range, CodeActionContext(emptyList()))
+    val actions = languageRegistry.reviewableActions(document, range)
     val selected = actions.singleOrNull { it.reviewId(document, range, hash) == id }
     require(name == "apply_code_action" || selected?.refactoring() == name) {
         "No matching provider edit for this selection. Query code_actions again."

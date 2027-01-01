@@ -15,6 +15,8 @@ import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.newProjectMcpServer
 import su.kidoz.jetaprog.build.gradle.state.GradleState
+import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.cursor.Cursor
 import su.kidoz.jetaprog.editor.document.DocumentUri
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.mcp.server.protocol.McpDispatcher
@@ -144,6 +146,23 @@ class McpCompactTest {
             val filtered = inspect().text()
             assertTrue(filtered.startsWith("go_to_definition"))
             assertTrue(disabled.none { it in filtered })
+        }
+
+    @Test
+    fun selectionAndCaretPromoteEnabledLanguageToolsWithoutLeakingTheSource() =
+        runTest {
+            compact = true
+            val before = request()
+            val path = DocumentUri.file("/project/Private.kt")
+            val caret = TextPosition(2, 4)
+            editor.value = EditorState(activeDocumentUri = path, cursor = Cursor(caret))
+            assertTrue(inspect().text().startsWith("get_hover"))
+            editor.value = editor.value.copy(cursor = Cursor(caret, TextPosition(2, 1)))
+            assertTrue(inspect().text().startsWith("code_actions"))
+            assertFalse("Private" in inspect().text())
+            assertEquals(before, request())
+            disabled = setOf("code_actions")
+            assertFalse("code_actions" in inspect().text())
         }
 
     @Test

@@ -19,8 +19,8 @@ import java.util.UUID
 
 private const val START = "start"
 private const val HISTORY_SIZE = 8
-private const val MAX_ROWS = 50_000
-private const val MAX_CHARS = 2_000_000
+internal const val MAX_CHANGE_ROWS = 50_000
+internal const val MAX_CHANGE_CHARS = 2_000_000
 
 internal fun JsonObjectBuilder.changeFields() {
     pageFields()
@@ -36,7 +36,13 @@ internal fun JsonObjectBuilder.changeFields() {
 /** One bounded history per registered tool. A revision belongs to one open project, never a global last poll. */
 internal class McpChangeHistory {
     private val lock = Mutex()
-    private val snapshots = linkedMapOf<String, List<String>>()
+
+    private data class Snapshot(
+        val stream: String,
+        val rows: List<String>,
+    )
+
+    private val snapshots = linkedMapOf<String, Snapshot>()
     private var owner: ProjectSession? = null
     private var scope = ""
 
@@ -45,6 +51,8 @@ internal class McpChangeHistory {
         args: JsonObject,
         compact: Boolean,
         rows: Sequence<String>,
+        stream: String = "",
+        sourceRevision: String = "",
     ): ToolResult =
         lock.withLock {
             val context = currentCoroutineContext()
@@ -58,7 +66,7 @@ internal class McpChangeHistory {
                 if (since == START) {
                     null
                 } else {
-                    snapshots[since]
+                    snapshots[since]?.takeIf { it.stream == stream }?.rows
                         ?: return ToolResult.Error("Unknown or expired revision. Retry with since=start and no cursor.")
                 }
             val current = mutableListOf<String>()
@@ -66,13 +74,13 @@ internal class McpChangeHistory {
             for (row in rows) {
                 context.ensureActive()
                 chars += row.length
-                if (current.size >= MAX_ROWS || chars > MAX_CHARS) {
+                if (current.size >= MAX_CHANGE_ROWS || chars > MAX_CHANGE_CHARS) {
                     return ToolResult.Error("Snapshot too large for change tracking. Retry without since or cursor.")
                 }
                 current.add(row)
             }
             current.sort()
-            val page = McpPage("$scope:$since", args.sourceString("cursor"), compact)
+            val page = McpPage("$scope:$since:$stream:$sourceRevision", args.sourceString("cursor"), compact)
             if (previous == null) {
                 current.forEach { page.addEntry(it) }
             } else {
@@ -82,7 +90,7 @@ internal class McpChangeHistory {
             page.finish(
                 empty = if (previous == null) "No entries." else "No changes.",
                 changes = previous != null,
-                checkpoint = { remember(current) },
+                checkpoint = { remember(Snapshot(stream, current)) },
             )
         }
 
@@ -126,13 +134,13 @@ internal class McpChangeHistory {
         }
     }
 
-    private fun remember(rows: List<String>): String {
+    private fun remember(rows: Snapshot): String {
         val existing = snapshots.entries.firstOrNull { it.value == rows }?.key
         val id = existing ?: UUID.randomUUID().toString()
         snapshots.remove(id)
         snapshots[id] = rows
-        while (snapshots.size > HISTORY_SIZE || snapshots.values.sumOf { it.size } > MAX_ROWS ||
-            snapshots.values.sumOf { entries -> entries.sumOf { it.length } } > MAX_CHARS
+        while (snapshots.size > HISTORY_SIZE || snapshots.values.sumOf { it.rows.size } > MAX_CHANGE_ROWS ||
+            snapshots.values.sumOf { entries -> entries.rows.sumOf { it.length } } > MAX_CHANGE_CHARS
         ) {
             snapshots.remove(snapshots.keys.first())
         }

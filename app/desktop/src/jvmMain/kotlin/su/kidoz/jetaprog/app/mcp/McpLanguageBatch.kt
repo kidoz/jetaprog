@@ -113,7 +113,8 @@ private fun briefRow(fields: Map<String, JsonElement>): JsonObject {
             JsonPrimitive("document_highlights") -> "highlights"
             else -> return JsonObject(result)
         }
-    val rows = (fields[key] as JsonArray).map { it as JsonObject }
+    // Incremental token reports have entries or added/removed arrays instead.
+    val rows = (fields[key] as? JsonArray ?: return JsonObject(result)).map { it as JsonObject }
     if (rows.isEmpty()) return JsonObject(result)
     val columns = rows.flatMap { it.keys }.distinct()
     result["columns"] = JsonArray(columns.map { JsonPrimitive(it) })

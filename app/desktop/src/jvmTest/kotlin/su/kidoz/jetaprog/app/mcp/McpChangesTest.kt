@@ -254,6 +254,61 @@ class McpChangesTest {
         }
 
     @Test
+    fun languageRowsAreStructuredAndBoundToTheSourceAndRange() =
+        runTest {
+            val history = McpChangeHistory()
+
+            suspend fun report(
+                rows: List<Int>,
+                since: String = "start",
+                path: String = "first",
+                start: Int = 1,
+                cursor: String? = null,
+                source: String = "hash",
+            ): ToolResult {
+                val args =
+                    buildJsonObject {
+                        put("since", since)
+                        put("startLine", start)
+                        cursor?.let { put("cursor", it) }
+                    }
+                val report = LanguageReport(session, args, true, source, path, history)
+                rows.forEach { line -> report.addItem(buildJsonObject { put("line", line) }) }
+                return report.finish("Empty", "tokens")
+            }
+            val snapshot = report(listOf(1, 1, 2)).data()
+            val revision = snapshot.value("revision")
+            assertEquals(3, snapshot.getValue("entries").jsonArray.size)
+            val change = report(listOf(2, 1, 3), revision, source = "new").data()
+            assertEquals(
+                "1",
+                change
+                    .getValue("removed")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+                    .value("line"),
+            )
+            assertEquals(
+                "3",
+                change
+                    .getValue("added")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+                    .value("line"),
+            )
+            assertIs<ToolResult.Error>(report(emptyList(), revision, path = "second"))
+            assertIs<ToolResult.Error>(report(emptyList(), revision, start = 3))
+            val many = (1..30).toList()
+            val page = report(many, revision).data()
+            assertFalse("revision" in page)
+            val cursor = page.value("nextCursor")
+            assertIs<ToolResult.Error>(report(many, revision, cursor = cursor, source = "new"))
+            assertTrue("revision" in report(many, revision, cursor = cursor).data())
+        }
+
+    @Test
     fun ordinaryCallsKeepTheirOriginalTextAndFields() =
         runTest {
             val empty = buildJsonObject {}

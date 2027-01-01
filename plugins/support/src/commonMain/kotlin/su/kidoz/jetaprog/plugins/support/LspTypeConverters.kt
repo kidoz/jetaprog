@@ -327,33 +327,43 @@ internal fun LspWorkspaceEdit.toWorkspaceEdit(): WorkspaceEdit {
     return WorkspaceEdit(result, versions)
 }
 
-// Servers can specialize a base kind, for example refactor.extract.function.
-private fun String.baseActionKind(): String =
-    when {
-        startsWith("refactor.extract.") -> "refactor.extract"
-        startsWith("refactor.inline.") -> "refactor.inline"
-        startsWith("refactor.rewrite.") -> "refactor.rewrite"
-        else -> this
-    }
+// Some servers specialize a kind further, for example refactor.extract.function.local.
+// Preserve specific types before considering broad kinds and localized titles.
+private val actionKinds =
+    mapOf(
+        "refactor" to CodeActionKind.Refactor,
+        "refactor.extract" to CodeActionKind.RefactorExtract,
+        "refactor.inline" to CodeActionKind.RefactorInline,
+        "refactor.rewrite" to CodeActionKind.RefactorRewrite,
+        "refactor.extract.function" to CodeActionKind.ExtractMethod,
+        "refactor.extract.method" to CodeActionKind.ExtractMethod,
+        "refactor.extract.variable" to CodeActionKind.ExtractVariable,
+        "refactor.extract.local" to CodeActionKind.ExtractVariable,
+        "refactor.inline.variable" to CodeActionKind.InlineVariable,
+        "refactor.inline.local" to CodeActionKind.InlineVariable,
+        "refactor.changeSignature" to CodeActionKind.ChangeSignature,
+        "refactor.rewrite.changeSignature" to CodeActionKind.ChangeSignature,
+        "refactor.safeDelete" to CodeActionKind.SafeDelete,
+        "refactor.rewrite.safeDelete" to CodeActionKind.SafeDelete,
+        "source" to CodeActionKind.Source,
+        "source.organizeImports" to CodeActionKind.SourceOrganizeImports,
+        "source.fixAll" to CodeActionKind.SourceFixAll,
+    )
 
-/**
- * Convert LSP Code Action to JetaProg CodeAction.
- */
+private fun String?.actionKind(): CodeActionKind {
+    actionKinds[this]?.let { return it }
+    if (this == null || !startsWith("refactor.")) return CodeActionKind.QuickFix
+    return actionKinds.entries
+        .filter { startsWith(it.key + ".") }
+        .maxByOrNull { it.key.length }
+        ?.value ?: CodeActionKind.Refactor
+}
+
+/** Convert the provider kind and preserve the original localized title. */
 public fun LspCodeAction.toCodeAction(): CodeAction =
     CodeAction(
         title = title,
-        kind =
-            when (kind?.baseActionKind()) {
-                "quickfix" -> CodeActionKind.QuickFix
-                "refactor" -> CodeActionKind.Refactor
-                "refactor.extract" -> CodeActionKind.RefactorExtract
-                "refactor.inline" -> CodeActionKind.RefactorInline
-                "refactor.rewrite" -> CodeActionKind.RefactorRewrite
-                "source" -> CodeActionKind.Source
-                "source.organizeImports" -> CodeActionKind.SourceOrganizeImports
-                "source.fixAll" -> CodeActionKind.SourceFixAll
-                else -> CodeActionKind.QuickFix
-            },
+        kind = kind.actionKind(),
         diagnostics = diagnostics?.map { it.toLanguageDiagnostic() } ?: emptyList(),
         edit = edit?.toWorkspaceEdit(),
         isPreferred = isPreferred ?: false,

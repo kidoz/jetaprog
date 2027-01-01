@@ -62,6 +62,14 @@ internal fun languageTool(
     if (name in setOf("lsp_status", "lsp_health", "workspace_symbols")) {
         return workspaceLanguageTool(name, description, current, compact, tools)
     }
+    val history =
+        if (name in
+            setOf("semantic_tokens", "get_file_diagnostics", "find_unused_symbols")
+        ) {
+            McpChangeHistory()
+        } else {
+            null
+        }
     val whole =
         name in
             setOf(
@@ -106,7 +114,11 @@ internal fun languageTool(
                         else -> listOf("path", "line", "column")
                     },
             ) {
-                if (paged) pageFields()
+                if (history != null) {
+                    changeFields()
+                } else if (paged) {
+                    pageFields()
+                }
                 if (name == "code_actions") {
                     positiveField("endLine")
                     positiveField("endColumn")
@@ -151,6 +163,9 @@ internal fun languageTool(
         val limit = if (small) COMPACT_BYTES else PREVIEW_BYTES
         val cursor = args.sourceString("cursor")
         val scope = "$name:$path:$hash:$source:$small"
+
+        fun report(): LanguageReport =
+            LanguageReport(session, args, small, scope, "$name:$path:$source", requireNotNull(history))
         val result =
             registry.querySnapshot(document) {
                 when (name) {
@@ -173,7 +188,7 @@ internal fun languageTool(
                     }
 
                     "semantic_tokens" -> {
-                        registry.tokens(content, args, scope, small)
+                        registry.tokens(content, args, report())
                     }
 
                     "prepare_rename" -> {
@@ -193,7 +208,7 @@ internal fun languageTool(
                     }
 
                     "get_file_diagnostics", "find_unused_symbols" -> {
-                        registry.fileDiagnostics(content, McpPage(scope, cursor, small), name == "find_unused_symbols")
+                        registry.fileDiagnostics(content, report(), name == "find_unused_symbols")
                     }
 
                     "inlay_hints" -> {

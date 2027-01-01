@@ -73,7 +73,7 @@ private fun LspDiagnostic.unusedSymbol(): Boolean {
 
 internal suspend fun LanguageRegistry.fileDiagnostics(
     content: String,
-    page: McpPage,
+    page: LanguageReport,
     unusedOnly: Boolean,
 ): ToolResult {
     val reports = snapshotDiagnostics()
@@ -106,7 +106,7 @@ internal suspend fun LanguageRegistry.fileDiagnostics(
                             .bytePreview(128)
                             .displayText(),
                     )
-                    put("version", report.version)
+                    if (!page.tracking) put("version", report.version)
                     put("mode", mode)
                     put("line", item.range.start.line + 1)
                     put("column", item.range.start.character + 1)
@@ -119,6 +119,9 @@ internal suspend fun LanguageRegistry.fileDiagnostics(
                 },
             )
         }
+    }
+    if (page.tracking && (incomplete > 0 || invalid > 0)) {
+        return ToolResult.Error("Incomplete diagnostic report. Wait for synchronization before tracking changes.")
     }
     val result = page.finish("No diagnostics.", rowsKey = if (unusedOnly) "findings" else "diagnostics")
     if (result !is ToolResult.Success) return result

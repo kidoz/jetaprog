@@ -44,6 +44,7 @@ import su.kidoz.jetaprog.lsp.protocol.WorkspaceSymbolParams
 import su.kidoz.jetaprog.plugins.api.language.CompletionItem
 import su.kidoz.jetaprog.plugins.api.language.CompletionList
 import su.kidoz.jetaprog.plugins.api.language.Location
+import su.kidoz.jetaprog.plugins.api.services.CodeActionKind
 import su.kidoz.jetaprog.plugins.api.services.CodeActionProvider
 import su.kidoz.jetaprog.plugins.api.services.CompletionProvider
 import su.kidoz.jetaprog.plugins.api.services.CompletionTriggerKind
@@ -621,35 +622,55 @@ public class LspLanguageServer(
             val requestedOnly =
                 context.only?.map { kind ->
                     when (kind) {
-                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.QuickFix -> {
+                        CodeActionKind.ExtractMethod -> {
+                            "refactor.extract.function"
+                        }
+
+                        CodeActionKind.ExtractVariable -> {
+                            "refactor.extract.variable"
+                        }
+
+                        CodeActionKind.InlineVariable -> {
+                            "refactor.inline.variable"
+                        }
+
+                        CodeActionKind.ChangeSignature -> {
+                            "refactor.changeSignature"
+                        }
+
+                        CodeActionKind.SafeDelete -> {
+                            "refactor.safeDelete"
+                        }
+
+                        CodeActionKind.QuickFix -> {
                             "quickfix"
                         }
 
-                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.Refactor -> {
+                        CodeActionKind.Refactor -> {
                             "refactor"
                         }
 
-                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.RefactorExtract -> {
+                        CodeActionKind.RefactorExtract -> {
                             "refactor.extract"
                         }
 
-                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.RefactorInline -> {
+                        CodeActionKind.RefactorInline -> {
                             "refactor.inline"
                         }
 
-                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.RefactorRewrite -> {
+                        CodeActionKind.RefactorRewrite -> {
                             "refactor.rewrite"
                         }
 
-                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.Source -> {
+                        CodeActionKind.Source -> {
                             "source"
                         }
 
-                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.SourceOrganizeImports -> {
+                        CodeActionKind.SourceOrganizeImports -> {
                             "source.organizeImports"
                         }
 
-                        su.kidoz.jetaprog.plugins.api.services.CodeActionKind.SourceFixAll -> {
+                        CodeActionKind.SourceFixAll -> {
                             "source.fixAll"
                         }
                     }
@@ -681,7 +702,7 @@ public class LspLanguageServer(
                         converted.copy(
                             kind =
                                 if (action.data.toString().contains("OrganizeImports")) {
-                                    su.kidoz.jetaprog.plugins.api.services.CodeActionKind.SourceOrganizeImports
+                                    CodeActionKind.SourceOrganizeImports
                                 } else {
                                     converted.kind
                                 },
