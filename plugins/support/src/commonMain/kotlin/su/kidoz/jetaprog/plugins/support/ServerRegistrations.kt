@@ -8,6 +8,8 @@ import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.common.Disposable
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeSource
 
 /** Passive server state. IDs expire on restart or when the owning plugin releases its registration. */
 public data class LanguageServerHealth(
@@ -17,6 +19,8 @@ public data class LanguageServerHealth(
     val timeouts: Int,
     val serverId: String?,
     val failure: String?,
+    val automaticRestarts: Int = 0,
+    val advice: String? = null,
 )
 
 /** Keep the plugin's original disposable authoritative across process replacements. */
@@ -35,6 +39,13 @@ internal class ServerRegistrations(
         @Volatile
         var failure: String? = null
 
+        @Volatile
+        var automaticRestarts = 0
+        var lastAttempt: TimeSource.Monotonic.ValueTimeMark? = null
+
+        @Volatile
+        var advice: String? = null
+
         private var registration: Disposable? = null
         private var closed = false
 
@@ -46,6 +57,7 @@ internal class ServerRegistrations(
             }
             registration = next
             failure = null
+            advice = null
             id = UUID.randomUUID().toString()
             return true
         }
@@ -91,6 +103,12 @@ internal class ServerRegistrations(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            entry.advice =
+                when {
+                    error.message?.contains("error=2,") == true -> "Check the executable and working directory."
+                    error.message?.contains("error=13,") == true -> "Check server execute permissions."
+                    else -> "Check the server runtime, workspace configuration and initialization logs."
+                }
             entry.failure = error.javaClass.simpleName
             throw error
         }
@@ -112,17 +130,43 @@ internal class ServerRegistrations(
                     server?.isRunning != true -> "disconnected"
                     else -> "running"
                 }
-            LanguageServerHealth(config.name, config.languageIds, state, server?.timeouts ?: 0, id, failure)
+            LanguageServerHealth(
+                config.name,
+                config.languageIds,
+                state,
+                server?.timeouts ?: 0,
+                id,
+                failure,
+                entry.automaticRestarts,
+                entry.advice
+                    ?: if (state == "disconnected") "Check server logs and request a reviewed restart." else null,
+            )
         }
+
+    suspend fun recover(
+        server: LspLanguageServer,
+        allowed: () -> Boolean,
+    ) {
+        val name = server.config.name
+        val id = entries[name]?.id ?: return
+        if (manager.getServer(name) !== server || server.isRunning || !allowed()) return
+        restart(id, allowed, automatic = true)
+    }
 
     suspend fun restart(
         id: String,
         allowed: () -> Boolean,
+        automatic: Boolean = false,
     ): String {
         val entry = entries.values.singleOrNull { it.id == id } ?: error("Expired server ID.")
         return entry.lock.withLock {
             val name = entry.config.name
             check(entries[name] === entry && entry.id == id && allowed()) { "Server or permissions changed." }
+            if (automatic) {
+                if (entry.lastAttempt?.elapsedNow()?.let { it < 1.minutes } == true) return@withLock id
+                entry.lastAttempt = TimeSource.Monotonic.markNow()
+                entry.automaticRestarts++
+            }
             entry.detach(false)
             entry.failure = null
             try {

@@ -5,8 +5,10 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -217,6 +219,46 @@ class McpLanguageToolsTest {
         }
 
     @Test
+    fun recoveryRequiresTrustOpenDocumentsAndALiveRegistrationAndLimitsRetries() =
+        runTest {
+            var trusted = false
+            val recovering = LanguageRegistry(manager, settings, this) { trusted }
+            val config = LspServerConfig("test", "cpp", emptyList())
+            val client = mockk<LspClient>(relaxed = true)
+            every { client.isInitialized } returns false
+            val callbacks = mutableListOf<() -> Unit>()
+            every { client.onDisconnect(capture(callbacks)) } returns Unit
+            var currentServer = LspLanguageServer(config, client)
+            every { manager.getServer(config.name) } answers { currentServer }
+            coEvery { manager.startServer(config, any()) } answers {
+                currentServer = LspLanguageServer(config, client)
+                currentServer
+            }
+            coEvery { manager.stopServer(config.name) } returns Unit
+            val owner = recovering.registerLspServer(config, fileUri(root.path))
+            recovering.notifyDocumentOpened(uri, "cpp", file.readText())
+            callbacks.last().invoke()
+            delay(600)
+            trusted = true
+            callbacks.last().invoke()
+            recovering.notifyDocumentClosed(uri, "cpp")
+            delay(600)
+            coVerify(exactly = 0) { manager.stopServer(any()) }
+            recovering.notifyDocumentOpened(uri, "cpp", file.readText())
+            callbacks.last().invoke()
+            delay(600)
+            assertEquals(2, callbacks.size)
+            callbacks.last().invoke()
+            delay(600)
+            assertEquals(1, recovering.serverHealth().single().automaticRestarts)
+            callbacks.last().invoke()
+            owner.dispose()
+            delay(600)
+            assertTrue(recovering.serverHealth().isEmpty())
+            coVerify(exactly = 1) { manager.stopServer(any()) }
+        }
+
+    @Test
     fun healthTracksFailuresAndRestartDoesNotResurrectReleasedProviders() =
         runBlocking {
             val config = LspServerConfig("test", "cpp", listOf("private-command"))
@@ -230,6 +272,7 @@ class McpLanguageToolsTest {
                     .single()
                     .jsonObject
             assertEquals("initialization_failed", failed.sourceString("state"))
+            assertContains(failed.toString(), "runtime")
             assertFalse("private" in failed.toString() || "serverId" in failed)
             val client = mockk<LspClient>(relaxed = true)
             every { client.isInitialized } returns true

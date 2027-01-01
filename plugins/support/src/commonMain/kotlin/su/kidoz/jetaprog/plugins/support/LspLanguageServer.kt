@@ -196,6 +196,8 @@ public class LspLanguageServer(
         client.onFileStatus { params -> listener(params.uri, params.state) }
     }
 
+    internal fun onDisconnect(callback: () -> Unit) = client.onDisconnect(callback)
+
     internal fun versionOf(uri: String): Int? = documents[uri]?.version
 
     // Identity distinguishes a close/reopen even when the version restarts at one.

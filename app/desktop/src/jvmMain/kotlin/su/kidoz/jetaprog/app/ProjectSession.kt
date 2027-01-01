@@ -978,7 +978,7 @@ public class ProjectSession(
      * The language registry for language features.
      */
     public val languageRegistry: LanguageRegistry by lazy {
-        LanguageRegistry(languageServerManager, settingsService)
+        LanguageRegistry(languageServerManager, settingsService, sessionScope) { workspaceTrust.trusted }
     }
 
     // ========================================================================

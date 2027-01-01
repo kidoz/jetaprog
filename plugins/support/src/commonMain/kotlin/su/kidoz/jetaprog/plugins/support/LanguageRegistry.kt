@@ -2,11 +2,15 @@ package su.kidoz.jetaprog.plugins.support
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -88,6 +92,8 @@ public data class DocumentDiagnosticReport(
 public class LanguageRegistry(
     private val serverManager: LanguageServerManager,
     private val settingsService: SettingsService,
+    private val recoveryScope: CoroutineScope? = null,
+    private val trusted: () -> Boolean = { false },
 ) {
     /** Formatters are scoped to this editor session. */
     public val formatters: FormatterRegistry = FormatterRegistry()
@@ -552,6 +558,25 @@ public class LanguageRegistry(
             registration.dispose()
             withContext(NonCancellable) { serverManager.stopServer(config.name) }
             throw failure
+        }
+        recoveryScope?.let { scope ->
+            server.onDisconnect {
+                scope.launch {
+                    delay(500)
+                    try {
+                        registrations.recover(server) {
+                            isActive && trusted() &&
+                                languages.value.any { (uri, language) ->
+                                    language in config.languageIds && config.accepts(uri)
+                                }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        logger.warn { "Language server recovery stopped (${failure.javaClass.simpleName})" }
+                    }
+                }
+            }
         }
         return registration
     }

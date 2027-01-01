@@ -205,6 +205,8 @@ private fun ProjectSession.healthReport(
                 )
                 put("state", server.state)
                 put("timeouts", server.timeouts)
+                put("automaticRestarts", server.automaticRestarts)
+                server.advice?.let { put("advice", it) }
                 server.serverId?.let { put("serverId", it) }
                 server.failure?.let { put("errorType", it.bytePreview(128).displayText()) }
                 putJsonArray("languages") { server.languages.forEach { add(it) } }

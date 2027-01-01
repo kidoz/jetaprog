@@ -1271,6 +1271,12 @@ count without launching a server. Use `lsp_status` to check capabilities
 and document synchronization. A timeout count records past requests and
 can remain positive after a server recovers.
 
+If a running server disconnects, a trusted workspace with a matching open
+file can restart it automatically. JetaProg waits half a second and limits
+attempts to one per registration per minute. Check `automaticRestarts` for
+the attempt count and `advice` for installation or configuration checks.
+Initial failures and repeated crashes can require manual intervention.
+
 To inspect one enabled tool, pass `{"tool":"get_hover"}` to `lsp_health`
 on its own. The response includes completed calls, failures, cancellations,
 `meanMs` and `maxMs` for this tool registry. Calls made through `inspect`

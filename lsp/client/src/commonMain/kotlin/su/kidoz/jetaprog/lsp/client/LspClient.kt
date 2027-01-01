@@ -206,6 +206,7 @@ public class LspClient(
     public val serverCapabilities: ServerCapabilities?
         get() = _serverCapabilities
 
+    @Volatile
     private var _isInitialized: Boolean = false
 
     /** Whether the server completed its handshake and is still connected. */
@@ -215,6 +216,13 @@ public class LspClient(
     /** Why the connection to the server ended, or null while it is up. */
     @Volatile
     private var transportFailure: Throwable? = null
+
+    private val disconnected = CompletableDeferred<Unit>()
+
+    /** Observe permanent transport failure, including failure just before registration. */
+    public fun onDisconnect(callback: () -> Unit) {
+        disconnected.invokeOnCompletion { callback() }
+    }
 
     private var projectReadyCallback: (() -> Unit)? = null
 
@@ -324,6 +332,7 @@ public class LspClient(
                 pendingRequests.values.toList().also { pendingRequests.clear() }
             }
         abandoned.forEach { it.complete(null) }
+        disconnected.complete(Unit)
     }
 
     private fun createClientCapabilities(): ClientCapabilities =

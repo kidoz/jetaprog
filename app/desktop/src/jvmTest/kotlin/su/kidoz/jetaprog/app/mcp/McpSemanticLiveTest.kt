@@ -278,6 +278,26 @@ class McpSemanticLiveTest {
                 assertIs<ToolResult.Error>(tools.execute(RESTART, restart))
                 val after = assertIs<ToolResult.Success>(query("get_hover", hash = sourceSha256(dirty)))
                 assertContains(after.toString(), "long scale(int x)")
+                val process =
+                    session.pluginReports
+                        .first()
+                        .servers
+                        .single { it.name.contains("clangd") }
+                val child = ProcessHandle.of(process.pid).orElseThrow()
+                assertEquals(ProcessHandle.current().pid(), child.parent().orElseThrow().pid())
+                assertTrue(child.destroyForcibly())
+                withTimeout(20000) {
+                    while (true) {
+                        val server = session.languageRegistry.serverHealth("cpp").single()
+                        if (server.state == "running" && server.automaticRestarts == 1) {
+                            assertFalse(server.serverId == restarted.sourceString("serverId"))
+                            break
+                        }
+                        delay(100)
+                    }
+                }
+                val recovered = assertIs<ToolResult.Success>(query("get_hover", hash = sourceSha256(dirty)))
+                assertContains(recovered.toString(), "long scale(int x)")
                 assertEquals(dirty, editor.openDocumentContent(file.path))
                 assertEquals(source, file.readText())
             } finally {
