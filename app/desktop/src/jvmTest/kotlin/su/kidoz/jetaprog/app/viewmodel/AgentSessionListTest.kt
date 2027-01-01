@@ -26,6 +26,7 @@ import su.kidoz.jetaprog.app.ui.agent.DiffDecision
 import su.kidoz.jetaprog.app.ui.agent.Turn
 import su.kidoz.jetaprog.platform.filesystem.FileEntry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -82,7 +83,9 @@ private class SessionListTransport(
 @OptIn(ExperimentalCoroutinesApi::class)
 class AgentSessionListTest {
     private val fileSystem = mockk<FileSystem>()
-    private val files = mutableMapOf<String, String>()
+
+    // usageHistory lists files on Dispatchers.IO while the main dispatcher saves navigation.
+    private val files = ConcurrentHashMap<String, String>()
     private val viewModels = mutableListOf<AgentSessionViewModel>()
     private val mainDispatcher = StandardTestDispatcher()
 

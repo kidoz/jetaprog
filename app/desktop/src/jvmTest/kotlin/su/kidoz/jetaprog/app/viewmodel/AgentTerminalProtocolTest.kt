@@ -241,8 +241,15 @@ class AgentTerminalProtocolTest {
 
     @AfterTest
     fun tearDown() {
-        viewModels.forEach { it.dispose() }
-        Dispatchers.resetMain()
+        try {
+            // dispose() closes ACP asynchronously and can race resetMain().
+            runTest {
+                viewModels.forEach { it.shutdown() }
+                runCurrent()
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     @Test
