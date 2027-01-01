@@ -1329,7 +1329,7 @@ private fun TerminalStyledLine.uniformBackground(cursorColumn: Int): Color? {
 
 // Fallback fonts can draw inactive Braille dots or shift columns after spinners and check marks.
 // Leave explicit emoji presentation (e.g. ✳️) to the platform.
-private val terminalSymbolRun = Regex("[\u2800-\u28ff]+|[·✔✢✳✶✻✽](?!\ufe0f)")
+private val terminalSymbolRun = Regex("[\u2800-\u28ff]+|[·⋅⸬⁙✔✢✳✶✻✽](?!\ufe0f)")
 private val terminalSymbols by lazy { FontFamily(Font(resource = "fonts/JetaProgBraille-Regular.ttf")) }
 
 private fun TerminalStyledLine.toAnnotatedString(

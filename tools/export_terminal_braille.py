@@ -14,6 +14,9 @@ FONTS = Path(__file__).resolve().parents[1] / "app/desktop/src/jvmMain/resources
 DOTS = ((0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3))
 ADVANCE = 600
 MIDDLE_DOT = 0x00B7
+DOT_OPERATOR = 0x22C5
+FOUR_DOTS = 0x2E2C
+FIVE_DOTS = 0x2059
 HEAVY_CHECK_MARK = 0x2714
 CENTER_Y = 340
 # Spoke count and tip half-width. A zero width gives a pointed star.
@@ -56,7 +59,8 @@ def main() -> None:
     font = FontBuilder(1000, isTTF=True)
     font.font.recalcTimestamp = False
     font.setupHead(created=3800000000, modified=3800000000)
-    mapping = {cp: f"uni{cp:04X}" for cp in (*range(0x2800, 0x2900), MIDDLE_DOT, HEAVY_CHECK_MARK, *ASTERISKS)}
+    symbols = (MIDDLE_DOT, DOT_OPERATOR, FOUR_DOTS, FIVE_DOTS, HEAVY_CHECK_MARK, *ASTERISKS)
+    mapping = {cp: f"uni{cp:04X}" for cp in (*range(0x2800, 0x2900), *symbols)}
     font.setupGlyphOrder([".notdef", *mapping.values()])
     font.setupCharacterMap(mapping)
     glyphs = {".notdef": TTGlyphPen(None).glyph()}
@@ -65,6 +69,14 @@ def main() -> None:
         pen = TTGlyphPen(None)
         if cp == MIDDLE_DOT:
             draw_dot(pen, ADVANCE // 2, CENTER_Y, 80)
+        elif cp in (DOT_OPERATOR, FOUR_DOTS, FIVE_DOTS):
+            # Grok animates these punctuation marks in a single terminal cell.
+            if cp != DOT_OPERATOR:
+                for x in (150, 450):
+                    for y in (CENTER_Y - 150, CENTER_Y + 150):
+                        draw_dot(pen, x, y, 64)
+            if cp != FOUR_DOTS:
+                draw_dot(pen, ADVANCE // 2, CENTER_Y, 64)
         elif cp == HEAVY_CHECK_MARK:
             pen.moveTo((44, 325))
             pen.lineTo((126, 407))

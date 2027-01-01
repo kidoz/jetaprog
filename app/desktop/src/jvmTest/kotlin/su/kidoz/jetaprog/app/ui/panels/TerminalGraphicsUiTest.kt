@@ -32,6 +32,38 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class TerminalGraphicsUiTest {
     @Test
+    fun grokSpinnerKeepsSessionDividerInTheSameColumn() =
+        runComposeUiTest {
+            val spinner = mutableStateOf(' ')
+            val family = mutableStateOf("JetBrains Mono")
+            val label = "Project Architecture"
+            setContent {
+                CompositionLocalProvider(LocalDensity provides Density(2f)) {
+                    Terminal(
+                        "│ \u001b[35m${spinner.value}\u001b[1;37m $label\u001b[0m  1m  │",
+                        AppearanceSettings(fontFamily = family.value),
+                    )
+                }
+            }
+
+            val row = onNodeWithText(label, substring = true, useUnmergedTree = true)
+            for (font in listOf("JetBrains Mono", "Iosevka", "Fira Code")) {
+                runOnIdle { family.value = font }
+                var divider = 0f
+                for (symbol in " ⋅:⸬⁙·") {
+                    runOnIdle { spinner.value = symbol }
+                    if (font == "JetBrains Mono") row.saveUiArtifacts("terminal-grok-${symbol.code}")
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    row.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts).let { } }
+                    val layout = layouts.single()
+                    val left = layout.getBoundingBox(layout.layoutInput.text.lastIndexOf('│')).left
+                    if (symbol == ' ') divider = left
+                    assertEquals(divider, left, 0.05f, "$font $symbol")
+                }
+            }
+        }
+
+    @Test
     fun claudeUpdateKeepsDiffBorderAligned() =
         runComposeUiTest {
             val label = "Update installed · Restart to update"
