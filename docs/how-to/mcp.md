@@ -1246,6 +1246,13 @@ result exceeds 32 KiB (8 KiB in compact mode). Continue a paged result
 using that query's `nextCursor`. Workspace queries, nested batches and
 actions are excluded.
 
+For a smaller response, add `"brief":true`. Each nonempty token or highlight
+result includes `columns` in field order. Zip each row with those names and
+omit null fields to reconstruct the objects. For example, with
+`"columns":["line","column","length","type"]`, the row
+`[2,23,5,"function"]` describes a five-unit function token at line 2,
+column 23. Missing `clipped` and `skippedFiles` mean false and zero.
+
 Read-only language queries accept an optional integer `timeoutMs` from 1
 to 120000. For example, `"timeoutMs":3000` on a batch budgets three seconds
 across all its calls. A smaller nested budget can expire first. Existing

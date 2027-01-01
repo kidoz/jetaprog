@@ -34,6 +34,13 @@ internal fun languageBatch(
                 "expectedSha256" to "Optional source revision",
                 required = listOf("path", "queries"),
             ) {
+                putJsonObject("brief") {
+                    put("type", "boolean")
+                    put(
+                        "description",
+                        "Return token and highlight tuples with columns. Omit false clipped and zero skippedFiles.",
+                    )
+                }
                 putJsonObject("queries") {
                     put("type", "array")
                     put("minItems", 1)
@@ -51,6 +58,8 @@ internal fun languageBatch(
     ) { args ->
         val session = current() ?: return@Tool ToolResult.Error("No project is open.")
         val path = requireNotNull(args.sourceString("path"))
+        val brief = args["brief"] == JsonPrimitive(true)
+        require(brief || "brief" !in args || args["brief"] == JsonPrimitive(false)) { "Expected boolean brief." }
         val queries = args["queries"] as? JsonArray
         require(queries != null && queries.size in 1..MAX_QUERIES) { "Supply 1 to 8 queries." }
         val calls =
@@ -82,7 +91,8 @@ internal fun languageBatch(
             val metadata = data.filterKeys { it in sharedKeys }
             require(shared == null || shared == metadata) { "Source changed during batch." }
             shared = metadata
-            val row = JsonObject((data - sharedKeys) + ("tool" to JsonPrimitive(name)))
+            val fieldsOut = (data - sharedKeys) + ("tool" to JsonPrimitive(name))
+            val row = if (brief) briefRow(fieldsOut) else JsonObject(fieldsOut)
             remaining -= row.toString().encodeToByteArray().size
             require(remaining >= 0) { "Batch too large. Narrow the queries." }
             rows.add(row)
@@ -92,3 +102,22 @@ internal fun languageBatch(
         require(batch.toString().encodeToByteArray().size <= limit) { "Batch too large. Narrow the queries." }
         structured(batch)
     }
+
+private fun briefRow(fields: Map<String, JsonElement>): JsonObject {
+    val result = fields.toMutableMap()
+    result.remove("clipped", JsonPrimitive(false))
+    result.remove("skippedFiles", JsonPrimitive(0))
+    val key =
+        when (fields["tool"]) {
+            JsonPrimitive("semantic_tokens") -> "tokens"
+            JsonPrimitive("document_highlights") -> "highlights"
+            else -> return JsonObject(result)
+        }
+    val rows = (fields[key] as JsonArray).map { it as JsonObject }
+    if (rows.isEmpty()) return JsonObject(result)
+    val columns = rows.flatMap { it.keys }.distinct()
+    result["columns"] = JsonArray(columns.map { JsonPrimitive(it) })
+    result[key] =
+        JsonArray(rows.map { row -> JsonArray(columns.map { row[it] ?: kotlinx.serialization.json.JsonNull }) })
+    return JsonObject(result)
+}
