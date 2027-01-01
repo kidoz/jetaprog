@@ -307,6 +307,40 @@ class McpSemanticLiveTest {
         }
 
     @Test
+    fun unusedSymbolsUseOnlyCurrentCompilerFindings() =
+        runBlocking<Unit> {
+            val root = Files.createTempDirectory("mcp-unused").toRealPath().toFile()
+            val app = JetaProgApplication(mcpPort = 0)
+            try {
+                val file = root.resolve("main.cpp")
+                root.resolve("compile_flags.txt").writeText("-Wunused-variable\n")
+                file.writeText("int main() { int unused = 42; return 0; }")
+                assertTrue(WorkspaceTrust(root.path, { true }).allow())
+                app.openProject(root.path)
+                val session = assertNotNull(app.session.value)
+                val tools = app.mcpServer.tools
+                val args = buildJsonObject { put("path", file.name) }
+                assertIs<ToolResult.Error>(tools.execute("find_unused_symbols", args))
+                session.editorViewModel.perform(EditorIntent.OpenFile(file.path))
+                withTimeout(30000) {
+                    var result = tools.execute("find_unused_symbols", args)
+                    while (result is ToolResult.Error) {
+                        delay(100)
+                        result = tools.execute("find_unused_symbols", args)
+                    }
+                    val report = assertNotNull(assertIs<ToolResult.Success>(result).structuredContent)
+                    assertEquals("recognized_diagnostics_only", report.sourceString("coverage"))
+                    assertContains(report.getValue("findings").toString(), "unused")
+                    assertEquals("1", report["total"].toString())
+                    assertEquals(sourceSha256(file.readText()), report.sourceString("sourceSha256"))
+                }
+            } finally {
+                app.shutdown()
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
     fun currentDiagnosticsLeadToReviewedFixAndFormatting() =
         runBlocking {
             val root = Files.createTempDirectory("mcp-cpp-fix").toRealPath().toFile()
@@ -363,6 +397,8 @@ class McpSemanticLiveTest {
                 }
 
                 val findings = diagnostics()
+                val unused = tools.execute("find_unused_symbols", path)
+                assertEquals("0", assertIs<ToolResult.Success>(unused).structuredContent?.get("total").toString())
                 assertEquals(sourceSha256(original), findings.sourceString("sourceSha256"))
                 val issue =
                     findings

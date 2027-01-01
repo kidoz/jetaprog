@@ -917,6 +917,7 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Discover suggestions | Call `get_completions` at the caret or `code_actions` at a point or over a selection. |
 | Inspect and insert a completion | Repeat the original position and `completionId` with `resolve_completion`, then preview `apply_completion`. |
 | Read inferred types and parameter names | Use `inlay_hints` with a path and optional line bounds. |
+| Check for unused symbols | Call [`find_unused_symbols`](#check-an-open-file-for-diagnostics) on an open file. |
 | Apply a fix | Repeat the original selection with an `actionId` in [`apply_code_action`](#review-and-apply-language-edits). |
 | Organize imports | Preview `organize_imports` with the saved file's path. |
 | Format a file | Use `format_document` to inspect line edits or `apply_formatting` to review and apply them. |
@@ -1318,6 +1319,14 @@ In the tested clangd version the missing semicolon is reported at line 1,
 column 28. Use the actual diagnostic's position to query `code_actions`
 with `{"path":"main.cpp","line":1,"column":28}`. In compact mode, send
 both read queries through `inspect`.
+
+To look for unused declarations and imports, call `find_unused_symbols`
+with `{"path":"main.cpp"}`. The paged `findings` include positions and the
+original diagnostic codes. JetaProg recognizes a subset of compiler and
+linter codes, including clangd, TypeScript, Eclipse JDT, Roslyn and Ruff
+codes. Enable the relevant warnings in your build. `complete` describes
+report delivery and valid ranges. Even a complete empty report cannot
+establish that a deletion is safe.
 
 ### Review and apply language edits
 

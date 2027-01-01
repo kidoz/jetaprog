@@ -8,9 +8,73 @@ import su.kidoz.jetaprog.mcp.server.tools.ToolResult
 import su.kidoz.jetaprog.plugins.support.LanguageRegistry
 import su.kidoz.jetaprog.plugins.support.toTextPosition
 
+// Only diagnostic identifiers with a specific unused-declaration meaning. Unnecessary
+// tags, text matching and absence of references cannot establish safe deletion.
+private val unusedCodes =
+    setOf(
+        "unused-private-field",
+        "unused-variable",
+        "unused-import",
+        "unused-argument",
+        "unused-function",
+        "unused-parameter",
+        "unused_variable",
+        "unused_variables",
+        "unused_parameter",
+        "unused_import",
+        "unused_imports",
+        "unused_private_member",
+        "unused_local_variable",
+        "unused_symbol",
+        "unusedvar",
+        "unusedparams",
+        "nounusedvars",
+        "no-unused-vars",
+        "@typescript-eslint/no-unused-vars",
+        "cs0168",
+        "cs0219",
+        "cs0414",
+        "ide0051",
+        "ide0060",
+        "f401",
+        "f841",
+        "reportunusedimport",
+        "reportunusedvariable",
+        "reportunusedfunction",
+        "reportunusedclass",
+    )
+
+private fun LspDiagnostic.unusedSymbol(): Boolean {
+    val id = code?.removePrefix("-W")?.lowercase() ?: return false
+    if (id in unusedCodes) return true
+    return when (source?.lowercase()) {
+        "ts", "typescript", "js" -> {
+            id in setOf("6133", "6192", "6196", "6198")
+        }
+
+        "java" -> {
+            id in
+                setOf(
+                    "268435844",
+                    "536870973",
+                    "536870974",
+                    "570425421",
+                    "603979894",
+                    "603979910",
+                    "553648135",
+                )
+        }
+
+        else -> {
+            false
+        }
+    }
+}
+
 internal suspend fun LanguageRegistry.fileDiagnostics(
     content: String,
     page: McpPage,
+    unusedOnly: Boolean,
 ): ToolResult {
     val reports = snapshotDiagnostics()
     if (reports.none { it.diagnostics != null }) {
@@ -28,6 +92,7 @@ internal suspend fun LanguageRegistry.fileDiagnostics(
             continue
         }
         for (item in diagnostics) {
+            if (unusedOnly && !item.unusedSymbol()) continue
             if (!item.validRange(content, index)) {
                 invalid++
                 continue
@@ -55,11 +120,12 @@ internal suspend fun LanguageRegistry.fileDiagnostics(
             )
         }
     }
-    val result = page.finish("No diagnostics.", rowsKey = "diagnostics")
+    val result = page.finish("No diagnostics.", rowsKey = if (unusedOnly) "findings" else "diagnostics")
     if (result !is ToolResult.Success) return result
     return structured(
         buildJsonObject {
             requireNotNull(result.structuredContent).forEach { (key, value) -> put(key, value) }
+            if (unusedOnly) put("coverage", "recognized_diagnostics_only")
             put("complete", incomplete == 0 && invalid == 0)
             put("receivedReports", reports.size - incomplete)
             reports.singleOrNull()?.let { report ->

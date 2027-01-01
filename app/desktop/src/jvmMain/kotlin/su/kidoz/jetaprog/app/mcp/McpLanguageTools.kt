@@ -33,6 +33,7 @@ internal val languageTools =
         "document_highlights" to "List read, write and text occurrences in this document.",
         "prepare_rename" to "Check the selected identifier and return its rename range without editing.",
         "resolve_completion" to "Resolve completionId at the original position for details and proposed edits.",
+        "find_unused_symbols" to "List recognized unused-symbol diagnostics for the open file.",
         "get_file_diagnostics" to "Pull diagnostics or wait for a versioned report for the current open file.",
         "lsp_status" to "List servers and capabilities, optionally for a file. Starts nothing.",
         "workspace_symbols" to "Search running language servers for symbols in project files.",
@@ -62,12 +63,20 @@ internal fun languageTool(
         return workspaceLanguageTool(name, description, current, compact, tools)
     }
     val whole =
-        name in setOf("document_symbols", "format_document", "inlay_hints", "get_file_diagnostics", "semantic_tokens")
+        name in
+            setOf(
+                "document_symbols",
+                "format_document",
+                "inlay_hints",
+                "get_file_diagnostics",
+                "semantic_tokens",
+                "find_unused_symbols",
+            )
     val paged = whole || name in setOf("get_completions", "code_actions", "document_highlights")
     val coordinates = if (whole) "" else " Use a one-based line and UTF-16 column."
     val sourceHint =
         when (name) {
-            "get_file_diagnostics" -> ""
+            "get_file_diagnostics", "find_unused_symbols" -> ""
             "semantic_tokens", "document_highlights" -> " Requires a synchronized open file."
             else -> " Uses the open buffer when available, otherwise disk."
         }
@@ -181,8 +190,8 @@ internal fun languageTool(
                         registry.actions(document, range, hash, McpPage("$scope:$range", cursor, small))
                     }
 
-                    "get_file_diagnostics" -> {
-                        registry.fileDiagnostics(content, McpPage(scope, cursor, small))
+                    "get_file_diagnostics", "find_unused_symbols" -> {
+                        registry.fileDiagnostics(content, McpPage(scope, cursor, small), name == "find_unused_symbols")
                     }
 
                     "inlay_hints" -> {
