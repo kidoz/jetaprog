@@ -687,13 +687,6 @@ public class LspClient(
         val id = mutex.withLock { ++requestId }
         val deferred = CompletableDeferred<JsonElement?>()
 
-        // Registered under the lock onTransportFailed clears the map with, so nothing is
-        // left waiting on a server that has already stopped answering.
-        mutex.withLock {
-            if (transportFailure != null) return null
-            pendingRequests[id] = deferred
-        }
-
         val paramsJson =
             if (params != null && paramsSerializer != null) {
                 json.encodeToJsonElement(paramsSerializer, params)
@@ -702,29 +695,31 @@ public class LspClient(
             }
         val request = JsonRpcRequest(id, method, paramsJson)
 
-        send(request)
-
-        val result =
-            try {
-                withTimeoutOrNull(config.requestTimeoutMillis) { deferred.await() }
-            } catch (e: CancellationException) {
-                // The caller moved on (a newer keystroke superseded this completion request).
-                // Tell the server so it stops working on it, and forget the pending entry.
-                withContext(NonCancellable) { abandonRequest(id) }
-                throw e
-            }
-        if (result == null && !deferred.isCompleted) {
-            mutex.withLock { timeoutCount.value++ }
-            abandonRequest(id)
-            return null
+        mutex.withLock {
+            if (transportFailure != null) return null
+            pendingRequests[id] = deferred
         }
-        return result?.let { json.decodeFromJsonElement(resultSerializer, it) }
+        try {
+            val result =
+                withTimeoutOrNull(config.requestTimeoutMillis) {
+                    send(request)
+                    deferred.await()
+                }
+            if (result == null && !deferred.isCompleted) mutex.withLock { timeoutCount.value++ }
+            return result?.let { json.decodeFromJsonElement(resultSerializer, it) }
+        } finally {
+            // Responses and transport failures already remove their entries. Cover failed
+            // writes and cancellation during send as well as while waiting for a reply.
+            if (!deferred.isCompleted) withContext(NonCancellable) { abandonRequest(id) }
+        }
     }
 
     private suspend fun abandonRequest(id: Int) {
-        mutex.withLock { pendingRequests.remove(id) }
+        mutex.withLock { pendingRequests.remove(id) } ?: return
         runCatching {
-            sendNotification(LspMethod.CANCEL_REQUEST, CancelParams(id), CancelParams.serializer())
+            withTimeoutOrNull(500) {
+                sendNotification(LspMethod.CANCEL_REQUEST, CancelParams(id), CancelParams.serializer())
+            }
         }.onFailure {
             // Cancellation is best effort once the request is abandoned.
         }

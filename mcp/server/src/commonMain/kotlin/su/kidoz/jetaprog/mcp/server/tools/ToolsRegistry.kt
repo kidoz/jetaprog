@@ -1,8 +1,11 @@
 package su.kidoz.jetaprog.mcp.server.tools
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonObject
 import su.kidoz.jetaprog.mcp.server.protocol.ToolAnnotations
+import kotlin.time.TimeSource
 
 /**
  * A tool that can be invoked by AI agents.
@@ -87,6 +90,15 @@ public sealed interface ToolContent {
     }
 }
 
+/** Completed calls for one registered tool. No arguments or results are stored. */
+public data class ToolStatistics(
+    val calls: Long = 0,
+    val failures: Long = 0,
+    val cancellations: Long = 0,
+    val totalMillis: Long = 0,
+    val maxMillis: Long = 0,
+)
+
 /**
  * Registry for MCP tools.
  */
@@ -100,6 +112,12 @@ public class ToolsRegistry(
     public var tasks: ToolTasks? = null
 
     private val tools = mutableMapOf<String, Tool>()
+    private val statistics = MutableStateFlow<Map<String, ToolStatistics>>(emptyMap())
+
+    /** Session totals for an enabled tool, including nested batch and inspect calls. */
+    public fun statistics(name: String): ToolStatistics? =
+        if (get(name) == null) null else statistics.value[name] ?: ToolStatistics()
+
     private var group: ReadOnlyGroup? = null
 
     /**
@@ -135,6 +153,7 @@ public class ToolsRegistry(
     /** Release all registered callbacks, including entries currently hidden by policy. */
     public fun clear() {
         tools.clear()
+        statistics.value = emptyMap()
         group = null
         instructions = null
         tasks = null
@@ -177,12 +196,32 @@ public class ToolsRegistry(
         args: JsonObject,
     ): ToolResult {
         val tool = get(name) ?: return ToolResult.Error("Tool not found: $name")
+        val start = TimeSource.Monotonic.markNow()
+        var failed = false
+        var cancelled = false
         return try {
-            tool.handler(args)
+            tool.handler(args).also { failed = it is ToolResult.Error }
         } catch (e: CancellationException) {
+            cancelled = true
             throw e
         } catch (e: Exception) {
+            failed = true
             ToolResult.Error(e.message ?: "Tool execution failed")
+        } finally {
+            val elapsed = start.elapsedNow().inWholeMilliseconds
+            statistics.update { values ->
+                val old = values[name] ?: ToolStatistics()
+                values + (
+                    name to
+                        ToolStatistics(
+                            calls = old.calls + 1,
+                            failures = old.failures + if (failed) 1 else 0,
+                            cancellations = old.cancellations + if (cancelled) 1 else 0,
+                            totalMillis = old.totalMillis + elapsed,
+                            maxMillis = maxOf(old.maxMillis, elapsed),
+                        )
+                )
+            }
         }
     }
 }

@@ -79,6 +79,33 @@ class LspClientTransportFailureTest {
     private val params = CompletionParams(TextDocumentIdentifier("file:///tmp/a.cpp"), LspPosition(0, 0))
 
     @Test
+    fun cancellationDuringWriteAbandonsOnlyThatRequest() =
+        runBlocking {
+            val transport = DroppingTransport()
+            val blocking =
+                object : LspTransport by transport {
+                    override suspend fun send(message: JsonRpcMessage) {
+                        transport.send(message)
+                        if (message is JsonRpcRequest && message.method == "textDocument/completion") {
+                            kotlinx.coroutines.awaitCancellation()
+                        }
+                    }
+                }
+            val client = LspClient(blocking, LspClientConfig("blocked", "file:///tmp"))
+            client.start()
+            try {
+                val request = async { client.completion(params) }
+                withTimeout(5000) { while (transport.sent.size < 3) yield() }
+                request.cancel()
+                request.join()
+                assertEquals(LspMethod.CANCEL_REQUEST, (transport.sent.last() as JsonRpcNotification).method)
+                assertEquals(0, client.requestTimeouts)
+            } finally {
+                client.stop()
+            }
+        }
+
+    @Test
     fun timeoutsAreCountedPerProcess() =
         runBlocking {
             val client =

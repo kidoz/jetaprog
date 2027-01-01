@@ -139,6 +139,34 @@ class McpLanguageToolsTest {
         }
 
     @Test
+    fun queryBudgetCancelsProviderAndRecordsFailureWithoutArguments() =
+        runBlocking {
+            var cancelled = false
+            registry.registerHoverProvider("cpp", { _, _ ->
+                try {
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    cancelled = true
+                }
+            })
+            val args =
+                buildJsonObject {
+                    put("path", file.name)
+                    put("line", 1)
+                    put("column", 3)
+                    put("timeoutMs", 200)
+                }
+            val result = server.tools.execute("get_hover", args)
+            assertContains(assertIs<ToolResult.Error>(result).message, "timed out")
+            assertTrue(cancelled)
+            val stats = server.tools.execute("lsp_health", buildJsonObject { put("tool", "get_hover") }).data()
+            assertEquals("1", stats["calls"].toString())
+            assertEquals("1", stats["failures"].toString())
+            assertTrue(stats.getValue("maxMs").toString().toLong() > 0)
+            assertFalse(file.name in stats.toString())
+        }
+
+    @Test
     fun lazyCompletionResolvesOnlyForTheOwningSnapshotAndNeverRunsCommands() =
         runBlocking {
             val client = mockk<LspClient>(relaxed = true)

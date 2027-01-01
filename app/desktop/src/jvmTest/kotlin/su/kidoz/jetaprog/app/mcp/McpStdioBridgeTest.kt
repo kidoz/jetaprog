@@ -1,15 +1,19 @@
 package su.kidoz.jetaprog.app.mcp
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import su.kidoz.jetaprog.app.mcpClientConfigJson
 import su.kidoz.jetaprog.app.newProjectMcpServer
+import su.kidoz.jetaprog.mcp.server.tools.Tool
 import java.io.PipedReader
 import java.io.PipedWriter
 import java.io.PrintWriter
@@ -45,6 +49,18 @@ class McpStdioBridgeTest {
 
             try {
                 first.start()
+                val started = CompletableDeferred<Unit>()
+                val stopped = CompletableDeferred<Unit>()
+                second.tools.register(
+                    Tool("wait_for_server", "Slow provider", buildJsonObject {}) {
+                        try {
+                            started.complete(Unit)
+                            awaitCancellation()
+                        } finally {
+                            stopped.complete(Unit)
+                        }
+                    },
+                )
                 second.start()
                 assertNotEquals(first.endpoint, second.endpoint)
                 assertNotEquals(first.authToken, second.authToken)
@@ -69,6 +85,14 @@ class McpStdioBridgeTest {
                 val cancel = """{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}"""
                 val response = Json.parseToJsonElement(exchange("$cancel\n$ping")).jsonObject
                 assertEquals("2", response.getValue("id").jsonPrimitive.content)
+
+                val slow = """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"wait_for_server"}}"""
+                requests.write("$slow\n")
+                requests.flush()
+                withTimeout(5000) { started.await() }
+                val interrupt = """{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5}}"""
+                assertTrue("result" in exchange("$interrupt\n$ping"))
+                withTimeout(5000) { stopped.await() }
 
                 config.writeText(mcpClientConfigJson("http://example.invalid:1234/mcp", second.authToken))
                 val refused = exchange(ping)

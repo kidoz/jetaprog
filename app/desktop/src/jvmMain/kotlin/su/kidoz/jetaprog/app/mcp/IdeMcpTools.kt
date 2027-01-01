@@ -634,7 +634,7 @@ public fun registerIdeTools(
     navigationTools.forEach { (name, description) ->
         server.tools.register(navigationTool(name, description, currentSession, compact))
     }
-    server.tools.register(languageBatch(server.tools, currentSession, compact))
+    server.tools.register(languageBatch(server.tools, currentSession, compact).withDeadline())
     server.tools.register(
         restartLanguageServer(
             currentSession,
@@ -644,7 +644,8 @@ public fun registerIdeTools(
         },
     )
     languageTools.forEach { (name, description) ->
-        server.tools.register(languageTool(name, description, fileSystem, currentSession, compact))
+        server.tools
+            .register(languageTool(name, description, fileSystem, currentSession, compact, server.tools).withDeadline())
     }
     val batches =
         McpBatchEdits(

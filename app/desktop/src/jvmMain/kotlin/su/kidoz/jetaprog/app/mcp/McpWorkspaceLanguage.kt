@@ -13,6 +13,7 @@ import su.kidoz.jetaprog.lsp.protocol.ServerCapabilities
 import su.kidoz.jetaprog.mcp.server.protocol.ToolAnnotations
 import su.kidoz.jetaprog.mcp.server.tools.Tool
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
+import su.kidoz.jetaprog.mcp.server.tools.ToolsRegistry
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathException
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathGuard
 import java.io.File
@@ -24,6 +25,7 @@ internal fun workspaceLanguageTool(
     description: String,
     current: () -> ProjectSession?,
     compact: () -> Boolean,
+    tools: ToolsRegistry,
 ): Tool {
     val status = name != "workspace_symbols"
     return Tool(
@@ -37,13 +39,34 @@ internal fun workspaceLanguageTool(
                 else -> emptyMap()
             },
         inputSchema =
-            if (status) {
+            if (name == "lsp_health") {
+                objectSchema(
+                    "path" to "Optional project file",
+                    "tool" to "Request latency and failure statistics for one enabled tool instead",
+                    required = emptyList(),
+                ) { pageFields() }
+            } else if (status) {
                 objectSchema("path" to "Optional project file", required = emptyList()) { pageFields() }
             } else {
                 objectSchema("query" to "Nonblank symbol search", required = listOf("query")) { pageFields() }
             },
     ) { args ->
         val session = current() ?: return@Tool ToolResult.Error("No project is open.")
+        if (name == "lsp_health" && "tool" in args) {
+            require("path" !in args && "cursor" !in args) { "Use tool alone for statistics." }
+            val tool = requireNotNull(args.sourceString("tool"))
+            val stats = requireNotNull(tools.statistics(tool)) { "Unknown or disabled tool." }
+            return@Tool structured(
+                buildJsonObject {
+                    put("tool", tool)
+                    put("calls", stats.calls)
+                    put("failures", stats.failures)
+                    put("cancellations", stats.cancellations)
+                    put("meanMs", stats.totalMillis / stats.calls.coerceAtLeast(1))
+                    put("maxMs", stats.maxMillis)
+                },
+            )
+        }
         val guard = WorkspacePathGuard { session.projectPath }
         val cursor = args.sourceString("cursor")
         require("cursor" !in args || cursor != null) { "Expected a page cursor." }

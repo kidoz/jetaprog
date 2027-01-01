@@ -17,6 +17,7 @@ import su.kidoz.jetaprog.editor.navigation.StructureItem
 import su.kidoz.jetaprog.mcp.server.protocol.ToolAnnotations
 import su.kidoz.jetaprog.mcp.server.tools.Tool
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
+import su.kidoz.jetaprog.mcp.server.tools.ToolsRegistry
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
 import su.kidoz.jetaprog.platform.filesystem.WorkspacePathGuard
 import su.kidoz.jetaprog.plugins.api.language.Hover
@@ -55,9 +56,10 @@ internal fun languageTool(
     files: FileSystem,
     current: () -> ProjectSession?,
     compact: () -> Boolean,
+    tools: ToolsRegistry,
 ): Tool {
     if (name in setOf("lsp_status", "lsp_health", "workspace_symbols")) {
-        return workspaceLanguageTool(name, description, current, compact)
+        return workspaceLanguageTool(name, description, current, compact, tools)
     }
     val whole =
         name in setOf("document_symbols", "format_document", "inlay_hints", "get_file_diagnostics", "semantic_tokens")

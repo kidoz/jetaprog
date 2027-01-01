@@ -1245,6 +1245,12 @@ result exceeds 32 KiB (8 KiB in compact mode). Continue a paged result
 using that query's `nextCursor`. Workspace queries, nested batches and
 actions are excluded.
 
+Read-only language queries accept an optional integer `timeoutMs` from 1
+to 120000. For example, `"timeoutMs":3000` on a batch budgets three seconds
+across all its calls. A smaller nested budget can expire first. Existing
+server and transport timeouts still apply. Cancellation abandons pending
+LSP requests and sends `$/cancelRequest` on a best-effort basis.
+
 Repeated token and highlight queries may reuse the last nonempty result
 for up to one second. Edits, saves, file opens and closes, routing changes,
 settings changes and server replacement invalidate reuse. Highlights also
@@ -1264,6 +1270,12 @@ state, initialization error type and the current process's request timeout
 count without launching a server. Use `lsp_status` to check capabilities
 and document synchronization. A timeout count records past requests and
 can remain positive after a server recovers.
+
+To inspect one enabled tool, pass `{"tool":"get_hover"}` to `lsp_health`
+on its own. The response includes completed calls, failures, cancellations,
+`meanMs` and `maxMs` for this tool registry. Calls made through `inspect`
+and batches count toward the underlying tool. The timer includes provider
+work and any review wait. Statistics retain no arguments or results.
 
 For a registered server in a trusted project, call `restart_language_server`
 directly with `{"serverId":"<ID from lsp_health>"}`. Enable both tools.
