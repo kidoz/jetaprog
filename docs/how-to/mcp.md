@@ -1241,7 +1241,24 @@ the same object as the `arguments` of `inspect` with `tool` set to `language_bat
 }
 ```
 
-Send one to eight enabled document language queries. Supply the path and
+To let JetaProg choose the queries, send this smaller request.
+
+```json
+{"path":"main.cpp","line":2,"column":23,"auto":true}
+```
+
+Omit both coordinates to use the active file's caret. Automatic mode requires
+`read_file`. It reads one line at the position and asks for hover information,
+a definition and references where enabled. A diagnostic or active selection
+also prompts a lookup of available actions. The reply includes up to three
+action titles and one line from each of up to four other project files.
+Definitions take priority. Inspect `context` for the path, source, hash, line
+and text of each excerpt. An approximate reference can need additional
+verification. Unavailable suggestions are omitted. Use explicit queries for
+complete results. Each excerpt is limited to 512 UTF-8 bytes and the reply
+to 8 KiB. Omit `brief` and `queries` in automatic mode.
+
+For an explicit batch, send one to eight enabled document language queries. Supply the path and
 optional `expectedSha256` once at the top level. The ordered `results` share
 one path, source, dirty flag and hash. An unavailable query or a changed
 source fails the batch. Narrow the ranges or split the request if the

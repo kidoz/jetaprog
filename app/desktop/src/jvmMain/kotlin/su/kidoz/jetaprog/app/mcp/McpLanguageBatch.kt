@@ -26,14 +26,23 @@ internal fun languageBatch(
 ): Tool =
     Tool(
         name = LANGUAGE_BATCH,
-        description = "Batch 1–8 document queries. Each needs tool and optional arguments.",
+        description = "Send 1–8 queries or auto=true for hover, fixes and related project lines.",
         annotations = ToolAnnotations(readOnlyHint = true),
         inputSchema =
             objectSchema(
                 "path" to "One project file for every query",
                 "expectedSha256" to "Optional source revision",
-                required = listOf("path", "queries"),
+                required = listOf("path"),
             ) {
+                positiveField("line")
+                positiveField("column")
+                putJsonObject("auto") {
+                    put("type", "boolean")
+                    put(
+                        "description",
+                        "Select read-only queries at line and column or the active caret. Requires read_file.",
+                    )
+                }
                 putJsonObject("brief") {
                     put("type", "boolean")
                     put(
@@ -57,6 +66,8 @@ internal fun languageBatch(
             },
     ) { args ->
         val session = current() ?: return@Tool ToolResult.Error("No project is open.")
+        if (args["auto"] == JsonPrimitive(true)) return@Tool tools.languageContext(session, current, args)
+        require("auto" !in args || args["auto"] == JsonPrimitive(false)) { "Expected boolean auto." }
         val path = requireNotNull(args.sourceString("path"))
         val brief = args["brief"] == JsonPrimitive(true)
         require(brief || "brief" !in args || args["brief"] == JsonPrimitive(false)) { "Expected boolean brief." }

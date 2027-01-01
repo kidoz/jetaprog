@@ -78,7 +78,8 @@ class McpLanguageToolsTest {
     private val settings = mockk<SettingsService>()
     private val registry = LanguageRegistry(manager, settings)
     private var editor: String? = null
-    private val server = newProjectMcpServer(0)
+    private var disabled = emptySet<String>()
+    private val server = newProjectMcpServer(0) { it !in disabled }
     private val target = NavigationTarget("box", "box", NavigationSymbolKind.CLASS, file.path, TextPosition(0, 2))
 
     init {
@@ -113,6 +114,50 @@ class McpLanguageToolsTest {
     )
 
     private fun ToolResult.data(): JsonObject = assertNotNull(assertIs<ToolResult.Success>(this).structuredContent)
+
+    @Test
+    fun automaticContextFollowsEnabledNavigationAndReadsOnlyOneLinePerFile() =
+        runBlocking<Unit> {
+            val header = root.resolve("box.h").apply { writeText("private details\nclass box {};\nother contents") }
+            every { session.editorViewModel.openDocumentContent(header.path) } returns null
+            val point = TextPosition(0, 2)
+            coEvery { session.navigationService.getDefinition(file.path, point) } returns
+                NavigationTarget("box", "box", NavigationSymbolKind.CLASS, header.path, TextPosition(1, 6))
+            registry.registerHoverProvider("cpp", { _, _ -> Hover(listOf(MarkedString.Markdown("box type"))) })
+            val input =
+                buildJsonObject {
+                    put("path", file.name)
+                    put("line", 1)
+                    put("column", 3)
+                    put("auto", true)
+                }
+            disabled = setOf("find_references")
+            val result = server.tools.execute(LANGUAGE_BATCH, input).data()
+            val excerpt =
+                result
+                    .getValue("context")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            assertEquals("class box {};", excerpt.sourceString("text"))
+            assertEquals("box type", result.sourceString("hover"))
+            assertEquals("box.h", excerpt.sourceString("path"))
+            assertFalse("private details" in result.toString())
+            assertTrue(result.toString().encodeToByteArray().size < 1024)
+            val stale = JsonObject(input + ("expectedSha256" to JsonPrimitive("stale")))
+            assertIs<ToolResult.Error>(server.tools.execute(LANGUAGE_BATCH, stale))
+            disabled = disabled + "go_to_definition"
+            assertTrue(
+                server.tools
+                    .execute(LANGUAGE_BATCH, input)
+                    .data()
+                    .getValue("context")
+                    .jsonArray
+                    .isEmpty(),
+            )
+            disabled = disabled + "read_file"
+            assertIs<ToolResult.Error>(server.tools.execute(LANGUAGE_BATCH, input))
+        }
 
     @Test
     fun repeatedHighlightsReuseOnlyTheSameRevision() =
