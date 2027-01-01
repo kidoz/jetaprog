@@ -634,6 +634,7 @@ public fun registerIdeTools(
     navigationTools.forEach { (name, description) ->
         server.tools.register(navigationTool(name, description, currentSession, compact))
     }
+    server.tools.register(languageBatch(server.tools, currentSession, compact))
     server.tools.register(
         restartLanguageServer(
             currentSession,

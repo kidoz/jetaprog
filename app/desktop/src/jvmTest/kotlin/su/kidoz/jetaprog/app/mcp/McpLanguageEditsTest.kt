@@ -6,10 +6,12 @@ import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.newProjectMcpServer
 import su.kidoz.jetaprog.common.completion.CompletionItem
@@ -167,6 +169,44 @@ class McpLanguageEditsTest {
                     .single()
                     .tool,
             )
+        }
+
+    @Test
+    fun batchUsesOneSourceAndHonorsReadOnlyPolicy() =
+        runBlocking {
+            var calls = 0
+            registry.registerCompletionProvider("cpp", { _, _, _ ->
+                calls++
+                CompletionList(listOf(CompletionItem("hello")))
+            })
+
+            fun batch(vararg names: String) =
+                buildJsonObject {
+                    put("path", file.name)
+                    putJsonArray("queries") {
+                        for (name in names) {
+                            addJsonObject {
+                                put("tool", name)
+                                put("arguments", JsonObject(position() - "path"))
+                            }
+                        }
+                    }
+                }
+            val tool = "get_completions"
+            for (blocked in listOf("write_file", "apply_completion", LANGUAGE_BATCH, RESTART, "inspect")) {
+                assertIs<ToolResult.Error>(call(LANGUAGE_BATCH, batch(tool, blocked)))
+            }
+            assertIs<ToolResult.Error>(call(LANGUAGE_BATCH, batch(*Array(9) { tool })))
+            disabled = setOf(tool)
+            assertIs<ToolResult.Error>(call(LANGUAGE_BATCH, batch(tool)))
+            assertEquals(0, calls)
+            disabled = emptySet()
+            val group = call(LANGUAGE_BATCH, batch(tool, tool)).data()
+            assertEquals(2, calls)
+            assertEquals(sourceSha256(file.readText()), group.sourceString("sourceSha256"))
+            assertTrue(group.getValue("results").jsonArray.none { "sourceSha256" in it.jsonObject })
+            assertTrue(group.toString().length < 2 * call(tool, position()).data().toString().length)
+            assertTrue(reviews.isEmpty())
         }
 
     @Test

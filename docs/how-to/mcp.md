@@ -571,9 +571,9 @@ personal setting affects all clients of the embedded server. It defaults to
 off. Leave it off if your client needs separate permission rules for each
 read-only query or already loads tools on demand.
 
-With all tools enabled and no database shared, the catalog drops from 37 entries to 13.
-`project_info`, `read_file`, `search_text` and the nine action tools keep
-their own names. Use `inspect` for the other 25 read-only queries.
+With all tools enabled and no database shared, the catalog drops from 45 entries to 15.
+`project_info`, `read_file`, `search_text` and the eleven action tools keep
+their own names. Use `inspect` for the other 31 read-only queries.
 
 | What you need | Arguments to `inspect` |
 | --- | --- |
@@ -909,6 +909,7 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Read a declaration or its documentation | Call `get_hover` on a symbol. Use `signature_help` inside the argument list for overloads and the current parameter. |
 | Check language support | Call `lsp_status` with a file path to see the registered servers and whether they have the current buffer. |
 | Recover a disconnected server | Read [`lsp_health`](#inspect-and-restart-a-language-server) and request a reviewed `restart_language_server` by ID. |
+| Inspect several aspects of a file | Use [`language_batch`](#combine-language-queries) to share the source revision across read-only queries. |
 | Classify source text | Use `semantic_tokens` with optional inclusive `startLine` and `endLine` bounds. |
 | Find local occurrences | Call `document_highlights` with a path, line and column. The server may distinguish reads and writes. |
 | Check one open file | Call `get_file_diagnostics` with its path. Check `complete` before treating an empty report as clean. |
@@ -1217,6 +1218,39 @@ reading an open file with `read_file`, specify `"source":"editor"` to get
 the matching hash. If the source or server changes during a query, reread
 the source and retry. Restart pagination after changes. A missing
 result can mean the provider is unavailable or still indexing.
+
+### Combine language queries
+
+Open the file and wait for synchronization. For example, on the `twice`
+call above, send the following to `language_batch`. In compact mode, send
+the same object as the `arguments` of `inspect` with `tool` set to `language_batch`.
+
+```json
+{
+  "path": "main.cpp",
+  "queries": [
+    {"tool": "get_hover", "arguments": {"line": 2, "column": 23}},
+    {"tool": "document_highlights", "arguments": {"line": 2, "column": 23}},
+    {"tool": "prepare_rename", "arguments": {"line": 2, "column": 23}},
+    {"tool": "semantic_tokens", "arguments": {"startLine": 2, "endLine": 2}}
+  ]
+}
+```
+
+Send one to eight enabled document language queries. Supply the path and
+optional `expectedSha256` once at the top level. The ordered `results` share
+one path, source, dirty flag and hash. An unavailable query or a changed
+source fails the batch. Narrow the ranges or split the request if the
+result exceeds 32 KiB (8 KiB in compact mode). Continue a paged result
+using that query's `nextCursor`. Workspace queries, nested batches and
+actions are excluded.
+
+`document_highlights` returns ranges with an exclusive end and a kind of
+`Text`, `Read` or `Write`. Each semantic token has a one-based line and
+column, UTF-16 length, type and optional modifiers decoded using the
+server's legend. Token queries require full-document semantic token support.
+`prepare_rename` returns the old name and range. The subsequent rename
+preview checks the proposed name and affected files separately.
 
 ### Inspect and restart a language server
 

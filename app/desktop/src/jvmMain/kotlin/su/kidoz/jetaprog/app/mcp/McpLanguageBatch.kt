@@ -1,0 +1,94 @@
+package su.kidoz.jetaprog.app.mcp
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.mcp.server.protocol.ToolAnnotations
+import su.kidoz.jetaprog.mcp.server.tools.Tool
+import su.kidoz.jetaprog.mcp.server.tools.ToolResult
+import su.kidoz.jetaprog.mcp.server.tools.ToolsRegistry
+
+internal const val LANGUAGE_BATCH = "language_batch"
+private const val MAX_QUERIES = 8
+private val sharedKeys = setOf("source", "path", "dirty", "sourceSha256")
+private val batchMembers = languageTools.keys - setOf("lsp_status", "lsp_health", "workspace_symbols")
+
+internal fun languageBatch(
+    tools: ToolsRegistry,
+    current: () -> ProjectSession?,
+    compact: () -> Boolean,
+): Tool =
+    Tool(
+        name = LANGUAGE_BATCH,
+        description = "Batch 1–8 document queries. Each needs tool and optional arguments.",
+        annotations = ToolAnnotations(readOnlyHint = true),
+        inputSchema =
+            objectSchema(
+                "path" to "One project file for every query",
+                "expectedSha256" to "Optional source revision",
+                required = listOf("path", "queries"),
+            ) {
+                putJsonObject("queries") {
+                    put("type", "array")
+                    put("minItems", 1)
+                    put("maxItems", MAX_QUERIES)
+                    putJsonObject("items") {
+                        put("type", "object")
+                        putJsonObject("properties") {
+                            putJsonObject("tool") { put("type", "string") }
+                            putJsonObject("arguments") { put("type", "object") }
+                        }
+                        putJsonArray("required") { add(JsonPrimitive("tool")) }
+                    }
+                }
+            },
+    ) { args ->
+        val session = current() ?: return@Tool ToolResult.Error("No project is open.")
+        val path = requireNotNull(args.sourceString("path"))
+        val queries = args["queries"] as? JsonArray
+        require(queries != null && queries.size in 1..MAX_QUERIES) { "Supply 1 to 8 queries." }
+        val calls =
+            queries.map { query ->
+                require(query is JsonObject)
+                val name = query.sourceString("tool")
+                require(name != null && name in batchMembers && tools.get(name)?.annotations?.readOnlyHint == true) {
+                    "Expected an enabled read-only document language query."
+                }
+                val fields = query["arguments"] ?: buildJsonObject {}
+                require(fields is JsonObject && "path" !in fields && "expectedSha256" !in fields)
+                name to fields
+            }
+        var shared: Map<String, JsonElement>? = null
+        val rows = mutableListOf<JsonObject>()
+        val limit = if (compact()) COMPACT_BYTES * 2 else PREVIEW_BYTES
+        var remaining = limit
+        for ((name, fields) in calls) {
+            check(current() === session && tools.get(LANGUAGE_BATCH) != null)
+            val input =
+                buildJsonObject {
+                    put("path", path)
+                    (shared?.get("sourceSha256") ?: args["expectedSha256"])?.let { put("expectedSha256", it) }
+                    fields.forEach { (key, value) -> put(key, value) }
+                }
+            val result = tools.execute(name, input)
+            if (result is ToolResult.Error) return@Tool ToolResult.Error("$name failed. ${result.message}")
+            val data = requireNotNull((result as ToolResult.Success).structuredContent)
+            val metadata = data.filterKeys { it in sharedKeys }
+            require(shared == null || shared == metadata) { "Source changed during batch." }
+            shared = metadata
+            val row = JsonObject((data - sharedKeys) + ("tool" to JsonPrimitive(name)))
+            remaining -= row.toString().encodeToByteArray().size
+            require(remaining >= 0) { "Batch too large. Narrow the queries." }
+            rows.add(row)
+        }
+        check(current() === session && tools.get(LANGUAGE_BATCH) != null && calls.all { tools.get(it.first) != null })
+        val batch = JsonObject(requireNotNull(shared) + ("results" to JsonArray(rows)))
+        require(batch.toString().encodeToByteArray().size <= limit) { "Batch too large. Narrow the queries." }
+        structured(batch)
+    }

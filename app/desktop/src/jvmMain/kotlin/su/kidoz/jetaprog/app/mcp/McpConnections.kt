@@ -9,6 +9,7 @@ import java.net.URI
 
 internal val mcpInspection =
     setOf(
+        LANGUAGE_BATCH,
         "read_file",
         "list_directory",
         "project_info",
