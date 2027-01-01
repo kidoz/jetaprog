@@ -1282,7 +1282,12 @@ LSP requests and sends `$/cancelRequest` on a best-effort basis.
 Repeated token and highlight queries may reuse the last nonempty result
 for up to one second. Edits, saves, file opens and closes, routing changes,
 settings changes and server replacement invalidate reuse. Highlights also
-require the same position. Diagnostics and edits always query the provider.
+require the same position. Concurrent diagnostic pulls for a document
+share the result for up to one second. Changes to open files, saves,
+settings changes and server refreshes invalidate that result. A new
+pull can send the previous result ID so the server can report that
+findings are unchanged. Push-only servers still require the matching
+document version. Edits always recheck the selected action.
 
 `document_highlights` returns ranges with an exclusive end and a kind of
 `Text`, `Read` or `Write`. Each semantic token has a one-based line and
@@ -1295,7 +1300,10 @@ preview checks the proposed name and affected files separately.
 
 Use `since` on `semantic_tokens`, `get_file_diagnostics` or `find_unused_symbols`
 to reduce repeated MCP responses for an open file. JetaProg compares current
-reports locally. The underlying server can still send a full report.
+reports locally. When the language server advertises semantic token
+deltas and returns a result ID, the IDE can also request edits to the
+previous token stream. A rejected or malformed delta triggers a full
+request. The server may return a complete report at any time.
 
 1. Request `{"path":"main.cpp","since":"start"}`. For tokens you can also
    restrict the inclusive line range. Collect all `entries` arrays. Keep

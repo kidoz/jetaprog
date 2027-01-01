@@ -23,6 +23,7 @@ import su.kidoz.jetaprog.lsp.protocol.LspDiagnostic
 import su.kidoz.jetaprog.lsp.protocol.LspMethod
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
 import su.kidoz.jetaprog.lsp.protocol.PublishDiagnosticsParams
+import su.kidoz.jetaprog.lsp.protocol.SemanticTokensParams
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentContentChangeEvent
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentIdentifier
 import su.kidoz.jetaprog.lsp.protocol.TextDocumentItem
@@ -43,6 +44,7 @@ class LspClientTransportFailureTest {
     private class DroppingTransport(
         private val answerShutdown: Boolean = true,
         private val diagnosticId: String? = null,
+        private val delta: Boolean = false,
     ) : LspTransport {
         val incomingChannel = Channel<JsonRpcMessage>(Channel.UNLIMITED)
         val sent = mutableListOf<JsonRpcMessage>()
@@ -62,9 +64,17 @@ class LspClientTransportFailureTest {
                         ?.let {
                             mapOf("diagnosticProvider" to JsonObject(mapOf("identifier" to JsonPrimitive(it))))
                         }.orEmpty()
-                val capabilities = JsonObject(mapOf("capabilities" to JsonObject(provider)))
+                val features = provider.toMutableMap()
+                if (delta) {
+                    val options = """{"legend":{"tokenTypes":["class"],"tokenModifiers":[]},"full":{"delta":true}}"""
+                    features["semanticTokensProvider"] = Json.parseToJsonElement(options) as JsonObject
+                }
+                val capabilities = JsonObject(mapOf("capabilities" to JsonObject(features)))
                 incomingChannel.send(JsonRpcResponse(message.id, capabilities, null))
-            } else if (message is JsonRpcRequest && message.method == "textDocument/diagnostic") {
+            } else if (message is JsonRpcRequest &&
+                message.method in
+                setOf("textDocument/diagnostic", LspMethod.SEMANTIC_TOKENS_FULL, LspMethod.SEMANTIC_TOKENS_DELTA)
+            ) {
                 diagnosticRequests.send(message)
             } else if (answerShutdown && message is JsonRpcRequest && message.method == LspMethod.SHUTDOWN) {
                 incomingChannel.send(JsonRpcResponse(message.id, JsonObject(emptyMap()), null))
@@ -188,6 +198,89 @@ class LspClientTransportFailureTest {
                 val error = withTimeout(5_000) { received.receive() }.diagnostics.single()
                 assertEquals("CS0029", error.code)
                 assertEquals("Error", error.severity?.name)
+            } finally {
+                client.stop()
+            }
+        }
+
+    @Test
+    fun incrementalPullCoalescesReadersAndRetainsOnlyTheMatchingReport() =
+        runBlocking {
+            val transport = DroppingTransport(diagnosticId = "compiler")
+            val client = LspClient(transport, LspClientConfig("pull", "file:///tmp"))
+            val uri = "file:///tmp/a.cpp"
+            client.start()
+            try {
+                withTimeout(5000) {
+                    client.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, "cpp", 1, "x")))
+                    val a = async { client.currentDiagnostics(uri, 1) }
+                    val b = async { client.currentDiagnostics(uri, 1) }
+                    val request = transport.diagnosticRequests.receive()
+                    val full = Json.parseToJsonElement("""{"kind":"full","resultId":"r1","items":[]}""")
+                    transport.incomingChannel.send(JsonRpcResponse(request.id, full))
+                    assertEquals(1, a.await()?.version)
+                    assertEquals(1, b.await()?.version)
+                    assertTrue(transport.diagnosticRequests.tryReceive().isFailure)
+                    client.didChange(
+                        DidChangeTextDocumentParams(
+                            VersionedTextDocumentIdentifier(uri, 2),
+                            listOf(TextDocumentContentChangeEvent(text = "y")),
+                        ),
+                    )
+                    val next = async { client.currentDiagnostics(uri, 2) }
+                    val poll = transport.diagnosticRequests.receive()
+                    assertEquals(JsonPrimitive("r1"), (poll.params as JsonObject)["previousResultId"])
+                    val same = Json.parseToJsonElement("""{"kind":"unchanged","resultId":"r2"}""")
+                    transport.incomingChannel.send(JsonRpcResponse(poll.id, same))
+                    assertEquals(PublishDiagnosticsParams(uri, 2, emptyList()), next.await())
+                }
+            } finally {
+                client.stop()
+            }
+        }
+
+    @Test
+    fun tokenDeltasUseOriginalOffsetsAndRecoverFromInvalidEdits() =
+        runBlocking {
+            val transport = DroppingTransport(delta = true)
+            val client = LspClient(transport, LspClientConfig("tokens", "file:///tmp"))
+            val uri = "file:///tmp/a.cpp"
+            val doc = SemanticTokensParams(TextDocumentIdentifier(uri))
+            client.start()
+            try {
+                withTimeout(5000) {
+                    suspend fun reply(
+                        method: String,
+                        result: String,
+                        id: String? = null,
+                    ) {
+                        val request = transport.diagnosticRequests.receive()
+                        assertEquals(method, request.method)
+                        assertEquals(id?.let { JsonPrimitive(it) }, (request.params as JsonObject)["previousResultId"])
+                        transport.incomingChannel.send(JsonRpcResponse(request.id, Json.parseToJsonElement(result)))
+                    }
+                    val full = LspMethod.SEMANTIC_TOKENS_FULL
+                    val delta = LspMethod.SEMANTIC_TOKENS_DELTA
+                    client.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, "cpp", 1, "x")))
+                    val start = async { client.semanticTokensFull(doc) }
+                    reply(full, """{"data":[0,0,1,0,0],"resultId":"v1"}""")
+                    assertEquals("v1", start.await()?.resultId)
+                    val update = async { client.semanticTokensFull(doc) }
+                    reply(
+                        delta,
+                        """{"resultId":"v2","edits":[{"start":2,"deleteCount":1,"data":[2]},
+                        {"start":0,"deleteCount":0,"data":[0,0,1,0,0]}]}""",
+                        "v1",
+                    )
+                    assertEquals(listOf(0, 0, 1, 0, 0, 0, 0, 2, 0, 0), update.await()?.data)
+                    val reset = async { client.semanticTokensFull(doc) }
+                    reply(delta, """{"edits":[{"start":6,"deleteCount":2147483647}]}""", "v2")
+                    reply(full, """{"data":[],"resultId":"v3"}""")
+                    assertEquals(emptyList(), reset.await()?.data)
+                    val replacement = async { client.semanticTokensFull(doc) }
+                    reply(delta, """{"data":[0,0,2,0,0]}""", "v3")
+                    assertEquals(listOf(0, 0, 2, 0, 0), replacement.await()?.data)
+                }
             } finally {
                 client.stop()
             }

@@ -8,6 +8,8 @@
   files. [Compare automatic and explicit queries](docs/how-to/mcp.md#combine-language-queries).
 - [Review compiler-checked Java and Kotlin edits](docs/how-to/mcp.md#compile-a-java-or-kotlin-refactoring)
   with optional caller files and overload resolution.
+- Request semantic token deltas from supporting language servers and reuse
+  diagnostic result IDs across document revisions.
 
 - Poll MCP file diagnostics, unused-symbol findings and semantic tokens for
   [changes since a revision](docs/how-to/mcp.md#track-changes-in-language-reports).

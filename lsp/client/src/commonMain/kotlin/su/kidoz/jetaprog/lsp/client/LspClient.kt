@@ -193,6 +193,9 @@ public class LspClient(
     // Accessed by both the editor and the transport reader under mutex.
     private val openVersions = mutableMapOf<String, Int>()
     private val diagnosticReports = mutableMapOf<String, MutableStateFlow<PublishDiagnosticsParams?>>()
+    private val reportsByDocument = mutableMapOf<String, IncrementalReports>()
+    private var workspaceRevision = Any()
+    private var tokenDeltas = false
     private val pendingDiagnostics = mutableMapOf<String, Job>()
 
     /** Number of requests that reached the client timeout for this process. */
@@ -312,9 +315,13 @@ public class LspClient(
                 LspMethod.INITIALIZE,
                 params,
                 InitializeParams.serializer(),
-                InitializeResult.serializer(),
-            )
-        return result ?: throw IllegalStateException("Initialize request returned null")
+                JsonObject.serializer(),
+            ) ?: throw IllegalStateException("Initialize request returned null")
+        // The public capabilities API flattens boolean | options to a Boolean.
+        val capabilities = result["capabilities"] as? JsonObject
+        val provider = capabilities?.get("semanticTokensProvider") as? JsonObject
+        tokenDeltas = (provider?.get("full") as? JsonObject)?.get("delta") == JsonPrimitive(true)
+        return json.decodeFromJsonElement(InitializeResult.serializer(), result)
     }
 
     /**
@@ -423,7 +430,7 @@ public class LspClient(
                             requests =
                                 SemanticTokensRequests(
                                     range = true,
-                                    full = SemanticTokensFullRequests(delta = false),
+                                    full = SemanticTokensFullRequests(delta = true),
                                 ),
                             tokenTypes = SemanticTokenTypes.ALL,
                             tokenModifiers = SemanticTokenModifiers.ALL,
@@ -476,6 +483,7 @@ public class LspClient(
 
     /** Refresh analysis after an interpreter or project setting changes. */
     public suspend fun updateSettings(settings: JsonObject) {
+        mutex.withLock { workspaceRevision = Any() }
         workspaceSettings = settings
         send(JsonRpcNotification("workspace/didChangeConfiguration", JsonObject(mapOf("settings" to settings))))
     }
@@ -618,6 +626,7 @@ public class LspClient(
     }
 
     private suspend fun refreshDiagnostics() {
+        mutex.withLock { workspaceRevision = Any() }
         if (config.pullDiagnostics) {
             mutex.withLock { openVersions.keys.toList() }.forEach { scheduleDiagnostics(it) }
         }
@@ -638,7 +647,22 @@ public class LspClient(
     ): PublishDiagnosticsParams? {
         val reports = mutex.withLock { diagnosticReports[uri]?.takeIf { openVersions[uri] == version } } ?: return null
         if (supportsDiagnosticPull) {
-            reports.value = pullReport(uri, version)
+            val state = mutex.withLock { reportsByDocument[uri] } ?: return null
+            return state.diagnostics.withLock {
+                val revision = mutex.withLock { workspaceRevision }
+                val last = state.lastPull
+                val result =
+                    last?.takeIf { it.current(revision) && it.report.version == version }
+                        ?: pullReport(uri, version, revision, last)
+                mutex.withLock {
+                    if (!isInitialized || reports !== diagnosticReports[uri] || revision !== workspaceRevision) {
+                        return null
+                    }
+                    state.lastPull = result
+                    reports.value = result?.report
+                    reports.value
+                }
+            }
         } else {
             withTimeoutOrNull(2000) { reports.filterNotNull().first() } ?: return null
         }
@@ -655,19 +679,30 @@ public class LspClient(
     private suspend fun pullReport(
         uri: String,
         version: Int,
-    ): PublishDiagnosticsParams? {
+        revision: Any,
+        last: Pull?,
+    ): Pull? {
         val params =
             buildJsonObject {
                 putJsonObject("textDocument") { put("uri", uri) }
                 val id = (serverCapabilities?.diagnosticProvider as? JsonObject)?.get("identifier") as? JsonPrimitive
                 if (id?.isString == true) put("identifier", id)
+                last?.id?.let { put("previousResultId", it) }
             }
         return try {
             val report =
                 sendRequest("textDocument/diagnostic", params, JsonObject.serializer(), JsonObject.serializer())
-            val items = report?.get("items") as? JsonArray ?: return null
+            if (report == null) return null
+            val id = (report["resultId"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            if (report["kind"] == JsonPrimitive("unchanged")) {
+                if (last?.id == null || id == null || "items" in report) return null
+                return Pull(last.report.copy(version = version), id, revision)
+            }
+            if ("kind" in report && report["kind"] != JsonPrimitive("full")) return null
+            val items = report["items"] as? JsonArray ?: return null
             val result = JsonObject(mapOf("uri" to JsonPrimitive(uri), "diagnostics" to items))
-            json.decodeFromJsonElement(PublishDiagnosticsParams.serializer(), result).copy(version = version)
+            val diagnostics = json.decodeFromJsonElement(PublishDiagnosticsParams.serializer(), result)
+            Pull(diagnostics.copy(version = version), id, revision)
         } catch (_: LspException) {
             // A loading project can reject a pull. Never treat a missing report as a clean file.
             null
@@ -776,6 +811,8 @@ public class LspClient(
      */
     public suspend fun didOpen(params: DidOpenTextDocumentParams) {
         mutex.withLock {
+            reportsByDocument[params.textDocument.uri] = IncrementalReports()
+            workspaceRevision = Any()
             openVersions[params.textDocument.uri] = params.textDocument.version
             diagnosticReports[params.textDocument.uri] = MutableStateFlow(null)
         }
@@ -788,6 +825,7 @@ public class LspClient(
      */
     public suspend fun didChange(params: DidChangeTextDocumentParams) {
         mutex.withLock {
+            workspaceRevision = Any()
             openVersions[params.textDocument.uri] = params.textDocument.version
             diagnosticReports[params.textDocument.uri] = MutableStateFlow(null)
         }
@@ -799,6 +837,7 @@ public class LspClient(
      * Notify the server that a document was saved.
      */
     public suspend fun didSave(params: DidSaveTextDocumentParams) {
+        mutex.withLock { workspaceRevision = Any() }
         sendNotification(LspMethod.DID_SAVE, params, DidSaveTextDocumentParams.serializer())
         scheduleDiagnostics(params.textDocument.uri)
     }
@@ -808,6 +847,8 @@ public class LspClient(
      */
     public suspend fun didClose(params: DidCloseTextDocumentParams) {
         mutex.withLock {
+            workspaceRevision = Any()
+            reportsByDocument.remove(params.textDocument.uri)
             openVersions.remove(params.textDocument.uri)
             diagnosticReports.remove(params.textDocument.uri)
             pendingDiagnostics.remove(params.textDocument.uri)?.cancel()
@@ -1071,7 +1112,40 @@ public class LspClient(
      * Returns semantic tokens for the entire document, which can be used
      * to provide more accurate syntax highlighting based on semantic analysis.
      */
-    public suspend fun semanticTokensFull(params: SemanticTokensParams): SemanticTokens? =
+    public suspend fun semanticTokensFull(params: SemanticTokensParams): SemanticTokens? {
+        if (!tokenDeltas) return fullTokens(params)
+        val uri = params.textDocument.uri
+        val state = mutex.withLock { reportsByDocument[uri] } ?: return fullTokens(params)
+        return state.tokens.withLock {
+            val previous = state.lastTokens
+            val delta = previous?.let { tokenUpdate(uri, it) }
+            val result = delta ?: fullTokens(params)
+            state.lastTokens =
+                result?.takeIf { it.resultId != null && it.data.size <= 100_000 && it.data.size % 5 == 0 }
+            result
+        }
+    }
+
+    private suspend fun tokenUpdate(
+        uri: String,
+        previous: SemanticTokens,
+    ): SemanticTokens? {
+        val input =
+            buildJsonObject {
+                putJsonObject("textDocument") { put("uri", uri) }
+                put("previousResultId", requireNotNull(previous.resultId))
+            }
+        return try {
+            sendRequest(LspMethod.SEMANTIC_TOKENS_DELTA, input, JsonObject.serializer(), TokenReply.serializer())
+                ?.applyTo(previous)
+        } catch (_: LspException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private suspend fun fullTokens(params: SemanticTokensParams): SemanticTokens? =
         sendRequest(
             LspMethod.SEMANTIC_TOKENS_FULL,
             params,
