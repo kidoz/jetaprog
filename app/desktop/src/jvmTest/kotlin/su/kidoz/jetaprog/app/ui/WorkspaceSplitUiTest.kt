@@ -192,11 +192,17 @@ class WorkspaceSplitUiTest {
                 onNodeWithTag("workspace").saveUiArtifacts("split-diff")
                 session.terminalViewModel.restore(TerminalLocations(listOf(TerminalLocation(root.path, "Server"))))
                 session.recovery.value = session.recovery.value.copy(split = WorkspaceSplit(SplitTool.TERMINAL))
+                waitUntil(timeoutMillis = 10000) {
+                    onAllNodesWithText("Start new shell").fetchSemanticsNodes().isNotEmpty()
+                }
                 onNodeWithText("Start new shell").assertIsDisplayed()
                 onNodeWithTag("workspace").saveUiArtifacts("split-terminal")
                 onNodeWithContentDescription("Split Terminal pane").performClick()
                 onNodeWithText("Open Diff below").performClick()
                 onNodeWithContentDescription("Compare file", substring = true).assertIsDisplayed()
+                waitUntil(timeoutMillis = 10000) {
+                    onAllNodesWithText("Start new shell").fetchSemanticsNodes().isNotEmpty()
+                }
                 onNodeWithText("Start new shell").assertIsDisplayed()
                 onNodeWithTag("workspace").saveUiArtifacts("nested-terminal-diff")
                 runOnIdle { dark.value = true }

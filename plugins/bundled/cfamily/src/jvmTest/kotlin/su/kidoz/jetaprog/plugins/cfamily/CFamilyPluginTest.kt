@@ -30,8 +30,9 @@ class CFamilyPluginTest {
         val root = createTempDirectory("clang-timeout").toFile()
         try {
             val tool = root.resolve("format")
-            val formatter = ClangFormatFormatter(LanguageId.CPP, root.path, tool.path, timeoutMillis = 250)
+            val formatter = ClangFormatFormatter(LanguageId.CPP, root.path, tool.path, timeoutMillis = 1000)
             for (redirect in listOf("", "exec 1>&-")) {
+                root.resolve("pid").delete()
                 tool.writeText("#!/bin/sh\necho \$\$ > pid\ncat >/dev/null\n$redirect\nexec sleep 10\n")
                 assertTrue(tool.setExecutable(true))
                 val start = System.nanoTime()

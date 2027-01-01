@@ -1021,7 +1021,7 @@ internal class DatabaseViewModelTest {
 
     @Test
     fun failedTestIsScopedToItsConnectionAndClearedOnRetry() =
-        runBlocking {
+        runBlocking<Unit> {
             val profile = DatabaseConnectionProfile.create().copy(username = "analyst")
             val other = profile.copy(name = "Other", id = "other")
             var fail = true
