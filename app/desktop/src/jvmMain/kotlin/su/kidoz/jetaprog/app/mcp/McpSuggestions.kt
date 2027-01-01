@@ -17,6 +17,7 @@ import su.kidoz.jetaprog.plugins.support.toTextPosition
 internal suspend fun LanguageRegistry.completions(
     document: TextDocument,
     position: TextPosition,
+    hash: String,
     page: McpPage,
 ): ToolResult {
     val list = provideCompletions(document, position, CompletionContext(CompletionTriggerKind.Invoked))
@@ -24,6 +25,7 @@ internal suspend fun LanguageRegistry.completions(
     for (item in list.items) {
         page.addItem(
             buildJsonObject {
+                put("completionId", item.selectionId(document, position, hash))
                 put("label", item.label.bytePreview(512).displayText())
                 put("kind", item.kind.name)
                 item.detail?.let { put("detail", it.bytePreview(512).displayText()) }
@@ -68,14 +70,11 @@ internal suspend fun LanguageRegistry.hints(
 ): ToolResult {
     val text = document.getText()
     val index = TextLineIndex(text)
-    val last = index.positionAt(text.length).line + 1
-    val start = if ("startLine" in args) args.positiveInt("startLine") ?: 0 else 1
-    val end = if ("endLine" in args) args.positiveInt("endLine") ?: 0 else last
-    require(start in 1..last && end in start..last) { "Invalid line range." }
-    val range = TextRange(TextPosition(start - 1, 0), index.positionAt(index.lineStart(end)))
+    val lines = args.selectedLines(index, text.length)
+    val range = TextRange(TextPosition(lines.first, 0), index.positionAt(index.lineStart(lines.last + 1)))
     val page = McpPage("$scope:$range", args.sourceString("cursor"), small)
     for (hint in provideInlayHints(document, range)) {
-        if (hint.position.line !in (start - 1) until end || hint.position.character < 0) continue
+        if (hint.position.line !in lines || hint.position.character < 0) continue
         val position = hint.position.toTextPosition()
         if (index.checkedOffset(text, position) == null) continue
         page.addItem(

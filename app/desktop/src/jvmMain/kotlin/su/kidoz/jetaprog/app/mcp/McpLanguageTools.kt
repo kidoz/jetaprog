@@ -28,6 +28,10 @@ import java.io.File
 internal val languageTools =
     mapOf(
         "lsp_health" to "Inspect server state, startup failures and timeouts without starting anything.",
+        "semantic_tokens" to "List classified tokens with UTF-16 lengths. Optional inclusive startLine and endLine.",
+        "document_highlights" to "List read, write and text occurrences in this document.",
+        "prepare_rename" to "Check the selected identifier and return its rename range without editing.",
+        "resolve_completion" to "Resolve completionId at the original position for details and proposed edits.",
         "get_file_diagnostics" to "Pull diagnostics or wait for a versioned report for the current open file.",
         "lsp_status" to "List servers and capabilities, optionally for a file. Starts nothing.",
         "workspace_symbols" to "Search running language servers for symbols in project files.",
@@ -55,16 +59,26 @@ internal fun languageTool(
     if (name in setOf("lsp_status", "lsp_health", "workspace_symbols")) {
         return workspaceLanguageTool(name, description, current, compact)
     }
-    val whole = name in setOf("document_symbols", "format_document", "inlay_hints", "get_file_diagnostics")
-    val paged = whole || name == "get_completions" || name == "code_actions"
+    val whole =
+        name in setOf("document_symbols", "format_document", "inlay_hints", "get_file_diagnostics", "semantic_tokens")
+    val paged = whole || name in setOf("get_completions", "code_actions", "document_highlights")
     val coordinates = if (whole) "" else " Use a one-based line and UTF-16 column."
-    val sourceHint = if (name == "get_file_diagnostics") "" else " Uses the open buffer when available, otherwise disk."
+    val sourceHint =
+        when (name) {
+            "get_file_diagnostics" -> ""
+            "semantic_tokens", "document_highlights" -> " Requires a synchronized open file."
+            else -> " Uses the open buffer when available, otherwise disk."
+        }
     return Tool(
         name = name,
         description = "$description$coordinates$sourceHint",
         annotations = ToolAnnotations(readOnlyHint = true),
         followUps =
             when (name) {
+                "prepare_rename" -> mapOf("rename_symbol" to "Preview changes with rename_symbol.")
+                "document_highlights" -> mapOf("find_references" to "Use find_references across files.")
+                "get_completions" -> mapOf("resolve_completion" to "Send a completionId to resolve_completion.")
+                "resolve_completion" -> mapOf("apply_completion" to "Review using apply_completion.")
                 "code_actions" -> mapOf("apply_code_action" to "Preview a returned actionId with apply_code_action.")
                 "format_document" -> mapOf("apply_formatting" to "Use apply_formatting for a reviewed edit.")
                 "get_file_diagnostics" -> mapOf("code_actions" to "Check code_actions at the reported position.")
@@ -74,14 +88,20 @@ internal fun languageTool(
             objectSchema(
                 "path" to "Project file",
                 "expectedSha256" to "Optional sourceSha256 from read_file for the same source",
-                required = if (whole) listOf("path") else listOf("path", "line", "column"),
+                required =
+                    when {
+                        whole -> listOf("path")
+                        name == "resolve_completion" -> listOf("path", "line", "column", "completionId")
+                        else -> listOf("path", "line", "column")
+                    },
             ) {
                 if (paged) pageFields()
                 if (name == "code_actions") {
                     positiveField("endLine")
                     positiveField("endColumn")
                 }
-                if (name == "inlay_hints") {
+                if (name == "resolve_completion") putJsonObject("completionId") { put("type", "string") }
+                if (name == "inlay_hints" || name == "semantic_tokens") {
                     positiveField("startLine")
                     positiveField("endLine")
                 }
@@ -133,8 +153,25 @@ internal fun languageTool(
                     }
 
                     "get_completions" -> {
-                        registry
-                            .completions(document, requireNotNull(position), McpPage("$scope:$position", cursor, small))
+                        val page = McpPage("$scope:$position", cursor, small)
+                        registry.completions(document, requireNotNull(position), hash, page)
+                    }
+
+                    "resolve_completion" -> {
+                        registry.completionDetails(document, args, hash, limit)
+                    }
+
+                    "semantic_tokens" -> {
+                        registry.tokens(content, args, scope, small)
+                    }
+
+                    "prepare_rename" -> {
+                        session.prepareSymbol(document, path, requireNotNull(position))
+                    }
+
+                    "document_highlights" -> {
+                        val page = McpPage("$scope:$position", cursor, small)
+                        registry.highlights(document, requireNotNull(position), page)
                     }
 
                     "code_actions" -> {

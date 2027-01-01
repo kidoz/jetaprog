@@ -412,6 +412,8 @@ public data class ServerCapabilities(
     val typeDefinitionProvider: Boolean? = null,
     /** Pull diagnostic registration, including the optional provider identifier. */
     val diagnosticProvider: JsonElement? = null,
+    @Serializable(with = LspCapabilitySerializer::class)
+    val documentHighlightProvider: Boolean? = null,
 )
 
 /**

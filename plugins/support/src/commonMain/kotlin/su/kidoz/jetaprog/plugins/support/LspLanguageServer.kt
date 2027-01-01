@@ -141,11 +141,11 @@ public class LspLanguageServer(
 
     /**
      * Full-document semantic tokens plus the server's token type legend.
-     * Returns null when unsupported or when no tokens are produced.
+     * Preserve an empty stream for snapshot queries. The editor uses null to fall back to local highlighting.
      */
     public suspend fun semanticTokensFull(uri: String): Pair<List<Int>, List<String>>? {
         val options = client.serverCapabilities?.semanticTokensProvider ?: return null
-        if (!isRunning) return null
+        if (!isRunning || !allowedForQuery(uri)) return null
         val tokens =
             try {
                 client.semanticTokensFull(
@@ -159,7 +159,7 @@ public class LspLanguageServer(
             } catch (_: Exception) {
                 null
             } ?: return null
-        if (tokens.data.isEmpty()) return null
+        if (tokens.data.isEmpty() && coroutineContext[DocumentQuery] == null) return null
         return tokens.data to options.legend.tokenTypes
     }
 
@@ -386,8 +386,14 @@ public class LspLanguageServer(
 
             // Items carry a resolve handle only when the server offers to complete them lazily.
             val resolvable = client.serverCapabilities?.completionProvider?.resolveProvider == true
-            client.completion(params)?.toCompletionList(providerId = config.name.takeIf { resolvable })
-                ?: CompletionList(emptyList(), false)
+            val result = client.completion(params) ?: return@CompletionProvider CompletionList(emptyList(), false)
+            val items =
+                if (coroutineContext[DocumentQuery] != null) {
+                    result.copy(items = result.items.filter { it.command == null })
+                } else {
+                    result
+                }
+            items.toCompletionList(providerId = config.name.takeIf { resolvable })
         }
 
     /**
@@ -398,6 +404,9 @@ public class LspLanguageServer(
         if (!isRunning || item.providerId != config.name) return null
         val lspItem = item.toLspCompletionItem() ?: return null
         val resolved = client.resolveCompletionItem(lspItem) ?: return null
+        if (coroutineContext[DocumentQuery] != null && (resolved.command != null || resolved.label != item.label)) {
+            return null
+        }
         return item.resolvedWith(resolved.toCompletionItem())
     }
 
@@ -541,7 +550,7 @@ public class LspLanguageServer(
         uri: String,
         position: TextPosition,
     ): List<LspDocumentHighlight> {
-        if (!isRunning) return emptyList()
+        if (!isRunning || !allowedForQuery(uri)) return emptyList()
         return client.documentHighlight(positionParams(uri, position)).orEmpty()
     }
 

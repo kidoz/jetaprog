@@ -100,6 +100,9 @@ private fun ServerCapabilities.methods(): List<String> =
         ) {
             add("textDocument/diagnostic")
         }
+        if (semanticTokensProvider?.full == true) add("textDocument/semanticTokens/full")
+        if (documentHighlightProvider == true) add("textDocument/documentHighlight")
+        if (completionProvider?.resolveProvider == true) add("completionItem/resolve")
         if (completionProvider != null) add("textDocument/completion")
         if (signatureHelpProvider != null) add("textDocument/signatureHelp")
         if (hoverProvider == true) add("textDocument/hover")

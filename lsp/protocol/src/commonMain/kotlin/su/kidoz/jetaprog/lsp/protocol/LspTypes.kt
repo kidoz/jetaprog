@@ -550,6 +550,7 @@ public enum class LspDocumentHighlightKind {
 @Serializable
 public data class LspDocumentHighlight(
     val range: LspRange,
+    @Serializable(with = HighlightKindSerializer::class)
     val kind: LspDocumentHighlightKind? = null,
 )
 

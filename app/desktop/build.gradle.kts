@@ -188,6 +188,7 @@ tasks.named<Test>("jvmTest") {
         "**/AgentDesktopFixture*",
         "**/McpClientsLiveTest*",
         "**/McpSemanticLiveTest*",
+        "**/McpCrossLanguageLiveTest*",
         "**/PluginStartupBenchmark*",
         "**/MixedProjectBenchmark*",
         "**/ProjectIdleBenchmark*",
@@ -218,6 +219,7 @@ val externalChecks =
         "agentDesktopFixture" to "AgentDesktopFixture",
         "mcpClientsTest" to "McpClientsLiveTest",
         "mcpSemanticTest" to "McpSemanticLiveTest",
+        "mcpCrossLanguageTest" to "McpCrossLanguageLiveTest",
         "pluginBenchmark" to "PluginStartupBenchmark",
         "mixedPluginBenchmark" to "MixedProjectBenchmark",
         "projectIdleBenchmark" to "ProjectIdleBenchmark",
@@ -245,7 +247,8 @@ externalChecks.forEach { (task, suite) ->
                 "agentWorkspaceBenchmark" -> "Measures Agent search and timeline performance."
                 "agentDesktopFixture" -> "Opens a disposable native window for Project to Agent drag and drop checks."
                 "agentActivityLiveTest" -> "Checks worktree creation, a local Codex connection and Git review."
-                "mcpSemanticTest" -> "Exercises MCP navigation and reviewed renaming with clangd."
+                "mcpSemanticTest" -> "Exercises MCP language queries, restart and reviewed edits with clangd."
+                "mcpCrossLanguageTest" -> "Checks MCP with Kotlin, Java, C#, Go and TypeScript servers."
                 "mcpClientsTest" -> "Checks MCP discovery with isolated Codex, Claude Code and optional Grok clients."
                 "pluginBenchmark" -> "Measures C# project opening and idle resource use."
                 "mixedPluginBenchmark" -> "Measures mixed project startup and checks plugin isolation."

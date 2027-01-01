@@ -29,6 +29,7 @@ import su.kidoz.jetaprog.lsp.protocol.LspInlayHint
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolInformation
 import su.kidoz.jetaprog.lsp.protocol.LspWorkspaceEdit
+import su.kidoz.jetaprog.lsp.protocol.SemanticTokensLegend
 import su.kidoz.jetaprog.lsp.protocol.ServerCapabilities
 import su.kidoz.jetaprog.lsp.protocol.WorkspaceFolder
 import su.kidoz.jetaprog.plugins.api.language.CompletionItem
@@ -709,6 +710,45 @@ public class LanguageRegistry(
         return query.uri == uri && query.servers.values
             .singleOrNull()
             ?.version == version
+    }
+
+    /** Distinguish an empty result from a failed or unavailable highlight request. */
+    public suspend fun snapshotHighlights(position: TextPosition): List<LspDocumentHighlight>? {
+        val query = requireNotNull(coroutineContext[DocumentQuery])
+        var empty: List<LspDocumentHighlight>? = null
+        for (server in query.servers.keys.sortedBy { it.config.name }) {
+            if (server.capabilities?.documentHighlightProvider != true) continue
+            try {
+                val result = server.documentHighlights(query.uri, position)
+                if (result.isNotEmpty()) return result
+                empty = result
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                logger.warn { "Document highlight request failed (${failure.javaClass.simpleName})" }
+            }
+        }
+        return empty
+    }
+
+    /** Return the full token stream with the producing server's legend for this snapshot. */
+    public suspend fun snapshotTokens(): Pair<List<Int>, SemanticTokensLegend>? {
+        val query = requireNotNull(coroutineContext[DocumentQuery])
+        for (server in query.servers.keys.sortedBy { it.config.name }) {
+            val provider = server.capabilities?.semanticTokensProvider ?: continue
+            if (provider.full != true) continue
+            val result = server.semanticTokensFull(query.uri) ?: continue
+            return result.first to provider.legend
+        }
+        return null
+    }
+
+    /** Require the originating server to resolve a lazy item before reviewing any insertion. */
+    public suspend fun resolveSnapshotCompletion(item: CompletionItem): CompletionItem {
+        val query = requireNotNull(coroutineContext[DocumentQuery])
+        val name = item.providerId ?: return item
+        val server = query.servers.keys.singleOrNull { it.config.name == name }
+        return server?.resolveCompletion(item) ?: error("Completion is unavailable. Query again.")
     }
 
     /** Collect reports from the exact servers captured by [querySnapshot] without holding the registry lock. */

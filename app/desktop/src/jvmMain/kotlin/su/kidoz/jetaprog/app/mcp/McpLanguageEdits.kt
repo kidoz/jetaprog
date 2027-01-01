@@ -23,6 +23,7 @@ import java.io.File
 
 internal val languageEdits =
     mapOf(
+        "apply_completion" to "Preview a completionId at its original path and position with any import edits.",
         "apply_code_action" to "Preview a suggested actionId at the original path and range on saved files.",
         "organize_imports" to "Preview the language provider's organize-imports edit for a saved file.",
         "apply_formatting" to "Preview formatting for a saved file using the project settings.",
@@ -36,6 +37,11 @@ internal fun languageEditSchema(name: String): JsonObject =
         "previewId" to "Single-use preview ID for apply",
         required = emptyList(),
     ) {
+        if (name == "apply_completion") {
+            putJsonObject("completionId") { put("type", "string") }
+            positiveField("line")
+            positiveField("column")
+        }
         if (name == "apply_code_action") {
             putJsonObject("actionId") {
                 put("type", "string")
@@ -71,10 +77,26 @@ internal suspend fun ProjectSession.languagePatch(
     return languageRegistry.querySnapshot(document) {
         val edit =
             when (name) {
-                "apply_formatting" -> WorkspaceEdit(mapOf(document.uri.value to formattingChanges(document, path)))
-                "organize_imports" -> resolveImports(document)
-                "apply_code_action" -> resolveAction(document, args, hash)
-                else -> error("Unknown language edit.")
+                "apply_completion" -> {
+                    val edits = languageRegistry.completionEdits(document, args, hash).second
+                    WorkspaceEdit(mapOf(document.uri.value to edits))
+                }
+
+                "apply_formatting" -> {
+                    WorkspaceEdit(mapOf(document.uri.value to formattingChanges(document, path)))
+                }
+
+                "organize_imports" -> {
+                    resolveImports(document)
+                }
+
+                "apply_code_action" -> {
+                    resolveAction(document, args, hash)
+                }
+
+                else -> {
+                    error("Unknown language edit.")
+                }
             }
         require(guard.resolve(requested) == path) { "Source path changed. Preview again." }
         require(edit.changes.size in 1..MAX_BATCH_FILES && edit.changes.values.sumOf { it.size } <= MAX_BATCH_EDITS) {

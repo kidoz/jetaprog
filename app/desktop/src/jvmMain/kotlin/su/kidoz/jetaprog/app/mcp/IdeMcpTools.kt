@@ -659,13 +659,18 @@ public fun registerIdeTools(
         ) { message -> authorize("edit_files", McpSensitiveAction.REVIEW, message) }
     server.tools.register(batches.tool())
     languageEdits.forEach { (name, description) ->
-        val provider = if (name == "apply_formatting") "format_document" else "code_actions"
+        val providers =
+            when (name) {
+                "apply_formatting" -> listOf("format_document")
+                "apply_completion" -> listOf("get_completions", "resolve_completion")
+                else -> listOf("code_actions")
+            }
         val edits =
             McpBatchEdits(
                 fileSystem,
                 currentSession,
                 {
-                    listOf(name, provider, "read_file", "write_file").all { server.tools.get(it) != null }
+                    (providers + listOf(name, "read_file", "write_file")).all { server.tools.get(it) != null }
                 },
                 onDestructiveTool,
                 editHistory,

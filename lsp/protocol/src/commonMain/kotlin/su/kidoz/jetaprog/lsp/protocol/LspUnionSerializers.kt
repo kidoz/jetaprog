@@ -301,3 +301,20 @@ public object DiagnosticSeveritySerializer : KSerializer<LspDiagnosticSeverity> 
         encoder.encodeInt(value.ordinal + 1)
     }
 }
+
+/** Document highlights use numeric kinds, including when nested in a response array. */
+internal object HighlightKindSerializer : KSerializer<LspDocumentHighlightKind> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("HighlightKind", PrimitiveKind.INT)
+
+    override fun deserialize(decoder: Decoder): LspDocumentHighlightKind {
+        val number = (decoder as JsonDecoder).decodeJsonElement().jsonPrimitive.intOrNull
+        return LspDocumentHighlightKind.entries.getOrNull((number ?: 0) - 1) ?: LspDocumentHighlightKind.Text
+    }
+
+    override fun serialize(
+        encoder: Encoder,
+        value: LspDocumentHighlightKind,
+    ) {
+        encoder.encodeInt(value.ordinal + 1)
+    }
+}

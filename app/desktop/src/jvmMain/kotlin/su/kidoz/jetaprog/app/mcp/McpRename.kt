@@ -21,7 +21,7 @@ import java.io.File
 private const val MAX_FILES = 50
 private const val MAX_EDITS = 1000
 private const val MAX_CHARS = 4 * 1024 * 1024
-private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]*")
+internal val renameIdentifier = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
 internal fun renameTool(
     files: FileSystem,
@@ -56,7 +56,7 @@ internal fun renameTool(
         val path = guard.resolve(args.sourceString("path") ?: return@Tool ToolResult.Error("Missing path."))
         val position = args.symbolPosition() ?: return@Tool ToolResult.Error("Expected positive line and column.")
         val name = args.sourceString("newName") ?: return@Tool ToolResult.Error("Missing newName.")
-        if (!identifier.matches(name) || name.length > 255) return@Tool ToolResult.Error("Invalid identifier.")
+        if (!renameIdentifier.matches(name) || name.length > 255) return@Tool ToolResult.Error("Invalid identifier.")
         val rename = SymbolRename(session, files, guard, path, position, name)
         val preview = rename.preview()
         if (current() !== session) return@Tool ToolResult.Error("Project changed.")
@@ -175,7 +175,7 @@ private class SymbolRename(
             "The server resolved a different position."
         }
         val old = source.text(range)
-        require(identifier.matches(old)) { "Only plain identifier renames are supported." }
+        require(renameIdentifier.matches(old)) { "Only plain identifier renames are supported." }
         val edit = server.rename(uri, position, name) ?: error("Server could not resolve the rename.")
         val targets = mutableMapOf<String, List<LspTextEdit>>()
 

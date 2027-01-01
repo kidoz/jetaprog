@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -24,12 +25,17 @@ import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 import su.kidoz.jetaprog.editor.navigation.StructureItem
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.lsp.client.LspClient
+import su.kidoz.jetaprog.lsp.protocol.CompletionOptions
+import su.kidoz.jetaprog.lsp.protocol.LspCommand
+import su.kidoz.jetaprog.lsp.protocol.LspCompletionItem
+import su.kidoz.jetaprog.lsp.protocol.LspCompletionList
 import su.kidoz.jetaprog.lsp.protocol.LspHover
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
 import su.kidoz.jetaprog.lsp.protocol.LspRange
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolInformation
 import su.kidoz.jetaprog.lsp.protocol.LspSymbolKind
+import su.kidoz.jetaprog.lsp.protocol.LspTextEdit
 import su.kidoz.jetaprog.lsp.protocol.MarkupContent
 import su.kidoz.jetaprog.lsp.protocol.ServerCapabilities
 import su.kidoz.jetaprog.mcp.server.tools.ToolResult
@@ -104,6 +110,56 @@ class McpLanguageToolsTest {
     )
 
     private fun ToolResult.data(): JsonObject = assertNotNull(assertIs<ToolResult.Success>(this).structuredContent)
+
+    @Test
+    fun lazyCompletionResolvesOnlyForTheOwningSnapshotAndNeverRunsCommands() =
+        runBlocking {
+            val client = mockk<LspClient>(relaxed = true)
+            every { client.isInitialized } returns true
+            every { client.serverCapabilities } returns
+                ServerCapabilities(completionProvider = CompletionOptions(resolveProvider = true))
+            val config = LspServerConfig("test", "cpp", emptyList())
+            coEvery { manager.startServer(config, any()) } returns LspLanguageServer(config, client)
+            registry.registerLspServer(config, fileUri(root.path))
+            editor = file.readText()
+            registry.notifyDocumentOpened(uri, "cpp", file.readText())
+            val item = LspCompletionItem("boxes", data = JsonPrimitive("opaque"))
+            val command = LspCommand("run", "server.command")
+            val hidden = item.copy(label = "command", command = command)
+            coEvery { client.completion(any()) } returns LspCompletionList(false, listOf(item, hidden))
+            val row =
+                call("get_completions", 6)
+                    .data()
+                    .getValue("items")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            assertFalse("opaque" in row.toString())
+            coVerify(exactly = 0) { client.resolveCompletionItem(any()) }
+            val args =
+                buildJsonObject {
+                    put("path", file.name)
+                    put("line", 1)
+                    put("column", 6)
+                    put("completionId", row.sourceString("completionId"))
+                }
+            val start = LspPosition(0, 0)
+            val resolved =
+                item.copy(
+                    documentation = MarkupContent("plaintext", "resolved documentation"),
+                    additionalTextEdits = listOf(LspTextEdit(LspRange(start, start), "import types\r\n")),
+                )
+            coEvery { client.resolveCompletionItem(item) } returns resolved
+            val data = server.tools.execute("resolve_completion", args).data()
+            assertEquals("resolved documentation", data.sourceString("documentation"))
+            assertEquals(2, data.getValue("edits").jsonArray.size)
+            assertFalse("opaque" in data.toString())
+            coEvery { client.resolveCompletionItem(item) } returns resolved.copy(command = command)
+            assertIs<ToolResult.Error>(server.tools.execute("resolve_completion", args))
+            coEvery { client.resolveCompletionItem(item) } returns null
+            assertIs<ToolResult.Error>(server.tools.execute("apply_completion", args))
+            assertEquals(editor, file.readText())
+        }
 
     @Test
     fun healthTracksFailuresAndRestartDoesNotResurrectReleasedProviders() =

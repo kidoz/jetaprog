@@ -656,7 +656,7 @@ project without requiring either CLI.
 Open **Settings → Tools → Embedded MCP server → Edit history**. Choose
 **Review** to see the paths and the changes made by a successful
 `write_file`, `edit_files`, `rename_symbol`, `apply_code_action`,
-`organize_imports` or `apply_formatting` call. Previews, failed calls
+`apply_completion`, `organize_imports` or `apply_formatting` call. Previews, failed calls
 and changes made by external programs such as builds are excluded.
 
 The first review selects all changes. To restore only part of an edit, click
@@ -909,9 +909,12 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Read a declaration or its documentation | Call `get_hover` on a symbol. Use `signature_help` inside the argument list for overloads and the current parameter. |
 | Check language support | Call `lsp_status` with a file path to see the registered servers and whether they have the current buffer. |
 | Recover a disconnected server | Read [`lsp_health`](#inspect-and-restart-a-language-server) and request a reviewed `restart_language_server` by ID. |
+| Classify source text | Use `semantic_tokens` with optional inclusive `startLine` and `endLine` bounds. |
+| Find local occurrences | Call `document_highlights` with a path, line and column. The server may distinguish reads and writes. |
 | Check one open file | Call `get_file_diagnostics` with its path. Check `complete` before treating an empty report as clean. |
 | Find a symbol through a language server | Use `workspace_symbols` with a nonempty `query`. Use `search_symbol` for the IDE index. |
 | Discover suggestions | Call `get_completions` at the caret or `code_actions` at a point or over a selection. |
+| Inspect and insert a completion | Repeat the original position and `completionId` with `resolve_completion`, then preview `apply_completion`. |
 | Read inferred types and parameter names | Use `inlay_hints` with a path and optional line bounds. |
 | Apply a fix | Repeat the original selection with an `actionId` in [`apply_code_action`](#review-and-apply-language-edits). |
 | Organize imports | Preview `organize_imports` with the saved file's path. |
@@ -921,7 +924,7 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Find a declaration | Pass a name or camel-case pattern as `query` to `search_symbol`. Use a returned [symbol location](#explore-and-rename-symbols) for navigation. |
 | Explore calls | Call `call_hierarchy` at the same coordinates. Set `direction` to `incoming` (the default) for callers or `outgoing` for callees. |
 | Explore types | Call `type_hierarchy` at a type name. Rows distinguish the root, direct supertypes, direct subtypes and provider-reported implementations. |
-| Rename a symbol | Preview `rename_symbol` with a `newName`, then use the returned `previewId` to request approval. |
+| Rename a symbol | Check the target with `prepare_rename`. Preview `rename_symbol` with a `newName`, then use the returned `previewId` to request approval. |
 | Track a build | Call `run_gradle_task` with a task path and an optional [operation ID](#recover-an-interrupted-gradle-start). Follow `nextCall` when present. Results include up to 20 diagnostics and 20 test failures when available. |
 | Check Java compatibility | Follow the [Java preview workflow](../reference/ide.md#java-compatibility-fixes-over-mcp). Validation and fix previews return structured objects alongside text. |
 
@@ -1269,8 +1272,15 @@ to require a particular disk revision.
 | Edit tool | Provider tool | Preview arguments |
 | --- | --- | --- |
 | `apply_code_action` | `code_actions` | `{"path":"main.cpp","line":1,"column":28,"actionId":"<returned actionId>"}` |
+| `apply_completion` | `get_completions` and `resolve_completion` | `{"path":"main.cpp","line":2,"column":25,"completionId":"<returned completionId>"}` |
 | `organize_imports` | `code_actions` | `{"path":"main.py"}` |
 | `apply_formatting` | `format_document` | `{"path":"main.cpp"}` |
+
+For a completion, pass the same path, position and `completionId` to
+`resolve_completion` to inspect documentation and edits. The first edit
+inserts the suggestion. Additional edits can add imports. Snippets use
+the editor's plain-text expansion. Request a fresh list if the source or
+selection changes. The IDE recomputes the edits for review.
 
 For a fix, repeat the original selection, including `endLine` and
 `endColumn` if used. Only candidates for text edits receive an `actionId`.
@@ -1333,4 +1343,11 @@ to 50 files, 1,000 edits, 4 MiB per file, 4,194,304 UTF-16 code units of
 combined source and 32,768 code units of diff.
 
 With `clangd` on PATH, run `./gradlew :app:desktop:mcpSemanticTest` to exercise
-navigation and a reviewed rename in a temporary C++ project.
+navigation, diagnostics, restart and reviewed edits in temporary C++ projects.
+
+Run `./gradlew :app:desktop:mcpCrossLanguageTest` for live highlight checks
+with `kotlin-language-server`, `jdtls`, `roslyn-language-server`, `gopls` and
+`typescript-language-server` on PATH. The fixtures need a compatible JDK,
+the .NET 10 SDK or newer, Go and a TypeScript installation with
+`tsserver.js`. The test uses disposable projects and approves .NET sync
+only for its own generated solution.

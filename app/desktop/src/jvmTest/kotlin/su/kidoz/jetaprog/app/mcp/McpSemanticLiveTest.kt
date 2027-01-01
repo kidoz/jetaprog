@@ -30,6 +30,81 @@ import kotlin.test.assertTrue
 /** Real external language server on an isolated project, with no model or network access required. */
 class McpSemanticLiveTest {
     @Test
+    fun completionReplacesOnlyThePrefixAfterReview() =
+        runBlocking {
+            val root = Files.createTempDirectory("mcp-complete").toRealPath().toFile()
+            val app = JetaProgApplication(mcpPort = 0)
+            val file = root.resolve("main.cpp")
+            val source = "struct Box { int value; }; int main() { Box b; return b.va; }"
+            try {
+                file.writeText(source)
+                assertTrue(WorkspaceTrust(root.path, { true }).allow())
+                app.openProject(root.path)
+                val session = assertNotNull(app.session.value)
+                val tools = app.mcpServer.tools
+                session.editorViewModel.perform(EditorIntent.OpenFile(file.path))
+                val args =
+                    buildJsonObject {
+                        put("path", file.name)
+                        put("line", 1)
+                        put("column", source.indexOf("va;") + 3)
+                        put("expectedSha256", sourceSha256(source))
+                    }
+
+                suspend fun data(
+                    name: String,
+                    input: JsonObject,
+                ): JsonObject {
+                    val result = tools.execute(name, input)
+                    return assertNotNull(assertIs<ToolResult.Success>(result).structuredContent)
+                }
+                val item =
+                    withTimeout(30000) {
+                        var match: JsonObject? = null
+                        while (match == null) {
+                            delay(100)
+                            val query = tools.execute("get_completions", args) as? ToolResult.Success
+                            val rows =
+                                query
+                                    ?.structuredContent
+                                    ?.get("items")
+                                    ?.jsonArray
+                                    .orEmpty()
+                            match =
+                                rows.firstOrNull { it.jsonObject.sourceString("label")?.trim() == "value" }?.jsonObject
+                        }
+                        match
+                    }
+                val input = JsonObject(args + ("completionId" to item.getValue("completionId")))
+                val details = data("resolve_completion", input)
+                assertContains(details.getValue("edits").toString(), "value")
+                val preview = data("apply_completion", input)
+                val apply =
+                    buildJsonObject {
+                        put("action", "apply")
+                        put("previewId", preview.sourceString("previewId"))
+                    }
+                val result = async { data("apply_completion", apply) }
+                val request =
+                    withTimeout(5000) {
+                        app.mcpApprovals.requests
+                            .filterNotNull()
+                            .first()
+                    }
+                assertEquals(source, file.readText())
+                assertEquals(preview.sourceString("diff"), request.message)
+                request.allow()
+                assertEquals("applied", result.await().sourceString("status"))
+                assertEquals(source.replace("b.va;", "b.value;"), file.readText())
+                assertEquals(file.readText(), session.editorViewModel.state.value.content)
+            } finally {
+                app.shutdown()
+                root.deleteRecursively()
+            }
+            Unit
+        }
+
+    @Test
     fun languageQueriesFollowTheEditorAndLeaveClosedFilesAlone() =
         runBlocking {
             val root = Files.createTempDirectory("mcp-language").toRealPath().toFile()
@@ -62,6 +137,8 @@ class McpSemanticLiveTest {
                             if (tool in
                                 setOf(
                                     "get_hover",
+                                    "prepare_rename",
+                                    "document_highlights",
                                     "signature_help",
                                     "go_to_type_definition",
                                     "get_completions",
@@ -106,6 +183,11 @@ class McpSemanticLiveTest {
                     val status = data("lsp_status").getValue("servers").jsonArray
                     assertTrue(status.any { it.jsonObject["synchronized"].toString() == "true" })
                     assertContains(status.toString(), "textDocument/completion")
+                    assertEquals("twice", data("prepare_rename").sourceString("oldName"))
+                    val highlights = data("document_highlights").getValue("highlights").jsonArray
+                    assertTrue(highlights.size >= 3)
+                    val tokens = data("semantic_tokens").getValue("tokens").jsonArray
+                    assertTrue(tokens.any { it.jsonObject.sourceString("type") == "function" })
                     val items = data("get_completions", line.indexOf("b.x") + 3).getValue("items").jsonArray
                     assertTrue(
                         items.any {

@@ -12,6 +12,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.newProjectMcpServer
+import su.kidoz.jetaprog.common.completion.CompletionItem
+import su.kidoz.jetaprog.common.completion.CompletionList
+import su.kidoz.jetaprog.common.completion.TextEditData
 import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
@@ -104,6 +107,67 @@ class McpLanguageEditsTest {
             put("previewId", preview.sourceString("previewId"))
         },
     )
+
+    @Test
+    fun completionIncludesImportsAndRevalidatesSourceAndResolution() =
+        runBlocking {
+            file.writeText("head\r\nol")
+            var additional = TextEditData(TextRange(TextPosition.Zero, TextPosition.Zero), "import foo\r\n")
+            registry.registerCompletionProvider("cpp", { _, _, _ ->
+                CompletionList(
+                    listOf(
+                        CompletionItem(
+                            "old",
+                            insertText = "old(\$0)",
+                            insertTextIsSnippet = true,
+                            documentation = "description",
+                            additionalTextEdits = listOf(additional),
+                        ),
+                    ),
+                )
+            })
+            val args =
+                buildJsonObject {
+                    put("path", file.name)
+                    put("line", 2)
+                    put("column", 3)
+                }
+            val item =
+                call("get_completions", args)
+                    .data()
+                    .getValue("items")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            val choice = JsonObject(args + ("completionId" to item.getValue("completionId")))
+            val resolved = call("resolve_completion", choice).data()
+            assertEquals("description", resolved.sourceString("documentation"))
+            assertEquals(2, resolved.getValue("edits").jsonArray.size)
+            val name = "apply_completion"
+            for (provider in listOf("resolve_completion", "get_completions", "write_file", "read_file")) {
+                disabled = setOf(provider)
+                assertIs<ToolResult.Error>(call(name, choice))
+            }
+            disabled = emptySet()
+            val preview = call(name, choice).data()
+            review = {
+                additional = additional.copy(newText = "import changed\r\n")
+                true
+            }
+            assertIs<ToolResult.Error>(apply(name, preview))
+            assertEquals("head\r\nol", file.readText())
+            review = { true }
+            val accepted = call(name, choice).data()
+            assertEquals("applied", apply(name, accepted).data().sourceString("status"))
+            assertEquals("import changed\r\nhead\r\nold()", file.readText())
+            assertIs<ToolResult.Error>(call(name, choice))
+            assertEquals(
+                name,
+                history.history.value
+                    .single()
+                    .tool,
+            )
+        }
 
     @Test
     fun deferredImportsRequireAUniqueProviderEditAndReview() =
