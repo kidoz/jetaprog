@@ -324,6 +324,34 @@ class TerminalEmulatorTest {
     }
 
     @Test
+    fun codexExitKeepsTheResumeCommandSeparateFromEarlierShellOutput() {
+        val emulator = TerminalEmulator()
+        val shell = listOf("earlier command", "output", "a longer line of shell output", "$ codex")
+        emulator.accept(shell.joinToString("\r\n", postfix = "\r\n"))
+        emulator.accept("\u001b[?1049h\u001b[>7uCodex\u001b[<1u\u001b[?1049l\u001b[<1u\u001b[<u")
+
+        val snapshot = emulator.accept("Disconnected.\r\nTo reconnect, run:\r\n  \u001b[36mcodex resume id\u001b[0m")
+
+        assertEquals(shell + listOf("Disconnected.", "To reconnect, run:", "  codex resume id"), snapshot.lines)
+        val command =
+            snapshot.styledLines
+                .last()
+                .segments
+                .last()
+        assertEquals("codex resume id", command.text)
+        assertEquals(TerminalColor(17, 168, 205), command.style.foreground)
+    }
+
+    @Test
+    fun onlyPlainCsiURestoresTheSavedCursor() {
+        val emulator = TerminalEmulator()
+        emulator.accept("a\u001b[sb")
+        val snapshot = emulator.accept("\u001b[=1uc\u001b[>7ud\u001b[?ue\u001b[<uf\u001b[u!")
+
+        assertEquals("a!cdef", snapshot.lines.single())
+    }
+
+    @Test
     fun codexInputModesAreTracked() {
         val emulator = TerminalEmulator(columns = 20, rows = 5)
 

@@ -458,12 +458,9 @@ internal class TerminalEmulator(
             executePrivateMode(sequence, enabled = final == 'h')
             return
         }
-        if (final == 'u' && sequence.startsWith('?')) {
-            return
-        }
-        if (final == 'u' && sequence.startsWith('>')) return
-        // Private CSI commands such as xterm's >4;2m (modifyOtherKeys) are not text attributes.
-        if (final == 'm' && sequence.isNotEmpty() && sequence.first() in '<'..'?') return
+        // Ignore xterm modifyOtherKeys and Kitty keyboard controls. In particular, CSI < u
+        // pops keyboard flags on Codex exit and must leave the shell cursor in place.
+        if ((final == 'm' || final == 'u') && sequence.isNotEmpty() && sequence.first() in '<'..'?') return
 
         val params = parseCsiParams(sequence)
         when (final) {
