@@ -132,7 +132,13 @@ class McpCrossLanguageLiveTest {
                                 }
                             assertTrue(match)
                             if (file.extension in setOf("kt", "java")) assertTrue(ranges.size >= 2)
-                            println("MCP $path $servers $data")
+                            val start = System.nanoTime()
+                            repeat(3) {
+                                val repeated = tools.execute("document_highlights", caret)
+                                assertEquals(data, (repeated as ToolResult.Success).structuredContent)
+                            }
+                            val elapsed = (System.nanoTime() - start) / 1000000
+                            println("MCP $path 3 repeat queries in $elapsed ms. $servers $data")
                             break
                         }
                     }

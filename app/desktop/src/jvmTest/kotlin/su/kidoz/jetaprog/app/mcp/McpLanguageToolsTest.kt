@@ -29,6 +29,7 @@ import su.kidoz.jetaprog.lsp.protocol.CompletionOptions
 import su.kidoz.jetaprog.lsp.protocol.LspCommand
 import su.kidoz.jetaprog.lsp.protocol.LspCompletionItem
 import su.kidoz.jetaprog.lsp.protocol.LspCompletionList
+import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
 import su.kidoz.jetaprog.lsp.protocol.LspHover
 import su.kidoz.jetaprog.lsp.protocol.LspLocation
 import su.kidoz.jetaprog.lsp.protocol.LspPosition
@@ -110,6 +111,32 @@ class McpLanguageToolsTest {
     )
 
     private fun ToolResult.data(): JsonObject = assertNotNull(assertIs<ToolResult.Success>(this).structuredContent)
+
+    @Test
+    fun repeatedHighlightsReuseOnlyTheSameRevision() =
+        runBlocking {
+            val client = mockk<LspClient>(relaxed = true)
+            every { client.isInitialized } returns true
+            every { client.serverCapabilities } returns ServerCapabilities(documentHighlightProvider = true)
+            val config = LspServerConfig("test", "cpp", emptyList())
+            coEvery { manager.startServer(config, any()) } returns LspLanguageServer(config, client)
+            registry.registerLspServer(config, fileUri(root.path))
+            val original = file.readText()
+            editor = original
+            registry.notifyDocumentOpened(uri, "cpp", original)
+            val range = LspRange(LspPosition(0, 2), LspPosition(0, 5))
+            coEvery { client.documentHighlight(any()) } returns listOf(LspDocumentHighlight(range))
+            val first = call("document_highlights").data()
+            assertEquals(first, call("document_highlights").data())
+            coVerify(exactly = 1) { client.documentHighlight(any()) }
+            registry.notifyDocumentChanged(uri, "cpp", original + "x")
+            registry.notifyDocumentChanged(uri, "cpp", original)
+            assertEquals(first, call("document_highlights").data())
+            registry.notifyDocumentClosed(uri, "cpp")
+            registry.notifyDocumentOpened(uri, "cpp", original)
+            assertEquals(first, call("document_highlights").data())
+            coVerify(exactly = 3) { client.documentHighlight(any()) }
+        }
 
     @Test
     fun lazyCompletionResolvesOnlyForTheOwningSnapshotAndNeverRunsCommands() =

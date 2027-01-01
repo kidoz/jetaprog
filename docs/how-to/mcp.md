@@ -1245,6 +1245,11 @@ result exceeds 32 KiB (8 KiB in compact mode). Continue a paged result
 using that query's `nextCursor`. Workspace queries, nested batches and
 actions are excluded.
 
+Repeated token and highlight queries may reuse the last nonempty result
+for up to one second. Edits, saves, file opens and closes, routing changes,
+settings changes and server replacement invalidate reuse. Highlights also
+require the same position. Diagnostics and edits always query the provider.
+
 `document_highlights` returns ranges with an exclusive end and a kind of
 `Text`, `Read` or `Write`. Each semantic token has a one-based line and
 column, UTF-16 length, type and optional modifiers decoded using the

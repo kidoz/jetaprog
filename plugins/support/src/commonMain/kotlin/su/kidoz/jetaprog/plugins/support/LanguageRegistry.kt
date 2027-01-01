@@ -94,6 +94,7 @@ public class LanguageRegistry(
 
     private val registrations = ServerRegistrations(serverManager)
     private val sync = Mutex()
+    private var cache = DocumentAnswers()
     private val contents = mutableMapOf<String, String>()
     private val languages = MutableStateFlow<Map<String, String>>(emptyMap())
 
@@ -113,6 +114,7 @@ public class LanguageRegistry(
         assignments: Map<String, String>,
     ) {
         sync.withLock {
+            cache = DocumentAnswers()
             val previous = owners.put(languageId, assignments.toMap()).orEmpty()
             for ((uri, language) in languages.value) {
                 if (uri !in contents) continue
@@ -204,7 +206,10 @@ public class LanguageRegistry(
     ) {
         val json = settings.toJsonObject()
         sync.withLock {
-            if (serverSettings.put(name, json) != json) lspServers[name]?.updateSettings(json)
+            if (serverSettings.put(name, json) != json) {
+                cache = DocumentAnswers()
+                lspServers[name]?.updateSettings(json)
+            }
         }
     }
 
@@ -695,10 +700,10 @@ public class LanguageRegistry(
             }
         }
 
-        val before = sync.withLock { snapshot() } ?: return null
+        val context = sync.withLock { DocumentQuery(uri, snapshot() ?: return null, cache) }
         // Never hold the synchronization lock while waiting for a provider.
-        val result = withContext(DocumentQuery(uri, before)) { query() }
-        return result.takeIf { sync.withLock { snapshot() == before } }
+        val result = withContext(context) { query() }
+        return result.takeIf { sync.withLock { snapshot() == context.servers } }
     }
 
     /** Check an edit against the single synchronized owner of the source document. */
@@ -719,7 +724,11 @@ public class LanguageRegistry(
         for (server in query.servers.keys.sortedBy { it.config.name }) {
             if (server.capabilities?.documentHighlightProvider != true) continue
             try {
-                val result = server.documentHighlights(query.uri, position)
+                val result =
+                    query.cache.highlights
+                        .get(server.instanceId, query.uri, position) {
+                            server.documentHighlights(query.uri, position).takeIf { it.isNotEmpty() }
+                        }.orEmpty()
                 if (result.isNotEmpty()) return result
                 empty = result
             } catch (cancelled: CancellationException) {
@@ -737,8 +746,11 @@ public class LanguageRegistry(
         for (server in query.servers.keys.sortedBy { it.config.name }) {
             val provider = server.capabilities?.semanticTokensProvider ?: continue
             if (provider.full != true) continue
-            val result = server.semanticTokensFull(query.uri) ?: continue
-            return result.first to provider.legend
+            val result =
+                query.cache.tokens.get(server.instanceId, query.uri, null) {
+                    server.semanticTokensFull(query.uri)?.first
+                } ?: continue
+            return result to provider.legend
         }
         return null
     }
@@ -903,6 +915,7 @@ public class LanguageRegistry(
         val listeners =
             sync.withLock {
                 if (uri in contents) return
+                cache = DocumentAnswers()
                 contents[uri] = content
                 languages.value = languages.value + (uri to languageId)
                 lspServers.values
@@ -924,6 +937,7 @@ public class LanguageRegistry(
         val listeners =
             sync.withLock {
                 if (uri !in contents) return
+                cache = DocumentAnswers()
                 contents[uri] = content
                 lspServers.values
                     .filter { languageId in it.config.languageIds && it.config.accepts(uri) }
@@ -943,6 +957,7 @@ public class LanguageRegistry(
     ) {
         val listeners =
             sync.withLock {
+                cache = DocumentAnswers()
                 lspServers.values
                     .filter { languageId in it.config.languageIds && it.config.accepts(uri) }
                     .forEach { it.saveDocument(uri, content) }
@@ -960,6 +975,7 @@ public class LanguageRegistry(
     ) {
         val listeners =
             sync.withLock {
+                cache = DocumentAnswers()
                 contents.remove(uri)
                 languages.value = languages.value - uri
                 lspServers.values
@@ -1200,6 +1216,7 @@ private fun Any?.toJsonElement(): JsonElement =
 internal class DocumentQuery(
     val uri: String,
     val servers: Map<LspLanguageServer, LspLanguageServer.SentDocument>,
+    val cache: DocumentAnswers,
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<DocumentQuery>
 
