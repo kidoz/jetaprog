@@ -58,6 +58,7 @@ internal fun languageTool(
     current: () -> ProjectSession?,
     compact: () -> Boolean,
     tools: ToolsRegistry,
+    calls: JvmCallIndex,
 ): Tool {
     if (name in setOf("lsp_status", "lsp_health", "workspace_symbols")) {
         return workspaceLanguageTool(name, description, current, compact, tools)
@@ -203,12 +204,10 @@ internal fun languageTool(
 
                     "code_actions" -> {
                         val range = args.actionRange(content)
-                        require("contextPaths" !in args || tools.get("read_file") != null) {
-                            "Enable read_file for context."
-                        }
-                        val choices = session.reviewableActions(document, range, hash, args, files)
-                        check("contextPaths" !in args || tools.get("read_file") != null) { "Context read disabled." }
-                        val key = if ("contextPaths" in args) "$scope:$range:${choices.hash}" else "$scope:$range"
+                        args.checkDiscovery { tools.get(it) != null }
+                        val choices = session.reviewableActions(document, range, hash, args, files, calls)
+                        args.checkDiscovery { tools.get(it) != null }
+                        val key = if (args.hasContext()) "$scope:$range:${choices.hash}" else "$scope:$range"
                         choices.actions(document, range, McpPage(key, cursor, small)) {
                             tools.get(it) != null
                         }

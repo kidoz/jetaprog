@@ -16,6 +16,22 @@ import kotlin.time.measureTime
 /** Gate payload size and correctness. Record timing without making slow CI runners fail on a wall-clock threshold. */
 class McpContextBenchmarkTest {
     @Test
+    fun workspaceCandidatesFollowOnlyCurrentContentsAfterCacheEviction() {
+        val index = JvmCallIndex()
+        val files = MutableList(4000) { "class Caller$it { int run() { return Api.answer$it(); } }" }
+
+        fun hits() = files.indices.filter { index.contains(files[it], "answer123") }
+        val cold = measureTime { assertEquals(listOf(123), hits()) }
+        val warm = measureTime { assertEquals(listOf(123), hits()) }
+        files[123] = files[123].replace("answer123", "answer456")
+        files[456] = files[456].replace("answer456", "answer123")
+        assertEquals(listOf(456), hits())
+        repeat(9000) { assertTrue(index.contains("class Fresh$it {}", "Fresh$it")) }
+        assertEquals(listOf(456), hits())
+        println("Caller candidates over ${files.size} files, cold $cold, warm $warm")
+    }
+
+    @Test
     fun largeReportPollCostTracksChangedRows() =
         runBlocking {
             val history = McpChangeHistory()

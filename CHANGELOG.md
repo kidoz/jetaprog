@@ -4,6 +4,11 @@
 
 ### Added
 
+- [Check symbol impact and related tests](docs/how-to/mcp.md#check-symbol-impact-and-related-tests)
+  through three compact MCP queries.
+- Discover Java and Kotlin callers for reviewed edits, extract an interface,
+  introduce a parameter or move a supported function between saved files.
+
 - Use `language_batch` with `auto` to gather bounded context from related
   files. [Compare automatic and explicit queries](docs/how-to/mcp.md#combine-language-queries).
 - [Review compiler-checked Java and Kotlin edits](docs/how-to/mcp.md#compile-a-java-or-kotlin-refactoring)

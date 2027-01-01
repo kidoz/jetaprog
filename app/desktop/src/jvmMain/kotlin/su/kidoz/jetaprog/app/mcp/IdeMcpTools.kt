@@ -634,6 +634,9 @@ public fun registerIdeTools(
     navigationTools.forEach { (name, description) ->
         server.tools.register(navigationTool(name, description, currentSession, compact))
     }
+    insightTools.forEach { (name, description) ->
+        server.tools.register(insightTool(name, description, server.tools, currentSession).withDeadline())
+    }
     server.tools.register(languageBatch(server.tools, currentSession, compact).withDeadline())
     server.tools.register(
         restartLanguageServer(
@@ -643,9 +646,13 @@ public fun registerIdeTools(
             authorize(RESTART, McpSensitiveAction.REVIEW_RUN, it)
         },
     )
+    val calls = JvmCallIndex()
     languageTools.forEach { (name, description) ->
         server.tools
-            .register(languageTool(name, description, fileSystem, currentSession, compact, server.tools).withDeadline())
+            .register(
+                languageTool(name, description, fileSystem, currentSession, compact, server.tools, calls)
+                    .withDeadline(),
+            )
     }
     val batches =
         McpBatchEdits(
@@ -679,7 +686,10 @@ public fun registerIdeTools(
             ) { message -> authorize(name, McpSensitiveAction.REVIEW, message) }
         server.tools.register(
             edits.tool(name, description, languageEditSchema(name)) { session, input ->
-                session.languagePatch(name, input, fileSystem)
+                input.checkDiscovery { server.tools.get(it) != null }
+                val patch = session.languagePatch(name, input, fileSystem, calls)
+                input.checkDiscovery { server.tools.get(it) != null }
+                patch
             },
         )
     }

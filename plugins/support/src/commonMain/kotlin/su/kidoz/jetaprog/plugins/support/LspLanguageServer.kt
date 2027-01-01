@@ -638,6 +638,18 @@ public class LspLanguageServer(
                             "refactor.changeSignature"
                         }
 
+                        CodeActionKind.ExtractInterface -> {
+                            "refactor.extractInterface"
+                        }
+
+                        CodeActionKind.MoveSymbol -> {
+                            "refactor.moveSymbol"
+                        }
+
+                        CodeActionKind.IntroduceParameter -> {
+                            "refactor.introduceParameter"
+                        }
+
                         CodeActionKind.SafeDelete -> {
                             "refactor.safeDelete"
                         }

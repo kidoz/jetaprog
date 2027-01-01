@@ -305,6 +305,15 @@ public enum class CodeActionKind {
     /** A provider-proposed signature change. */
     ChangeSignature,
 
+    /** Extract an interface for a class method. */
+    ExtractInterface,
+
+    /** Move a declaration to an existing file. */
+    MoveSymbol,
+
+    /** Replace an expression with a new parameter. */
+    IntroduceParameter,
+
     /** An explicit safe deletion proposed by the provider. */
     SafeDelete,
 }

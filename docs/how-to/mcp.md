@@ -571,7 +571,7 @@ personal setting affects all clients of the embedded server. It defaults to
 off. Leave it off if your client needs separate permission rules for each
 read-only query or already loads tools on demand.
 
-With all tools enabled and no database shared, the catalog drops from 51 entries to 20.
+With all tools enabled and no database shared, the catalog drops from 57 entries to 23. The 22 direct tools stay available alongside `inspect`, which groups 35 queries.
 `project_info`, `read_file`, `search_text` and the 16 action tools keep
 their own names. Use `inspect` for the other 32 read-only queries.
 
@@ -1223,6 +1223,30 @@ the matching hash. If the source or server changes during a query, reread
 the source and retry. Restart pagination after changes. A missing
 result can mean the provider is unavailable or still indexing.
 
+### Check symbol impact and related tests
+
+Call `symbol_context`, `impact_analysis` or `related_tests` with the same
+one-based position. In compact mode, use `inspect` with a request like this one.
+
+```json
+{"tool":"symbol_context","arguments":{"path":"Answer.kt","line":1,"column":14}}
+```
+
+- `symbol_context` combines hover and definition with direct callers,
+  references, implementations and candidate test paths.
+- `impact_analysis` focuses on direct dependencies and candidate tests.
+- `related_tests` returns the test paths found among references and direct
+  callers. File and directory names are hints. An empty list cannot rule
+  out coverage through indirect calls.
+
+All three require `read_file` and use enabled navigation queries. Independent
+requests run concurrently. The selected source is checked again before the
+reply. Pass `expectedSha256` to bind a request to an earlier read.
+Each response fits in 8 KiB and includes at most seven locations per query
+and twelve test paths. `partial` flags approximate, omitted or unavailable
+results. Check `unavailable` and page the individual queries to investigate.
+These tools also work inside an explicit `language_batch`.
+
 ### Combine language queries
 
 Open the file and wait for synchronization. For example, on the `twice`
@@ -1398,7 +1422,7 @@ to require a particular disk revision.
 
 | Edit tool | Provider tool | Preview arguments |
 | --- | --- | --- |
-| `extract_method`, `extract_variable`, `inline_variable`, `change_signature`, `safe_delete` | `code_actions` | Repeat the original selection with its `actionId` using the returned `refactoring` name. |
+| `extract_method`, `extract_variable`, `inline_variable`, `change_signature`, `safe_delete`, `extract_interface`, `introduce_parameter`, `move_symbol` | `code_actions` | Repeat the original selection with its `actionId` using the returned `refactoring` name. |
 | `apply_code_action` | `code_actions` | `{"path":"main.cpp","line":1,"column":28,"actionId":"<returned actionId>"}` |
 | `apply_completion` | `get_completions` and `resolve_completion` | `{"path":"main.cpp","line":2,"column":25,"completionId":"<returned completionId>"}` |
 | `organize_imports` | `code_actions` | `{"path":"main.py"}` |
@@ -1419,16 +1443,43 @@ action that needs a command or an interactive dialog cannot be previewed.
 When a provider lacks a matching edit, JetaProg can use javac or Kotlin K2
 to analyze self-contained integer functions. Select a name or a complete
 returned expression. Supported expressions include integer literals,
-parentheses, addition, subtraction and multiplication.
+parentheses, unary signs, addition, subtraction and multiplication.
+Extraction can use integer parameters in the returned expression.
 
 | Selection | Local edit |
 | --- | --- |
 | Local integer immediately followed by a return | Inline the local when returned directly, or remove it when the function returns another constant expression. |
-| Constant expression returned by a parameterless integer function | Extract `extractedValue` or a helper named `extractedMethod` where allowed. |
+| Arithmetic expression returned by an integer function | Extract `extractedValue` or a helper named `extractedMethod` where allowed. |
 | Constant-returning function or its only integer parameter | Remove an unused parameter and side-effect-free arguments from resolved calls. |
+| Name of a public Java instance method or a Kotlin method with default visibility in a simple class | `extract_interface` adds a top-level contract in the same file and makes the class implement it. |
+| Name of a parameterless function returning a constant expression | `introduce_parameter` moves the expression to resolved calls and introduces an integer parameter named `value`. |
+| Name of a parameterless constant function and a `destinationPath` | `move_symbol` moves a Java package-private static method with qualified calls to another plain class, or a Kotlin internal top-level function to another function file in the same package. |
 
-For a signature change across files, include **all callers** in
-`contextPaths` when you request `code_actions`. For example, given
+For caller discovery, put the caret on the declared method name and
+enable `search_text` and `read_file`. For example, for
+`internal fun answer(): Int { return 7 * 6 }` in `Answer.kt`, call
+`code_actions` with this input.
+
+```json
+{"path":"Answer.kt","line":1,"column":14,"discoverCallers":true}
+```
+
+Repeat the arguments with the chosen `actionId` for preview. To move a
+function, include the existing destination file in `destinationPath` on
+both requests. JetaProg checks saved Java and Kotlin files under the
+workspace, excluding hidden directories, build outputs and dependency
+caches. It rechecks content hashes and reuses identifier matches from
+unchanged files. The compiler resolves calls in the candidate files.
+A new matching file or a changed caller invalidates the preview.
+
+Discovery checks up to 8,192 other sources, 64 MiB total, and 1,000,000
+bytes per file. An incomplete scan, a potential mixed-language caller or
+too many matching files stops automatic discovery. A name in a comment
+can add an unnecessary candidate. Generated code, reflection, callers in
+other languages and external projects need separate review.
+
+Alternatively, include **all callers** in `contextPaths` when you request
+`code_actions`. For example, given
 `internal fun answer(skip: Int): Int { return 6 * 7 }` in `Answer.kt`
 and a call in `Use.kt`, send this request.
 
@@ -1443,10 +1494,10 @@ other edits, apply by preview ID, review the diff and use undo if necessary.
 
 Use up to seven additional saved project files of the same language with
 `read_file` enabled. The combined limit is 262,144 UTF-16 code units.
-Signature changes support private methods and, with explicit context,
+Signature changes support private methods and, with caller files,
 Java package-private static methods and Kotlin internal top-level functions.
 The compiler resolves overloads within these files. References outside
-the supplied files are **not checked**. Find references before selecting
+the compilation are **not checked**. Find references before selecting
 files and run the project's build after applying changes.
 
 JetaProg compiles the proposed local edit before preview and again during

@@ -200,7 +200,7 @@ class ScriptIndexTest {
 
     @Test
     fun incrementalParsingMatchesFreshTreesAfterUnicodeAndMultilineEdits() {
-        ScriptParsers().use { parsers ->
+        ScriptParsers(underPressure = { false }).use { parsers ->
             for (ext in listOf("js", "ts", "tsx", "py")) {
                 val path = "source.$ext"
                 val source = if (ext == "py") "def f(): return '😀'" else "function f() { return '😀' }"
@@ -212,6 +212,29 @@ class ScriptIndexTest {
                 }
             }
             assertEquals(20, parsers.incrementalParses)
+        }
+    }
+
+    @Test
+    fun parserResumesCachingAfterMemoryPressureSubsides() {
+        var pressure = true
+        ScriptParsers(underPressure = { percent ->
+            assertEquals(75, percent)
+            pressure
+        }).use { parsers ->
+            val extractor = ScriptExtractor(false)
+
+            fun edit(value: Int) {
+                val source = "const number = $value"
+                assertEquals(parse("a.ts", source), extractor.parse("a.ts", source, parsers, true))
+            }
+            edit(1)
+            edit(2)
+            pressure = false
+            edit(3)
+            assertEquals(0, parsers.incrementalParses)
+            edit(4)
+            assertEquals(1, parsers.incrementalParses)
         }
     }
 

@@ -5,10 +5,12 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -22,9 +24,12 @@ import su.kidoz.jetaprog.common.fileUri
 import su.kidoz.jetaprog.common.text.MarkedString
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
+import su.kidoz.jetaprog.editor.navigation.FindUsagesResult
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 import su.kidoz.jetaprog.editor.navigation.StructureItem
+import su.kidoz.jetaprog.editor.navigation.UsageGroup
+import su.kidoz.jetaprog.editor.navigation.UsageInfo
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.lsp.client.LspClient
 import su.kidoz.jetaprog.lsp.protocol.CompletionOptions
@@ -114,6 +119,66 @@ class McpLanguageToolsTest {
     )
 
     private fun ToolResult.data(): JsonObject = assertNotNull(assertIs<ToolResult.Success>(this).structuredContent)
+
+    @Test
+    fun symbolContextOverlapsIndependentQueriesAndChecksTheSourceAgain() =
+        runBlocking {
+            val started = CompletableDeferred<Unit>()
+            val other = CompletableDeferred<Unit>()
+            disabled = setOf("find_references", "find_implementations", "call_hierarchy")
+            coEvery { session.navigationService.getDefinition(file.path, target.position) } coAnswers {
+                started.complete(Unit)
+                other.await()
+                target
+            }
+            registry.registerHoverProvider("cpp", { _, _ ->
+                other.complete(Unit)
+                started.await()
+                Hover(listOf(MarkedString.Markdown("shared")))
+            })
+            val data = withTimeout(5000) { call("symbol_context").data() }
+            assertEquals("shared", data.sourceString("hover"))
+            coEvery { session.navigationService.getDefinition(file.path, target.position) } coAnswers {
+                file.appendText("// changed")
+                target
+            }
+            assertIs<ToolResult.Error>(call("symbol_context"))
+            Unit
+        }
+
+    @Test
+    fun insightsDistinguishApproximateTestsAndHonorPermissions() =
+        runBlocking {
+            val point = target.position
+            val usage = mockk<UsageInfo>()
+            val test = root.resolve("BoxTest.cpp").apply { writeText("box();") }
+            every { usage.target } returns target.copy(filePath = test.path)
+            val group = UsageGroup(test.path, test.name, listOf(usage))
+            coEvery { session.navigationService.findUsages(file.path, point, any()) } returns
+                FindUsagesResult(target, listOf(group), 1, approximate = true)
+            coEvery { session.navigationService.getDefinition(file.path, point) } returns target
+            disabled = setOf("call_hierarchy", "find_implementations", "get_hover")
+            for (name in insightTools.keys) {
+                val report = call(name).data()
+                assertEquals(
+                    "BoxTest.cpp",
+                    report
+                        .getValue("tests")
+                        .jsonArray
+                        .single()
+                        .jsonPrimitive.content,
+                )
+                assertEquals(JsonPrimitive(true), report["partial"])
+                assertEquals(name == "symbol_context", "go_to_definition" in report)
+                assertEquals(name != "related_tests", "find_references" in report)
+                assertTrue(report.toString().length < 1024)
+            }
+            disabled = disabled + "find_references"
+            assertIs<ToolResult.Error>(call("related_tests"))
+            disabled = setOf("read_file")
+            assertIs<ToolResult.Error>(call("impact_analysis"))
+            Unit
+        }
 
     @Test
     fun automaticContextFollowsEnabledNavigationAndReadsOnlyOneLinePerFile() =

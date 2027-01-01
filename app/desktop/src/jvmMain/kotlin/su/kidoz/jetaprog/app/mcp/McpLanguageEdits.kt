@@ -27,6 +27,9 @@ internal val refactorings =
         "extract_variable" to "Preview a provider's extract variable action.",
         "inline_variable" to "Preview a provider's inline variable action.",
         "change_signature" to "Preview a signature change proposed by the provider.",
+        "extract_interface" to "Extract an interface for a class method.",
+        "move_symbol" to "Move a declaration to an existing file.",
+        "introduce_parameter" to "Replace an expression with a new parameter.",
         "safe_delete" to "Preview an explicit safe delete proposed by the provider.",
     )
 
@@ -54,6 +57,18 @@ internal fun CodeAction.refactoring(): String? {
 
         CodeActionKind.ChangeSignature -> {
             "change_signature"
+        }
+
+        CodeActionKind.ExtractInterface -> {
+            "extract_interface"
+        }
+
+        CodeActionKind.MoveSymbol -> {
+            "move_symbol"
+        }
+
+        CodeActionKind.IntroduceParameter -> {
+            "introduce_parameter"
         }
 
         CodeActionKind.SafeDelete -> {
@@ -128,10 +143,10 @@ internal fun languageEditSchema(name: String): JsonObject =
             positiveField("column")
         }
         if (name == "apply_code_action" || name in refactorings) {
-            contextField()
+            contextField(describe = false)
             putJsonObject("actionId") {
                 put("type", "string")
-                put("description", "Repeat the original one-based UTF-16 position and optional exclusive end.")
+                put("description", "Repeat discovery arguments.")
             }
             listOf("line", "column", "endLine", "endColumn").forEach { positiveField(it) }
         }
@@ -151,6 +166,7 @@ internal suspend fun ProjectSession.languagePatch(
     name: String,
     args: JsonObject,
     files: FileSystem,
+    calls: JvmCallIndex,
 ): JsonArray {
     val guard = WorkspacePathGuard { projectPath }
     val requested = args.sourceString("path") ?: error("Supply a project file for preview.")
@@ -178,7 +194,7 @@ internal suspend fun ProjectSession.languagePatch(
                 }
 
                 "apply_code_action", in refactorings -> {
-                    val choices = reviewableActions(document, args.actionRange(source), hash, args, files)
+                    val choices = reviewableActions(document, args.actionRange(source), hash, args, files, calls)
                     sources = choices.sources
                     choices.resolveAction(document, args, name)
                 }

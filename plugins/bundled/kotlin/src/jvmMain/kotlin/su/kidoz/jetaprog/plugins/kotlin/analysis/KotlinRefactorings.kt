@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtConstantExpression
 import org.jetbrains.kotlin.psi.KtExpression
@@ -18,6 +19,7 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
+import org.jetbrains.kotlin.psi.KtPrefixExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import su.kidoz.jetaprog.common.text.TextRange
@@ -63,6 +65,14 @@ public fun compileKotlinPreview(sources: Map<String, String>): Boolean {
 public fun kotlinIntegerActions(
     documents: List<TextDocument>,
     selection: TextRange,
+): List<CodeAction> = kotlinIntegerActions(documents, selection, false)
+
+/** Offer a move to the second document only when it was explicitly chosen as the destination. */
+@OptIn(org.jetbrains.kotlin.analysis.api.KaExperimentalApi::class)
+public fun kotlinIntegerActions(
+    documents: List<TextDocument>,
+    selection: TextRange,
+    move: Boolean,
 ): List<CodeAction> {
     val buffers = documents.mapIndexed { i, document -> "Source$i.kt" to Buffer(document) }.toMap()
     return KotlinAnalysisSession(
@@ -94,10 +104,18 @@ public fun kotlinIntegerActions(
         }
         val query = KotlinSelection(input, start, end, method, returned, references)
         when {
-            body.statements.size == 2 -> query.local(body.statements.first() as? KtProperty, expression)
-            body.statements.size != 1 || !expression.constant() -> emptyList()
-            method.valueParameters.isEmpty() -> query.extract(expression)
-            else -> query.signature(buffers)
+            body.statements.size == 2 -> {
+                query.local(body.statements.first() as? KtProperty, expression)
+            }
+
+            body.statements.size != 1 -> {
+                emptyList()
+            }
+
+            else -> {
+                query
+                    .function(expression, buffers, if (move) files.singleOrNull { it.name == "Source1.kt" } else null)
+            }
         }
     }
 }
@@ -120,19 +138,27 @@ private class Buffer(
 }
 
 // Moving only closed integer arithmetic preserves evaluation order and cannot discard a side effect.
-private fun KtExpression?.constant(): Boolean =
+private fun KtExpression?.constant(parameters: Set<String> = emptySet()): Boolean =
     when (this) {
+        is KtNameReferenceExpression -> {
+            text in parameters
+        }
+
+        is KtPrefixExpression -> {
+            operationToken in setOf(KtTokens.PLUS, KtTokens.MINUS) && baseExpression.constant(parameters)
+        }
+
         is KtConstantExpression -> {
             text.toIntOrNull() != null
         }
 
         is KtParenthesizedExpression -> {
-            expression.constant()
+            expression.constant(parameters)
         }
 
         is KtBinaryExpression -> {
-            operationToken in setOf(KtTokens.PLUS, KtTokens.MINUS, KtTokens.MUL) && left.constant() &&
-                right.constant()
+            operationToken in setOf(KtTokens.PLUS, KtTokens.MINUS, KtTokens.MUL) && left.constant(parameters) &&
+                right.constant(parameters)
         }
 
         else -> {
@@ -185,7 +211,120 @@ private class KotlinSelection(
         return listOf(action("Delete unused local ${property.name}", CodeActionKind.SafeDelete, remove))
     }
 
-    fun extract(value: KtExpression): List<CodeAction> =
+    fun function(
+        value: KtExpression,
+        buffers: Map<String, Buffer>,
+        destination: KtFile?,
+    ): List<CodeAction> =
+        buildList {
+            val params = method.valueParameters
+            if (params.any { it.typeReference?.text != "Int" || it.isVarArg } ||
+                !value.constant(params.mapNotNull { it.nameIdentifier?.text }.toSet())
+            ) {
+                return@buildList
+            }
+            addAll(extract(value))
+            if (params.size == 1 && value.constant()) addAll(signature(buffers))
+            if (!selected(method.nameIdentifier) || method.receiverTypeReference != null ||
+                method.typeParameters.isNotEmpty() || method.annotationEntries.isNotEmpty()
+            ) {
+                return@buildList
+            }
+            contract()?.let(::add)
+            if (params.isNotEmpty()) return@buildList
+            introduce(value, buffers)?.let(::add)
+            if (destination != null) relocate(destination, buffers.getValue(destination.name))?.let(::add)
+        }
+
+    private fun contract(): CodeAction? {
+        val owner = method.parent.parent as? KtClass ?: return null
+        val name = owner.nameIdentifier?.text ?: return null
+        val body = owner.body ?: return null
+        if (owner.parent !is KtFile || owner.isInterface() || owner.isEnum() || owner.isAnnotation() ||
+            owner.superTypeListEntries.isNotEmpty() || owner.typeParameters.isNotEmpty() ||
+            method.modifierList != null || "${name}Contract" in input.source.text || '`' in name
+        ) {
+            return null
+        }
+        val args = method.valueParameters.joinToString { "${it.nameIdentifier?.text}: Int" }
+        val at = body.textRange.startOffset
+        val end = owner.textRange.endOffset
+        val start = method.textRange.startOffset
+        val api = "\n\ninterface ${name}Contract { fun ${method.nameIdentifier?.text}($args): Int }\n"
+        return action(
+            "Extract interface ${name}Contract",
+            CodeActionKind.ExtractInterface,
+            input.edit(at, at, ": ${name}Contract "),
+            input.edit(start, start, "override "),
+            input.edit(end, end, api),
+        )
+    }
+
+    private fun relocate(
+        destination: KtFile,
+        target: Buffer,
+    ): CodeAction? {
+        val original = method.containingKtFile
+        if (method.parent !is KtFile || !method.hasModifier(KtTokens.INTERNAL_KEYWORD) ||
+            original.packageFqName != destination.packageFqName ||
+            listOf(original, destination).any { file ->
+                file.fileAnnotationList != null || file.declarations.any { it !is KtNamedFunction }
+            } || destination.declarations.any { it.name == method.name } ||
+            method.docComment != null || method.modifierList?.text != "internal"
+        ) {
+            return null
+        }
+        val remove = input.edit(method.textRange.startOffset, method.textRange.endOffset, "")
+        val at = target.source.text.length
+        val insert = target.edit(at, at, "\n\n${method.text}\n")
+        val edits = mapOf(uri to listOf(remove), target.document.uri.value to listOf(insert))
+        return CodeAction(
+            "Move ${method.name} to ${target.document.uri.value.substringAfterLast('/')}",
+            CodeActionKind.MoveSymbol,
+            edit = WorkspaceEdit(edits),
+        )
+    }
+
+    private fun introduce(
+        expression: KtExpression,
+        buffers: Map<String, Buffer>,
+    ): CodeAction? {
+        val params = method.valueParameterList ?: return null
+        if (!method.hasModifier(KtTokens.PRIVATE_KEYWORD) &&
+            !(buffers.size > 1 && method.hasModifier(KtTokens.INTERNAL_KEYWORD) && method.parent is KtFile)
+        ) {
+            return null
+        }
+        if (method.parent.children
+                .filterIsInstance<KtNamedFunction>()
+                .count { it.name == method.name } !=
+            1
+        ) {
+            return null
+        }
+        val at = params.textRange.endOffset - 1
+        val changes =
+            mutableMapOf(
+                uri to
+                    mutableListOf(
+                        input.edit(at, at, "value: Int"),
+                        input.edit(expression.textRange.startOffset, expression.textRange.endOffset, "value"),
+                    ),
+            )
+        val sites = references.filterValues { it == method }.keys
+        if (sites.size !in 1..100) return null
+        for (ref in sites) {
+            val call = ref.parent as? KtCallExpression ?: return null
+            val args = call.valueArgumentList ?: return null
+            if (call.calleeExpression != ref || call.valueArguments.isNotEmpty()) return null
+            val file = buffers.getValue(ref.containingFile.name)
+            val end = args.textRange.endOffset - 1
+            changes.getOrPut(file.document.uri.value) { mutableListOf() }.add(file.edit(end, end, expression.text))
+        }
+        return CodeAction("Introduce parameter value", CodeActionKind.IntroduceParameter, edit = WorkspaceEdit(changes))
+    }
+
+    private fun extract(value: KtExpression): List<CodeAction> =
         buildList {
             if (!selected(value)) return@buildList
             val text = input.source.text
@@ -209,12 +348,15 @@ private class KotlinSelection(
             val offset = method.textRange.endOffset
             val indent =
                 text.substring(0, method.textRange.startOffset).substringAfterLast('\n').takeWhile { it.isWhitespace() }
-            val helper = input.edit(offset, offset, "\n\n${indent}private fun extractedMethod(): Int = ${value.text}\n")
+            val params = method.valueParameters.joinToString { "${it.nameIdentifier?.text}: Int" }
+            val args = method.valueParameters.joinToString { it.nameIdentifier!!.text }
+            val helper =
+                input.edit(offset, offset, "\n\n${indent}private fun extractedMethod($params): Int = ${value.text}\n")
             add(
                 action(
                     "Extract function extractedMethod",
                     CodeActionKind.ExtractMethod,
-                    input.edit(from, to, "extractedMethod()"),
+                    input.edit(from, to, "extractedMethod($args)"),
                     helper,
                 ),
             )

@@ -21,7 +21,9 @@ internal class ScriptGrammar(
 }
 
 /** Each parse borrows its own native parser. A concurrent clear retires outstanding leases. */
-internal class ScriptParsers : AutoCloseable {
+internal class ScriptParsers(
+    private val underPressure: (Int) -> Boolean = ::heapUnderPressure,
+) : AutoCloseable {
     private enum class Grammar(
         val create: () -> TSLanguage,
     ) {
@@ -107,7 +109,7 @@ internal class ScriptParsers : AutoCloseable {
             var saved = false
             try {
                 val result = collect(tree.rootNode, worker.metadata)
-                if (retain && text.length <= 128 * 1024 && !heapUnderPressure(75)) {
+                if (retain && text.length <= 128 * 1024 && !underPressure(75)) {
                     synchronized(this) {
                         if (generation == epoch) {
                             recent.put(path, Revision(text, tree))?.tree?.close()

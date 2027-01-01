@@ -1,15 +1,18 @@
 package su.kidoz.jetaprog.app.mcp
 
 import com.sun.source.tree.BinaryTree
+import com.sun.source.tree.ClassTree
 import com.sun.source.tree.CompilationUnitTree
 import com.sun.source.tree.IdentifierTree
 import com.sun.source.tree.LiteralTree
 import com.sun.source.tree.MemberReferenceTree
+import com.sun.source.tree.MemberSelectTree
 import com.sun.source.tree.MethodInvocationTree
 import com.sun.source.tree.MethodTree
 import com.sun.source.tree.ParenthesizedTree
 import com.sun.source.tree.ReturnTree
 import com.sun.source.tree.Tree
+import com.sun.source.tree.UnaryTree
 import com.sun.source.tree.VariableTree
 import com.sun.source.util.JavacTask
 import com.sun.source.util.TreePath
@@ -48,6 +51,7 @@ internal class JavaRefactorings(
     fun actions(
         documents: List<TextDocument>,
         selection: TextRange,
+        move: Boolean,
     ): List<CodeAction> =
         run(documents.associate { it.uri.value to it.getText() }) { task, units ->
             val trees = Trees.instance(task)
@@ -57,7 +61,7 @@ internal class JavaRefactorings(
                     JavaUnit(doc, unit, trees)
                 }
             val main = files.single { it.doc == documents.first() }
-            val query = JavaSelection(main, selection, files)
+            val query = JavaSelection(main, selection, files, move)
             query.scan(main.unit, Unit)
             query.actions
         }.orEmpty()
@@ -117,19 +121,27 @@ private class JavaUnit(
     ) = TextEdit(TextRange(doc.positionAt(from), doc.positionAt(to)), value)
 }
 
-private fun Tree?.constantInteger(): Boolean =
+private fun Tree?.constantInteger(parameters: Set<String> = emptySet()): Boolean =
     when (this) {
+        is IdentifierTree -> {
+            name.toString() in parameters
+        }
+
+        is UnaryTree -> {
+            kind in setOf(Tree.Kind.UNARY_MINUS, Tree.Kind.UNARY_PLUS) && expression.constantInteger(parameters)
+        }
+
         is LiteralTree -> {
             value is Int
         }
 
         is ParenthesizedTree -> {
-            expression.constantInteger()
+            expression.constantInteger(parameters)
         }
 
         is BinaryTree -> {
             kind in setOf(Tree.Kind.PLUS, Tree.Kind.MINUS, Tree.Kind.MULTIPLY) &&
-                leftOperand.constantInteger() && rightOperand.constantInteger()
+                leftOperand.constantInteger(parameters) && rightOperand.constantInteger(parameters)
         }
 
         else -> {
@@ -141,6 +153,7 @@ private class JavaSelection(
     val main: JavaUnit,
     selection: TextRange,
     val files: List<JavaUnit>,
+    val move: Boolean,
 ) : TreePathScanner<Unit, Unit>() {
     val actions = mutableListOf<CodeAction>()
     private val start = main.doc.offsetAt(selection.start)
@@ -185,9 +198,21 @@ private class JavaSelection(
             } else if (expr.constantInteger()) {
                 offer(CodeActionKind.SafeDelete, "Delete unused local ${local.name}", remove)
             }
-        } else if (statements.size == 1 && expr.constantInteger()) {
-            if (node.parameters.isEmpty() && selected(main.from(expr), main.to(expr))) extract(node, result, expr)
-            if (node.parameters.size == 1) signature(node)
+        } else if (statements.size == 1 && node.parameters.all { it.type.toString() == "int" }) {
+            val names = node.parameters.map { it.name.toString() }.toSet()
+            if (!expr.constantInteger(names)) return
+            val start = main.text.indexOf(node.name.toString(), main.to(node.returnType))
+            val atName = selected(start, start + node.name.length)
+            if (selected(main.from(expr), main.to(expr))) extract(node, result, expr)
+            if (atName) {
+                val owner = currentPath.parentPath.leaf as? ClassTree ?: return
+                contract(owner, node)
+                if (node.parameters.isEmpty()) {
+                    introduce(node, expr)
+                    if (move) relocate(owner, node)
+                }
+            }
+            if (node.parameters.size == 1 && expr.constantInteger()) signature(node)
         }
     }
 
@@ -215,9 +240,147 @@ private class JavaSelection(
                 .substringAfterLast('\n')
                 .takeWhile { it.isWhitespace() }
         val nl = if ("\r\n" in main.text) "\r\n" else "\n"
-        val helper = main.edit(at, at, "$nl$nl${indent}private static int extractedMethod() { return $expression; }$nl")
-        val call = main.edit(main.from(expr), main.to(expr), "extractedMethod()")
+        val declaration = method.parameters.joinToString { "int ${it.name}" }
+        val arguments = method.parameters.joinToString { it.name }
+        val body = "private static int extractedMethod($declaration) { return $expression; }"
+        val helper = main.edit(at, at, "$nl$nl$indent$body$nl")
+        val call = main.edit(main.from(expr), main.to(expr), "extractedMethod($arguments)")
         offer(CodeActionKind.ExtractMethod, "Extract function extractedMethod", call, helper)
+    }
+
+    private fun contract(
+        owner: ClassTree,
+        method: MethodTree,
+    ) {
+        if (owner.kind != Tree.Kind.CLASS || owner !in main.unit.typeDecls || owner.implementsClause.isNotEmpty() ||
+            owner.extendsClause != null || owner.typeParameters.isNotEmpty() || method.typeParameters.isNotEmpty() ||
+            Modifier.PUBLIC !in method.modifiers.flags || Modifier.STATIC in method.modifiers.flags ||
+            method.throws.isNotEmpty()
+        ) {
+            return
+        }
+        val name = "${owner.simpleName}Contract"
+        val header = main.source(owner)
+        val match = Regex("""\bclass\s+${Regex.escape(owner.simpleName.toString())}\s*\{""").find(header) ?: return
+        if (name in main.text || header.take(match.range.first).contains('/')) return
+        val at = main.from(owner) + match.range.last
+        val parameters = method.parameters.joinToString { "int ${it.name}" }
+        val nl = if ("\r\n" in main.text) "\r\n" else "\n"
+        val api = "$nl${nl}interface $name { int ${method.name}($parameters); }$nl"
+        offer(
+            CodeActionKind.ExtractInterface,
+            "Extract interface $name",
+            main.edit(at, at, " implements $name "),
+            main.edit(main.text.length, main.text.length, api),
+        )
+    }
+
+    private fun introduce(
+        node: MethodTree,
+        expression: Tree,
+    ) {
+        val flags = node.modifiers.flags
+        if (Modifier.PRIVATE !in flags && !(files.size > 1 && flags == setOf(Modifier.STATIC))) return
+        val prefix = main.text.substring(main.to(node.returnType), main.from(node.body))
+        val pattern = Regex("""\s*${Regex.escape(node.name.toString())}\s*\(\s*\)\s*""")
+        if (!pattern.matches(prefix)) return
+        val at = main.to(node.returnType) + prefix.indexOf(')')
+        val value = main.source(expression)
+        val declaration =
+            listOf(main.edit(at, at, "int value"), main.edit(main.from(expression), main.to(expression), "value"))
+        val changes =
+            rewriteCalls(node, declaration) { file, call ->
+                val end = file.to(call) - 1
+                if (file.text[end] == ')') file.edit(end, end, value) else null
+            } ?: return
+        actions.add(CodeAction("Introduce parameter value", CodeActionKind.IntroduceParameter, edit = changes))
+    }
+
+    private fun relocate(
+        owner: ClassTree,
+        node: MethodTree,
+    ) {
+        val destination = files[1]
+        val target = destination.unit.typeDecls.singleOrNull() as? ClassTree ?: return
+        if (node.modifiers.flags != setOf(Modifier.STATIC) || node.modifiers.annotations.isNotEmpty() ||
+            node.typeParameters.isNotEmpty() || node.throws.isNotEmpty() || owner !in main.unit.typeDecls ||
+            target.kind != Tree.Kind.CLASS || owner.kind != Tree.Kind.CLASS ||
+            main.unit.packageName?.toString() != destination.unit.packageName?.toString() ||
+            listOf(owner, target).any { type ->
+                type.extendsClause != null || type.implementsClause.isNotEmpty() ||
+                    type.members.any { it !is MethodTree }
+            } || target.members.filterIsInstance<MethodTree>().any { it.name == node.name }
+        ) {
+            return
+        }
+        val changes =
+            rewriteCalls(node, listOf(main.edit(main.from(node), main.to(node)))) { file, call ->
+                val receiver = (call.methodSelect as? MemberSelectTree)?.expression as? IdentifierTree
+                if (receiver != null && file.symbol(receiver) == main.symbol(owner)) {
+                    file.edit(file.from(receiver), file.to(receiver), target.simpleName.toString())
+                } else {
+                    null
+                }
+            } ?: return
+        val at = destination.to(target) - 1
+        val nl = if ("\r\n" in destination.text) "\r\n" else "\n"
+        val insert = destination.edit(at, at, "$nl    ${main.source(node)}$nl")
+        val updated = changes.changes + (destination.uri to (changes.changes[destination.uri].orEmpty() + insert))
+        actions
+            .add(
+                CodeAction(
+                    "Move ${node.name} to ${target.simpleName}",
+                    CodeActionKind.MoveSymbol,
+                    edit = WorkspaceEdit(updated),
+                ),
+            )
+    }
+
+    private fun rewriteCalls(
+        method: MethodTree,
+        declaration: List<TextEdit>,
+        rejectOverloads: Boolean = true,
+        replace: (JavaUnit, MethodInvocationTree) -> TextEdit?,
+    ): WorkspaceEdit? {
+        val symbol = main.symbol(method) as? ExecutableElement ?: return null
+        if (rejectOverloads &&
+            symbol.enclosingElement.enclosedElements.count { it.simpleName == method.name } != 1
+        ) {
+            return null
+        }
+        val edits = mutableMapOf(main.uri to declaration.toMutableList())
+        var valid = true
+        var sites = 0
+        for (file in files) {
+            val visitor =
+                object : TreePathScanner<Unit, Unit>() {
+                    override fun visitMemberReference(
+                        node: MemberReferenceTree,
+                        data: Unit,
+                    ) {
+                        if (file.trees.getElement(currentPath) == symbol) valid = false
+                        super.visitMemberReference(node, data)
+                    }
+
+                    override fun visitMethodInvocation(
+                        node: MethodInvocationTree,
+                        data: Unit,
+                    ) {
+                        if (file.trees.getElement(currentPath) == symbol) {
+                            val change = replace(file, node)
+                            if (change == null) {
+                                valid = false
+                            } else {
+                                sites++
+                                edits.getOrPut(file.uri) { mutableListOf() }.add(change)
+                            }
+                        }
+                        super.visitMethodInvocation(node, data)
+                    }
+                }
+            visitor.scan(file.unit, Unit)
+        }
+        return if (valid && sites in 1..100) WorkspaceEdit(edits) else null
     }
 
     private fun signature(node: MethodTree) {
@@ -242,47 +405,18 @@ private class JavaSelection(
         ) {
             return
         }
-        val edits = mutableMapOf(main.uri to mutableListOf(main.edit(main.from(param), main.to(param))))
-        var valid = true
-        var sites = 0
-        for (file in files) {
-            val visitor =
-                object : TreePathScanner<Unit, Unit>() {
-                    override fun visitMemberReference(
-                        node: MemberReferenceTree,
-                        data: Unit,
-                    ) {
-                        if (file.trees.getElement(currentPath) == symbol) valid = false
-                        super.visitMemberReference(node, data)
-                    }
-
-                    override fun visitMethodInvocation(
-                        node: MethodInvocationTree,
-                        data: Unit,
-                    ) {
-                        if (file.trees.getElement(currentPath) == symbol) {
-                            val arg = node.arguments.singleOrNull()
-                            if (arg == null || !arg.constantInteger()) {
-                                valid = false
-                            } else {
-                                sites++
-                                edits
-                                    .getOrPut(file.uri) { mutableListOf() }
-                                    .add(file.edit(file.from(arg), file.to(arg)))
-                            }
-                        }
-                        super.visitMethodInvocation(node, data)
-                    }
-                }
-            visitor.scan(file.unit, Unit)
-        }
-        if (!valid || sites !in 1..100) return
+        val remove = main.edit(main.from(param), main.to(param))
+        val changes =
+            rewriteCalls(node, listOf(remove), rejectOverloads = false) { file, call ->
+                val arg = call.arguments.singleOrNull()
+                if (arg != null && arg.constantInteger()) file.edit(file.from(arg), file.to(arg)) else null
+            } ?: return
         actions
             .add(
                 CodeAction(
                     "Remove unused parameter ${param.name} from $name",
                     CodeActionKind.ChangeSignature,
-                    edit = WorkspaceEdit(edits),
+                    edit = changes,
                 ),
             )
     }

@@ -40,7 +40,7 @@ jobs:
               --tests '*AgentSurfaceAccessibilityUiTest' --tests '*AgentSessionTabsUiTest' \
             :app:desktop:jvmTest --tests '*AgentProductivityTest' --tests '*AgentMentionSearchTest' \
               --tests '*McpLanguageEditsTest' --tests '*McpLanguageToolsTest' \
-              --tests '*McpContextBenchmarkTest' --tests '*McpCompactTest' \
+              --tests '*McpContextBenchmarkTest' --tests '*McpCompactTest' --tests '*McpBatchEditsTest' \
             :lsp:client:jvmTest --tests '*LspClientTransportFailureTest'
       - name: Save screenshots and test results
         if: always()

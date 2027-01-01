@@ -17,7 +17,8 @@ import su.kidoz.jetaprog.mcp.server.tools.ToolsRegistry
 internal const val LANGUAGE_BATCH = "language_batch"
 private const val MAX_QUERIES = 8
 private val sharedKeys = setOf("source", "path", "dirty", "sourceSha256")
-private val batchMembers = languageTools.keys - setOf("lsp_status", "lsp_health", "workspace_symbols")
+private val batchMembers =
+    insightTools.keys + languageTools.keys - setOf("lsp_status", "lsp_health", "workspace_symbols")
 
 internal fun languageBatch(
     tools: ToolsRegistry,

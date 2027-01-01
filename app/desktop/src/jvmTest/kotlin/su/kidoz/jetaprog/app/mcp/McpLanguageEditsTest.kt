@@ -115,6 +115,146 @@ class McpLanguageEditsTest {
     )
 
     @Test
+    fun discoverCallersRechecksNewFilesAndBindsApprovalToTheWorkspace() =
+        runBlocking {
+            coEvery { session.awaitJavaLevels() } returns JavaLevels(root.path)
+            for (kotlin in listOf(false, true)) {
+                val name = if (kotlin) "number" else "answer"
+                val target = root.resolve(if (kotlin) "Demo.kt" else "Demo.java")
+                val caller = root.resolve(if (kotlin) "Use.kt" else "Use.java")
+                val declaration =
+                    if (kotlin) {
+                        "internal fun number(): Int { return 7 * 6 }"
+                    } else {
+                        "class Demo { static int answer() { return 7 * 6; } }"
+                    }
+                val use = if (kotlin) "fun use() = number()" else "class Use { int use() { return Demo.answer(); } }"
+                target.writeText(declaration)
+                caller.writeText(use)
+                val args =
+                    buildJsonObject {
+                        put("path", target.name)
+                        put("line", 1)
+                        put("column", declaration.indexOf(name) + 1)
+                        put("discoverCallers", true)
+                    }
+                disabled = setOf("search_text")
+                assertIs<ToolResult.Error>(call("code_actions", args))
+                disabled = emptySet()
+                val action = selectedAction(args, "introduce_parameter")
+                val preview = call("introduce_parameter", action).data()
+                assertEquals(2, preview.getValue("files").jsonArray.size)
+                val extra = root.resolve("Another." + target.extension)
+                extra.writeText(use.replace("Use", "Another").replace("use", "again"))
+                assertIs<ToolResult.Error>(apply("introduce_parameter", preview))
+                assertEquals(declaration, target.readText())
+                assertEquals(use, caller.readText())
+                extra.delete()
+                val fresh = call("introduce_parameter", action).data()
+                assertEquals("applied", apply("introduce_parameter", fresh).data().sourceString("status"))
+                assertContains(caller.readText(), "$name(7 * 6)")
+                assertContains(target.readText(), "return value")
+                assertEquals(
+                    null,
+                    history.undo(
+                        history.history.value
+                            .first()
+                            .id,
+                    ),
+                )
+                assertEquals(use, caller.readText())
+                target.delete()
+                caller.delete()
+            }
+        }
+
+    private suspend fun selectedAction(
+        args: JsonObject,
+        tool: String,
+    ): JsonObject {
+        val actions = call("code_actions", args).data().getValue("actions").jsonArray
+        val row = actions.single { it.jsonObject.sourceString("refactoring") == tool }.jsonObject
+        return JsonObject(args + ("actionId" to row.getValue("actionId")))
+    }
+
+    @Test
+    fun compileAndReviewInterfaceExtractionParameterizedHelpersAndStaticMoves() =
+        runBlocking {
+            coEvery { session.awaitJavaLevels() } returns JavaLevels(root.path)
+            for (kotlin in listOf(false, true)) {
+                val target = root.resolve(if (kotlin) "Demo.kt" else "Demo.java")
+                val other = root.resolve(if (kotlin) "Other.kt" else "Other.java")
+
+                suspend fun edit(
+                    tool: String,
+                    token: String,
+                ) {
+                    val args =
+                        buildJsonObject {
+                            put("path", target.name)
+                            put("line", 1)
+                            put("column", target.readText().indexOf(token) + 1)
+                            if (tool == "move_symbol") {
+                                put("destinationPath", other.name)
+                                put("discoverCallers", true)
+                            }
+                        }
+                    val input = selectedAction(args, tool)
+                    val plan = call(tool, input).data()
+                    assertEquals("applied", apply(tool, plan).data().sourceString("status"))
+                }
+                val expression = "-(n * 2) + 3"
+                val method = if (kotlin) "fun scale(n: Int): Int" else "public int scale(int n)"
+                val source = "class Demo { $method { return $expression; } }"
+                target.writeText(source)
+                edit("extract_method", expression)
+                assertContains(target.readText(), "extractedMethod(n)")
+                assertEquals(
+                    null,
+                    history.undo(
+                        history.history.value
+                            .first()
+                            .id,
+                    ),
+                )
+                edit("extract_interface", "scale")
+                assertContains(target.readText(), "interface DemoContract")
+                assertContains(target.readText(), if (kotlin) "override fun" else "implements DemoContract")
+                assertEquals(
+                    null,
+                    history.undo(
+                        history.history.value
+                            .first()
+                            .id,
+                    ),
+                )
+                assertEquals(source, target.readText())
+                val original =
+                    if (kotlin) {
+                        "internal fun count(): Int { return 3 }\nfun use() = count()"
+                    } else {
+                        "class Demo { static int count() { return 3; } int use() { return Demo.count(); } }"
+                    }
+                target.writeText(original)
+                other.writeText(if (kotlin) "fun other() = 0" else "class Other {}")
+                edit("move_symbol", "count")
+                assertContains(other.readText(), "count()")
+                assertContains(target.readText(), if (kotlin) "use() = count()" else "Other.count()")
+                assertEquals(
+                    null,
+                    history.undo(
+                        history.history.value
+                            .first()
+                            .id,
+                    ),
+                )
+                assertEquals(original, target.readText())
+                target.delete()
+                other.delete()
+            }
+        }
+
+    @Test
     fun completionIncludesImportsAndRevalidatesSourceAndResolution() =
         runBlocking {
             file.writeText("head\r\nol")

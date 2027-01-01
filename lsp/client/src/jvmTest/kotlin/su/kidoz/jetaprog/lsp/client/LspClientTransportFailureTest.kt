@@ -116,14 +116,33 @@ class LspClientTransportFailureTest {
         }
 
     @Test
-    fun timeoutsAreCountedPerProcess() =
+    fun lateReplyAfterTimeoutDoesNotCompleteTheNextRequest() =
         runBlocking {
+            val transport = DroppingTransport()
             val client =
-                LspClient(DroppingTransport(), LspClientConfig("slow", "file:///tmp", requestTimeoutMillis = 500))
+                LspClient(transport, LspClientConfig("slow", "file:///tmp", requestTimeoutMillis = 500))
             client.start()
             try {
                 assertEquals(0, client.requestTimeouts)
                 assertNull(client.completion(params))
+                assertEquals(1, client.requestTimeouts)
+                val late = transport.sent.filterIsInstance<JsonRpcRequest>().last()
+                val retry = async { client.completion(params) }
+                withTimeout(5000) {
+                    while (transport.sent.filterIsInstance<JsonRpcRequest>().last() == late) yield()
+                }
+                val next = transport.sent.filterIsInstance<JsonRpcRequest>().last()
+                transport.incomingChannel.send(JsonRpcResponse(late.id, JsonArray(emptyList()), null))
+                val result = Json.parseToJsonElement("""[{"label":"retry"}]""")
+                transport.incomingChannel.send(JsonRpcResponse(next.id, result, null))
+                assertEquals(
+                    "retry",
+                    retry
+                        .await()
+                        ?.items
+                        ?.single()
+                        ?.label,
+                )
                 assertEquals(1, client.requestTimeouts)
             } finally {
                 client.stop()
