@@ -327,6 +327,15 @@ internal fun LspWorkspaceEdit.toWorkspaceEdit(): WorkspaceEdit {
     return WorkspaceEdit(result, versions)
 }
 
+// Servers can specialize a base kind, for example refactor.extract.function.
+private fun String.baseActionKind(): String =
+    when {
+        startsWith("refactor.extract.") -> "refactor.extract"
+        startsWith("refactor.inline.") -> "refactor.inline"
+        startsWith("refactor.rewrite.") -> "refactor.rewrite"
+        else -> this
+    }
+
 /**
  * Convert LSP Code Action to JetaProg CodeAction.
  */
@@ -334,7 +343,7 @@ public fun LspCodeAction.toCodeAction(): CodeAction =
     CodeAction(
         title = title,
         kind =
-            when (kind) {
+            when (kind?.baseActionKind()) {
                 "quickfix" -> CodeActionKind.QuickFix
                 "refactor" -> CodeActionKind.Refactor
                 "refactor.extract" -> CodeActionKind.RefactorExtract

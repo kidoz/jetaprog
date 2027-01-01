@@ -250,6 +250,60 @@ class McpLanguageEditsTest {
         }
 
     @Test
+    fun namedRefactoringsRequireMatchingEditsReviewAndUndo() =
+        runBlocking {
+            val actions =
+                mapOf(
+                    "safe_delete" to CodeAction("Safe delete", CodeActionKind.Refactor, edit = change),
+                    "extract_method" to
+                        CodeAction("Extract into function", CodeActionKind.RefactorExtract, edit = change),
+                    "extract_variable" to CodeAction("Extract variable", CodeActionKind.RefactorExtract, edit = change),
+                    "inline_variable" to CodeAction("Inline variable", CodeActionKind.RefactorInline, edit = change),
+                    "change_signature" to
+                        CodeAction("Change signature…", CodeActionKind.RefactorRewrite, resolveEdit = { change }),
+                )
+            registry.registerCodeActionProvider("cpp", { _, _, _ ->
+                actions.values.toList() +
+                    listOf(
+                        CodeAction("Inline method", CodeActionKind.RefactorInline, edit = change),
+                        CodeAction(
+                            "Safe delete symbol",
+                            CodeActionKind.Refactor,
+                            command = Command("Title", "server.run"),
+                        ),
+                        CodeAction("Extract method", CodeActionKind.QuickFix, edit = change),
+                    )
+            })
+            val list = call("code_actions", position()).data().getValue("actions").jsonArray
+            assertEquals(actions.keys, list.mapNotNull { it.jsonObject.sourceString("refactoring") }.toSet())
+            assertTrue(list.takeLast(3).none { "refactoring" in it.jsonObject })
+            for (name in actions.keys) {
+                val row = list.single { it.jsonObject.sourceString("refactoring") == name }.jsonObject
+                val args = position(assertNotNull(row.sourceString("actionId")))
+                val other = actions.keys.first { it != name }
+                assertIs<ToolResult.Error>(call(other, args))
+                disabled = setOf("code_actions")
+                assertIs<ToolResult.Error>(call(name, args))
+                disabled = emptySet()
+                val plan = call(name, args).data()
+                assertEquals("old\r\n", file.readText())
+                assertEquals("applied", apply(name, plan).data().sourceString("status"))
+                assertEquals("new\r\n", file.readText())
+                assertEquals(plan.sourceString("diff"), reviews.last())
+                assertEquals(
+                    null,
+                    history.undo(
+                        history.history.value
+                            .first()
+                            .id,
+                    ),
+                )
+                assertEquals("old\r\n", file.readText())
+            }
+            assertEquals(actions.size, reviews.size)
+        }
+
+    @Test
     fun actionIdsBindSelectionAndSourceAndExcludeCommands() =
         runBlocking {
             val other = root.resolve("other.cpp").apply { writeText("old") }

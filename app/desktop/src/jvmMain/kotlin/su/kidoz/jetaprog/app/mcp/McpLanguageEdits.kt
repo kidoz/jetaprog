@@ -21,13 +21,61 @@ import su.kidoz.jetaprog.plugins.api.services.TextDocument
 import su.kidoz.jetaprog.plugins.api.services.WorkspaceEdit
 import java.io.File
 
+internal val refactorings =
+    mapOf(
+        "extract_method" to "Preview a provider's extract method or function action.",
+        "extract_variable" to "Preview a provider's extract variable action.",
+        "inline_variable" to "Preview a provider's inline variable action.",
+        "change_signature" to "Preview a signature change proposed by the provider.",
+        "safe_delete" to "Preview an explicit safe delete proposed by the provider.",
+    )
+
+// A broad refactor kind alone does not distinguish a local variable from a method.
+// Require an explicit action ID even when only one action matches the requested category.
+internal fun CodeAction.refactoring(): String? {
+    val label =
+        title
+            .trim()
+            .lowercase()
+            .removeSuffix("...")
+            .removeSuffix("…")
+    return when (kind) {
+        CodeActionKind.RefactorExtract -> {
+            when (label) {
+                "extract method", "extract into method", "extract function", "extract into function" -> "extract_method"
+                "extract variable", "extract into variable", "extract local variable" -> "extract_variable"
+                else -> null
+            }
+        }
+
+        CodeActionKind.RefactorInline -> {
+            when (label) {
+                "inline variable", "inline local variable" -> "inline_variable"
+                else -> null
+            }
+        }
+
+        CodeActionKind.RefactorRewrite, CodeActionKind.Refactor -> {
+            when (label) {
+                "change signature", "change method signature", "change function signature" -> "change_signature"
+                "safe delete", "safe delete symbol" -> "safe_delete"
+                else -> null
+            }
+        }
+
+        else -> {
+            null
+        }
+    }
+}
+
 internal val languageEdits =
     mapOf(
         "apply_completion" to "Preview a completionId at its original path and position with any import edits.",
         "apply_code_action" to "Preview a suggested actionId at the original path and range on saved files.",
         "organize_imports" to "Preview the language provider's organize-imports edit for a saved file.",
         "apply_formatting" to "Preview formatting for a saved file using the project settings.",
-    )
+    ) + refactorings
 
 internal fun languageEditSchema(name: String): JsonObject =
     objectSchema(
@@ -42,7 +90,7 @@ internal fun languageEditSchema(name: String): JsonObject =
             positiveField("line")
             positiveField("column")
         }
-        if (name == "apply_code_action") {
+        if (name == "apply_code_action" || name in refactorings) {
             putJsonObject("actionId") {
                 put("type", "string")
                 put("description", "Repeat the original one-based UTF-16 position and optional exclusive end.")
@@ -90,8 +138,8 @@ internal suspend fun ProjectSession.languagePatch(
                     resolveImports(document)
                 }
 
-                "apply_code_action" -> {
-                    resolveAction(document, args, hash)
+                "apply_code_action", in refactorings -> {
+                    resolveAction(document, args, hash, name)
                 }
 
                 else -> {
@@ -155,11 +203,15 @@ private suspend fun ProjectSession.resolveAction(
     document: TextDocument,
     args: JsonObject,
     hash: String,
+    name: String,
 ): WorkspaceEdit {
     val id = args.sourceString("actionId") ?: error("Choose an actionId from code_actions.")
     val range = args.actionRange(document.getText())
     val actions = languageRegistry.provideCodeActions(document, range, CodeActionContext(emptyList()))
     val selected = actions.singleOrNull { it.reviewId(document, range, hash) == id }
+    require(name == "apply_code_action" || selected?.refactoring() == name) {
+        "No matching provider edit for this selection. Query code_actions again."
+    }
     return selected?.textEdit() ?: error("Unavailable or stale action. Query code_actions again.")
 }
 

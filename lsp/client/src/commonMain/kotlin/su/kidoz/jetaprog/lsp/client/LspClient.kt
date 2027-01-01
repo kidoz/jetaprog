@@ -402,6 +402,9 @@ public class LspClient(
                                                 listOf(
                                                     LspCodeActionKind.QUICK_FIX,
                                                     LspCodeActionKind.REFACTOR,
+                                                    LspCodeActionKind.REFACTOR_EXTRACT,
+                                                    LspCodeActionKind.REFACTOR_INLINE,
+                                                    LspCodeActionKind.REFACTOR_REWRITE,
                                                     LspCodeActionKind.SOURCE,
                                                 ),
                                         ),

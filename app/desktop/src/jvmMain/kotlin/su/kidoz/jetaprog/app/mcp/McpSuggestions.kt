@@ -47,6 +47,7 @@ internal suspend fun LanguageRegistry.actions(
     range: TextRange,
     hash: String,
     page: McpPage,
+    enabled: (String) -> Boolean,
 ): ToolResult {
     // The LSP adapter attaches its own diagnostics. Never resolve a deferred action or dispatch a command.
     for (action in provideCodeActions(document, range, CodeActionContext(emptyList()))) {
@@ -55,7 +56,10 @@ internal suspend fun LanguageRegistry.actions(
                 put("title", action.title.bytePreview(512).displayText())
                 action.kind?.let { put("kind", it.name) }
                 put("isPreferred", action.isPreferred)
-                action.reviewId(document, range, hash)?.let { put("actionId", it) }
+                action.reviewId(document, range, hash)?.let { id ->
+                    put("actionId", id)
+                    action.refactoring()?.takeIf(enabled)?.let { put("refactoring", it) }
+                }
             },
         )
     }

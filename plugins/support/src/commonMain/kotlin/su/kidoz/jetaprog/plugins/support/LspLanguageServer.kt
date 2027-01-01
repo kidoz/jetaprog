@@ -689,7 +689,13 @@ public class LspLanguageServer(
                                 val resolved = client.resolveCodeAction(action)
                                 resolved
                                     ?.takeIf {
-                                        it.disabled == null && (snapshot == null || it.command == null)
+                                        it.disabled == null && (
+                                            snapshot == null ||
+                                                (
+                                                    it.command == null && it.title == action.title &&
+                                                        it.kind == action.kind
+                                                )
+                                        )
                                     }?.edit
                                     ?.toWorkspaceEdit()
                             },

@@ -187,7 +187,9 @@ internal fun languageTool(
 
                     "code_actions" -> {
                         val range = args.actionRange(content)
-                        registry.actions(document, range, hash, McpPage("$scope:$range", cursor, small))
+                        registry.actions(document, range, hash, McpPage("$scope:$range", cursor, small)) {
+                            tools.get(it) != null
+                        }
                     }
 
                     "get_file_diagnostics", "find_unused_symbols" -> {

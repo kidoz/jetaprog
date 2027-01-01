@@ -655,9 +655,8 @@ project without requiring either CLI.
 
 Open **Settings → Tools → Embedded MCP server → Edit history**. Choose
 **Review** to see the paths and the changes made by a successful
-`write_file`, `edit_files`, `rename_symbol`, `apply_code_action`,
-`apply_completion`, `organize_imports` or `apply_formatting` call. Previews, failed calls
-and changes made by external programs such as builds are excluded.
+`write_file`, `edit_files`, `rename_symbol` or [language edit](#review-and-apply-language-edits).
+Previews, failed calls and changes made by external programs such as builds are excluded.
 
 The first review selects all changes. To restore only part of an edit, click
 **Deselect all**, then check a file or individual changes under its name.
@@ -918,6 +917,7 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Inspect and insert a completion | Repeat the original position and `completionId` with `resolve_completion`, then preview `apply_completion`. |
 | Read inferred types and parameter names | Use `inlay_hints` with a path and optional line bounds. |
 | Check for unused symbols | Call [`find_unused_symbols`](#check-an-open-file-for-diagnostics) on an open file. |
+| Refactor a selection | Look for a `refactoring` and an `actionId` in [`code_actions`](#review-and-apply-language-edits). |
 | Apply a fix | Repeat the original selection with an `actionId` in [`apply_code_action`](#review-and-apply-language-edits). |
 | Organize imports | Preview `organize_imports` with the saved file's path. |
 | Format a file | Use `format_document` to inspect line edits or `apply_formatting` to review and apply them. |
@@ -1337,10 +1337,21 @@ to require a particular disk revision.
 
 | Edit tool | Provider tool | Preview arguments |
 | --- | --- | --- |
+| `extract_method`, `extract_variable`, `inline_variable`, `change_signature`, `safe_delete` | `code_actions` | Repeat the original selection with its `actionId` using the returned `refactoring` name. |
 | `apply_code_action` | `code_actions` | `{"path":"main.cpp","line":1,"column":28,"actionId":"<returned actionId>"}` |
 | `apply_completion` | `get_completions` and `resolve_completion` | `{"path":"main.cpp","line":2,"column":25,"completionId":"<returned completionId>"}` |
 | `organize_imports` | `code_actions` | `{"path":"main.py"}` |
 | `apply_formatting` | `format_document` | `{"path":"main.cpp"}` |
+
+For example, select an expression with `code_actions`. If the result has
+`"refactoring":"extract_variable"`, send the same path, start and exclusive
+end plus the returned `actionId` to `extract_variable`. The provider chooses
+the edit, including names and any signature changes. These tools recognize
+specific English titles and matching refactor kinds. Other text edits can
+still be previewed through `apply_code_action`. A server that supplies only
+a command or requires an interactive dialog cannot provide this preview.
+`safe_delete` requires an explicit provider action. An unused diagnostic
+alone never authorizes removal.
 
 For a completion, pass the same path, position and `completionId` to
 `resolve_completion` to inspect documentation and edits. The first edit
