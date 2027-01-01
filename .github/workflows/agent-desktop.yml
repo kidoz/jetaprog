@@ -28,7 +28,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth libegl1
-      - name: Check palette, keyboard navigation and native window resizing
+      - name: Check desktop UI, MCP refactoring and incremental LSP reports
         shell: bash
         run: |
           display=()
@@ -38,7 +38,10 @@ jobs:
             :app:desktop:agentDesktopFixture -PagentWindowSmoke=true \
             :app:desktop:uiTest --tests '*AgentPaletteUiTest' --tests '*AgentProductivityUiTest' \
               --tests '*AgentSurfaceAccessibilityUiTest' --tests '*AgentSessionTabsUiTest' \
-            :app:desktop:jvmTest --tests '*AgentProductivityTest' --tests '*AgentMentionSearchTest'
+            :app:desktop:jvmTest --tests '*AgentProductivityTest' --tests '*AgentMentionSearchTest' \
+              --tests '*McpLanguageEditsTest' --tests '*McpLanguageToolsTest' \
+              --tests '*McpContextBenchmarkTest' --tests '*McpCompactTest' \
+            :lsp:client:jvmTest --tests '*LspClientTransportFailureTest'
       - name: Save screenshots and test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -48,3 +51,4 @@ jobs:
           path: |
             app/desktop/build/reports/uiTest/artifacts/
             app/desktop/build/test-results/*/TEST-*.xml
+            lsp/client/build/test-results/*/TEST-*.xml
