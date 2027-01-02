@@ -28,7 +28,6 @@ import kotlin.io.path.extension
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isHidden
 import kotlin.io.path.isRegularFile
-import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.name
 
 /**
@@ -374,13 +373,18 @@ public class JvmFileSystem(
         }
 
     private fun Path.toFileEntry(): FileEntry {
-        val attrs = fileResult { Files.readAttributes(this, BasicFileAttributes::class.java) }.getOrNull()
+        // One stat for ordinary entries. Keep the link flag even for a missing target.
+        fun attributes(vararg options: LinkOption) =
+            fileResult { Files.readAttributes(this, BasicFileAttributes::class.java, *options) }.getOrNull()
+        val entry = attributes(LinkOption.NOFOLLOW_LINKS)
+        val link = entry?.isSymbolicLink == true
+        val attrs = if (link) attributes() else entry
         return FileEntry(
             name = this.name,
             path = this.toString(),
-            isDirectory = this.isDirectory(),
-            isFile = this.isRegularFile(),
-            isSymbolicLink = this.isSymbolicLink(),
+            isDirectory = attrs?.isDirectory == true,
+            isFile = attrs?.isRegularFile == true,
+            isSymbolicLink = link,
             size = attrs?.size() ?: 0L,
             lastModified = attrs?.lastModifiedTime()?.toMillis() ?: 0L,
             isHidden = fileResult { this.isHidden() }.getOrDefault(false),
