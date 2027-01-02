@@ -29,6 +29,7 @@ internal class ScanBudget(
     private val speculative: () -> Boolean,
     private val busy: () -> Boolean,
     private val power: suspend () -> Boolean,
+    val alreadyPrepared: Set<String> = emptySet(),
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ScanBudget>
 
@@ -104,7 +105,7 @@ internal class SessionIndex(
     }
 
     private val lock = Mutex()
-    private var local = mutableSetOf<String>()
+    private var local = ConcurrentHashMap.newKeySet<String>()
     private val replacedDirectories = mutableSetOf<String>()
 
     private fun protect(path: String) {
@@ -208,6 +209,7 @@ internal class SessionIndex(
                         { speculative },
                         { foregroundBusy() || (speculative && (navigating() || busy?.invoke() == true)) },
                         onBattery,
+                        local,
                     )
                 scope
                     .async(budget) {
@@ -219,7 +221,7 @@ internal class SessionIndex(
                         }
                         lock.withLock {
                             replacedDirectories.clear()
-                            local = mutableSetOf()
+                            local = ConcurrentHashMap.newKeySet()
                             lastUse = clock.markNow()
                         }
                     }.also { initial = it }
@@ -343,7 +345,7 @@ internal class SessionIndex(
             lastUse = null
             unreadable.clear()
             overlays = emptyMap()
-            local = mutableSetOf()
+            local = ConcurrentHashMap.newKeySet()
             return true
         } finally {
             lock.unlock()

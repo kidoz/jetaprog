@@ -19,6 +19,45 @@ import kotlin.test.assertTrue
  */
 class WorkspaceSymbolIndexServiceTest {
     @Test
+    fun preparedFilesAreNotReadAgainByTheInitialWalk() =
+        runTest {
+            val root = createTempDirectory().toRealPath().toFile()
+            try {
+                val file = root.resolve("A.java").apply { writeText("class Local {}") }
+                root.resolve("B.java").writeText("class Other {}")
+                val disk = JvmFileSystem()
+                val reads = mutableListOf<String>()
+                val files =
+                    object : FileSystem by disk {
+                        override suspend fun readText(
+                            path: String,
+                            charset: String,
+                        ): Result<String> {
+                            reads.add(path)
+                            return disk.readText(path, charset)
+                        }
+                    }
+                val index = InMemorySymbolIndex()
+                val indexer = SymbolIndexer(index).apply { registerExtractor(JavaSymbolExtractor()) }
+                val service = WorkspaceSymbolIndexService(indexer, files)
+                val session =
+                    SessionIndex(
+                        backgroundScope,
+                        scan = { service.indexWorkspace(root.path, publish = it) },
+                        update = { service.indexProjectFile(root.path, it) },
+                        clearIfIdle = { false },
+                    )
+                session.prepare(file.path)
+                session.prepare(null)
+                assertEquals(2, reads.size)
+                assertEquals(2, index.fileCount)
+                assertEquals(1, reads.count { it == file.path })
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+
+    @Test
     fun failedReadDropsStaleSymbolsAndRetriesOnDemand() =
         runTest {
             val root = createTempDirectory().toFile()

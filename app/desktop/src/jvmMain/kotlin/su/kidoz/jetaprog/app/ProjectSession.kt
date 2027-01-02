@@ -649,14 +649,8 @@ public class ProjectSession(
             eligible = { workspaceSymbolIndexer.canIndex(it) && indexableFile(it) },
             recoverDirectory = { workspaceSymbolIndexService.indexWorkspace(projectPath, it) },
             dirtyFiles = { dirtySources(workspaceSymbolIndexer::canIndex) },
-            indexLive = { path, text -> if (indexableFile(path)) workspaceSymbolIndexService.indexFile(path, text) },
-            update = { path ->
-                if (indexableFile(path)) {
-                    workspaceSymbolIndexService.indexFile(path)
-                } else {
-                    workspaceSymbolIndexService.remove(path)
-                }
-            },
+            indexLive = { path, text -> workspaceSymbolIndexService.indexProjectFile(projectPath, path, text) },
+            update = { path -> workspaceSymbolIndexService.indexProjectFile(projectPath, path) },
         )
 
     private fun clearWorkspaceIndexIfIdle(): Boolean {

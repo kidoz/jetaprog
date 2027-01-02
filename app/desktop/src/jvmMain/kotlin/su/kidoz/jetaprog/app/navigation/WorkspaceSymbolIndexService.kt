@@ -54,7 +54,8 @@ public class WorkspaceSymbolIndexService(
     ): Unit =
         withContext(Dispatchers.IO) {
             val root = fileSystem.canonicalize(rootPath).getOrNull() ?: return@withContext
-            val target = fileSystem.canonicalize(subtree).getOrNull() ?: return@withContext
+            val target =
+                if (rootPath == subtree) root else fileSystem.canonicalize(subtree).getOrNull() ?: return@withContext
             if (!isCanonicalPathInside(root, target) || !fileSystem.isDirectory(subtree)) return@withContext
             workspaceRoot = root
 
@@ -103,6 +104,8 @@ public class WorkspaceSymbolIndexService(
                 ensureActive()
                 if (entry.size <= MAX_INDEXED_FILE_BYTES && indexer.canIndex(entry.path)) {
                     budget?.beforeRead(entry.size)
+                    // Local updates win publication. Skip known duplicates and still guard racing edits at commit.
+                    if (budget != null && entry.path in budget.alreadyPrepared) return@walk true
                     if (budget != null && scripts != null && indexer.extractorFor(entry.path) is ScriptExtractor) {
                         batch.add(entry.path)
                         if (batch.size == 16) flush()
@@ -123,21 +126,27 @@ public class WorkspaceSymbolIndexService(
     public suspend fun indexFile(
         path: String,
         liveText: String? = null,
+    ): Unit = indexProjectFile(null, path, liveText)
+
+    internal suspend fun indexProjectFile(
+        project: String?,
+        path: String,
+        liveText: String? = null,
     ): Unit =
         withContext(Dispatchers.IO) {
+            val root = workspaceRoot ?: project?.let { fileSystem.canonicalize(it).getOrNull() }
+            if (!indexer.canIndex(path) || (project != null && (root == null || isExcluded(project, path)))) {
+                remove(path)
+                return@withContext
+            }
             val canonical = fileSystem.canonicalize(path).getOrNull()
-            val root = workspaceRoot
             if (canonical == null || (root != null && !isCanonicalPathInside(root, canonical))) {
                 remove(path)
                 return@withContext
             }
-            if (!fileSystem.isFile(canonical)) {
-                remove(path)
-                return@withContext
-            }
-            val size = fileSystem.getInfo(canonical).getOrNull()?.size
-            if (size == null || !indexer.canIndex(path) || size > MAX_INDEXED_FILE_BYTES ||
-                (root != null && isExcluded(root, canonical))
+            val entry = fileSystem.getInfo(canonical).getOrNull()
+            if (entry?.isFile != true || entry.size > MAX_INDEXED_FILE_BYTES ||
+                (root != null && (root != project || canonical != path) && isExcluded(root, canonical))
             ) {
                 remove(path)
                 return@withContext
