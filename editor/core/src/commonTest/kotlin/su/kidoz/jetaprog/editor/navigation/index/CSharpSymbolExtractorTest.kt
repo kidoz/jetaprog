@@ -7,6 +7,33 @@ import kotlin.test.assertTrue
 
 class CSharpSymbolExtractorTest {
     @Test
+    fun genericAndTupleReturnsKeepEditorOffsetsAndSkipCallExpressions() {
+        val content =
+            listOf(
+                "public partial class Store {",
+                "    protected override async Task<(Row? row, int count)> Load() {",
+                "        await Wait();",
+                "        return Fetch();",
+                "    }",
+                "    private (int first, int last) Range() => (0, 1);",
+                "    private Task<",
+                "        string",
+                "    > Save() => Persist();",
+                "    public static Dictionary<string, List<T>> Map<T>(this T key) {",
+                "        new Log();",
+                "        return new Dictionary<string, List<T>>();",
+                "    }",
+                "}",
+            ).joinToString("\r\n")
+        val methods =
+            CSharpSymbolExtractor()
+                .extractSymbols(content, "Store.cs")
+                .filter { it.kind == NavigationSymbolKind.METHOD }
+        assertEquals(listOf("Load", "Range", "Save", "Map"), methods.map { it.name })
+        for (symbol in methods) assertEquals(content.indexOf(symbol.name), symbol.offset)
+    }
+
+    @Test
     fun `unions and closed classes are types`() {
         val source = "public union Outcome(int, string);\npublic closed class Result {}"
         val symbols = CSharpSymbolExtractor().extractSymbols(source, "Outcome.cs")

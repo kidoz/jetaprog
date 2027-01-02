@@ -69,12 +69,12 @@ class WorkspaceSymbolCacheTest {
             withTimeout(10000) { while (!archive.exists()) delay(50) }
             first.clear()
             assertTrue(index.clearIfIdle())
-            val key = "symbols-v1-csharp-" + cache.key(cs.path, saved)
+            val key = "symbols-v2-csharp-" + cache.key(cs.path, saved)
             ZipFile(archive).use { assertEquals(5, it.size()) }
             assertEquals(expected[cs.path], cache.loadSymbols(key, cs.path, "csharp"))
             assertNull(cache.loadSymbols(key, cs.path, "go"))
             assertNull(cache.loadSymbols(key, "moved.cs", "csharp"))
-            val blankKey = "symbols-v1-csharp-" + cache.key(empty.path, empty.readText())
+            val blankKey = "symbols-v2-csharp-" + cache.key(empty.path, empty.readText())
             assertEquals(emptyList(), cache.loadSymbols(blankKey, empty.path, "csharp"))
             val second = ScriptIndex(this, cache)
             service.scripts = second
@@ -89,7 +89,7 @@ class WorkspaceSymbolCacheTest {
             service.indexFile(cs.path)
             assertTrue(index.findByName("Item").isEmpty())
             assertEquals(1, index.findByName("Book").size)
-            val updatedKey = "symbols-v1-csharp-" + cache.key(cs.path, cs.readText())
+            val updatedKey = "symbols-v2-csharp-" + cache.key(cs.path, cs.readText())
             withTimeout(10000) {
                 while (ZipFile(archive).use { it.getEntry(updatedKey) == null }) delay(50)
             }
@@ -119,7 +119,7 @@ class WorkspaceSymbolCacheTest {
             val path = project.resolve("Long.cs").path
             val content = "public class " + "A".repeat(66000)
             val extractor = CSharpSymbolExtractor()
-            val key = "symbols-v1-csharp-" + cache.key(path, content)
+            val key = "symbols-v2-csharp-" + cache.key(path, content)
             val symbols = extractor.extractSymbols(content, path)
             assertEquals(1, symbols.size)
             cache.save(emptyMap(), listOf(SymbolRecord(key, symbols)))

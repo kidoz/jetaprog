@@ -230,7 +230,7 @@ internal class ScriptIndex(
         extractor: SymbolExtractor,
     ): SymbolRecord {
         val language = extractor.languageId
-        val key = "symbols-v1-$language-" + cache.key(path, content.bytes())
+        val key = "symbols-v2-$language-" + cache.key(path, content.bytes())
         val previous = synchronized(this) { declarations[path] }
         if (previous?.key == key) return previous
         // A changed file already has a different saved revision. Skip reopening the ZIP on every edit.

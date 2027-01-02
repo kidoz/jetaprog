@@ -161,13 +161,16 @@ class DotNetServerLiveTest {
                     """
                     namespace Domain;
                     public interface ICustomer { string Name { get; } }
-                    public class Entity {}
+                    public class Entity<T> { public T Identity(T value) => value; }
+                    public class Entity : Entity<int> {}
                     public partial class Customer : Entity, ICustomer {
                         public string Name => "";
                         public int Age => 1;
                         internal string Hidden => "";
                     }
                     public static class Extensions {
+                        public static void AddScoped<TContract, TImpl>(this object services)
+                            where TImpl : TContract {}
                         public static string Describe(this ICustomer value) => value.Name;
                     }
                     """.trimIndent(),
@@ -195,6 +198,8 @@ class DotNetServerLiveTest {
                         string Run(Customer customer, int customerId, string customerName, List<string> customerList) {
                             System.Console.WriteLine(customer.Name);
                             var description = customer.Describe();
+                            new object().AddScoped<ICustomer, Customer>();
+                            var identity = customer.Identity(customerId);
                             var echo = customer.Echo(customerId);
                             var json = JsonConvert.SerializeObject(customer);
                             string title = GetName();
@@ -244,6 +249,14 @@ class DotNetServerLiveTest {
                 assertEquals(part.path, generic.filePath)
                 assertTrue(part.readLines()[generic.position.line].contains("Echo<T>"))
                 assertFalse(generic.approximate)
+                for (word in listOf("AddScoped", "ICustomer, Customer", "Identity")) {
+                    val resolved = assertNotNull(nav.getDefinition(source.path, position(word)))
+                    assertEquals(customer.path, resolved.filePath)
+                    assertFalse(resolved.approximate)
+                    assertTrue(word.substringBefore(',') in customer.readLines()[resolved.position.line])
+                }
+                val implementations = nav.getImplementations(source.path, position("ICustomer, Customer"))
+                assertTrue(implementations.any { !it.approximate && it.filePath in setOf(customer.path, part.path) })
                 val frameworkMethod = assertNotNull(nav.getDefinition(source.path, position("WriteLine")))
                 val console = assertNotNull(frameworkMethod.library)
                 assertTrue(

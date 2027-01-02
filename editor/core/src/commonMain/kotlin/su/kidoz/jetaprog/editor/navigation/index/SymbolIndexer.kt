@@ -309,7 +309,10 @@ public abstract class RegexSymbolExtractor(
                 }
             }
 
-            offset += line.length + 1 // +1 for newline
+            offset += line.length
+            // lineSequence strips both code units of CRLF. Keep offsets in the original editor buffer.
+            if (content.getOrNull(offset) == '\r') offset++
+            if (content.getOrNull(offset) == '\n') offset++
         }
 
         return symbols
@@ -551,7 +554,12 @@ public class CSharpSymbolExtractor : RegexSymbolExtractor(csharpSymbols) {
             SymbolPattern(
                 regex =
                     Regex(
-                        """^\s*(?:(?:public|private|protected|internal|static|virtual|abstract|override|sealed|async|unsafe|extern|new|partial)\s+)*(?!(?:class|interface|enum|struct|record|union|delegate)\b)(?:[\w.<>?\[\],]+)\s+(\w+)\s*(?:<[^>]+>)?\s*\(""",
+                        """^\s*(?:(?:public|private|protected|internal|static|virtual|abstract|""" +
+                            """override|sealed|async|unsafe|extern|new|partial)\s+)*""" +
+                            """(?!(?:class|interface|enum|struct|record|union|delegate|""" +
+                            """return|throw|await|new|else|using|yield)\b)""" +
+                            """(?:[\w.<>?\[\],]+|[\w.]+<[\w.<>?\[\],() \t]+>[?\[\],]*|""" +
+                            """\([\w.<>?\[\] \t]+,[\w.<>?\[\], \t]+\)\??)\s+(\w+)\s*(?:<[^>]+>)?\s*\(""",
                     ),
                 kind = NavigationSymbolKind.METHOD,
             ),
