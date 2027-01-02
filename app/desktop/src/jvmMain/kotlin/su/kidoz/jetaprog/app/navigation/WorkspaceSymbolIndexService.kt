@@ -7,7 +7,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.navigation.index.CSharpSymbolExtractor
 import su.kidoz.jetaprog.editor.navigation.index.FileContentProvider
+import su.kidoz.jetaprog.editor.navigation.index.GoSymbolExtractor
+import su.kidoz.jetaprog.editor.navigation.index.SqlSymbolExtractor
 import su.kidoz.jetaprog.editor.navigation.index.SymbolIndexer
 import su.kidoz.jetaprog.platform.filesystem.ContainedFileWalker
 import su.kidoz.jetaprog.platform.filesystem.FileSystem
@@ -139,26 +142,50 @@ public class WorkspaceSymbolIndexService(
                 remove(path)
                 return@withContext
             }
-            prepareFile(path, liveText).invoke()
+            prepareFile(path, liveText, local = true).invoke()
         }
 
     private suspend fun prepareFile(
         path: String,
         liveText: String? = null,
+        local: Boolean = false,
     ): suspend () -> Unit {
         try {
-            val content = liveText ?: fileSystem.readText(path).getOrThrow()
             val extractor = indexer.extractorFor(path) ?: return {}
             val store = scripts
+            val supported =
+                extractor is CSharpSymbolExtractor || extractor is GoSymbolExtractor || extractor is SqlSymbolExtractor
+            val declarations = supported && (!local || store?.trackingDeclarations() == true)
+            val content =
+                when {
+                    liveText != null -> {
+                        IndexSource.Text(liveText)
+                    }
+
+                    store != null && fileSystem is JvmFileSystem && (declarations || extractor is ScriptExtractor) -> {
+                        IndexSource.Utf8(fileSystem.readBytes(path).getOrThrow())
+                    }
+
+                    else -> {
+                        IndexSource.Text(fileSystem.readText(path).getOrThrow())
+                    }
+                }
             if (store != null && extractor is ScriptExtractor) {
                 val (key, data) = store.extract(path, content, liveText != null, extractor)
-                val symbols = data?.declarations?.map { it.symbol } ?: extractor.fallback(path, content)
+                val symbols = data?.declarations?.map { it.symbol } ?: extractor.fallback(path, content.text())
                 return {
                     store.publish(path, key, data)
                     indexer.getIndex().indexFile(path, symbols)
                 }
             }
-            val symbols = extractor.extractSymbols(content, path)
+            if (store != null && liveText == null && declarations) {
+                val record = store.extractSymbols(path, content, extractor)
+                return {
+                    store.publishSymbols(path, record)
+                    indexer.getIndex().indexFile(path, record.symbols)
+                }
+            }
+            val symbols = extractor.extractSymbols(content.text(), path)
             return { indexer.getIndex().indexFile(path, symbols) }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled

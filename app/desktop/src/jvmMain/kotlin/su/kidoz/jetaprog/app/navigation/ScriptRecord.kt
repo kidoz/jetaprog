@@ -27,6 +27,12 @@ internal class ScriptNames {
 
 internal const val MAX_RECORD_BYTES = 512 * 1024
 
+/** Disk declarations share the workspace index's symbols and never become script graph nodes. */
+internal class SymbolRecord(
+    val key: String,
+    val symbols: List<IndexedSymbol>,
+)
+
 /** One reusable buffer per archive write. Oversized records are parsed from source on reopen. */
 internal class ScriptRecordWriter : ByteArrayOutputStream() {
     private val output = DataOutputStream(this)
@@ -45,10 +51,23 @@ internal class ScriptRecordWriter : ByteArrayOutputStream() {
         super.write(b, off, len)
     }
 
-    fun encode(file: ScriptFile): Boolean {
+    fun encode(file: ScriptFile): Boolean = encode { writeRecord(file) }
+
+    fun encode(record: SymbolRecord): Boolean =
+        encode {
+            writeInt(record.symbols.size)
+            val path = record.symbols.firstOrNull()?.filePath
+            if (path != null) writeUTF(path)
+            for (symbol in record.symbols) {
+                require(symbol.filePath == path)
+                writeSymbol(symbol)
+            }
+        }
+
+    private inline fun encode(writeRecord: DataOutputStream.() -> Unit): Boolean {
         reset()
         return try {
-            output.writeRecord(file)
+            output.writeRecord()
             true
         } catch (_: UTFDataFormatException) {
             false
@@ -105,8 +124,7 @@ private fun DataOutputStream.writeOptional(value: String?) {
     if (value != null) writeUTF(value)
 }
 
-private fun DataOutputStream.writeDeclaration(declaration: ScriptDeclaration) {
-    val symbol = declaration.symbol
+private fun DataOutputStream.writeSymbol(symbol: IndexedSymbol) {
     writeUTF(symbol.name)
     writeUTF(symbol.qualifiedName)
     writeUTF(symbol.kind.name)
@@ -117,6 +135,11 @@ private fun DataOutputStream.writeDeclaration(declaration: ScriptDeclaration) {
     writeOptional(symbol.containerName)
     writeOptional(symbol.signature)
     writeUTF(symbol.languageId)
+}
+
+private fun DataOutputStream.writeDeclaration(declaration: ScriptDeclaration) {
+    val symbol = declaration.symbol
+    writeSymbol(symbol)
     writeInt(declaration.owner)
     writeInt(declaration.bases.size)
     for (base in declaration.bases) writeUTF(base)
@@ -201,21 +224,40 @@ internal class ScriptRecordReader(
         return ScriptFile(declarations, imports, uses, results, aliases)
     }
 
+    fun decodeSymbols(
+        path: String,
+        language: String,
+    ): List<IndexedSymbol> {
+        val size = count(26)
+        if (size > 0) require(readUTF() == path)
+        val symbols =
+            items(size) {
+                symbol(path).also {
+                    require(it.languageId == language && it.nameLength == it.name.length)
+                    require(it.offset >= 0 && it.line >= 0 && it.column >= 0)
+                }
+            }
+        require(available() == 0)
+        return symbols
+    }
+
+    private fun symbol(path: String) =
+        IndexedSymbol(
+            name = name(),
+            qualifiedName = name(),
+            kind = NavigationSymbolKind.valueOf(readUTF()),
+            filePath = path,
+            offset = readInt(),
+            nameLength = readInt(),
+            line = readInt(),
+            column = readInt(),
+            containerName = optional(),
+            signature = optional(),
+            languageId = name(),
+        )
+
     private fun declaration(path: String): ScriptDeclaration {
-        val symbol =
-            IndexedSymbol(
-                name = name(),
-                qualifiedName = name(),
-                kind = NavigationSymbolKind.valueOf(readUTF()),
-                filePath = path,
-                offset = readInt(),
-                nameLength = readInt(),
-                line = readInt(),
-                column = readInt(),
-                containerName = optional(),
-                signature = optional(),
-                languageId = name(),
-            )
+        val symbol = symbol(path)
         val owner = readInt()
         require(owner >= -1 && owner < symbol.offset)
         val bases = items(count(2)) { name() }

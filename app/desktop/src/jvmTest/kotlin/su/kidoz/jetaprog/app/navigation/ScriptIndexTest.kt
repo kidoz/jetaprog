@@ -484,7 +484,7 @@ class ScriptIndexTest {
                 file.writeText("interrupted")
                 assertNull(cache.load(key, "main.py"))
                 val store = ScriptIndex(backgroundScope, cache)
-                val (diskKey, data) = store.extract("main.py", text, true, ScriptExtractor(true))
+                val (diskKey, data) = store.extract("main.py", IndexSource.Text(text), true, ScriptExtractor(true))
                 assertNull(diskKey)
                 store.publish("main.py", diskKey, data)
                 assertTrue(store.snapshot(".").contains("main.py"))

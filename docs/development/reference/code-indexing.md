@@ -1,11 +1,12 @@
 # Background indexing, code search and navigation graphs
 
 Project scans start on demand by default. A file lookup can finish while
-the workspace scan is still running. On a workstation the cached TypeScript
-scan took a median **3.03 seconds** for 19,682 files. Under a two-processor
-JVM limit with a 256 MiB heap it took **3.32 seconds**. Background indexing
-remains opt-in. Physical low-power hardware, battery cost and end-to-end rendering
-remain untested.
+the workspace scan is still running. In a 14,281-file workspace with C#
+and TypeScript, cached preparation took a median **1.93 seconds** on a
+workstation and **2.02 seconds** with two JVM processors and a 256 MiB
+heap. The larger TypeScript-only fixture still exceeded three seconds
+under that limit. Background indexing remains opt-in. The checks cover
+workspace symbols and exclude project builds, server startup and battery drain.
 
 ## Desktop behavior
 
@@ -58,11 +59,24 @@ remain untested.
   after 1.5 seconds, then 30 seconds for subsequent writes. Closing can
   cancel a write. [Manual refresh] discards this cache and refreshes resident
   indexes.
+- During workspace scans, C#, Go and SQL also reuse saved declarations.
+  [WorkspaceSymbolIndexService] limits reuse to the built-in, file-local
+  [symbol extractors]. A single-file request before the first walk uses
+  the extractor directly. Cached declarations feed symbol search and
+  fallback navigation. Semantic providers still resolve overrides, calls
+  and types. These entries use the `symbols-v1-` prefix plus a language
+  ID and the path and content key. Change the prefix when those extraction
+  rules change. Existing script keys and payloads stay compatible.
+- On the local JVM filesystem, the index hashes the original UTF-8 bytes.
+  Only cache misses require decoding. Invalid input still causes a failed
+  read. Unsaved text bypasses the archive. Script records are written
+  first, then declarations within the remaining budget.
 - [ScriptRecord] stores one path per record with declarations and reuses a
   bounded buffer for the archive write. A record that exceeds 512 KiB or
-  contains a string longer than 65,535 bytes in modified UTF-8 is skipped.
-  Reads bound collection sizes by the remaining bytes before allocating.
-  The previous archive is ignored. The first scan rebuilds from source.
+  contains a string longer than 65,535 bytes in modified UTF-8 gets an
+  empty entry marked `oversized`. It is parsed again on reopen without
+  triggering a full archive rewrite for that miss alone. Reads bound
+  collection sizes by the remaining bytes before allocating.
 - A per-index table shares equal strings of up to 64 UTF-16 code units in
   16,384 slots. Entries can replace one another, and a hit requires the
   same spelling. Unsaved buffers bypass the table. Clearing the resident
@@ -178,6 +192,69 @@ unresolved traversal. Even a completed traversal depends on provider coverage.
 MCP queries continue to return a single level and counts for known call sites.
 
 ## Measurements after the change
+
+### Mixed C# and TypeScript workspace
+
+[WorkspaceSymbolCacheTest] checks a mixed archive, unsaved edits, empty
+files, invalid UTF-8, same-length changes with a restored timestamp,
+local lookups, oversized entries and malformed records.
+
+```sh
+./gradlew :editor:core:jvmTest :app:desktop:jvmTest --tests '*WorkspaceSymbolCacheTest'
+```
+
+A separate service benchmark compared `cf6caa8f` with this cache on an
+M4 Max on AC. The private checkout contained 9,840 eligible C# files,
+2,407 Go files, 845 SQL files, 1,188 scripts and one other source file.
+Use the desktop extractor registry, a fresh JVM and temporary project
+data for each cold walk. Reuse its archive in a fresh JVM for cached
+walks. Time `SessionIndex.prepare(null)` and sample a small C# file
+request every 50 ms until it completes. Run with `-Xmx3g` and again
+with `-Xmx256m -XX:ActiveProcessorCount=2`. Keep other conditions the same
+and alternate builds. Desktop tests ran during part of this comparison.
+
+Each row gives the median of three runs per version, baseline → updated.
+CPU time covers workspace preparation. Peak RSS covers the process,
+including delayed writes on cold runs. Live heap was sampled after
+requesting garbage collection. The last column measures total allocation
+across JVM threads during the scan.
+
+| Profile | Walk (s) | CPU (s) | Peak RSS (MiB) | Live heap (MiB) | Allocated (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3 GiB, empty | 7.69 → 6.04 | 17.26 → 15.46 | 740 → 742 | 81.1 → 83.3 | 5,989 → 1,384 |
+| 3 GiB, cached | 4.64 → 1.93 | 7.88 → 3.91 | 720 → 558 | 79.6 → 68.6 | 5,887 → 340 |
+| 256 MiB, cached | 4.84 → 2.02 | 7.06 → 3.18 | 385 → 330 | 79.7 → 68.7 | 5,903 → 342 |
+
+The archive grew from 2.08 MB to 11.09 MB. All 1,187 existing script
+payloads matched byte for byte. There were 13,092 new declaration records
+and one oversized script marker. The unchanged reopen left the archive
+untouched. Cold peak RSS rose slightly, and process CPU after the cold
+walk through completion of the delayed save rose from 0.43 to 0.84 seconds.
+
+All walks returned 212,243 symbols with zero failed reads. Separate
+checks compared a digest of every symbol in sorted file order, including
+names, kinds, paths, positions, containers and signatures. The digests
+matched. For 100 unique C# declarations and 100 unique TypeScript
+declarations, search results, definitions and file-scoped usages matched
+the baseline. This checks equivalence. A regex extractor can still
+misidentify a declaration or miss a reference.
+
+In three cached 256 MiB runs per version, alternate 125 C# and 125
+TypeScript file requests spaced 3 ms apart. Median per-run p95 fell
+from 0.92 to 0.45 ms and p99 from 3.99 to 1.07 ms. The first C# request
+during a scan rose from 12.7 to 17.9 ms. In a separate check before
+any workspace walk, the first C# request took about 16 ms on both builds.
+Simulated typing paused idle publication at 416 files. With no input
+during a three-second pause, the process used 0.38–0.44% of one core.
+Both profiles resumed, paused again on simulated battery and completed
+the same walk on demand.
+
+On the 19,682-file TypeScript fixture described below, all 19,669
+script records matched. The updated archive also contained four
+oversized markers. Cached medians in three alternating runs per
+version changed from 2.84 to 2.92 seconds with 3 GiB and from 3.25
+to 3.28 seconds with 256 MiB. The ranges overlapped. The large gains
+on the mixed checkout depend on its share of newly cached languages.
 
 ### Script navigation checks
 
@@ -834,6 +911,7 @@ JetaProg's accuracy.
 [Go interface satisfaction]: https://go.dev/ref/spec#Implementing_an_interface
 [Rust trait implementations]: https://doc.rust-lang.org/reference/items/implementations.html
 [ScriptSyntax]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptSyntax.kt
+[WorkspaceSymbolCacheTest]: ../../../app/desktop/src/jvmTest/kotlin/su/kidoz/jetaprog/app/navigation/WorkspaceSymbolCacheTest.kt
 [ScriptIndex]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptIndex.kt
 [ScriptGraph]: ../../../app/desktop/src/jvmMain/kotlin/su/kidoz/jetaprog/app/navigation/ScriptGraph.kt
 [JVM Tree-sitter binding]: https://github.com/bonede/tree-sitter-ng

@@ -37,7 +37,13 @@ class NavigationLinksTest {
         text: String,
         live: Boolean = false,
     ) {
-        val (key, data) = extract(path, text, live, ScriptExtractor(File(path).extension in pythonSyntax.extensions))
+        val (key, data) =
+            extract(
+                path,
+                IndexSource.Text(text),
+                live,
+                ScriptExtractor(File(path).extension in pythonSyntax.extensions),
+            )
         publish(path, key, assertNotNull(data))
     }
 

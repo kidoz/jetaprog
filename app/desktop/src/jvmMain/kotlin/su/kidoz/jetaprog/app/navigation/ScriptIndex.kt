@@ -10,6 +10,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import su.kidoz.jetaprog.editor.navigation.index.IndexedSymbol
+import su.kidoz.jetaprog.editor.navigation.index.SymbolExtractor
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -19,7 +21,30 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
-/** Only syntax from verified disk reads is persisted. Rebind imports in the current workspace. */
+/** A disk cache hit needs the UTF-8 bytes but never needs the decoded source. */
+internal sealed interface IndexSource {
+    fun bytes(): ByteArray
+
+    fun text(): String
+
+    class Utf8(
+        private val data: ByteArray,
+    ) : IndexSource {
+        override fun bytes() = data
+
+        override fun text() = data.decodeToString(throwOnInvalidSequence = true)
+    }
+
+    class Text(
+        private val data: String,
+    ) : IndexSource {
+        override fun bytes() = data.encodeToByteArray()
+
+        override fun text() = data
+    }
+}
+
+/** Only verified disk reads are persisted. Rebind imports in the current workspace. */
 internal class ScriptCache(
     private val location: () -> File,
 ) {
@@ -34,26 +59,43 @@ internal class ScriptCache(
     }
 
     private var archive: ZipFile? = null
+    private val omissions = mutableSetOf<String>()
 
     fun key(
         path: String,
         text: String,
+    ): String = key(path, text.encodeToByteArray())
+
+    fun key(
+        path: String,
+        bytes: ByteArray,
     ): String =
         MessageDigest
             .getInstance("SHA-256")
             .apply {
                 update(path.encodeToByteArray())
                 update(0.toByte())
-                update(text.encodeToByteArray())
+                update(bytes)
             }.digest()
             .toHexString()
 
     fun load(
         key: String,
         path: String,
-    ): ScriptFile? =
+    ): ScriptFile? = loadRecord(key) { decode(path) }
+
+    fun loadSymbols(
+        key: String,
+        path: String,
+        language: String,
+    ): List<IndexedSymbol>? = loadRecord(key) { decodeSymbols(path, language) }
+
+    private inline fun <T> loadRecord(
+        key: String,
+        decode: ScriptRecordReader.() -> T,
+    ): T? =
         try {
-            read(key)?.let { ScriptRecordReader(it, names).decode(path) }
+            read(key)?.let { ScriptRecordReader(it, names).decode() }
         } catch (_: java.io.IOException) {
             null
         } catch (_: IllegalArgumentException) {
@@ -64,6 +106,7 @@ internal class ScriptCache(
     private fun read(key: String): ByteArray? {
         val zip = archive ?: if (file.length() in 1..BUDGET) ZipFile(file).also { archive = it } else return null
         val entry = zip.getEntry(key) ?: return null
+        if (entry.size == 0L && entry.comment == OVERSIZED) omissions.add(key)
         if (entry.size !in 1..MAX_RECORD_BYTES.toLong()) return null
         val bytes = ByteArray(entry.size.toInt())
         zip.getInputStream(entry).use {
@@ -73,6 +116,10 @@ internal class ScriptCache(
         return bytes
     }
 
+    /** Reparse an oversized file, but avoid rewriting the whole archive solely for that miss. */
+    @Synchronized
+    fun omitted(key: String): Boolean = key in omissions
+
     @Synchronized
     fun close() {
         try {
@@ -81,6 +128,7 @@ internal class ScriptCache(
             // Cache failures must never affect navigation.
         }
         archive = null
+        omissions.clear()
     }
 
     @Synchronized
@@ -91,6 +139,7 @@ internal class ScriptCache(
 
     suspend fun save(
         records: Map<String, ScriptFile>,
+        declarations: List<SymbolRecord> = emptyList(),
         pause: suspend () -> Unit = {},
     ) {
         val context = currentCoroutineContext()
@@ -102,18 +151,32 @@ internal class ScriptCache(
                 var raw = 0L
                 val data = ScriptRecordWriter()
                 var count = 0
-                for ((key, record) in records) {
+
+                suspend fun append(
+                    key: String,
+                    encoded: Boolean,
+                ): Boolean {
                     if (++count % 128 == 0) pause()
                     context.ensureActive()
-                    if (!data.encode(record)) continue
+                    val size = if (encoded) data.size() else 0
                     // Reserve space for both headers and the worst case of a deflated record.
-                    raw += data.size()
-                    if (bytes + data.size() + 1024L > BUDGET || raw > 4 * BUDGET) break
+                    raw += size
+                    if (bytes + size + 1024L > BUDGET || raw > 4 * BUDGET) return false
                     val entry = ZipEntry(key)
+                    if (!encoded) entry.comment = OVERSIZED
                     out.putNextEntry(entry)
-                    data.writeTo(out)
+                    if (encoded) data.writeTo(out)
                     out.closeEntry()
-                    bytes += entry.compressedSize + 256L
+                    bytes += entry.compressedSize + 128L + 2 * key.length
+                    return true
+                }
+
+                // Give syntax priority. Both groups share one bounded, atomic archive.
+                for ((key, record) in records) {
+                    if (!append(key, data.encode(record))) return@use
+                }
+                for (record in declarations) {
+                    if (!append(record.key, data.encode(record))) break
                 }
             }
             context.ensureActive()
@@ -128,6 +191,7 @@ internal class ScriptCache(
     }
 
     private companion object {
+        const val OVERSIZED = "oversized"
         const val BUDGET = 16L * 1024 * 1024
     }
 }
@@ -144,6 +208,7 @@ internal class ScriptIndex(
     private val files = persistentMapOf<String, ScriptFile>().builder()
     private val revisions = persistentMapOf<String, String>().builder()
     private val disk = mutableMapOf<String, Pair<String, ScriptFile>>()
+    private val declarations = mutableMapOf<String, SymbolRecord>()
     private var pending: Job? = null
     private var graph: ScriptGraph? = null
     private var postings = ScriptPostings()
@@ -154,10 +219,40 @@ internal class ScriptIndex(
     private var saved = false
     private var dirty = false
 
+    /** Local navigation before the first walk should not open a project-wide archive. */
+    @Synchronized
+    fun trackingDeclarations(): Boolean = complete || progress.value != null
+
+    /** Only the built-in, file-local extractors use this path. Change the prefix with their rules. */
+    fun extractSymbols(
+        path: String,
+        content: IndexSource,
+        extractor: SymbolExtractor,
+    ): SymbolRecord {
+        val language = extractor.languageId
+        val key = "symbols-v1-$language-" + cache.key(path, content.bytes())
+        val previous = synchronized(this) { declarations[path] }
+        if (previous?.key == key) return previous
+        // A changed file already has a different saved revision. Skip reopening the ZIP on every edit.
+        val cached = if (previous == null) cache.loadSymbols(key, path, language) else null
+        if (cached != null) return SymbolRecord(key, cached)
+        val symbols = extractor.extractSymbols(content.text(), path)
+        if (!cache.omitted(key)) synchronized(this) { dirty = true }
+        return SymbolRecord(key, symbols)
+    }
+
+    @Synchronized
+    fun publishSymbols(
+        path: String,
+        record: SymbolRecord,
+    ) {
+        if (declarations.put(path, record) !== record) schedule()
+    }
+
     /** Parsing and cache I/O happen before the guarded publication step. */
     fun extract(
         path: String,
-        content: String,
+        content: IndexSource,
         live: Boolean,
         extractor: ScriptExtractor,
     ): Pair<String?, ScriptFile?> {
@@ -167,7 +262,7 @@ internal class ScriptIndex(
             ) {
                 null
             } else {
-                cache.key(path, content)
+                cache.key(path, content.bytes())
             }
         val hit =
             key?.let { id ->
@@ -181,8 +276,8 @@ internal class ScriptIndex(
         }
         if (hit != null) return key to hit
         val retain = live || synchronized(this) { path in files }
-        val parsed = extractor.parse(path, content, parsers, retain, if (live) null else cache.names)
-        if (key != null && parsed != null) synchronized(this) { dirty = true }
+        val parsed = extractor.parse(path, content.text(), parsers, retain, if (live) null else cache.names)
+        if (key != null && parsed != null && !cache.omitted(key)) synchronized(this) { dirty = true }
         return key to parsed
     }
 
@@ -212,6 +307,10 @@ internal class ScriptIndex(
 
     @Synchronized
     fun remove(path: String) {
+        if (declarations.remove(path) != null) {
+            dirty = true
+            schedule()
+        }
         parsers.forget(path)
         val previous = files.remove(path) ?: return
         revisions.remove(path)
@@ -226,7 +325,9 @@ internal class ScriptIndex(
 
     @Synchronized
     fun removeDirectory(path: String) {
-        files.keys.filter { it.startsWith("$path/") || it.startsWith("$path\\") }.forEach(::remove)
+        for (keys in listOf(files.keys, declarations.keys)) {
+            keys.filter { it.startsWith("$path/") || it.startsWith("$path\\") }.forEach(::remove)
+        }
     }
 
     @Synchronized
@@ -240,6 +341,7 @@ internal class ScriptIndex(
         links?.clear()
         revisions.clear()
         disk.clear()
+        declarations.clear()
         graph = null
         dirty = false
         cache.close()
@@ -250,6 +352,7 @@ internal class ScriptIndex(
         pending?.cancel()
         revisions.clear()
         disk.clear()
+        declarations.clear()
         cache.invalidate()
         links?.invalidate()
         graph = null
@@ -285,10 +388,10 @@ internal class ScriptIndex(
                         if (!complete) return@launch
                         dirty = false
                         saved = true
-                        disk.values.toMap()
+                        disk.values.toMap() to declarations.values.toList()
                     }
                 try {
-                    cache.save(snapshot, pause)
+                    cache.save(snapshot.first, snapshot.second, pause)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: java.io.IOException) {
