@@ -240,15 +240,23 @@ internal class ScriptGraph(
     private fun caller(ref: Reference): IndexedSymbol {
         if (ref.use.form == ReceiverForm.CAPTURED) {
             val site = ref.use.position
+            val python = ref.use.receiver == "self"
+            val label = if (python) "<lambda>" else "<arrow>"
             return IndexedSymbol(
-                "<lambda>",
-                "<lambda>",
+                label,
+                label,
                 NavigationSymbolKind.FUNCTION,
                 ref.path,
                 -1,
                 line = site.line,
                 column = site.column,
-                languageId = "python",
+                languageId =
+                    files[ref.path]
+                        ?.byOffset
+                        ?.get(ref.use.owner)
+                        ?.symbol
+                        ?.languageId
+                        .orEmpty(),
             )
         }
         return files[ref.path]?.byOffset?.get(ref.use.owner)?.symbol

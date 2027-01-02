@@ -25,6 +25,154 @@ class DynamicScriptTest {
     }
 
     @Test
+    fun modelRelationsAndSingleRowQueriesNeedDjangoEvidence() {
+        val path = root.resolve("models.py").path
+        val file =
+            parse(
+                path,
+                """
+                from django.db import models
+                class User(models.Model):
+                    def display(self): pass
+                class Invoice(models.Model):
+                    user = models.ForeignKey("User", on_delete=models.CASCADE)
+                    def label(self):
+                        return self.user.display()
+                def load(invoice: Invoice):
+                    invoice.user.display()
+                    item = User.objects.filter(active=True).order_by("id").first()
+                    item.display()
+                    User.objects.get(pk=1).display()
+                    User.objects.filter(active=True).display()
+                    User.objects.values("id").first().display()
+                class Unrelated:
+                    def display(self): pass
+                class Custom(models.Model):
+                    objects = CustomManager()
+                    def display(self): pass
+                Custom.objects.get().display()
+                Unrelated.objects.get().display()
+                def replaced(invoice: Invoice):
+                    invoice.user = other
+                    invoice.user.display()
+                """.trimIndent(),
+            )
+        val graph = ScriptGraph(root.path, mapOf(path to file))
+        val method = file.declarations.first { it.symbol.name == "display" }.symbol
+        val sites = file.uses.filter { it.name == "display" }
+        // Unsupported queryset chains have no receiver record. Check their actual source positions too.
+        assertEquals(6, sites.size)
+        assertNull(graph.definition(path, TextPosition(12, 38)))
+        assertNull(graph.definition(path, TextPosition(13, 39)))
+        for (site in sites.take(4)) assertEquals(method, graph.definition(path, site.position), site.toString())
+        for (site in sites.drop(4)) assertNull(graph.definition(path, site.position), site.toString())
+        assertEquals(4, graph.calls(method, true).children.sumOf { it.callSites.size })
+    }
+
+    @Test
+    fun frameworkRegistrationUsesAreReferencesAndNotCalls() {
+        val path = root.resolve("routes.py").path
+        val file =
+            parse(
+                path,
+                """
+                class Account: pass
+                class ProfileSerializer:
+                    class Meta:
+                        model = Account
+                @receiver(post_save, sender=Account)
+                def refresh(sender, **kwargs): pass
+                post_save.connect(refresh, sender=Account)
+                urlpatterns = [path("refresh/", refresh)]
+                """.trimIndent(),
+            )
+        val graph = ScriptGraph(root.path, mapOf(path to file))
+        val uses = file.uses.filter { it.name in setOf("Account", "refresh") }
+        assertEquals(5, uses.size)
+        for (site in uses) {
+            assertEquals(UsageKind.READ, site.kind)
+            assertEquals(site.name, graph.definition(path, site.position)?.name)
+        }
+    }
+
+    @Test
+    fun arrowThisAndNestedClassesRespectCallbackBoundaries() {
+        val path = root.resolve("use.ts").path
+        val file =
+            parse(
+                path,
+                """
+                class Host {
+                    run() {}
+                    setup() {
+                        register(() => this.run())
+                        register(function () { this.run() })
+                    }
+                }
+                register(() => {
+                    class Local {
+                        run() {}
+                        start() { this.run() }
+                    }
+                })
+                new Local().run()
+                """.trimIndent(),
+            )
+        val graph = ScriptGraph(root.path, mapOf(path to file))
+        val methods = file.declarations.filter { it.symbol.name == "run" }
+        val sites = file.uses.filter { it.name == "run" }
+        assertEquals(3, sites.size)
+        assertEquals(methods.first().symbol, graph.definition(path, sites.first().position))
+        assertEquals(
+            "<arrow>",
+            graph
+                .calls(methods.first().symbol, true)
+                .children
+                .single()
+                .target.name,
+        )
+        assertEquals(methods.last().symbol, graph.definition(path, sites[1].position))
+        assertNull(graph.definition(path, sites.last().position))
+    }
+
+    @Test
+    fun namedImportsTraverseOnlyUnambiguousStarBarrels() {
+        val path = root.resolve("main.ts").path
+        val source = root.resolve("api.ts").path
+        val barrel = root.resolve("index.ts").path
+        val file = parse(path, "import { run } from './index'; run()")
+        val api = parse(source, "export function run() {}")
+        val call = file.uses.last { it.name == "run" }
+
+        fun definition(exports: String) =
+            ScriptGraph(
+                root.path,
+                mapOf(path to file, source to api, barrel to parse(barrel, exports)),
+            ).definition(path, call.position)
+        assertEquals(source, definition("export * from './api'")?.filePath)
+        assertNull(definition("export * from './api'; export * from './other'"))
+        assertNull(definition("export * from './index'"))
+    }
+
+    @Test
+    fun commonJsPrototypeMethodIsOwnedByTheConstructor() {
+        val path = root.resolve("client.js").path
+        val source = root.resolve("queue.js").path
+        val file = parse(path, "const {Queue} = require('./queue'); const q = new Queue(); q['flush'](); q.local")
+        val api =
+            parse(
+                source,
+                "function Queue() { const local = 1 }\n" +
+                    "Queue.prototype.flush = function () {}\nmodule.exports = {Queue}",
+            )
+        val graph = ScriptGraph(root.path, mapOf(path to file, source to api))
+        val target = assertNotNull(graph.definition(path, file.uses.single { it.name == "flush" }.position))
+        assertEquals(source, target.filePath)
+        assertEquals("Queue.flush", target.qualifiedName)
+        assertNull(graph.definition(path, file.uses.single { it.name == "local" }.position))
+    }
+
+    @Test
     fun literalLookupsDistinguishCallsFromReferencesAndComputedKeys() {
         for ((extension, source) in listOf(
             "py" to """

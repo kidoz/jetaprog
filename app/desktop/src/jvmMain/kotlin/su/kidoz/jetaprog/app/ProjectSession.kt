@@ -619,7 +619,7 @@ public class ProjectSession(
     private val scripts =
         ScriptIndex(
             sessionScope,
-            ScriptCache { projectUserData(projectPath).resolve("syntax-v6.zip") },
+            ScriptCache { projectUserData(projectPath).resolve("syntax-v7.zip") },
             navigationLinks,
             ::pauseIndexWrite,
         )

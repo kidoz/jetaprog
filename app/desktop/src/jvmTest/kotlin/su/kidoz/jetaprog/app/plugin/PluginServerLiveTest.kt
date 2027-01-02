@@ -48,7 +48,10 @@ class PluginServerLiveTest {
                             .start()
                     assertEquals(0, venv.waitFor())
                     return directory.resolve("main.py").apply {
-                        writeText("value = 42\ndef run(): pass\ndef twice(): run(); run()\n")
+                        writeText(
+                            "value = 42\ndef run(): pass\ndef twice(): run(); run()\n" +
+                                "class Account: pass\nclass Serializer:\n    class Meta:\n        model = Account\n",
+                        )
                     }
                 }
                 val a = project("alpha")
@@ -82,6 +85,10 @@ class PluginServerLiveTest {
                         ).toPath().startsWith(file.parentFile.resolve(".venv").toPath()),
                     )
                 }
+                val model = assertNotNull(session.navigationService.getDefinition(a.path, TextPosition(6, 18)))
+                assertEquals(a.path, model.filePath)
+                assertEquals(TextPosition(3, 6), model.position)
+                assertFalse(model.approximate)
                 val calls = assertNotNull(session.navigationService.getCallHierarchy(a.path, TextPosition(1, 5)))
                 assertFalse(calls.approximate)
                 assertEquals(

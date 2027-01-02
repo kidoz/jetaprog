@@ -61,10 +61,15 @@ class FrontendServerLiveTest {
                 web.resolve(".prettierrc").writeText("""{"singleQuote":true,"semi":false}""")
                 admin.resolve(".prettierrc").writeText("""{"singleQuote":false,"semi":true}""")
                 val shared = web.resolve("shared.ts").apply { writeText("export const message = 'hello';\n") }
+                web.resolve("model.ts").writeText("export interface Row { title: string }\n")
+                web.resolve("barrel.ts").writeText("export * from './model'\n")
                 val ts =
                     web.resolve("component.tsx").apply {
                         writeText(
-                            "import { message } from '@shared';\nexport const View = () => <div>{message}</div>;\n",
+                            "import { message } from '@shared';\nexport const View = () => <div>{message}</div>;\n" +
+                                "import { Row } from './barrel';\n" +
+                                "const rows: Row[] = [{title: message}];\n" +
+                                "export const names = rows.map(row => row.title);\n",
                         )
                     }
                 val js = web.resolve("helper.js").apply { writeText("export const helper = 1;\n") }
@@ -99,6 +104,9 @@ class FrontendServerLiveTest {
                     shared.path,
                     session.navigationService.getDefinition(ts.path, TextPosition(0, 10))?.filePath,
                 )
+                val title = TextPosition(4, ts.readLines()[4].indexOf("title") + 1)
+                val model = registry.provideDefinition(TextDocumentAdapter(editor.state.value), title)
+                assertTrue(model.any { it.uri.filePath() == web.resolve("model.ts").path })
                 assertEquals(first.pid(), session.openSource(js, "javascript", "helper").pid())
                 val second = session.openSource(other, "javascript", "admin")
                 assertNotEquals(first.pid(), second.pid())
