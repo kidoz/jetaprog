@@ -25,7 +25,7 @@ internal class ScriptNames {
     }
 }
 
-internal const val MAX_RECORD_BYTES = 512 * 1024
+internal const val MAX_RECORD_BYTES = 2 * 1024 * 1024
 
 /** Disk declarations share the workspace index's symbols and never become script graph nodes. */
 internal class SymbolRecord(
@@ -75,7 +75,7 @@ internal class ScriptRecordWriter : ByteArrayOutputStream() {
     }
 }
 
-// Versioned by the archive name. Keep the two halves together when adding syntax facts.
+// Enum order is part of the archive version. Keep the two halves together when adding syntax facts.
 private fun DataOutputStream.writeRecord(file: ScriptFile) {
     writeInt(file.declarations.size)
     val path =
@@ -102,7 +102,7 @@ private fun DataOutputStream.writeRecord(file: ScriptFile) {
         writeInt(use.position.line)
         writeInt(use.position.column)
         writeInt(use.owner)
-        writeUTF(use.kind.name)
+        writeByte(use.kind.ordinal)
         writeOptional(use.receiver)
         writeInt(use.localTarget)
         writeByte(use.form.ordinal)
@@ -127,7 +127,7 @@ private fun DataOutputStream.writeOptional(value: String?) {
 private fun DataOutputStream.writeSymbol(symbol: IndexedSymbol) {
     writeUTF(symbol.name)
     writeUTF(symbol.qualifiedName)
-    writeUTF(symbol.kind.name)
+    writeByte(symbol.kind.ordinal)
     writeInt(symbol.offset)
     writeInt(symbol.nameLength)
     writeInt(symbol.line)
@@ -201,12 +201,12 @@ internal class ScriptRecordReader(
         val declarations = items(size) { declaration(path) }
         val imports = items(count(11)) { ScriptImport(name(), name(), name(), readBoolean(), offset()) }
         val uses =
-            items(count(22)) {
+            items(count(21)) {
                 ScriptUse(
                     name(),
                     position(),
                     readInt(),
-                    UsageKind.valueOf(readUTF()),
+                    requireNotNull(UsageKind.entries.getOrNull(readUnsignedByte())),
                     optional(),
                     readInt(),
                     requireNotNull(ReceiverForm.entries.getOrNull(readUnsignedByte())),
@@ -228,7 +228,7 @@ internal class ScriptRecordReader(
         path: String,
         language: String,
     ): List<IndexedSymbol> {
-        val size = count(26)
+        val size = count(25)
         if (size > 0) require(readUTF() == path)
         val symbols =
             items(size) {
@@ -245,7 +245,7 @@ internal class ScriptRecordReader(
         IndexedSymbol(
             name = name(),
             qualifiedName = name(),
-            kind = NavigationSymbolKind.valueOf(readUTF()),
+            kind = requireNotNull(NavigationSymbolKind.entries.getOrNull(readUnsignedByte())),
             filePath = path,
             offset = readInt(),
             nameLength = readInt(),

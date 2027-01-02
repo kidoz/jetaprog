@@ -120,7 +120,7 @@ class DynamicScriptTest {
                     .callSites
             assertEquals(positions.take(2), calls.map { it.start })
             val provider = DiskFileContentProvider { if (it == main) client else base }
-            val references = graph.usages(target, provider) { true }
+            val references = graph.usages(target, provider)
             assertEquals(4, references.totalCount)
             val clientHits = references.groups.single { it.filePath == main }
             assertEquals(positions, clientHits.usages.map { it.target.position })

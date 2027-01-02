@@ -55,7 +55,7 @@ internal data class ScriptImport(
     val namespaceOffset: Int? = null,
 )
 
-internal enum class ReceiverForm { VALUE, CALL, NEW, GETATTR }
+internal enum class ReceiverForm { VALUE, CALL, NEW, GETATTR, CAPTURED }
 
 internal data class ScriptUse(
     val name: String,
@@ -259,11 +259,17 @@ private class SyntaxVisitor(
         use: ScriptUse,
     ): Boolean {
         val receiver = use.receiver ?: return false
-        if (use.form == ReceiverForm.CALL || use.form == ReceiverForm.NEW) return false
+        if (use.form == ReceiverForm.CALL || use.form == ReceiverForm.NEW || use.kind == UsageKind.WRITE) return false
         var owner = use.owner
         while (true) {
             if (use.form == ReceiverForm.GETATTR && owner in localGetattrImports) return true
-            if (replacements[owner]?.contains(receiver to use.name) == true) return true
+            if (replacements[owner]?.contains(receiver to use.name) == true) {
+                // A write to a declared field changes its value, not its declaration.
+                val type = file.byOffset[owner]?.owner
+                val field = type?.let { file.byName[it to use.name]?.singleOrNull() }
+                return use.kind != UsageKind.READ || (receiver != "self" && receiver != "this") ||
+                    field?.symbol?.kind != NavigationSymbolKind.PROPERTY
+            }
             owner = file.byOffset[owner]?.owner ?: return false
         }
     }
@@ -320,8 +326,15 @@ private class SyntaxVisitor(
             "update_expression",
             -> {
                 val left = node.field(if (type == "update_expression") "argument" else "left")
-                if (left != null) recordWrite(left, owner)
-                if (owner == null && type == "assignment_expression") readCommonExports(node)
+                if (left != null) {
+                    recordWrite(left, owner)
+                    if (type != "assignment" || left.kindName == "attribute") {
+                        visit(left, owner, depth + 1, UsageKind.WRITE)
+                        node.field("right")?.let { visit(it, owner, depth + 1) }
+                        if (owner == null && type == "assignment_expression") readCommonExports(node)
+                        return
+                    }
+                }
             }
 
             "import_statement", "import_from_statement" -> {
@@ -366,6 +379,7 @@ private class SyntaxVisitor(
             }
 
             "lambda", "function_expression", "arrow_function" -> {
+                if (python && owner != null && type == "lambda") capturedCalls(node, owner, depth)
                 return
             }
         }
@@ -485,6 +499,73 @@ private class SyntaxVisitor(
         return receiver.value() + "." + (node.field("attribute")?.value() ?: return null)
     }
 
+    /** Capture only direct receiver calls. A lambda's parameters and local assignments can hide self. */
+    private fun capturedCalls(
+        node: TSNode,
+        owner: IndexedSymbol,
+        depth: Int,
+    ) {
+        val params = node.field("parameters")
+        if (params != null && params.children().any { it.kindName != "identifier" || it.value() == "self" }) return
+        val body = node.field("body") ?: return
+        val start = uses.size
+
+        fun collectCalls(
+            part: TSNode,
+            level: Int,
+        ): Boolean {
+            if (level > 128) return false
+            when (part.kindName) {
+                "named_expression", "ERROR" -> {
+                    return false
+                }
+
+                "lambda", "generator_expression", "list_comprehension", "dictionary_comprehension",
+                "set_comprehension",
+                -> {
+                    return true
+                }
+
+                "call" -> {
+                    val target = part.field("function")
+                    if (target?.kindName == "attribute" && target.field("object")?.value() == "self") {
+                        val name = target.field("attribute") ?: return false
+                        uses.add(
+                            ScriptUse(
+                                name.value(),
+                                name.position(),
+                                owner.offset,
+                                UsageKind.CALL,
+                                "self",
+                                form = ReceiverForm.CAPTURED,
+                            ),
+                        )
+                    }
+                }
+            }
+            for (i in 0 until part.namedChildCount) {
+                if (!collectCalls(part.getNamedChild(i), level + 1)) return false
+            }
+            return true
+        }
+
+        if (!collectCalls(body, depth + 1)) uses.subList(start, uses.size).clear()
+    }
+
+    private fun isSuper(
+        node: TSNode,
+        owner: IndexedSymbol?,
+    ): Boolean {
+        if (node.field("function")?.value() != "super") return false
+        val args = node.field("arguments") ?: return false
+        if (args.namedChildCount == 0) return true
+        if (args.namedChildCount != 2 || owner?.kind != NavigationSymbolKind.METHOD) return false
+        val first = args.getNamedChild(0)
+        val second = args.getNamedChild(1)
+        return first.kindName == "identifier" && first.value() == owner.containerName &&
+            second.kindName == "identifier" && second.value() == "self"
+    }
+
     private fun member(
         receiver: TSNode,
         name: String,
@@ -495,7 +576,7 @@ private class SyntaxVisitor(
         val kind = receiver.kindName
         val form =
             when {
-                python && kind == "call" && receiver.value() == "super()" -> ReceiverForm.VALUE
+                python && kind == "call" && isSuper(receiver, owner) -> ReceiverForm.VALUE
                 kind == "call" || kind == "call_expression" -> ReceiverForm.CALL
                 kind == "new_expression" -> ReceiverForm.NEW
                 else -> ReceiverForm.VALUE
@@ -599,7 +680,7 @@ private class SyntaxVisitor(
                 NavigationSymbolKind.NAMESPACE
             }
 
-            "method_definition", "method_signature" -> {
+            "method_definition", "method_signature", "abstract_method_signature" -> {
                 NavigationSymbolKind.METHOD
             }
 
@@ -754,10 +835,21 @@ private class SyntaxVisitor(
             val kind = if (implements) UsageKind.IMPLEMENTATION else UsageKind.INHERITANCE
             val targets = if (implements || clause.kindName == "extends_clause") clause.children() else listOf(clause)
             for (part in targets) {
-                val target = simpleType(part) ?: continue
-                val name = target.value()
-                uses.add(ScriptUse(name, target.position(), owner, kind))
-                bases.add(name)
+                val base = if (part.kindName == "generic_type") part.field("name") ?: continue else part
+                if (base.kindName in qualifiedTypes) {
+                    val parts = base.children()
+                    if (parts.size != 2 || parts.first().kindName != "identifier") continue
+                    if (parts.last().kindName !in names) continue
+                    val namespace = parts.first().value()
+                    val member = parts.last()
+                    uses.add(ScriptUse(member.value(), member.position(), owner, kind, namespace))
+                    bases.add("$namespace.${member.value()}")
+                } else {
+                    val target = simpleType(base) ?: continue
+                    val name = target.value()
+                    uses.add(ScriptUse(name, target.position(), owner, kind))
+                    bases.add(name)
+                }
             }
         }
         return bases
@@ -876,6 +968,7 @@ private class SyntaxVisitor(
     }
 
     private companion object {
+        val qualifiedTypes = setOf("attribute", "member_expression", "nested_type_identifier")
         val functions = setOf("arrow_function", "function_expression")
         val factoryFunctions = functions + setOf("function_definition", "function_declaration")
         val names = setOf("identifier", "type_identifier", "property_identifier", "private_property_identifier")

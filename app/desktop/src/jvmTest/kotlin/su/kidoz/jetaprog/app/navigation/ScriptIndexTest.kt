@@ -38,9 +38,14 @@ class ScriptIndexTest {
                 cache.close()
                 val parsed = parse("module.py", "def Aa(): pass\ndef BB(): Aa()\nBB()")
                 val large = parsed.copy(uses = List(25_000) { parsed.uses.first() })
+                val oversized = parsed.copy(uses = List(110_000) { parsed.uses.first() })
                 val longName = parsed.copy(uses = listOf(parsed.uses.first().copy(name = "a".repeat(66_000))))
-                cache.save(linkedMapOf("large" to large, "long" to longName, "small" to parsed))
-                assertNull(cache.load("large", "module.py"))
+                cache
+                    .save(
+                        linkedMapOf("large" to large, "oversized" to oversized, "long" to longName, "small" to parsed),
+                    )
+                assertEquals(large, cache.load("large", "module.py"))
+                assertNull(cache.load("oversized", "module.py"))
                 assertNull(cache.load("long", "module.py"))
                 // Aa and BB have identical JVM hash codes.
                 assertEquals(parsed, cache.load("small", "module.py"))
@@ -457,6 +462,20 @@ class ScriptIndexTest {
         val use = file.uses.single { it.kind == UsageKind.IMPLEMENTATION }
         assertEquals(service, graph.definition(path, use.position))
         assertEquals(listOf(store), graph.implementations(service))
+        assertTrue(
+            graph
+                .hierarchy(service)
+                .children
+                .single()
+                .isImplementation,
+        )
+        assertTrue(
+            graph
+                .hierarchy(store)
+                .children
+                .single()
+                .isSupertype,
+        )
         assertEquals(listOf(load), graph.supers(implementation))
         val py = "/w/main.py"
         val code = "class Base:\n def run(self): pass\nclass Child(Base):\n def run(self): super().run()"

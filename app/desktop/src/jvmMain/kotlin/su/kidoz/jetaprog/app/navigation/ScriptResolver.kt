@@ -25,7 +25,14 @@ internal class ScriptResolver(
         val entry = access(symbol.filePath)?.byOffset?.get(symbol.offset) ?: return emptyList()
         return entry.bases
             .mapNotNull { name ->
-                unalias(resolve(symbol.filePath, entry.owner, name))?.takeIf { it.kind in types && it != symbol }
+                val target =
+                    if ('.' in name) {
+                        val receiver = name.substringBefore('.')
+                        namespaceMember(symbol.filePath, entry.owner, receiver, name.substringAfter('.'))
+                    } else {
+                        resolve(symbol.filePath, entry.owner, name)
+                    }
+                unalias(target)?.takeIf { it.kind in types && it != symbol }
             }.distinct()
     }
 
@@ -35,8 +42,12 @@ internal class ScriptResolver(
         val method = file.byOffset[symbol.offset]?.takeUnless { it.static } ?: return emptyList()
         val owner = file.byOffset[method.owner]?.symbol ?: return emptyList()
         return parents(owner)
-            .mapNotNull { base -> lookup(base, symbol.name)?.takeIf { it.kind == NavigationSymbolKind.METHOD } }
-            .distinct()
+            .mapNotNull { base ->
+                lookup(base, symbol.name)?.takeIf {
+                    it.kind == NavigationSymbolKind.METHOD &&
+                        access(it.filePath)?.byOffset?.get(it.offset)?.static == false
+                }
+            }.distinct()
     }
 
     private fun member(
@@ -46,7 +57,7 @@ internal class ScriptResolver(
         access(type.filePath)
             ?.byName
             ?.get(type.offset to name)
-            ?.singleOrNull { !it.static }
+            ?.singleOrNull { !it.static || type.languageId == "python" }
             ?.symbol
 
     private fun lookup(
@@ -300,6 +311,31 @@ internal class ScriptResolver(
         return null
     }
 
+    private fun namespaceMember(
+        path: String,
+        scope: Int,
+        receiver: String,
+        name: String,
+    ): IndexedSymbol? {
+        val file = access(path) ?: return null
+        val module = file.imports.singleOrNull { it.local == receiver }?.takeIf { it.original == "*" } ?: return null
+        var owner = scope
+        while (true) {
+            val locals = file.byName[owner to receiver]
+            if (locals != null && (
+                    module.namespaceOffset == null ||
+                        locals.singleOrNull()?.symbol?.offset != module.namespaceOffset
+                )
+            ) {
+                return null
+            }
+            val enclosing = file.byOffset[owner] ?: break
+            if (receiver in enclosing.parameters) return null
+            owner = enclosing.owner
+        }
+        return imported(path, module.copy(original = name))
+    }
+
     fun bind(
         path: String,
         use: ScriptUse,
@@ -318,6 +354,9 @@ internal class ScriptResolver(
         }
         val receiver = use.receiver ?: return resolve(path, use.owner, use.name)
         val file = access(path) ?: return null
+        if (use.kind == UsageKind.INHERITANCE || use.kind == UsageKind.IMPLEMENTATION) {
+            return namespaceMember(path, use.owner, receiver, use.name)
+        }
         if (use.form == ReceiverForm.GETATTR && !builtinGetattr(file, use.owner)) return null
         if (use.form == ReceiverForm.NEW || use.form == ReceiverForm.CALL) {
             val instance = instance(path, use.owner, receiver, use.form == ReceiverForm.NEW) ?: return null
@@ -347,26 +386,23 @@ internal class ScriptResolver(
                 val type = resolve(path, scope, variable)
                 if (type?.kind == NavigationSymbolKind.CLASS) return classFactory(type, use.name)
             }
-            val module = file.imports.singleOrNull { it.local == receiver && it.original == "*" } ?: return null
-            var owner = use.owner
-            while (true) {
-                val locals = file.byName[owner to receiver]
-                if (locals != null && (
-                        module.namespaceOffset == null ||
-                            locals.singleOrNull()?.symbol?.offset != module.namespaceOffset
-                    )
-                ) {
-                    return null
-                }
-                val enclosing = file.byOffset[owner] ?: break
-                if (receiver in enclosing.parameters) return null
-                owner = enclosing.owner
-            }
-            return imported(path, module.copy(original = use.name))
+            return namespaceMember(path, use.owner, receiver, use.name)
         }
-        val method = access(path)?.byOffset?.get(use.owner) ?: return null
-        val type = access(path)?.byOffset?.get(method.owner)?.symbol ?: return null
+        var method = file.byOffset[use.owner] ?: return null
+        if (receiver == "self" || receiver == "cls") {
+            // A nested Python function can capture its enclosing method's receiver.
+            while (method.symbol.languageId == "python" && method.symbol.kind == NavigationSymbolKind.FUNCTION) {
+                if (receiver in method.parameters || (method.symbol.offset to receiver) in file.byName) return null
+                method = file.byOffset[method.owner] ?: return null
+            }
+        }
+        val type = file.byOffset[method.owner]?.symbol ?: return null
         if (method.static || type.kind !in types) return null
+        if (type.languageId == "python" && receiver != "super") {
+            if (method.parameters.keys.firstOrNull() != receiver || (method.symbol.offset to receiver) in file.byName) {
+                return null
+            }
+        }
         return lookup(type, use.name, skipSelf = receiver == "super")
     }
 }

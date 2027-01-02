@@ -108,7 +108,7 @@ internal class ScriptPostings {
 
         for (use in file.uses) update(byName, use.name)
         for (declaration in file.declarations) {
-            for (base in declaration.bases) update(byName, base)
+            for (base in declaration.bases) update(byName, base.substringAfterLast('.'))
             if (declaration.symbol.kind == NavigationSymbolKind.METHOD) update(byName, declaration.symbol.name)
         }
         for (binding in file.imports) update(aliases, binding.original)

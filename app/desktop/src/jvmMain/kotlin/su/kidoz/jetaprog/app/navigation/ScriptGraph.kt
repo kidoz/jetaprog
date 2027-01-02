@@ -103,14 +103,17 @@ internal class ScriptGraph(
     private fun incoming(
         symbol: IndexedSymbol,
         callsOnly: Boolean = false,
+        scope: Set<String>? = null,
     ): Sequence<Reference> {
-        val (names, paths) = candidatesFor(symbol)
+        // A file query should not allocate reverse postings for a project that happens to be warm.
+        val candidates = if (scope == null) candidatesFor(symbol) else null
+        val paths = candidates?.paths ?: scope.orEmpty().filter { it in files }
         return paths.asSequence().flatMap { path ->
             files
                 .getValue(path)
                 .uses
                 .asSequence()
-                .filter { it.name in names || it.receiver != null }
+                .filter { candidates == null || it.name in candidates.names || it.receiver != null }
                 .filter {
                     if (callsOnly) {
                         it.kind == UsageKind.CALL && callTarget(path, it) == symbol
@@ -123,7 +126,9 @@ internal class ScriptGraph(
 
     private fun outgoing(symbol: IndexedSymbol): List<Reference> =
         files[symbol.filePath]?.uses.orEmpty().mapNotNull { use ->
-            if (use.owner != symbol.offset || use.kind != UsageKind.CALL) return@mapNotNull null
+            if (use.owner != symbol.offset || use.kind != UsageKind.CALL || use.form == ReceiverForm.CAPTURED) {
+                return@mapNotNull null
+            }
             callTarget(symbol.filePath, use)?.let { Reference(symbol.filePath, use, it) }
         }
 
@@ -141,6 +146,23 @@ internal class ScriptGraph(
         val children = paths.map { HierarchyNode(target(it), canExpand = true, approximate = true) }
         return HierarchyNode(target(path), children, canExpand = children.isNotEmpty(), approximate = true)
     }
+
+    /** Limit speculative probing to direct imports of the open tabs. */
+    fun priorityCandidates(paths: List<String>): List<String> =
+        paths
+            .asSequence()
+            .flatMap { path ->
+                files[path]
+                    ?.imports
+                    .orEmpty()
+                    .asSequence()
+                    .distinctBy { it.module }
+                    .take(8)
+                    .flatMap { resolver.candidates(path, it) }
+            }.filterNot { it in files }
+            .distinct()
+            .take(96)
+            .toList()
 
     fun contains(path: String): Boolean = path in files
 
@@ -171,15 +193,21 @@ internal class ScriptGraph(
         return memo(LinkQuery(symbol.filePath, "super", symbol.offset)) { it.supers(symbol) }
     }
 
-    fun implementations(symbol: IndexedSymbol): List<IndexedSymbol> {
-        if (symbol.kind !in types && symbol.kind != NavigationSymbolKind.METHOD) return emptyList()
-        val (names, paths) = candidatesFor(symbol)
-        return paths.flatMap { path ->
+    fun implementations(symbol: IndexedSymbol): List<IndexedSymbol> = implementations(symbol, null).toList()
+
+    private fun implementations(
+        symbol: IndexedSymbol,
+        scope: Set<String>?,
+    ): Sequence<IndexedSymbol> {
+        if (symbol.kind !in types && symbol.kind != NavigationSymbolKind.METHOD) return emptySequence()
+        val candidates = if (scope == null) candidatesFor(symbol) else null
+        val paths = candidates?.paths ?: scope.orEmpty().filter { it in files }
+        return paths.asSequence().flatMap { path ->
             files.getValue(path).declarations.mapNotNull { declaration ->
                 val candidate = declaration.symbol
                 val possible =
                     if (symbol.kind in types) {
-                        declaration.bases.any { it in names }
+                        candidates == null || declaration.bases.any { it.substringAfterLast('.') in candidates.names }
                     } else {
                         candidate.kind == NavigationSymbolKind.METHOD && !declaration.static &&
                             candidate.name == symbol.name
@@ -190,15 +218,42 @@ internal class ScriptGraph(
     }
 
     fun hierarchy(symbol: IndexedSymbol): HierarchyNode {
-        val direct =
-            supers(symbol).map { HierarchyNode(it.toNavigationTarget(), canExpand = true, isSupertype = true) } +
-                implementations(symbol).map { HierarchyNode(it.toNavigationTarget(), canExpand = true) }
+        fun edge(
+            related: IndexedSymbol,
+            parent: Boolean,
+        ): HierarchyNode {
+            val base = if (parent) related else symbol
+            val derived = if (parent) symbol else related
+            val contract = base.kind == NavigationSymbolKind.INTERFACE && derived.kind == NavigationSymbolKind.CLASS
+            return HierarchyNode(
+                related.toNavigationTarget(),
+                canExpand = true,
+                isSupertype = parent,
+                isImplementation = contract,
+                approximate = true,
+            )
+        }
+        val direct = supers(symbol).map { edge(it, true) } + implementations(symbol).map { edge(it, false) }
         return HierarchyNode(symbol.toNavigationTarget(), direct, canExpand = direct.isNotEmpty(), approximate = true)
     }
 
-    private fun caller(ref: Reference): IndexedSymbol =
-        files[ref.path]?.byOffset?.get(ref.use.owner)?.symbol
+    private fun caller(ref: Reference): IndexedSymbol {
+        if (ref.use.form == ReceiverForm.CAPTURED) {
+            val site = ref.use.position
+            return IndexedSymbol(
+                "<lambda>",
+                "<lambda>",
+                NavigationSymbolKind.FUNCTION,
+                ref.path,
+                -1,
+                line = site.line,
+                column = site.column,
+                languageId = "python",
+            )
+        }
+        return files[ref.path]?.byOffset?.get(ref.use.owner)?.symbol
             ?: IndexedSymbol(File(ref.path).name, ref.path, NavigationSymbolKind.MODULE, ref.path, -1)
+    }
 
     fun calls(
         path: String,
@@ -232,12 +287,21 @@ internal class ScriptGraph(
     fun usages(
         symbol: IndexedSymbol,
         provider: FileContentProvider,
-        include: (String) -> Boolean,
+        scope: Set<String>? = null,
     ): FindUsagesResult {
         val declaration = ScriptUse(symbol.name, TextPosition(symbol.line, symbol.column), -1, UsageKind.DEFINITION)
+        val overrides =
+            if (symbol.kind == NavigationSymbolKind.METHOD) {
+                implementations(symbol, scope).map {
+                    val use = ScriptUse(it.name, TextPosition(it.line, it.column), -1, UsageKind.OVERRIDE)
+                    Reference(it.filePath, use, symbol)
+                }
+            } else {
+                emptySequence()
+            }
         val hits =
-            (sequenceOf(Reference(symbol.filePath, declaration, symbol)) + incoming(symbol))
-                .filter { include(it.path) }
+            (sequenceOf(Reference(symbol.filePath, declaration, symbol)) + overrides + incoming(symbol, scope = scope))
+                .filter { scope == null || it.path in scope }
                 .take(LIMIT + 1)
                 .toList()
         val groups =

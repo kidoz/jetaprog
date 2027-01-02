@@ -61,7 +61,13 @@ internal class ScriptNavigationService(
     override suspend fun getDefinition(
         filePath: String,
         position: TextPosition,
-    ): NavigationTarget? = getDefinitions(filePath, position).firstOrNull()
+    ): NavigationTarget? =
+        if (supports(filePath)) {
+            getDefinitions(filePath, position).firstOrNull()
+        } else {
+            indexed
+                .getDefinition(filePath, position)
+        }
 
     override suspend fun getDefinitions(
         filePath: String,
@@ -73,7 +79,7 @@ internal class ScriptNavigationService(
         val local = localGraph(filePath, position)
         if (!local.contains(filePath)) return indexed.getDefinitions(filePath, position)
         return withContext(Dispatchers.Default) {
-            listOfNotNull(local.definition(filePath, position)?.toNavigationTarget())
+            listOfNotNull(local.definition(filePath, position)?.toNavigationTarget()?.copy(approximate = true))
         }
     }
 
@@ -83,20 +89,18 @@ internal class ScriptNavigationService(
         scope: SearchScope,
     ): FindUsagesResult? {
         if (!supports(filePath)) return indexed.findUsages(filePath, position, scope)
-        val open = if (scope == SearchScope.OPEN_FILES) openPaths().toSet() else emptySet()
-
-        fun include(path: String) =
+        val paths =
             when (scope) {
-                SearchScope.FILE -> path == filePath
-                SearchScope.OPEN_FILES -> path == filePath || path in open
-                else -> true
+                SearchScope.FILE -> setOf(filePath)
+                SearchScope.OPEN_FILES -> openPaths().toSet() + filePath
+                else -> null
             }
         providers.findUsages(filePath, position, scope)?.let { result ->
-            val groups = result.groups.filter { include(it.filePath) }
+            val groups = result.groups.filter { paths == null || it.filePath in paths }
             return result.copy(groups = groups, totalCount = groups.sumOf { it.usages.size })
         }
         if (scope == SearchScope.OPEN_FILES) {
-            for (path in open.filter(::supports)) {
+            for (path in paths.orEmpty().filter(::supports)) {
                 val _ = graph(path)
             }
         }
@@ -108,7 +112,7 @@ internal class ScriptNavigationService(
             }
         if (!snapshot.contains(filePath)) return indexed.findUsages(filePath, position, scope)?.copy(approximate = true)
         val symbol = snapshot.definition(filePath, position) ?: return null
-        return withContext(Dispatchers.IO) { snapshot.usages(symbol, content, ::include) }
+        return withContext(Dispatchers.IO) { snapshot.usages(symbol, content, paths) }
     }
 
     override suspend fun getCallHierarchy(
@@ -150,7 +154,7 @@ internal class ScriptNavigationService(
         return withContext(Dispatchers.Default) {
             val snapshot = graph(null)
             val symbol = snapshot.definition(filePath, position) ?: return@withContext emptyList()
-            snapshot.supers(symbol).map { it.toNavigationTarget() }
+            snapshot.supers(symbol).map { it.toNavigationTarget().copy(approximate = true) }
         }
     }
 
@@ -163,7 +167,7 @@ internal class ScriptNavigationService(
         return withContext(Dispatchers.Default) {
             val snapshot = graph(null)
             val symbol = snapshot.definition(filePath, position) ?: return@withContext emptyList()
-            snapshot.implementations(symbol).map { it.toNavigationTarget() }
+            snapshot.implementations(symbol).map { it.toNavigationTarget().copy(approximate = true) }
         }
     }
 }

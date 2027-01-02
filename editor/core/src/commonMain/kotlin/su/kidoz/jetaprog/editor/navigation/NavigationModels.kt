@@ -80,6 +80,8 @@ public data class NavigationTarget(
     val languageId: String = "unknown",
     /** When present, the path is for display only. The server owns the text. */
     val library: LibraryDocument? = null,
+    /** Local syntax or spelling established this relationship without a semantic provider. */
+    val approximate: Boolean = false,
 )
 
 /**

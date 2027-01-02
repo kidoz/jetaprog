@@ -23,6 +23,208 @@ class ScriptInferenceTest {
     }
 
     @Test
+    fun pythonStaticMethodsCanBeCalledThroughSelfButDoNotBecomeInstanceOverrides() {
+        val path = "$root/models.py"
+        val file =
+            parse(
+                path,
+                """
+                    class Base:
+                        def save(self): pass
+                        @staticmethod
+                        def normalize(): pass
+                    class Record(Base):
+                        def normalize(self): pass
+                        def save(self): super(Record, self).save()
+                    class Form(Base):
+                        def clean(self): self.normalize()
+                        def other(self): super(Base, self).save()
+                """,
+            )
+        val graph = ScriptGraph(root, mapOf(path to file))
+        val (base, child) = file.declarations.map { it.symbol }.filter { it.name == "normalize" }
+        assertEquals(base, graph.definition(path, file.uses.single { it.name == "normalize" }.position))
+        assertTrue(graph.supers(child).isEmpty())
+        assertEquals(
+            "clean",
+            graph
+                .calls(base, true)
+                .children
+                .single()
+                .target.name,
+        )
+        val calls = file.uses.filter { it.name == "save" }
+        assertEquals("Base.save", graph.definition(path, calls.first().position)?.qualifiedName)
+        assertNull(graph.definition(path, calls.last().position))
+    }
+
+    @Test
+    fun qualifiedBasesRetainTheirModuleAndReverseEdgesAfterEdits() {
+        for (ext in listOf("py", "js", "ts")) {
+            val parent = "$root/base.$ext"
+            val child = "$root/item.$ext"
+            val base = parse(parent, if (ext == "py") "class Base: pass" else "export class Base {}")
+            val source =
+                if (ext == "py") {
+                    "import base as lib\nclass Item(lib.Base): pass"
+                } else {
+                    "import * as lib from './base'\nclass Item extends lib.Base {}"
+                }
+            val item = parse(child, source)
+            val postings = ScriptPostings()
+            val local = ScriptGraph(root, mapOf(child to item))
+            assertTrue(parent in local.priorityCandidates(listOf(child)))
+            val graph = ScriptGraph(root, mapOf(parent to base, child to item), postings)
+            val symbol = base.declarations.single().symbol
+            val sub = item.declarations.single().symbol
+            assertEquals(listOf(symbol), graph.supers(sub))
+            assertEquals(listOf(sub), graph.implementations(symbol))
+            val use = item.uses.single { it.kind == UsageKind.INHERITANCE }
+            assertEquals(symbol, graph.definition(child, use.position))
+            val renamed = parse(child, source.replace("lib.Base", "lib.Other"))
+            postings.replace(child, item, renamed)
+            val updated = ScriptGraph(root, mapOf(parent to base, child to renamed), postings)
+            assertTrue(updated.implementations(symbol).isEmpty())
+            assertEquals(listOf(sub), graph.implementations(symbol))
+        }
+    }
+
+    @Test
+    fun writesAndReadsRemainDistinctAcrossTheArchive() {
+        for (ext in listOf("js", "ts", "py")) {
+            val path = "$root/main.$ext"
+            val source =
+                if (ext == "py") {
+                    "count = 0\ncount += 1\nprint(count)"
+                } else {
+                    "let count = 0; count++; log(count)"
+                }
+            val file = parse(path, source)
+            val graph = ScriptGraph(root, mapOf(path to file))
+            val uses = file.uses.filter { it.name == "count" }
+            assertEquals(listOf(UsageKind.WRITE, UsageKind.READ), uses.map { it.kind })
+            for (use in uses) assertEquals(file.declarations.single().symbol, graph.definition(path, use.position))
+        }
+    }
+
+    @Test
+    fun decoratedModelMethodTracksFieldWritesCapturedReceiversAndShadowing() {
+        val path = "$root/models.py"
+        val source =
+            """
+            from django.db import models
+            class Invoice(models.Model):
+                label = models.CharField(max_length=100)
+                def total(self): pass
+                @transaction.atomic
+                def save(self):
+                    self.label = "saved"
+                    print(self.label)
+                    def notify():
+                        self.total()
+                    def shadow(self):
+                        self.total()
+            """.trimIndent()
+        val file = parse(path, source)
+        val graph = ScriptGraph(root, mapOf(path to file))
+        val field = file.declarations.single { it.symbol.name == "label" }.symbol
+        val provider = DiskFileContentProvider { source }
+        val result = graph.usages(field, provider, setOf(path))
+        assertEquals(
+            listOf(UsageKind.DEFINITION, UsageKind.WRITE, UsageKind.READ),
+            result.groups
+                .single()
+                .usages
+                .map { it.usageKind },
+        )
+        val calls = file.uses.filter { it.name == "total" }
+        assertEquals("Invoice.total", graph.definition(path, calls.first().position)?.qualifiedName)
+        assertNull(graph.definition(path, calls.last().position))
+    }
+
+    @Test
+    fun methodUsagesIncludeOnlyOverridesAndCallsWithinScope() {
+        val base = "$root/base.ts"
+        val child = "$root/child.ts"
+        val text = "export class Base { read() {} }"
+        val source = "import { Base } from './base'; class Child extends Base { read() { super.read() } }"
+        val files = mapOf(base to parse(base, text), child to parse(child, source))
+        val graph = ScriptGraph(root, files)
+        val symbol =
+            files
+                .getValue(base)
+                .declarations
+                .last()
+                .symbol
+        val provider = DiskFileContentProvider { if (it == base) text else source }
+        val result = graph.usages(symbol, provider, setOf(child))
+        assertEquals(
+            listOf(UsageKind.OVERRIDE, UsageKind.CALL),
+            result.groups
+                .single()
+                .usages
+                .map { it.usageKind },
+        )
+        assertEquals(3, graph.usages(symbol, provider).totalCount)
+        assertTrue(result.approximate)
+    }
+
+    @Test
+    fun pythonLambdaReferencesKeepTheirOwnCallSiteWithoutLeakingShadowedReceivers() {
+        val path = "$root/forms.py"
+        val file =
+            parse(
+                path,
+                """
+                    class Form:
+                        def clean(self): pass
+                        def install(self):
+                            register(lambda item: self.clean() if item else None)
+                            register(lambda self: self.clean())
+                            register(lambda: (self.clean(), (self := other)))
+                            register(lambda: [self.clean() for self in items])
+                """,
+            )
+        val graph = ScriptGraph(root, mapOf(path to file))
+        val (_, clean, install) = file.declarations.map { it.symbol }
+        val call = file.uses.single { it.name == "clean" }
+        assertEquals(clean, graph.definition(path, call.position))
+        assertTrue(graph.calls(install, false).children.isEmpty())
+        val caller = graph.calls(clean, true).children.single()
+        assertEquals("<lambda>", caller.target.name)
+        assertEquals(call.position, caller.callSites.single().start)
+    }
+
+    @Test
+    fun genericAbstractSignaturesRetainCallsAndOverrides() {
+        val path = "$root/base.ts"
+        val file =
+            parse(
+                path,
+                """
+                    abstract class Base<T> {
+                        protected abstract load(item: T): void;
+                        run(item: T) { this.load(item) }
+                    }
+                    class Store extends Base<string> { protected load(item: string) {} }
+                """,
+            )
+        val graph = ScriptGraph(root, mapOf(path to file))
+        val (base, child) = file.declarations.map { it.symbol }.filter { it.name == "load" }
+        assertEquals("Base.load", base.qualifiedName)
+        assertEquals("Store.load", child.qualifiedName)
+        assertEquals(listOf(child), graph.implementations(base))
+        assertEquals(
+            "run",
+            graph
+                .calls(base, true)
+                .children
+                .single()
+                .target.name,
+        )
+    }
+
+    @Test
     fun pythonDiamondFollowsC3ForReceiversSuperAndInheritedFactories() {
         val path = "$root/main.py"
         val file =
