@@ -54,12 +54,24 @@ import su.kidoz.jetaprog.plugins.kotlin.KotlinNavigationProvider
 import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbol
 import su.kidoz.jetaprog.plugins.kotlin.KotlinSymbolIndex
 import su.kidoz.jetaprog.plugins.kotlin.SymbolKind
+import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinCrossFileDefinition
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinSemanticAnalyzerProvider
 import su.kidoz.jetaprog.plugins.support.toLspPosition
 import su.kidoz.jetaprog.plugins.support.toLspRange
 import su.kidoz.jetaprog.plugins.support.toTextPosition
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+
+/** Host-owned cache for definitions with a verifiable compiler context. */
+public fun interface KotlinDefinitionCache {
+    public suspend fun definition(
+        path: String,
+        source: String,
+        offset: Int,
+        context: List<String>,
+        analyze: () -> KotlinCrossFileDefinition?,
+    ): KotlinCrossFileDefinition?
+}
 
 /**
  * Embedded LSP server for Kotlin backed by the local [KotlinSymbolIndex] and,
@@ -82,6 +94,7 @@ public class KotlinEmbeddedServer(
     private val symbolIndex: KotlinSymbolIndex,
     private val semanticAnalyzer: KotlinSemanticAnalyzerProvider? = null,
     private val refresh: suspend (String) -> Unit = { symbolIndex.indexFile(it) },
+    private val definitionCache: KotlinDefinitionCache? = null,
 ) : EmbeddedLspServer {
     override val serverId: String = "kotlin-embedded"
     override val languageId: String = "kotlin"
@@ -237,16 +250,27 @@ public class KotlinEmbeddedServer(
                     .take(MAX_CONTEXT_FILES)
             }
 
+        // The compiler reads siblings from disk. A dirty editor invalidates that context.
+        fun dirtySibling(): Boolean =
+            candidates.any { file ->
+                val live = openDocuments[file]
+                live != null && runCatching { File(file).readText() }.getOrNull() != live
+            }
         val definition =
             withContext(Dispatchers.Default) {
-                runCatching {
-                    analyzer.definitionInContext(
-                        text = content,
-                        offset = offset,
-                        contextFiles = candidates,
-                        filePath = path,
-                    )
-                }.getOrNull()
+                if (dirtySibling()) return@withContext null
+                val analyze = {
+                    runCatching {
+                        analyzer.definitionInContext(content, offset, candidates, path)
+                    }.getOrNull()
+                }
+                val result =
+                    if (definitionCache == null) {
+                        analyze()
+                    } else {
+                        definitionCache.definition(path, content, offset, candidates, analyze)
+                    }
+                if (dirtySibling() || openDocuments[path]?.let { it != content } == true) null else result
             } ?: return null
 
         val targetPath = definition.filePath ?: path

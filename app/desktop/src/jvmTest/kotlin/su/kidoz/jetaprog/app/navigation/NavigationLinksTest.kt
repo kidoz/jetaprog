@@ -3,6 +3,7 @@ package su.kidoz.jetaprog.app.navigation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinCrossFileDefinition
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinReference
 import java.io.File
 import kotlin.io.path.createTempDirectory
@@ -318,6 +319,31 @@ class NavigationLinksTest {
             links.clear()
             links.prepare()
             assertNull(links.lookup(query(0)))
+        }
+
+    @Test
+    fun compilerDefinitionSurvivesReopenOnlyWithTheSameOrderedCandidates() =
+        runTest {
+            val file = root.resolve("Use.kt").apply { writeText("fun use() = run()") }
+            val run = root.resolve("Run.kt").apply { writeText("fun run() {}") }
+            val other = root.resolve("Other.kt").apply { writeText("fun run(x: Int) {}") }
+            val lib = root.resolve("dep.jar").apply { writeText("aaa") }
+            val context = listOf(run.path, other.path)
+            val links = NavigationLinks(backgroundScope, { archive })
+            val first = KotlinLinks(links) { listOf(lib.path) }
+            val answer = KotlinCrossFileDefinition(run.path, 4, 7)
+            val source = file.readText()
+            assertEquals(answer, first.definition(file.path, source, 12, context) { answer })
+            links.flush()
+            val reopened = KotlinLinks(NavigationLinks(backgroundScope, { archive })) { listOf(lib.path) }
+            assertEquals(answer, reopened.definition(file.path, source, 12, context) { error("compiler invoked") })
+            assertNull(reopened.definition(file.path, source, 12, context.reversed()) { null })
+            assertNull(reopened.definition(file.path, source + " ", 12, context) { null })
+            other.writeText("fun sun(x: Int) {}")
+            assertNull(reopened.definition(file.path, source, 12, context) { null })
+            other.writeText("fun run(x: Int) {}")
+            lib.writeText("bbb")
+            assertNull(reopened.definition(file.path, source, 12, context) { null })
         }
 
     @Test

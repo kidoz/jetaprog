@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinCrossFileDefinition
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinHierarchy
 import su.kidoz.jetaprog.plugins.kotlin.analysis.KotlinReference
+import su.kidoz.jetaprog.plugins.kotlin.server.KotlinDefinitionCache
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -13,12 +14,32 @@ import java.security.MessageDigest
 internal class KotlinLinks(
     private val cache: NavigationLinks,
     private val classpath: (String) -> List<String>,
-) {
+) : KotlinDefinitionCache {
     private data class Inputs(
         val environment: String,
         val revisions: Map<String, String>,
         val lengths: Map<String, Int>,
     )
+
+    override suspend fun definition(
+        path: String,
+        source: String,
+        offset: Int,
+        context: List<String>,
+        analyze: () -> KotlinCrossFileDefinition?,
+    ): KotlinCrossFileDefinition? {
+        val inputs = inputs(path, source, context) ?: return analyze()
+        val key = LinkQuery(path, "kotlin-definition", offset)
+        lookup(key, inputs)?.singleOrNull()?.let { target ->
+            return KotlinCrossFileDefinition(target.path.takeUnless { it == path }, target.offset, target.end)
+        }
+        val result = analyze() ?: return null
+        val target = LinkTarget(result.filePath ?: path, result.startOffset, result.endOffset, "definition")
+        if (target.path in inputs.revisions && inputs == inputs(path, source, context)) {
+            cache.remember(LinkRecord(key, inputs.environment, inputs.revisions, listOf(target)))
+        }
+        return result
+    }
 
     suspend fun hierarchy(
         path: String,

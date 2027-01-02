@@ -615,7 +615,8 @@ public class ProjectSession(
     }
 
     private val navigationLinks =
-        NavigationLinks(sessionScope, { projectUserData(projectPath).resolve("navigation-v4.bin") }, ::pauseIndexWrite)
+        NavigationLinks(sessionScope, { projectUserData(projectPath).resolve("navigation-v5.bin") }, ::pauseIndexWrite)
+    private val kotlinLinks = KotlinLinks(navigationLinks, ::kotlinClasspath)
     private val scripts =
         ScriptIndex(
             sessionScope,
@@ -778,7 +779,7 @@ public class ProjectSession(
             semanticAnalyzer = kotlinSemanticAnalyzer,
             liveContent = ::openDocumentContent,
             openPaths = ::openFilePaths,
-            links = KotlinLinks(navigationLinks, ::kotlinClasspath),
+            links = kotlinLinks,
         )
 
     private val indexedNavigation =
@@ -1648,7 +1649,7 @@ public class ProjectSession(
         sessionScope.launch(start = CoroutineStart.UNDISPATCHED) {
             val factory =
                 embeddedServerRegistry.registerServerFactory("kotlin") {
-                    KotlinEmbeddedServer(kotlinSymbolIndex, kotlinSemanticAnalyzer, kotlinIndex::refresh)
+                    KotlinEmbeddedServer(kotlinSymbolIndex, kotlinSemanticAnalyzer, kotlinIndex::refresh, kotlinLinks)
                 }
             try {
                 val sync =
