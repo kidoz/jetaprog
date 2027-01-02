@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -89,6 +90,8 @@ internal class SessionIndex(
     private val indexLive: suspend (String, String) -> Unit = { _, _ -> },
     private val dirtyFiles: () -> Map<String, String> = { emptyMap() },
     private val recoverDirectory: suspend (String) -> Unit = {},
+    private val dependencies: (List<String>) -> List<String> = { emptyList() },
+    private val eligible: suspend (String) -> Boolean = { false },
     private val foregroundBusy: () -> Boolean = { false },
     private val onBattery: suspend () -> Boolean = { false },
 ) : ResidentIndex {
@@ -139,6 +142,11 @@ internal class SessionIndex(
     @Volatile
     private var speculative = false
 
+    @Volatile
+    private var lastLookup: TimeMark? = null
+
+    private fun navigating(): Boolean = lastLookup?.elapsedNow()?.let { it < 250.milliseconds } == true
+
     suspend fun warm(busy: () -> Boolean) = warm(emptyList(), busy)
 
     suspend fun warm(
@@ -147,17 +155,30 @@ internal class SessionIndex(
     ) {
         warmup.withLock {
             if (started || busy() || onBattery()) return
+
+            suspend fun ready(): Boolean {
+                while (!started && (busy() || navigating() || onBattery())) delay(100)
+                return !started
+            }
             for (file in priority) {
-                if (started) return
-                while ((busy() || onBattery()) && !started) delay(100)
-                if (started) return
-                prepare(file)
+                if (!ready()) return
+                prepare(file, busy)
+            }
+            var remaining = 12
+            for (file in dependencies(priority)) {
+                if (!ready()) return
+                if (!eligible(file)) continue
+                prepare(file, busy)
+                if (--remaining == 0) break
             }
             prepare(null, busy)
         }
     }
 
-    suspend fun prepare(path: String?) = prepare(path, null)
+    suspend fun prepare(path: String?) {
+        if (path != null && initial?.isCompleted != true) lastLookup = clock.markNow()
+        prepare(path, null)
+    }
 
     private suspend fun prepare(
         path: String?,
@@ -169,6 +190,7 @@ internal class SessionIndex(
                     initial = null
                     replacedDirectories.clear()
                 }
+                if (busy != null && started) return
                 if (path != null && initial?.isCompleted != true) {
                     if (path !in local) {
                         update(path)
@@ -178,14 +200,13 @@ internal class SessionIndex(
                     lastUse = clock.markNow()
                     return
                 }
-                if (busy != null && started) return
                 speculative = busy != null
                 lastUse = clock.markNow()
                 initial?.let { return@withLock it }
                 val budget =
                     ScanBudget(
                         { speculative },
-                        { foregroundBusy() || (speculative && busy?.invoke() == true) },
+                        { foregroundBusy() || (speculative && (navigating() || busy?.invoke() == true)) },
                         onBattery,
                     )
                 scope

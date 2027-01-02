@@ -645,6 +645,8 @@ public class ProjectSession(
             clearIfIdle = ::clearWorkspaceIndexIfIdle,
             foregroundBusy = ::foregroundBusy,
             onBattery = indexPower::onBattery,
+            dependencies = { scripts.snapshot(projectPath).priorityCandidates(it) },
+            eligible = { workspaceSymbolIndexer.canIndex(it) && indexableFile(it) },
             recoverDirectory = { workspaceSymbolIndexService.indexWorkspace(projectPath, it) },
             dirtyFiles = { dirtySources(workspaceSymbolIndexer::canIndex) },
             indexLive = { path, text -> if (indexableFile(path)) workspaceSymbolIndexService.indexFile(path, text) },

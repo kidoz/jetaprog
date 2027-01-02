@@ -93,6 +93,37 @@ class SessionIndexTest {
         }
 
     @Test
+    fun openFilesAndBoundedDependenciesRunBeforeDiscoveryAndYieldToNavigation() =
+        runTest {
+            val indexReady = CompletableDeferred<Unit>()
+            val order = mutableListOf<String>()
+            val index =
+                SessionIndex(
+                    backgroundScope,
+                    scan = { publish ->
+                        val budget = checkNotNull(kotlinx.coroutines.currentCoroutineContext()[ScanBudget])
+                        indexReady.await()
+                        budget.beforeRead(0)
+                        publish("rest") { order.add("rest") }
+                    },
+                    update = { order.add(it) },
+                    clearIfIdle = { true },
+                    clock = testScheduler.timeSource,
+                    dependencies = { listOf("missing") + List(20) { "dep$it" } },
+                    eligible = { it != "missing" },
+                )
+            val warm = async { index.warm(listOf("open")) { false } }
+            runCurrent()
+            assertEquals(listOf("open") + List(12) { "dep$it" }, order)
+            index.prepare("interactive")
+            indexReady.complete(Unit)
+            advanceTimeBy(200)
+            assertEquals("interactive", order.last())
+            warm.await()
+            assertEquals("rest", order.last())
+        }
+
+    @Test
     fun failedWalkCanBeRetried() =
         runTest {
             var attempts = 0
