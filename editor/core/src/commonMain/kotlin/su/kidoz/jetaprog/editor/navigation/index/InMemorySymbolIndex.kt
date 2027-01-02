@@ -202,7 +202,7 @@ public class InMemorySymbolIndex(
             // Add to name index
             for (symbol in symbols) {
                 val lowerName = symbol.lowerName
-                nameIndex.getOrPut(lowerName) { mutableListOf() }.add(symbol)
+                nameIndex.getOrPut(lowerName) { ArrayList(1) }.add(symbol)
             }
 
             // Notify listeners

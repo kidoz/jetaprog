@@ -236,21 +236,29 @@ public abstract class RegexSymbolExtractor(
      */
     protected abstract val patterns: List<SymbolPattern>
 
+    // Return false only if every pattern for this kind is guaranteed to miss.
+    internal open fun mayMatch(
+        line: String,
+        kind: NavigationSymbolKind,
+    ): Boolean = true
+
     override fun extractSymbols(
         content: String,
         filePath: String,
     ): List<IndexedSymbol> {
         val symbols = mutableListOf<IndexedSymbol>()
-        val lines = content.lines()
+        val lines = content.lineSequence()
         var offset = 0
-        var containerStack = ArrayDeque<String>()
+        val containerStack = ArrayDeque<String>()
 
         for ((lineIndex, line) in lines.withIndex()) {
             for (pattern in patterns) {
+                if (!mayMatch(line, pattern.kind)) continue
                 val matcher = pattern.regex.findAll(line)
                 for (match in matcher) {
-                    val name = match.groups[pattern.nameGroup]?.value ?: continue
-                    val nameColumn = match.groups[pattern.nameGroup]?.range?.first ?: 0
+                    val group = match.groups[pattern.nameGroup] ?: continue
+                    val name = group.value
+                    val nameColumn = group.range.first
                     val symbolOffset = offset + nameColumn
 
                     // Track container scope
@@ -477,6 +485,22 @@ public val csharpSymbols: SymbolExtractorDescriptor =
  * C# symbol extractor used when a Roslyn language server is unavailable.
  */
 public class CSharpSymbolExtractor : RegexSymbolExtractor(csharpSymbols) {
+    internal override fun mayMatch(
+        line: String,
+        kind: NavigationSymbolKind,
+    ): Boolean =
+        when (kind) {
+            NavigationSymbolKind.NAMESPACE -> "namespace" in line
+            NavigationSymbolKind.CLASS -> "class" in line || "record" in line || "union" in line
+            NavigationSymbolKind.INTERFACE -> "interface" in line
+            NavigationSymbolKind.ENUM -> "enum" in line
+            NavigationSymbolKind.STRUCT -> "struct" in line
+            NavigationSymbolKind.METHOD -> '(' in line
+            NavigationSymbolKind.PROPERTY -> '{' in line
+            NavigationSymbolKind.FIELD -> ';' in line || '=' in line
+            else -> true
+        }
+
     override val patterns: List<SymbolPattern> =
         listOf(
             SymbolPattern(
@@ -615,6 +639,36 @@ public val goSymbols: SymbolExtractorDescriptor =
  * Go symbol extractor using regex patterns.
  */
 public class GoSymbolExtractor : RegexSymbolExtractor(goSymbols) {
+    internal override fun mayMatch(
+        line: String,
+        kind: NavigationSymbolKind,
+    ): Boolean =
+        when (kind) {
+            NavigationSymbolKind.PACKAGE -> {
+                "package" in line
+            }
+
+            NavigationSymbolKind.STRUCT, NavigationSymbolKind.INTERFACE, NavigationSymbolKind.TYPE_ALIAS -> {
+                "type" in line
+            }
+
+            NavigationSymbolKind.FUNCTION, NavigationSymbolKind.METHOD -> {
+                "func" in line
+            }
+
+            NavigationSymbolKind.CONSTANT -> {
+                "const" in line
+            }
+
+            NavigationSymbolKind.VARIABLE -> {
+                "var" in line
+            }
+
+            else -> {
+                true
+            }
+        }
+
     override val patterns: List<SymbolPattern> =
         listOf(
             SymbolPattern(
