@@ -67,6 +67,34 @@ class SuperDeclarationsTest {
         }
 
     @Test
+    fun csharpOverloadUsesTheImplementationLocationInsteadOfTheFirstMatchingName() =
+        runTest {
+            val path = "/w/main.cs"
+            val owner = type("Child", path, 1)
+            val base = type("Base", "/w/base.cs", 5)
+            coEvery { registry.getServer(any()) } returns server
+            coEvery { server.prepareTypeHierarchy(any()) } returns listOf(owner)
+            coEvery { server.typeHierarchySupertypes(any()) } returns listOf(base)
+            coEvery { server.documentSymbol(any()) } coAnswers {
+                if (firstArg<DocumentSymbolParams>().textDocument.uri.endsWith("main.cs")) {
+                    listOf(outline(owner, method("Read", 2)))
+                } else {
+                    listOf(outline(base, method("Read", 6), method("Read", 9)))
+                }
+            }
+            coEvery { server.implementation(any()) } returns listOf(LspLocation("file://$path", range(4)))
+            coEvery { server.implementation(match { it.position.line == 9 }) } returns
+                listOf(LspLocation("file://$path", range(2)))
+            assertEquals(9, service.getSuperSymbol(path, TextPosition(2, 1))?.position?.line)
+            coEvery { server.implementation(any()) } coAnswers {
+                kotlinx.coroutines.delay(1000)
+                emptyList()
+            }
+            val choices = service.getSuperSymbols(path, TextPosition(2, 1))
+            assertEquals(listOf(6, 9), choices.map { it.position.line })
+        }
+
+    @Test
     fun classJumpsToDirectParentWithoutRequestingSubtypes() =
         runTest {
             val result = service.getSuperSymbol(file, TextPosition(1, 2))

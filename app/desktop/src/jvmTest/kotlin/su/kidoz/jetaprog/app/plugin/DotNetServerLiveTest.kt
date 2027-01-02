@@ -162,13 +162,23 @@ class DotNetServerLiveTest {
                     namespace Domain;
                     public interface ICustomer { string Name { get; } }
                     public class Entity {}
-                    public class Customer : Entity, ICustomer {
+                    public partial class Customer : Entity, ICustomer {
                         public string Name => "";
                         public int Age => 1;
                         internal string Hidden => "";
                     }
                     public static class Extensions {
                         public static string Describe(this ICustomer value) => value.Name;
+                    }
+                    """.trimIndent(),
+                )
+                val part = domain.resolve("Customer.Extra.cs")
+                part.writeText(
+                    """
+                    namespace Domain;
+                    public partial class Customer {
+                        public T Echo<T>(T value) => value;
+                        public string Echo(string value) => value;
                     }
                     """.trimIndent(),
                 )
@@ -184,6 +194,8 @@ class DotNetServerLiveTest {
                         void Notify(ICustomer recipient) {}
                         string Run(Customer customer, int customerId, string customerName, List<string> customerList) {
                             System.Console.WriteLine(customer.Name);
+                            var description = customer.Describe();
+                            var echo = customer.Echo(customerId);
                             var json = JsonConvert.SerializeObject(customer);
                             string title = GetName();
                             return "";
@@ -225,6 +237,13 @@ class DotNetServerLiveTest {
                 withTimeout(30_000) {
                     while (nav.getDefinition(source.path, position("Name);"))?.filePath != customer.path) delay(100)
                 }
+                val extension = assertNotNull(nav.getDefinition(source.path, position("Describe")))
+                assertEquals(customer.path, extension.filePath)
+                assertFalse(extension.approximate)
+                val generic = assertNotNull(nav.getDefinition(source.path, position("Echo")))
+                assertEquals(part.path, generic.filePath)
+                assertTrue(part.readLines()[generic.position.line].contains("Echo<T>"))
+                assertFalse(generic.approximate)
                 val frameworkMethod = assertNotNull(nav.getDefinition(source.path, position("WriteLine")))
                 val console = assertNotNull(frameworkMethod.library)
                 assertTrue(

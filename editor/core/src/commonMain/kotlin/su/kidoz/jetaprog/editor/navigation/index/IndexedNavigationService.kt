@@ -142,7 +142,10 @@ public class IndexedNavigationService(
     override suspend fun getDefinition(
         filePath: String,
         position: TextPosition,
-    ): NavigationTarget? = getDefinitions(filePath, position).firstOrNull()
+    ): NavigationTarget? {
+        val targets = getDefinitions(filePath, position)
+        return targets.firstOrNull()?.takeUnless { it.approximate && targets.size > 1 }
+    }
 
     override suspend fun getDefinitions(
         filePath: String,
@@ -158,7 +161,14 @@ public class IndexedNavigationService(
 
         val word = content?.wordAt(offset) ?: return emptyList()
         val candidates = symbolIndex.findByName(word).filter { it.name == word }
-        return listOfNotNull(closestDeclaration(candidates, filePath)?.toNavigationTarget())
+        // Preserve the choice of partial declarations and overloads without mixing in web symbols.
+        if (filePath.endsWith(".cs", ignoreCase = true)) {
+            return candidates
+                .filter { it.filePath.endsWith(".cs", ignoreCase = true) }
+                .sortedWith(compareBy<IndexedSymbol>({ it.filePath != filePath }, { it.filePath }, { it.offset }))
+                .map { it.toNavigationTarget().copy(approximate = true) }
+        }
+        return listOfNotNull(closestDeclaration(candidates, filePath)?.toNavigationTarget()?.copy(approximate = true))
     }
 
     override suspend fun libraryDefinitions(
@@ -229,7 +239,11 @@ public class IndexedNavigationService(
         val offset = offsetAt(filePath, position, source) ?: return null
         val word = declarationAt(filePath, offset)?.name ?: source?.wordAt(offset) ?: return null
         if (word.isEmpty()) return null
-        val declarations = symbolIndex.findByName(word, scope).filter { it.name == word }
+        val csharp = filePath.endsWith(".cs", ignoreCase = true)
+        val declarations =
+            symbolIndex.findByName(word, scope).filter {
+                it.name == word && (!csharp || it.filePath.endsWith(".cs", ignoreCase = true))
+            }
         val declarationOffsets = declarations.map { it.filePath to it.offset }.toSet()
         val symbol =
             closestDeclaration(declarations, filePath)?.toNavigationTarget()
@@ -251,6 +265,7 @@ public class IndexedNavigationService(
         val groups = mutableListOf<UsageGroup>()
         for (path in files) {
             if (remaining <= 0) break
+            if (csharp && !path.endsWith(".cs", ignoreCase = true)) continue
             val content = (if (path == filePath) source else provider.getContent(path)) ?: continue
             val usages = content.occurrences(path, word, declarationOffsets, remaining)
             remaining -= usages.size

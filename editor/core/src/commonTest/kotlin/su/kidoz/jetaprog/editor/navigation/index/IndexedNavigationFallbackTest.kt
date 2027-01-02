@@ -57,6 +57,42 @@ class IndexedNavigationFallbackTest {
     }
 
     @Test
+    fun csharpFallbackOffersAllPartialDeclarationsAndExcludesTheSite() =
+        runTest {
+            val sources =
+                mapOf(
+                    "/w/Main.cs" to "class Main { Greeter value; }",
+                    "/w/Part1.cs" to "public partial class Greeter {}",
+                    "/w/Part2.cs" to "public partial class Greeter {}",
+                    "/w/web.ts" to "class Greeter {}",
+                )
+            val provider =
+                object : FileContentProvider by contentProvider {
+                    override fun getContent(filePath: String): String? = sources[filePath]
+
+                    override fun getOffset(
+                        filePath: String,
+                        position: TextPosition,
+                    ): Int = position.column
+                }
+            val index = InMemorySymbolIndex()
+            val indexer =
+                SymbolIndexer(index).apply {
+                    registerExtractor(CSharpSymbolExtractor())
+                    registerExtractor(TypeScriptSymbolExtractor())
+                }
+            sources.forEach { (path, text) -> indexer.indexFile(path, text) }
+            val service = IndexedNavigationService(index, fileContentProvider = provider)
+            val point = TextPosition(0, 14)
+            val answers = service.getDefinitions("/w/Main.cs", point)
+            assertEquals(listOf("/w/Part1.cs", "/w/Part2.cs"), answers.map { it.filePath })
+            assertEquals(listOf(true, true), answers.map { it.approximate })
+            assertEquals(null, service.getDefinition("/w/Main.cs", point))
+            val hits = assertNotNull(service.findUsages("/w/Main.cs", point))
+            assertEquals(3, hits.totalCount)
+        }
+
+    @Test
     fun goToFileMatchesFileNames() =
         runTest {
             val results = service().searchFiles("Greet", limit = 10)

@@ -1,6 +1,8 @@
 package su.kidoz.jetaprog.app.navigation
 
+import kotlinx.coroutines.withTimeoutOrNull
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.navigation.HierarchyNode
 import su.kidoz.jetaprog.editor.navigation.NavigationService
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.NavigationTarget
@@ -18,6 +20,16 @@ private val typeKinds =
 
 private val memberKinds =
     setOf(NavigationSymbolKind.FUNCTION, NavigationSymbolKind.METHOD, NavigationSymbolKind.PROPERTY)
+
+/** Shared edge labels for the hierarchy popup and structured navigation queries. */
+internal val HierarchyNode.typeRelation: String
+    get() =
+        when {
+            isImplementation -> if (isSupertype) "interface" else "implementation"
+            target.kind in memberKinds -> if (isSupertype) "super" else "override"
+            isSupertype -> "supertype"
+            else -> "subtype"
+        }
 
 /** Resolve a method through its declaring type. Never substitute an unrelated member in the same file. */
 internal suspend fun NavigationService.directSuperDeclarations(
@@ -43,9 +55,23 @@ internal suspend fun NavigationService.directSuperDeclarations(
                 }
             // Some servers put the signature in the symbol name. Keep overloads for the chooser
             // when the server only supplied simple names.
+            val confirmed =
+                if (path.endsWith(".cs", ignoreCase = true) && candidates.size in 2..6) {
+                    withTimeoutOrNull(500) {
+                        candidates.filter { candidate ->
+                            getImplementations(candidate.filePath, candidate.position).any {
+                                it.filePath == member.filePath && it.position == member.position
+                            }
+                        }
+                    }.orEmpty()
+                } else {
+                    emptyList()
+                }
             matches +=
-                candidates.filter { it.name == member.name }.ifEmpty {
-                    candidates.filter { '(' !in it.name || '(' !in member.name }
+                confirmed.ifEmpty {
+                    candidates.filter { it.name == member.name }.ifEmpty {
+                        candidates.filter { '(' !in it.name || '(' !in member.name }
+                    }
                 }
         }
     }
