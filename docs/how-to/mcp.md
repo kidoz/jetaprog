@@ -907,7 +907,7 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Edit selected lines | Send `path`, `expectedSha256` and `edits` to `write_file`. See [Apply a line patch](#apply-a-line-patch). |
 | Edit several files | Use `edit_files` to [preview and apply one batch](#review-a-multi-file-edit). |
 | Create or replace a file | Send the complete new `content`, `path` and the disk read's `sourceSha256` as `expectedSha256` to `write_file`. Use `"missing"` to require creation. Unsaved buffers and stale bases block replacement. Without a base, an existing file requires explicit diff review, even with automatic edits. |
-| Follow a symbol | Pass `path`, one-based `line` and one-based UTF-16 `column` to `go_to_definition`, `find_references` or `find_implementations`. These use IDE navigation without moving the caret. |
+| Follow a symbol | Pass `path`, one-based `line` and one-based UTF-16 `column` to `go_to_definition`, `find_references` or `find_implementations`. These use IDE navigation without moving the caret. For references, check `relation` for the usage kind. A provider can return `unknown`. Treat results marked `approximate` as candidates. |
 | Read a declaration or its documentation | Call `get_hover` on a symbol. Use `signature_help` inside the argument list for overloads and the current parameter. |
 | Check language support | Call `lsp_status` with a file path to see the registered servers and whether they have the current buffer. |
 | Recover a disconnected server | Read [`lsp_health`](#inspect-and-restart-a-language-server) and request a reviewed `restart_language_server` by ID. |
@@ -1544,12 +1544,14 @@ Hierarchy queries return one level at a time. Repeat the query at a returned
 location to expand it. Navigation responses include a text preview and
 structured `locations` for complete rows, with project-relative paths and
 one-based coordinates. Hierarchy rows also include a `relation` such as
-`incoming` or `supertype`. When the provider has no type hierarchy, an
+`incoming` or `supertype`. For methods, `super` and `override` describe the
+direction of a member relationship. A script class can point back to its
+implemented `interface`. When the provider has no type hierarchy, an
 `implementation` row can identify an implementation in Go, Rust, Java, C#
 or C/C++. It does not imply a direct subtype or method override.
 A `candidate` row identifies a possible starting
 symbol. Query its location to explore it. The optional `callSites` field
-counts known call sites. Reference and hierarchy rows marked `approximate`
+counts known call sites. Rows marked `approximate`
 come from a local fallback. Only project files are shown. For semantic
 results, open the source in the IDE and wait for the language server to
 initialize. A provider can support incoming calls without supporting

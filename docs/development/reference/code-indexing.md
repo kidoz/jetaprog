@@ -1,12 +1,10 @@
 # Background indexing, code search and navigation graphs
 
 Project scans start on demand by default. A file lookup can finish while
-the workspace scan is still running. In a 14,281-file workspace with C#
-and TypeScript, cached preparation took a median **1.93 seconds** on a
-workstation and **2.02 seconds** with two JVM processors and a 256 MiB
-heap. The larger TypeScript-only fixture still exceeded three seconds
-under that limit. Background indexing remains opt-in. The checks cover
-workspace symbols and exclude project builds, server startup and battery drain.
+the workspace scan is still running. The [reopen measurements](#cached-reopening-and-navigation)
+cover a mixed C# and TypeScript workspace, a Django application, TypeScript
+and ESLint. These service benchmarks exclude project builds, server startup
+and battery drain.
 
 ## Desktop behavior
 
@@ -27,7 +25,10 @@ workspace symbols and exclude project builds, server startup and battery drain.
 - Set the desktop JVM property `-Djetaprog.index.idle=true` to try background
   indexing. By default project scans start on demand. After a tab opens, the
   idle job waits three seconds and prioritizes up to 12 open files, active
-  file first. It warms workspace symbols and then Kotlin where enabled.
+  file first. The workspace scan then tries up to 12 direct script dependencies
+  from those tabs, probing at most 96 paths and eight distinct imports per tab.
+  A file lookup pauses speculative reads for 250 ms. Kotlin follows the
+  workspace scan where enabled.
   One speculative walk runs across all sessions, with a single worker and a
   4 ms delay per 16 publications. High load or 60% heap use raises the
   delay to 20 ms. Recent typing (one second), Gradle or Maven work, battery
@@ -50,11 +51,12 @@ workspace symbols and exclude project builds, server startup and battery drain.
   Each worker caches the grammar's symbol names and field IDs. The syntax
   visitor reads callees and arguments directly. Highlighting is unchanged.
 - [ScriptIndex] caches **saved** declarations, occurrences, import and
-  re-export records, base types and receiver information in `syntax-v5.zip`
+  re-export records, base types and receiver information in `syntax-v6.zip`
   in per-project user data. Reads verify a SHA-256 key for path and content,
   record size, checksum and declaration paths. Bump the archive version when
-  grammar or extraction semantics change. The archive budgets 16 MiB for
-  compressed data, 64 MiB uncompressed and 512 KiB per record. Large projects
+  grammar, extraction semantics or the order of the stored symbol, usage
+  and receiver enums changes. The archive budgets 16 MiB for
+  compressed data, 64 MiB uncompressed and 2 MiB per record. Large projects
   can reopen with partial coverage. A full walk enables delayed atomic writes
   after 1.5 seconds, then 30 seconds for subsequent writes. Closing can
   cancel a write. [Manual refresh] discards this cache and refreshes resident
@@ -66,13 +68,13 @@ workspace symbols and exclude project builds, server startup and battery drain.
   fallback navigation. Semantic providers still resolve overrides, calls
   and types. These entries use the `symbols-v1-` prefix plus a language
   ID and the path and content key. Change the prefix when those extraction
-  rules change. Existing script keys and payloads stay compatible.
+  rules change. The first walk with a new archive version rebuilds the cache.
 - On the local JVM filesystem, the index hashes the original UTF-8 bytes.
   Only cache misses require decoding. Invalid input still causes a failed
   read. Unsaved text bypasses the archive. Script records are written
   first, then declarations within the remaining budget.
 - [ScriptRecord] stores one path per record with declarations and reuses a
-  bounded buffer for the archive write. A record that exceeds 512 KiB or
+  bounded buffer for the archive write. A record that exceeds 2 MiB or
   contains a string longer than 65,535 bytes in modified UTF-8 gets an
   empty entry marked `oversized`. It is parsed again on reopen without
   triggering a full archive rewrite for that miss alone. Reads bound
@@ -104,7 +106,7 @@ can redirect a binding, and adding a second JavaScript or TypeScript match
 can make one ambiguous. Directory changes refresh affected imports. A
 change to the root alias configuration rebuilds those tables on demand.
 
-[NavigationLinks] saves successful lookups in `navigation-v3.bin` under
+[NavigationLinks] saves successful lookups in `navigation-v4.bin` under
 per-project user data. It retains up to 4,096 recent queries within a 4 MiB
 archive, with at most 96 inputs and 500 targets per query. Writes start
 after 1.5 seconds and replace the file atomically. A failed checksum causes
@@ -129,6 +131,33 @@ version when resolution rules or the interpretation of saved facts change.
 | Shared script fallback | Up to 500 usages, grouped call sites, project imports and dependents, and same-name instance methods on related owners, including inherited methods through an intermediate class. Simple factories returning a single constructor can supply a receiver type. Dynamic dispatch, overload compatibility and structural subtyping remain uncertain. |
 | Kotlin | [KotlinIndexNavigationService] can use compiler analysis for direct type and override relationships with up to 24 additional saved sources. It prioritizes name hits and adds small-project sources or files named after identifiers in the active file. Excessive matches or conflicting unsaved siblings can prevent analysis. Calls still require a provider. |
 | Go, Rust, Java, C# and C/C++ | [DefaultNavigationService] prefers a provider type hierarchy. If unavailable, it can pair one definition with distinct implementation locations, excluding the definition itself. The UI and MCP label these as implementations. |
+
+File-scoped provider queries prefer document highlights for read and write
+roles. If highlights are unavailable, JetaProg filters references to the
+requested file. For local script queries, a file or open-tab scope restricts
+the reverse lookup to those files. Binding can still consult their imports.
+Project queries share the reverse tables.
+
+- Python can resolve calls to static methods through an instance, and
+  nested functions can capture an unshadowed method receiver. A direct
+  `self.method()` call in a simple lambda has its own caller site. Nested
+  lambdas, comprehensions and ambiguous assignments are skipped. The fallback
+  recognizes simple `super(CurrentClass, self)` calls. A declared model field
+  can have separate read and write occurrences. Django-generated attributes,
+  querysets and arbitrary decorator effects still need semantic information.
+- Script hierarchies can follow a namespace-qualified base such as
+  `lib.Base` through an explicit module import. A class implementing a
+  TypeScript interface has an implementation edge in one direction and
+  an interface edge in the other. Abstract method signatures participate in
+  method lookup. Method usages include inferred overrides.
+  An update expression counts as a write.
+- With C# providers, a super lookup can check up to six same-name overloads
+  per parent against implementation locations with a cooperative 500 ms
+  timeout per parent. If none confirms the selected member, the existing
+  signature and name matching rules apply. Without a
+  definition provider, the chooser keeps multiple same-name C# declarations.
+  A single-target lookup abstains when more than one candidate remains.
+  C# spelling searches exclude the project's JavaScript and TypeScript files.
 
 ### Literal member names and factory results
 
@@ -192,6 +221,88 @@ unresolved traversal. Even a completed traversal depends on provider coverage.
 MCP queries continue to return a single level and counts for known call sites.
 
 ## Measurements after the change
+
+### Cached reopening and navigation
+
+Compare `4cb91dc2` with the updated desktop service on an M4 Max using JDK 25.
+Use the desktop extractor registry and a temporary project data directory.
+Time `SessionIndex.prepare(null)` in a fresh JVM, including source reads and
+content validation. Request one file every 50 ms during the walk. Measure a
+cold walk per build with `-Xmx3g`, then alternate three cached runs per build
+with `-Xmx256m -XX:ActiveProcessorCount=2`. The latter changes JVM sizing and
+worker counts. It does not impose a physical CPU quota.
+
+Each pair lists the baseline and updated result. Cached columns are medians.
+Peak RSS includes the process and the verification of indexed declarations.
+Cold times are single observations. Django and ESLint took longer to index
+from scratch in this run.
+
+| Workspace | Updated symbols | Cold (s) | Cached (s) | Cached CPU (s) | Cached peak RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| C# and TypeScript | 212,243 | 7.35 → 6.87 | 2.389 → 0.860 | 3.15 → 1.80 | 338 → 304 |
+| Django workspace | 51,926 | 6.13 → 6.46 | 0.289 → 0.264 | 0.65 → 0.62 | 242 → 223 |
+| TypeScript v5.8.3 | 139,254 | 14.52 → 14.37 | 3.754 → 1.088 | 4.99 → 2.25 | 360 → 327 |
+| ESLint v9.22.0 | 10,417 | 4.29 → 4.90 | 0.208 → 0.201 | 0.45 → 0.43 | 151 → 158 |
+
+The updated archives passed ZIP checksum checks. Four TypeScript records
+and one record in the mixed workspace exceeded the previous per-entry
+limit. All five now fit. The TypeScript archive grew from 13.14 MB to
+13.33 MB. The mixed archive shrank from 11.09 MB to 10.88 MB.
+
+Use the `src`, `tests/cases` and `tests/lib` directories from
+[TypeScript v5.8.3](https://github.com/microsoft/TypeScript/tree/v5.8.3)
+and the [ESLint v9.22.0](https://github.com/eslint/eslint/tree/v9.22.0)
+source tree. Nine TypeScript test inputs failed strict UTF-8 decoding in
+both builds. The other three workspaces had no read failures. This run
+used the complete three TypeScript directories, so compare the paired
+results here separately from older measurements.
+
+Comparing declaration digests found no lost symbols. TypeScript gained
+108 abstract method declarations. As an independent check, parse the
+TypeScript source directory and ESLint with the TypeScript compiler API.
+Select direct `this.method()` calls with a unique, same-class instance
+method, excluding nested functions and classes. Skip files with syntax
+errors. In the TypeScript sample, matches rose from 1,711 to 1,718 of
+1,720. Two calls in classes inside an anonymous callback stayed unresolved.
+Both builds matched all 79 ESLint sites.
+
+The Python check uses a separate syntax tree. Parse tracked source files
+with Python's `ast.parse` and select single-line `self.method()` calls in
+methods whose first argument is `self`. Require a unique, directly declared
+method of that name in the same class and an ASCII member name. Compare
+the file and declaration line returned by the script graph with that
+declaration. This measures a narrow static pattern. The same examples
+informed the changes, and runtime dispatch can differ.
+
+The baseline matched 2,436 of 3,299 selected calls across a checkout
+with 1,631 tracked Python files. The updated index matched all 3,299
+on cold and cached walks. Static methods accounted for 853 additional
+matches, nested functions for seven and lambdas for three. Separate
+tests cover a declared model field, a decorated method, shadowing and
+an explicit super call. No project code or Django startup was required.
+
+The C# integration fixture uses Roslyn and .NET 10. It checks an extension
+method on an interface and a generic overload on another part of a partial
+class. The mixed workspace benchmark uses the local index. It does not
+evaluate a solution or run the project's build.
+
+**Foreground requests during indexing.** With the smaller heap, alternate
+125 C# and 125 TypeScript file lookups, waiting 3 ms between requests.
+Start each sequence as soon as the cached scan starts and finish the
+sequence even if the scan completes. Take the median per-run percentile
+across three fresh JVMs per version. For idle scans, wait another 100 ms
+after the last lookup, then request the whole workspace.
+
+| Scan | File lookup p95 (ms) | File lookup p99 (ms) |
+| --- | ---: | ---: |
+| Requested | 0.647 → 0.357 | 1.524 → 0.781 |
+| Idle | 0.574 → 1.146 | 1.599 → 2.494 |
+
+The idle run stopped publishing during sustained navigation. The updated
+index had 219 files with symbols at the last lookup and still had 219
+after 100 ms. Promotion completed all 212,243 declarations in every run.
+The slower tail during idle work is a reason to keep the feature opt-in.
+These service timings do not measure keystroke-to-paint latency.
 
 ### Mixed C# and TypeScript workspace
 
