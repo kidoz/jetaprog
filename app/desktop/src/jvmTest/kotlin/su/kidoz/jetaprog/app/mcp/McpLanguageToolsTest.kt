@@ -25,6 +25,7 @@ import su.kidoz.jetaprog.common.text.MarkedString
 import su.kidoz.jetaprog.common.text.TextPosition
 import su.kidoz.jetaprog.common.text.TextRange
 import su.kidoz.jetaprog.editor.navigation.FindUsagesResult
+import su.kidoz.jetaprog.editor.navigation.HierarchyNode
 import su.kidoz.jetaprog.editor.navigation.NavigationSymbolKind
 import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 import su.kidoz.jetaprog.editor.navigation.StructureItem
@@ -107,6 +108,8 @@ class McpLanguageToolsTest {
         column: Int = 3,
         path: String = file.name,
         cursor: String? = null,
+        depth: Int? = null,
+        direction: String? = null,
     ) = server.tools.execute(
         name,
         buildJsonObject {
@@ -116,10 +119,59 @@ class McpLanguageToolsTest {
                 put("column", column)
             }
             cursor?.let { put("cursor", it) }
+            depth?.let { put("depth", it) }
+            direction?.let { put("direction", it) }
         },
     )
 
     private fun ToolResult.data(): JsonObject = assertNotNull(assertIs<ToolResult.Success>(this).structuredContent)
+
+    @Test
+    fun outgoingCallsExpandOnlyWhenRequested() =
+        runBlocking {
+            val child = target.copy(name = "step", position = TextPosition(0, 3))
+            val leaf = target.copy(name = "end", position = TextPosition(0, 4))
+            coEvery { session.navigationService.getCallHierarchy(file.path, target.position, false) } returns
+                HierarchyNode(target, listOf(HierarchyNode(child, canExpand = true)))
+            coEvery { session.navigationService.getCallHierarchy(file.path, child.position, false) } returns
+                HierarchyNode(child, listOf(HierarchyNode(leaf)))
+            val direct = call("call_hierarchy", direction = "outgoing").data()
+            assertEquals(2, direct.getValue("locations").jsonArray.size)
+            val graph = call("call_hierarchy", depth = 2, direction = "outgoing").data()
+            val last =
+                graph
+                    .getValue("locations")
+                    .jsonArray
+                    .last()
+                    .jsonObject
+            assertEquals(JsonPrimitive("end"), last["name"])
+            assertEquals(JsonPrimitive("outgoing"), last["relation"])
+            assertEquals(JsonPrimitive(false), graph["truncated"])
+        }
+
+    @Test
+    fun transitiveCallersKeepPathConfidenceAndStopAtWorkspaceBoundaries() =
+        runBlocking {
+            val caller = target.copy(name = "caller", position = TextPosition(0, 3))
+            val outside = target.copy(filePath = root.parentFile.resolve("outside.kt").path)
+            val children = listOf(HierarchyNode(caller, approximate = true), HierarchyNode(outside))
+            coEvery { session.navigationService.getCallHierarchy(file.path, target.position, true) } returns
+                HierarchyNode(target, children)
+            coEvery { session.navigationService.getCallHierarchy(file.path, caller.position, true) } returns
+                HierarchyNode(caller, listOf(HierarchyNode(target)))
+            assertIs<ToolResult.Error>(call("call_hierarchy", depth = 7))
+            val graph = call("call_hierarchy", depth = 3).data()
+            val rows = graph.getValue("locations").jsonArray
+            assertEquals(3, rows.size)
+            val cycle = rows.last().jsonObject
+            assertEquals(JsonPrimitive(2), cycle["depth"])
+            assertEquals(JsonPrimitive("caller"), cycle.getValue("parent").jsonObject["name"])
+            assertEquals(JsonPrimitive(true), cycle["approximate"])
+            assertEquals(JsonPrimitive(true), graph["truncated"])
+            val navigation = session.navigationService
+            coVerify(exactly = 1) { navigation.getCallHierarchy(file.path, target.position, true) }
+            coVerify(exactly = 0) { navigation.getCallHierarchy(outside.filePath, any(), any()) }
+        }
 
     @Test
     fun symbolContextOverlapsIndependentQueriesAndChecksTheSourceAgain() =

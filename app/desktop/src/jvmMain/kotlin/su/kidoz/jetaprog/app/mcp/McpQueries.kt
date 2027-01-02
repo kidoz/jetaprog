@@ -9,6 +9,10 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.app.ProjectSession
 import su.kidoz.jetaprog.app.navigation.typeRelation
+import su.kidoz.jetaprog.app.ui.navigation.HierarchyEdge
+import su.kidoz.jetaprog.app.ui.navigation.HierarchyMode
+import su.kidoz.jetaprog.app.ui.navigation.HierarchyPage
+import su.kidoz.jetaprog.app.ui.navigation.impact
 import su.kidoz.jetaprog.build.gradle.state.GradleState
 import su.kidoz.jetaprog.build.gradle.test.GradleTestStatus
 import su.kidoz.jetaprog.common.fileUri
@@ -41,7 +45,7 @@ internal val navigationTools =
         "go_to_definition" to "Find the definition.",
         "find_references" to "Find project references.",
         "find_implementations" to "Find implementations of an interface or method.",
-        "call_hierarchy" to "Show direct callers or callees. Repeat at a returned position to expand.",
+        "call_hierarchy" to "Show callers or callees up to depth 1–6 (default 1).",
         "type_hierarchy" to "Show direct supertypes and subtypes. Repeat at a returned position to expand.",
     )
 
@@ -61,6 +65,11 @@ internal fun navigationTool(
                 positiveField("column")
                 pageFields()
                 if (name == "call_hierarchy") {
+                    putJsonObject("depth") {
+                        put("type", "integer")
+                        put("minimum", 1)
+                        put("maximum", 6)
+                    }
                     putJsonObject("direction") {
                         put("type", "string")
                         put("description", "incoming (default) or outgoing")
@@ -79,7 +88,12 @@ internal fun navigationTool(
         val position = args.symbolPosition() ?: return@Tool ToolResult.Error("Expected positive line and column.")
         val direction = args.sourceString("direction") ?: "incoming"
         if (direction != "incoming" && direction != "outgoing") return@Tool ToolResult.Error("Unknown direction.")
-        val page = McpPage("$absolute:$position:$name:$direction", args.sourceString("cursor"), compact())
+        val depth = if ("depth" in args) args.positiveInt("depth") else 1
+        if (depth == null || depth !in 1..6 || (depth > 1 && name != "call_hierarchy")) {
+            return@Tool ToolResult.Error("Call depth must be between 1 and 6.")
+        }
+        val page = McpPage("$absolute:$position:$name:$direction:$depth", args.sourceString("cursor"), compact())
+        var truncated: Boolean? = null
         val navigation = session.navigationService
         var skipped = 0
 
@@ -88,6 +102,7 @@ internal fun navigationTool(
             relation: String = "",
             approximate: Boolean = false,
             sites: Int = 0,
+            edge: HierarchyEdge? = null,
         ) {
             if (target.library != null || target.filePath.isBlank() || !guard.isInsideWorkspace(target.filePath)) {
                 skipped++
@@ -95,12 +110,28 @@ internal fun navigationTool(
             }
             val relative = File(guard.resolve(target.filePath)).relativeTo(File(session.projectPath).canonicalFile)
             val path = relative.invariantSeparatorsPath
-            page.add(relation + target.location(path)) {
+            val parent =
+                edge?.parent?.let {
+                    val file = File(guard.resolve(it.filePath))
+                    file.relativeTo(File(session.projectPath).canonicalFile).invariantSeparatorsPath
+                }
+            val prefix =
+                if (edge != null && parent != null) {
+                    "depth ${edge.depth} from ${edge.parent.location(parent)} "
+                } else {
+                    ""
+                }
+            if (edge != null) page.revision("$approximate:$sites")
+            page.add(prefix + relation + target.location(path)) {
                 buildJsonObject {
                     target.writeLocation(this, path)
                     if (relation.isNotEmpty()) put("relation", relation.trim())
                     if (approximate || target.approximate) put("approximate", true)
                     if (sites > 0) put("callSites", sites)
+                    if (edge != null && parent != null) {
+                        put("depth", edge.depth)
+                        putJsonObject("parent") { edge.parent.writeLocation(this, parent) }
+                    }
                 }
             }
         }
@@ -141,24 +172,41 @@ internal fun navigationTool(
                         navigation.getTypeHierarchy(absolute, position)
                     } ?: return@Tool unavailable
                 if (!hierarchy.chooseRoot) addLocation(hierarchy.target, "root ", hierarchy.approximate)
-                for (child in hierarchy.children) {
-                    val relation =
-                        when {
-                            hierarchy.chooseRoot -> "candidate"
-                            calls -> direction
-                            else -> child.typeRelation
-                        }
-                    addLocation(
-                        child.target,
-                        "$relation ",
-                        hierarchy.approximate || child.approximate,
-                        child.callSites.size,
-                    )
+                if (depth > 1 && !hierarchy.chooseRoot) {
+                    val mode = if (direction == "incoming") HierarchyMode.CALLERS else HierarchyMode.CALLEES
+                    val graph =
+                        navigation.impact(
+                            HierarchyPage(mode, hierarchy),
+                            maxDepth = depth,
+                            allowed = {
+                                it.library == null && it.filePath.isNotBlank() && guard.isInsideWorkspace(it.filePath)
+                            },
+                        ) { current() === session }
+                    truncated = graph.message != null
+                    for (edge in graph.impact.orEmpty()) {
+                        val child = edge.node
+                        addLocation(child.target, "$direction ", edge.approximate, child.callSites.size, edge)
+                    }
+                } else {
+                    for (child in hierarchy.children) {
+                        val relation =
+                            when {
+                                hierarchy.chooseRoot -> "candidate"
+                                calls -> direction
+                                else -> child.typeRelation
+                            }
+                        addLocation(
+                            child.target,
+                            "$relation ",
+                            hierarchy.approximate || child.approximate,
+                            child.callSites.size,
+                        )
+                    }
                 }
             }
         }
         if (current() !== session) return@Tool ToolResult.Error("Project changed.")
-        page.finish("No project locations.", skipped)
+        page.finish("No project locations.", skipped, symbolLimitReached = truncated)
     }
 
 internal fun JsonObject.symbolPosition(): TextPosition? {

@@ -41,6 +41,8 @@ internal suspend fun NavigationService.expandHierarchy(
 /** Breadth first, retaining both paths through a diamond. Never query a symbol twice in one direction. */
 internal suspend fun NavigationService.impact(
     page: HierarchyPage,
+    maxDepth: Int = 6,
+    allowed: (NavigationTarget) -> Boolean = { true },
     current: () -> Boolean,
 ): HierarchyPage {
     val root = requireNotNull(page.root)
@@ -54,20 +56,36 @@ internal suspend fun NavigationService.impact(
         parent: HierarchyNode,
         depth: Int,
         ascending: Boolean?,
+        approximate: Boolean = false,
     ) {
+        if (!allowed(parent.target)) {
+            partial = true
+            return
+        }
         for (child in parent.children) {
             if (ascending != null && page.mode == HierarchyMode.TYPES && child.isSupertype != ascending) continue
             if (rows.size >= 200) {
                 partial = true
                 return
             }
-            val edge = HierarchyEdge(parent.target, child, depth, parent.approximate || child.approximate)
+            if (!allowed(child.target)) {
+                partial = true
+                continue
+            }
+            val inferred =
+                approximate || parent.approximate || parent.target.approximate ||
+                    child.approximate || child.target.approximate
+            val edge = HierarchyEdge(parent.target, child, depth, inferred)
             rows.add(edge)
             val target = child.target
             if (target.filePath == root.target.filePath && target.position == root.target.position) continue
             if (!visited.add(Triple(target.filePath, target.position, child.isSupertype))) continue
             if (target.library != null || target.filePath.isBlank()) continue
-            if (depth < 6) queue.add(edge) else partial = true
+            if (depth < maxDepth) {
+                queue.add(edge)
+            } else if (child.canExpand) {
+                partial = true
+            }
         }
     }
 
@@ -83,7 +101,7 @@ internal suspend fun NavigationService.impact(
                     partial = true
                     continue
                 }
-                enqueue(related, edge.depth + 1, edge.node.isSupertype)
+                enqueue(related, edge.depth + 1, edge.node.isSupertype, edge.approximate)
             }
             true
         }
