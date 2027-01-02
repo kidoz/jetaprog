@@ -92,6 +92,7 @@ public class LspNavigationAdapter {
     public fun toFindUsagesResult(
         symbol: NavigationTarget,
         locations: List<LspLocation>,
+        accessKinds: Map<LspLocation, UsageKind> = emptyMap(),
     ): FindUsagesResult {
         val usagesByFile =
             locations
@@ -108,7 +109,7 @@ public class LspNavigationAdapter {
                             val target = toNavigationTarget(location) ?: return@mapNotNull null
                             UsageInfo(
                                 target = target,
-                                usageKind = UsageKind.UNKNOWN,
+                                usageKind = accessKinds[location] ?: UsageKind.UNKNOWN,
                                 contextLine = "", // Would need file content to populate
                                 lineNumber = location.range.start.line + 1,
                                 columnRange =

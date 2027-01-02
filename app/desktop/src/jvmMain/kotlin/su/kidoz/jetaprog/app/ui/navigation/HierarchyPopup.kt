@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import su.kidoz.jetaprog.app.navigation.typeRelation
 import su.kidoz.jetaprog.app.ui.components.IntelliJButton
 import su.kidoz.jetaprog.app.ui.components.NavigationPopupPosition
 import su.kidoz.jetaprog.app.ui.components.PopupListRow
@@ -328,12 +329,7 @@ private fun HierarchyNode.relation(mode: HierarchyMode): String =
         }
 
         HierarchyMode.TYPES -> {
-            when {
-                isImplementation -> "Implementation"
-                target.kind.name in setOf("METHOD", "FUNCTION", "PROPERTY") -> if (isSupertype) "Super" else "Override"
-                isSupertype -> "Supertype"
-                else -> "Subtype"
-            }
+            typeRelation.replaceFirstChar { it.uppercase() }
         }
     }
 

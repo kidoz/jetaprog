@@ -5,6 +5,7 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import su.kidoz.jetaprog.common.text.TextPosition
+import su.kidoz.jetaprog.editor.navigation.SearchScope
 import su.kidoz.jetaprog.editor.navigation.UsageKind
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlight
 import su.kidoz.jetaprog.lsp.protocol.LspDocumentHighlightKind
@@ -46,6 +47,24 @@ class DefaultNavigationServiceUsageHighlightsTest {
             assertEquals(3, highlights.single().startLine)
             assertEquals(7, highlights.single().endColumn)
             assertEquals(UsageKind.WRITE, highlights.single().kind)
+        }
+
+    @Test
+    fun fileUsagesKeepProviderAccessKindsWithoutRequestingProjectReferences() =
+        runTest {
+            val write = highlight(2, LspDocumentHighlightKind.Write)
+            coEvery { embeddedServer.documentHighlight(any()) } returns
+                listOf(write, write, highlight(4, LspDocumentHighlightKind.Read))
+            val result = checkNotNull(service().findUsages(file, caret, SearchScope.FILE))
+            assertEquals(2, result.totalCount)
+            assertEquals(
+                listOf(UsageKind.WRITE, UsageKind.READ),
+                result.groups
+                    .single()
+                    .usages
+                    .map { it.usageKind },
+            )
+            coVerify(exactly = 0) { embeddedServer.references(any()) }
         }
 
     @Test

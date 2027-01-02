@@ -30,6 +30,7 @@ import su.kidoz.jetaprog.editor.navigation.NavigationTarget
 import su.kidoz.jetaprog.editor.navigation.StructureItem
 import su.kidoz.jetaprog.editor.navigation.UsageGroup
 import su.kidoz.jetaprog.editor.navigation.UsageInfo
+import su.kidoz.jetaprog.editor.navigation.UsageKind
 import su.kidoz.jetaprog.editor.state.EditorState
 import su.kidoz.jetaprog.lsp.client.LspClient
 import su.kidoz.jetaprog.lsp.protocol.CompletionOptions
@@ -152,12 +153,22 @@ class McpLanguageToolsTest {
             val point = target.position
             val usage = mockk<UsageInfo>()
             val test = root.resolve("BoxTest.cpp").apply { writeText("box();") }
+            every { usage.usageKind } returns UsageKind.WRITE
             every { usage.target } returns target.copy(filePath = test.path)
             val group = UsageGroup(test.path, test.name, listOf(usage))
             coEvery { session.navigationService.findUsages(file.path, point, any()) } returns
                 FindUsagesResult(target, listOf(group), 1, approximate = true)
             coEvery { session.navigationService.getDefinition(file.path, point) } returns target
             disabled = setOf("call_hierarchy", "find_implementations", "get_hover")
+            val row =
+                call("find_references")
+                    .data()
+                    .getValue("locations")
+                    .jsonArray
+                    .single()
+                    .jsonObject
+            assertEquals("write", row.sourceString("relation"))
+            assertEquals(JsonPrimitive(true), row["approximate"])
             for (name in insightTools.keys) {
                 val report = call(name).data()
                 assertEquals(

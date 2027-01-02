@@ -8,6 +8,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import su.kidoz.jetaprog.app.ProjectSession
+import su.kidoz.jetaprog.app.navigation.typeRelation
 import su.kidoz.jetaprog.build.gradle.state.GradleState
 import su.kidoz.jetaprog.build.gradle.test.GradleTestStatus
 import su.kidoz.jetaprog.common.fileUri
@@ -98,7 +99,7 @@ internal fun navigationTool(
                 buildJsonObject {
                     target.writeLocation(this, path)
                     if (relation.isNotEmpty()) put("relation", relation.trim())
-                    if (approximate) put("approximate", true)
+                    if (approximate || target.approximate) put("approximate", true)
                     if (sites > 0) put("callSites", sites)
                 }
             }
@@ -109,7 +110,9 @@ internal fun navigationTool(
             "find_references" -> {
                 val usages = navigation.findUsages(absolute, position, SearchScope.PROJECT) ?: return@Tool unavailable
                 usages.groups.forEach { group ->
-                    group.usages.forEach { addLocation(it.target, approximate = usages.approximate) }
+                    group.usages.forEach {
+                        addLocation(it.target, "${it.usageKind.name.lowercase()} ", usages.approximate)
+                    }
                 }
             }
 
@@ -143,11 +146,14 @@ internal fun navigationTool(
                         when {
                             hierarchy.chooseRoot -> "candidate"
                             calls -> direction
-                            child.isImplementation -> "implementation"
-                            child.isSupertype -> "supertype"
-                            else -> "subtype"
+                            else -> child.typeRelation
                         }
-                    addLocation(child.target, "$relation ", hierarchy.approximate, child.callSites.size)
+                    addLocation(
+                        child.target,
+                        "$relation ",
+                        hierarchy.approximate || child.approximate,
+                        child.callSites.size,
+                    )
                 }
             }
         }

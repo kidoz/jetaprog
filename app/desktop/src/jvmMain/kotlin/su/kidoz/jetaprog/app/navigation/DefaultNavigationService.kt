@@ -364,7 +364,11 @@ public class DefaultNavigationService(
         position: TextPosition,
         scope: SearchScope,
     ): FindUsagesResult? {
-        // Try embedded server first
+        // Document highlights carry access kinds that cross-file LSP references lack.
+        if (scope == SearchScope.FILE) {
+            val highlights = getUsageHighlights(filePath, position)
+            if (highlights.isNotEmpty()) return fileUsages(filePath, position, highlights)
+        }
         val languageId = detectLanguageId(filePath)
         embeddedServerRegistry?.getServer(languageId)?.let { server ->
             val params =
@@ -383,7 +387,7 @@ public class DefaultNavigationService(
                         filePath = filePath,
                         position = position,
                     )
-                return adapter.toFindUsagesResult(symbol, locations)
+                return scopedReferences(symbol, locations, scope)
             }
         }
 
@@ -401,7 +405,7 @@ public class DefaultNavigationService(
                     filePath = filePath,
                     position = position,
                 )
-            return adapter.toFindUsagesResult(symbol, registryReferences)
+            return scopedReferences(symbol, registryReferences, scope)
         }
 
         // Fall back to external LSP client
@@ -427,7 +431,34 @@ public class DefaultNavigationService(
                 position = position,
             )
 
-        return adapter.toFindUsagesResult(symbol, locations)
+        return scopedReferences(symbol, locations, scope)
+    }
+
+    private fun scopedReferences(
+        symbol: NavigationTarget,
+        locations: List<LspLocation>,
+        scope: SearchScope,
+    ): FindUsagesResult {
+        val result = adapter.toFindUsagesResult(symbol, locations.distinct())
+        if (scope != SearchScope.FILE) return result
+        val groups = result.groups.filter { it.filePath == symbol.filePath }
+        return result.copy(groups = groups, totalCount = groups.sumOf { it.usages.size })
+    }
+
+    private fun fileUsages(
+        path: String,
+        position: TextPosition,
+        highlights: List<UsageHighlight>,
+    ): FindUsagesResult {
+        val uri = pathToUri(path)
+        val symbol = NavigationTarget("Symbol", "", NavigationSymbolKind.UNKNOWN, path, position)
+        val kinds =
+            highlights.associate {
+                val start = LspPosition(it.startLine, it.startColumn)
+                val end = LspPosition(it.endLine, it.endColumn)
+                LspLocation(uri, LspRange(start, end)) to it.kind
+            }
+        return adapter.toFindUsagesResult(symbol, kinds.keys.toList(), kinds)
     }
 
     override suspend fun getUsageHighlights(
