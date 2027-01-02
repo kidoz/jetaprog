@@ -13,8 +13,9 @@ and battery drain.
 - [SessionIndex] shares one initial walk per index. [WorkspaceSymbolIndexService]
   prepares batches of 16 scripts outside the session lock and publishes them
   in order. A requested file, replacement directory, deletion or live overlay
-  takes precedence over a late result. One additional read of an active file
-  is possible. Fuzzy symbol scoring uses snapshots of per-file lists.
+  takes precedence over a late result. The initial walk skips files already
+  prepared for local navigation. A file requested after its batch starts
+  can still be read twice. Fuzzy symbol scoring uses snapshots of per-file lists.
 - A requested walk normally uses up to half the available processors, capped
   at four parallel script workers across the process. High system load or
   60% heap use reduces the batch to two workers. The scan uses one worker
@@ -51,7 +52,7 @@ and battery drain.
   Each worker caches the grammar's symbol names and field IDs. The syntax
   visitor reads callees and arguments directly. Highlighting is unchanged.
 - [ScriptIndex] caches **saved** declarations, occurrences, import and
-  re-export records, base types and receiver information in `syntax-v6.zip`
+  re-export records, base types and receiver information in `syntax-v7.zip`
   in per-project user data. Reads verify a SHA-256 key for path and content,
   record size, checksum and declaration paths. Bump the archive version when
   grammar, extraction semantics or the order of the stored symbol, usage
@@ -66,7 +67,7 @@ and battery drain.
   [symbol extractors]. A single-file request before the first walk uses
   the extractor directly. Cached declarations feed symbol search and
   fallback navigation. Semantic providers still resolve overrides, calls
-  and types. These entries use the `symbols-v1-` prefix plus a language
+  and types. These entries use the `symbols-v2-` prefix plus a language
   ID and the path and content key. Change the prefix when those extraction
   rules change. The first walk with a new archive version rebuilds the cache.
 - On the local JVM filesystem, the index hashes the original UTF-8 bytes.
@@ -106,7 +107,7 @@ can redirect a binding, and adding a second JavaScript or TypeScript match
 can make one ambiguous. Directory changes refresh affected imports. A
 change to the root alias configuration rebuilds those tables on demand.
 
-[NavigationLinks] saves successful lookups in `navigation-v4.bin` under
+[NavigationLinks] saves successful lookups in `navigation-v5.bin` under
 per-project user data. It retains up to 4,096 recent queries within a 4 MiB
 archive, with at most 96 inputs and 500 targets per query. Writes start
 after 1.5 seconds and replace the file atomically. A failed checksum causes
@@ -118,7 +119,7 @@ version when resolution rules or the interpretation of saved facts change.
   match the snapshot. Include previously absent candidates. Rebuild callers
   and subtypes from current occurrences so new files can contribute.
   Unsaved inputs bypass persistence. Local script results remain approximate.
-- [KotlinLinks] caches embedded compiler references and hierarchy answers
+- [KotlinLinks] caches embedded compiler definitions, references and hierarchy answers
   for saved project sources. It verifies source contents, ordered context,
   Kotlin and JVM versions, and the paths and contents of classpath entries.
   The cache requires 1–64 classpath files totaling at most 32 MiB.
@@ -143,8 +144,24 @@ Project queries share the reverse tables.
   `self.method()` call in a simple lambda has its own caller site. Nested
   lambdas, comprehensions and ambiguous assignments are skipped. The fallback
   recognizes simple `super(CurrentClass, self)` calls. A declared model field
-  can have separate read and write occurrences. Django-generated attributes,
-  querysets and arbitrary decorator effects still need semantic information.
+  can have separate read and write occurrences.
+- The Django fallback checks imports and a single direct model base. It can
+  follow one [foreign key or one-to-one field](https://docs.djangoproject.com/en/5.2/ref/models/fields/#module-django.db.models.fields.related)
+  to a named model. For the default manager, a
+  [single-object query](https://docs.djangoproject.com/en/5.2/ref/models/querysets/#methods-that-do-not-return-querysets)
+  such as `Account.objects.filter(active=True).first()` supplies a possible
+  receiver. This says nothing about whether a row exists. A custom `objects`
+  declaration, projected values or an unrecognized chain prevent inference.
+  Serializer assignments, signal registration and URL arguments can supply
+  references. They do not prove that the framework will call a handler.
+- For web scripts, an unambiguous
+  [star re-export](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/export)
+  can forward a named import. Multiple star sources and default imports
+  need explicit evidence. An inline arrow can capture a method's `this`.
+  Direct class declarations in callback blocks have a separate scope.
+  In JavaScript, an explicit `Ctor.prototype.method = function () {}`
+  can associate the method with an earlier top-level constructor.
+  A dynamic property name still needs a provider.
 - Script hierarchies can follow a namespace-qualified base such as
   `lib.Base` through an explicit module import. A class implementing a
   TypeScript interface has an implementation edge in one direction and
@@ -158,6 +175,10 @@ Project queries share the reverse tables.
   definition provider, the chooser keeps multiple same-name C# declarations.
   A single-target lookup abstains when more than one candidate remains.
   C# spelling searches exclude the project's JavaScript and TypeScript files.
+  The fallback accepts single-line generic return types containing spaces
+  and named tuples. Common call expressions beginning with `return`, `await`
+  and `new` no longer produce method declarations. Line-based extractors
+  preserve UTF-16 offsets across CRLF line breaks.
 
 ### Literal member names and factory results
 
@@ -218,9 +239,103 @@ expanding a cycle. Type traversal keeps the original direction on each
 branch. Limits are six levels, 32 expansion requests, 200 edges and a
 cooperative four-second timeout. **Partial graph** flags an interrupted or
 unresolved traversal. Even a completed traversal depends on provider coverage.
-MCP queries continue to return a single level and counts for known call sites.
+The MCP `call_hierarchy` tool defaults to one level. A depth of 2–6
+selects the same traversal within the workspace. Each path retains the
+approximate flag from earlier edges, including when a later edge comes
+from a semantic provider.
 
 ## Measurements after the change
+
+### Navigation and declaration checks after 4033d3ed
+
+Keep idle discovery opt-in. The cached scan budget is three seconds per
+workspace. The file lookup budget is 0.6 ms at p95 during idle indexing.
+These are local acceptance goals. They are sensitive to machine load,
+the files queried, JVM warm-up and the filesystem.
+
+Use JDK 25 with the desktop registry, a fresh archive outside each source
+tree, a 3 GiB heap for the first walk and 256 MiB with two JVM processors
+on reopen. Time the session request through publication. Verify the archive
+checksum and compare the ordered declaration digest on cold and warm walks.
+The mixed workspace uses C# and TypeScript. The Python workspace uses
+legacy Django. The public samples use the TypeScript and ESLint versions
+[below](#cached-reopening-and-navigation). No builds or project application
+code ran in the private workspaces.
+
+| Workspace | Symbols | Cold seconds | Cached seconds | Cached peak RSS, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| C# and TypeScript | 207,204 | 6.56 | 0.812 | 297 |
+| Django | 51,926 | 5.82 | 0.273 | 222 |
+| TypeScript | 138,928 | 14.30 | 1.081 | 324 |
+| ESLint | 10,415 | 4.09 | 0.185 | 143 |
+
+Cold times are single observations. Cached times and memory are medians
+of three runs. All three cached walks reproduced the cold digest. Nine TypeScript inputs failed strict UTF-8 decoding in both runs.
+The other workspaces had no read errors. Against the preceding build, cold
+Python and JavaScript times fell from 6.01 and 4.30 seconds. TypeScript
+rose from 13.75 seconds. The mixed project ran alongside other verification
+work, so its cold time cannot establish an isolated change in throughput.
+
+**Source checks.** Compare exact declaration positions independently of
+the index. Python's AST matched 4,809 of 4,809 direct `self` call sites.
+The TypeScript compiler parser matched 79 of 79 ESLint sites and 1,720
+of 1,720 eligible TypeScript sites. Callback-local classes accounted for
+two previously missing targets. Ten more sites in `compiler/checker.ts`
+were outside the 1,000,000-byte limit. These samples cover direct calls to
+uniquely named methods in the same class. They cannot establish accuracy
+on arbitrary dynamic calls.
+
+For C#, parse tracked source files with Roslyn, without evaluating the
+solution. Compare identifier offsets and symbol kind, accounting for an
+initial byte order mark. Restrict the comparison to files with a saved
+declaration record. This excluded 1,789 type or method sites. The rows
+below assign each method to the first applicable category.
+
+| Method syntax | Eligible | Before | Updated |
+| --- | ---: | ---: | ---: |
+| Override | 1,294 | 1,258 | 1,291 |
+| Extension | 965 | 952 | 965 |
+| Generic | 362 | 336 | 359 |
+| Other | 18,752 | 18,420 | 18,726 |
+| Total | 21,373 | 20,966 | 21,341 |
+
+All previously matched sites remained matched. Method entries outside
+Roslyn's method declaration set fell from 6,054 to 1,564. This count
+includes constructors and local functions, so it cannot be interpreted as
+a false positive rate. The comparison measures declaration lookup. The
+separate live server tests use generated projects for type binding, generic
+calls, partial classes and references through configured module aliases.
+
+**File requests during idle indexing.** Start three fresh 256 MiB JVMs per
+build. In each, start the cached idle walk, then alternate 125 C# and 125
+TypeScript file requests, waiting 3 ms between requests. The median of
+the three p95 values was 1.693 ms on the baseline and 0.584 ms after the
+changes. The updated p95 values were 0.579, 0.614 and 0.584 ms. The first
+request took roughly 20 ms. One run exceeded the 0.6 ms goal, and earlier
+development builds also showed substantial variation. These are service
+timings, including scheduling, on one machine.
+
+After the requests, simulate an on-battery signal, allow 500 ms to settle
+and measure process CPU for three seconds. The updated processes used
+0.26–0.39% of one core. File counts stayed constant until a project request
+promoted the walk. All three walks reproduced the same declaration digest.
+The machine was on AC power throughout.
+
+**Editor response.** Run `./gradlew :app:desktop:scriptIndexBenchmark`.
+The headless editor probe warms up for ten cycles, then runs four blocks
+of 40 cycles with discovery off, on, on and off. Each cycle types a letter,
+moves the caret and clicks the scrollbar. The enabled passes deliberately
+allow a scan to compete with input. Times include test dispatch and the
+wait for Compose to become idle. A sample run gave the following p95 values.
+
+| Action | Off, first (ms) | On (ms) | On (ms) | Off, last (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Typing | 21.91 | 13.80 | 14.93 | 13.59 |
+| Caret movement | 2.17 | 1.57 | 1.53 | 1.46 |
+| Scrollbar | 3.80 | 2.90 | 2.71 | 2.61 |
+
+The two controls differed enough to prevent a conclusion about regressions.
+This test does not measure physical display latency or battery drain.
 
 ### Cached reopening and navigation
 

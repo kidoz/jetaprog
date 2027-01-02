@@ -933,6 +933,15 @@ SSE, WebSocket, custom working directories and auto-start are unsupported.
 | Track a build | Call `run_gradle_task` with a task path and an optional [operation ID](#recover-an-interrupted-gradle-start). Follow `nextCall` when present. Results include up to 20 diagnostics and 20 test failures when available. |
 | Check Java compatibility | Follow the [Java preview workflow](../reference/ide.md#java-compatibility-fixes-over-mcp). Validation and fix previews return structured objects alongside text. |
 
+For a call graph, set `depth` on `call_hierarchy` to an integer from 1 to 6.
+The default is one level. With `depth` set to 2 or more, each edge includes
+the parent location and distance from the root. Follow `incoming` edges to
+inspect callers before changing a method, or `outgoing` edges to inspect
+what it calls. If the provider offers several roots, choose a candidate
+and query its location first. An `approximate` edge anywhere on a path
+makes the rest of that path approximate. Check `truncated` for incomplete
+expansion and `nextCursor` for more rows from the same traversal.
+
 For `read_file`, `search_text`, `list_directory`, `get_diagnostics` and navigation,
 repeat the same arguments with `cursor` set to the returned `nextCursor`. If
 the source or result set changes, start again. File pages preserve long lines.
