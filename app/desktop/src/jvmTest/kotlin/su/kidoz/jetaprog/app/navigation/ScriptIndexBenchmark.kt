@@ -37,6 +37,7 @@ class ScriptIndexBenchmark {
                     )
                 }
                 repeat(4) { pass -> scan(root, archive, pass) }
+                editorProbe(root, archive)
             } finally {
                 root.deleteRecursively()
             }
